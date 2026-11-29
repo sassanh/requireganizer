@@ -183,21 +183,29 @@ const UnitWalk = observer(function UnitWalk({ moduleId, label, color, units, cha
   );
 });
 
+/** What the spec owner asks, in the thread, when they ask for a reply's findings to be fixed. */
+const FIX_FINDINGS = "Fix the units the findings of your reply above name, as each finding says, and answer with what you changed.";
+
 /** "1 finding", "35 findings". */
 const counted = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
 /**
  * Under a reply: how many units its findings, its choices and its proposal
- * name, each with a way to go to them one by one; and while the proposal's
- * offer stands, a way to sign in one act the units still as proposed.
+ * name, each with a way to go to them one by one; while its thread is open,
+ * a way to ask an agent in it to fix what the findings name; and while the
+ * proposal's offer stands, a way to sign in one act the units still as
+ * proposed.
  */
-const ReplySummary = observer(function ReplySummary({ moduleId, notes, proposal }: { moduleId: string; notes: readonly NoteView[]; proposal: ProposalView | undefined }) {
-  const { moduleStore } = useDelegation();
+const ReplySummary = observer(function ReplySummary({ moduleId, threadId, notes, proposal }: { moduleId: string; threadId: string; notes: readonly NoteView[]; proposal: ProposalView | undefined }) {
+  const delegation = useDelegation();
+  const { moduleStore } = delegation;
+  const agents = useAgents().view;
   const agentOf = useReplyAgent();
   const findings = notes.filter((note) => note.note.kind === "finding");
   const choices = notes.filter((note) => note.note.kind === "choice");
   const walked = (each: readonly NoteView[]) => each.map(({ unitId, changed, ownWork }) => ({ unitId, changed, ownWork }));
   const store = moduleStore(moduleId);
+  const thread = store?.threads.find(({ id }) => id === threadId);
   const signSet = (shown: ProposalView) =>
     attempt(async () => {
       if (store == null) return;
@@ -217,7 +225,16 @@ const ReplySummary = observer(function ReplySummary({ moduleId, notes, proposal 
           color="warning.main"
           units={walked(findings)}
           changedLabel="changed since"
-        />
+        >
+          {thread != null && thread.resolution == null && store != null && (
+            <SendChoice
+              label="Ask to fix these"
+              variant="outlined"
+              choices={choicesFor(agents, delegation.view, store, { moduleId, stage: thread.stage, threadId })}
+              onSend={(to) => attempt(async () => delegation.withAssignment(to, () => store.replyAsSpecOwner(threadId, FIX_FINDINGS)), "The ask to fix could not be sent.")}
+            />
+          )}
+        </UnitWalk>
       )}
       {choices.length > 0 && <UnitWalk moduleId={moduleId} label={`${counted(choices.length, "choice", "choices")} yours to decide`} color="info.main" units={walked(choices)} changedLabel="changed since" />}
       {proposal != null && (
@@ -291,7 +308,7 @@ const MessageNotes = observer(function MessageNotes({ threadId, messageId }: { t
   if (notes.length === 0 && proposal == null && withdrawn == null && !changes) return null;
   return (
     <Stack spacing={0.75} sx={{ mt: 0.5, alignItems: "flex-start" }}>
-      <ReplySummary moduleId={activeModuleId} notes={notes} proposal={proposal} />
+      <ReplySummary moduleId={activeModuleId} threadId={threadId} notes={notes} proposal={proposal} />
       {changes && (
         <Button size="small" onClick={() => setShowingChanges(true)}>
           Item changes
