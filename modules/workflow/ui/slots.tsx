@@ -35,6 +35,8 @@ export interface WorkflowSlots {
    * few words, such as "Ada has it".
    */
   threadWaits?: ReadonlyMap<string, ThreadWait>;
+  /** The sets of a stage's units another module offers to show alone, such as those an agent's review proposes. */
+  unitFilters?: (props: { stage: string }) => readonly UnitFilter[];
   /** Who wrote a message, as another module names its authors, in place of the name it was written with. */
   messageAuthor?: (message: ThreadMessage) => string;
   /** In place of a thread's send button, and what its send key does. */
@@ -58,6 +60,13 @@ export function Slot<Name extends ShownSlot>({ name, props }: { name: Name; prop
 /** The slots the page filled, such as to show a send button of its own. */
 export function useWorkflowSlots(): WorkflowSlots {
   return useContext(workflowSlotsContext);
+}
+
+/** A set of a stage's units the stage can show alone, with what the spec owner reads it as. */
+export interface UnitFilter {
+  id: string;
+  label: string;
+  unitIds: ReadonlySet<string>;
 }
 
 /** Whom an open thread waits for: whether the spec owner, and whom in a few words. */

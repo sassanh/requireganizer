@@ -11,7 +11,7 @@ import { howLongAgo } from "lib/elapsed";
 import { requestPlace } from "lib/placeRequests";
 import type { Store } from "store";
 import { authorLabel, parseUnitId, threadPlace, type ThreadMessage, type UnsignedReason } from "workflow";
-import { type ThreadSendProps, type WorkflowSlots, workflowSlotsContext } from "workflow/ui";
+import { type ThreadSendProps, type UnitFilter, type WorkflowSlots, workflowSlotsContext } from "workflow/ui";
 
 import { replyAgent } from "../annotations";
 import type { NoteView, ProposalView, ReplyPlace } from "../host";
@@ -328,6 +328,29 @@ const ThreadSend = observer(function ThreadSend({ label, disabled, ...props }: T
 });
 
 /**
+ * The sets of a stage's units its latest review offers to show alone: the
+ * units its findings name, those its choices name, and those it proposes
+ * that can still be signed as proposed; none for a set that names nothing.
+ */
+function reviewFilters(delegation: DelegationPageValue, labelOf: (agentId: string) => string, stage: string): UnitFilter[] {
+  const { view, activeModuleId } = delegation;
+  const replies = [...view.notes.map(({ messageId, at, agentId, writtenBy, moduleId }) => ({ messageId, at, agentId, writtenBy, moduleId })), ...view.proposals]
+    .filter(({ moduleId }) => moduleId === activeModuleId)
+    .filter(({ messageId }) => delegation.moduleStore(activeModuleId)?.threads.some((thread) => thread.stage === stage && thread.unitId == null && thread.messages.some(({ id }) => id === messageId)) === true);
+  const latest = replies.sort((left, right) => (left.at ?? "").localeCompare(right.at ?? "")).at(-1);
+  if (latest == null) return [];
+  const by = latest.agentId == null ? latest.writtenBy : labelOf(latest.agentId);
+  const notes = view.notes.filter(({ messageId }) => messageId === latest.messageId);
+  const proposal = view.proposals.find(({ messageId }) => messageId === latest.messageId);
+  const sets: UnitFilter[] = [
+    { id: `${latest.messageId}:findings`, label: `Findings by ${by}`, unitIds: new Set(notes.filter(({ note }) => note.kind === "finding").map(({ unitId }) => unitId)) },
+    { id: `${latest.messageId}:choices`, label: "Yours to decide", unitIds: new Set(notes.filter(({ note }) => note.kind === "choice").map(({ unitId }) => unitId)) },
+    { id: `${latest.messageId}:proposal`, label: `Proposed by ${by}`, unitIds: new Set((proposal?.units ?? []).filter(({ signable }) => signable).map(({ unitId }) => unitId)) },
+  ];
+  return sets.filter(({ unitIds }) => unitIds.size > 0);
+}
+
+/**
  * Delegation's parts of the workflow's stage, unit, thread and message
  * views, filled in the slots the workflow leaves for other modules; whom
  * each open thread waits for; and who wrote each message, as the spec owner
@@ -355,6 +378,7 @@ export default function DelegationWorkflowSlots({ children }: { children: ReactN
       thread: ({ threadId, preview }) => (preview ? null : <ThreadWaiting threadId={threadId} />),
       message: ({ threadId, messageId, preview }) => (preview ? null : <MessageNotes threadId={threadId} messageId={messageId} />),
       threadWaits,
+      unitFilters: ({ stage }) => reviewFilters(delegation, labelOf, stage),
       messageAuthor: (message: ThreadMessage) => {
         if (message.author.kind !== "agent") return authorLabel(message.author);
         const agentId = replyAgent(message);

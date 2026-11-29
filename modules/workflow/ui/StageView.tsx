@@ -41,7 +41,7 @@ import { FrameSchedule, FrameScheduleProvider } from "./frameSchedule";
 import ItemChip, { ItemOption, useItemLabel } from "./ItemChip";
 import ItemEditor, { type EditorTarget } from "./ItemEditor";
 import { SIGNATURE_STATE_PALETTE, signatureStateOf, stageSignatureState } from "./signatureState";
-import { Slot, useWaitsForSpecOwner } from "./slots";
+import { Slot, useWaitsForSpecOwner, useWorkflowSlots } from "./slots";
 import ThreadCard, { THREAD_GRID, ThreadMarkNote } from "./ThreadCard";
 import ThreadRow from "./ThreadRow";
 import ThreadView, { THREAD_BUTTON, threadsAt, useThreadForm } from "./ThreadView";
@@ -590,7 +590,12 @@ const StageView = observer(function StageView({ stage }: { stage: string }) {
   const removedMarks = (preview?.removed(stage) ?? []).map((mark) => ({ mark, tab: tabOf({ kind: mark.unitKind, itemKind: mark.itemKind }) }));
   const firstKind = definition.kinds[0]!.kind;
   const [shownTab, setShownTab] = useState(firstKind);
-  const allUnits = module.stageUnits(stage);
+  /** The sets of units other modules offer to show alone, and the one shown, if any. */
+  const filters = useWorkflowSlots().unitFilters?.({ stage }) ?? [];
+  const [filterId, setFilterId] = useState<string | null>(null);
+  const filter = filters.find(({ id }) => id === filterId) ?? null;
+  const inFilter = (unitId: string) => filter == null || filter.unitIds.has(unitId);
+  const allUnits = module.stageUnits(stage).filter(({ unitId }) => inFilter(unitId));
   const coverages = allUnits.filter((unit): unit is CoverageState => unit.kind === "coverage");
   const impacts = allUnits.filter((unit): unit is ImpactState => unit.kind === "impact");
   const waitsForSpecOwner = useWaitsForSpecOwner();
@@ -623,9 +628,9 @@ const StageView = observer(function StageView({ stage }: { stage: string }) {
     const state = module.itemState(item.id);
     return state?.phase === "removed" ? [state] : [];
   });
-  const removedItems = removedStates.filter((state) => state.itemKind === activeTab);
-  /** Every unit the stage shows, in the order its tabs show them: each kind's items and removed items, then its coverages and impacts. */
-  const orderedUnits = (): UnitState[] => module.unitsInShownOrder(stage);
+  const removedItems = removedStates.filter((state) => state.itemKind === activeTab && inFilter(state.unitId));
+  /** Every unit the stage shows, in the order its tabs show them: each kind's items and removed items, then its coverages and impacts; only those of the set shown alone, if one is. */
+  const orderedUnits = (): UnitState[] => module.unitsInShownOrder(stage).filter(({ unitId }) => inFilter(unitId));
   /** Where the threads open are, as `threadPlace` names it, or null for the box that opens a thread on the stage; where the overlay shows; and whether its box takes the focus. */
   const [thread, setThread] = useState<{ place: string | null; anchor: HTMLElement | null; autoFocus: boolean; message?: MessagePlace } | null>(null);
   const [chosenForm, setChosenForm] = useThreadForm();
@@ -1141,6 +1146,14 @@ const StageView = observer(function StageView({ stage }: { stage: string }) {
               />
             </Tabs>
           </Stack>
+          {filters.length > 0 && (
+            <Stack direction="row" sx={{ alignItems: "center", gap: 0.5, flexWrap: "wrap" }} aria-label="Show alone">
+              <Chip size="small" label="All units" variant={filter == null ? "filled" : "outlined"} onClick={() => setFilterId(null)} />
+              {filters.map((each) => (
+                <Chip key={each.id} size="small" label={`${each.label} · ${each.unitIds.size}`} variant={filter?.id === each.id ? "filled" : "outlined"} onClick={() => setFilterId(filter?.id === each.id ? null : each.id)} />
+              ))}
+            </Stack>
+          )}
         </Stack>
         <Box ref={containerRef} tabIndex={-1} aria-label={definition.label} onScroll={onScroll} sx={{ flexGrow: 1, minHeight: 0, minWidth: 0, overflowY: "auto", px: 2, pb: 2, outline: "none" }}>
           <FrameScheduleProvider value={frames}>
