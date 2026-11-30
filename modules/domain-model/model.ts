@@ -1,6 +1,6 @@
 import { chosenItems, type ItemContent, mentionsIn, type ModuleReader, type ReadItem, replaceMentions, textsValue, textValue } from "workflow";
 
-import { DOMAIN_RULE, FACT, KIND_OF_LINK, type Level, RELATIONSHIP, SET_OF_WORDS, THING, WORDS_VALUE } from "./identifiers";
+import { DOMAIN_RULE, FACT, KIND_OF_LINK, type Level, MODULE_MARK, RELATIONSHIP, SET_OF_WORDS, THING, WORDS_VALUE } from "./identifiers";
 
 /** An entry of the model, with where it is held. */
 export interface Entry extends ReadItem {
@@ -107,9 +107,13 @@ export class ModelReading {
     }
   }
 
-  /** A text with each marked mention as the entry it marks is shown. */
+  /** A text with each marked mention as the entry it marks is shown: by its name, after the mark of a module's own entry. */
   readable(text: string): string {
-    return replaceMentions(text, ({ itemId }) => (this.entry(itemId) == null ? "a removed entry" : this.nameOf(itemId)));
+    return replaceMentions(text, ({ itemId }) => {
+      const entry = this.entry(itemId);
+      if (entry == null) return "a removed entry";
+      return entry.place === "module" ? `${MODULE_MARK} ${this.nameOf(itemId)}` : this.nameOf(itemId);
+    });
   }
 
   /** The things and facts a domain rule's text mentions that this model sees, each once. */
