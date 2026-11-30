@@ -1,5 +1,6 @@
 import { formatCode } from "./fragmentCodes";
-import { chosenItems, type FieldValue, type ItemContent, type RecordContent, recordsValue, recordValue, textValue } from "./records";
+import { chosenItems, type FieldValue, type ItemContent, type RecordContent, recordsValue, recordValue, textsValue, textValue } from "./records";
+import { mentionsIn } from "./threads";
 
 /** One item of the module, as a rule of a kind reads it. */
 export interface ReadItem {
@@ -217,6 +218,18 @@ export function referenceRuleCondition(rule: ReferenceRule, fields: readonly Fie
   return `${(fields.find(({ name }) => name === field)?.label ?? field).toLowerCase()} is ${is}`;
 }
 
+/**
+ * How the items of a kind are named, where its definition gives them names:
+ * each item is shown by its name, never its code, and found by its names for
+ * a marked mention.
+ */
+export interface ItemNames {
+  /** The required text field of the kind whose value is the name each item is shown by. */
+  shownBy: string;
+  /** The text or texts fields of the kind whose values are the names each item is found by for a marked mention. */
+  foundBy: readonly string[];
+}
+
 /** One kind of item a stage holds, such as user stories. */
 export interface ItemKindDefinition {
   kind: string;
@@ -256,6 +269,10 @@ export interface ItemKindDefinition {
   marks?(parts: ShownParts): string[];
   /** The fields of one item of this kind, as a writer sends them, to show the shape. */
   example?: Readonly<Record<string, unknown>>;
+  /** Whether an item's text may hold marked mentions of its items; none may when left out. */
+  mentionableInItemText?: boolean;
+  /** How its items are named, where they have names; shown by their codes when left out. */
+  names?: ItemNames;
 }
 
 export interface StageDefinition {
@@ -266,6 +283,10 @@ export interface StageDefinition {
   kinds: readonly ItemKindDefinition[];
   /** Whether its items, and whether its coverages and impacts, can be signed in a set an agent proposes. */
   signedInSet: { items: boolean; coveragesAndImpacts: boolean };
+  /** Whether an item of every stage of its module may depend on its items; only its own stage's may when left out. */
+  everyStageMayDependOn?: boolean;
+  /** Whether it may be complete while it holds no item; it may not when left out. */
+  completeWhileEmpty?: boolean;
 }
 
 /** One item of a kind as its published rules show it: its text as shown, and what it holds that its text does not show. */
@@ -383,6 +404,15 @@ export function defineWorkflow(definition: WorkflowDefinition): WorkflowDefiniti
       for (const single of kind.dependsOnSingle ?? []) {
         if (ownKinds.get(single)?.single !== true) throw new Error(`${kind.kind} depends on ${single}, which is not a single kind of stage ${stage.id}.`);
       }
+      if (kind.names != null) {
+        const field = (name: string) => kind.fields.find((candidate) => candidate.name === name);
+        const shown = field(kind.names.shownBy);
+        if (shown?.type !== "text" || !shown.required) throw new Error(`${kind.kind} is shown by ${kind.names.shownBy}, which is not a required text field of it.`);
+        for (const found of kind.names.foundBy) {
+          const type = field(found)?.type;
+          if (type !== "text" && type !== "texts") throw new Error(`${kind.kind} is found by ${found}, which is not a text or texts field of it.`);
+        }
+      }
       if (seenCodes.has(kind.code)) throw new Error(`Item code ${kind.code} is defined twice.`);
       seenKinds.add(kind.kind);
       seenCodes.add(kind.code);
@@ -413,6 +443,8 @@ export class Workflow {
   private readonly stagesById: Map<string, StageDefinition>;
   private readonly kindsByName: Map<string, { kind: ItemKindDefinition; stage: StageDefinition }>;
   private readonly upstreamCache = new Map<string, readonly string[]>();
+  /** The items each stored content mentions, by the content, which never changes once stored. */
+  private readonly mentionsCache = new WeakMap<ItemContent, readonly string[]>();
 
   constructor(definition: WorkflowDefinition) {
     this.definition = defineWorkflow(definition);
@@ -567,6 +599,47 @@ export class Workflow {
   /** The items of its own stage an item's items fields choose, which it counts as depending on. */
   chosenDependencies(kind: string, content: ItemContent): string[] {
     return [...new Set(this.chosenIn(kind, content, [this.stageOfKind(kind)]))];
+  }
+
+  /** Whether an item of every stage of the module may depend on the items of a stage. */
+  everyStageMayDependOn(stage: string): boolean {
+    return this.stage(stage).everyStageMayDependOn === true;
+  }
+
+  /** Whether a stage may be complete while it holds no item. */
+  completeWhileEmpty(stage: string): boolean {
+    return this.stage(stage).completeWhileEmpty === true;
+  }
+
+  /** Whether an item's text may hold marked mentions of items of a kind. */
+  mentionableInItemText(kind: string): boolean {
+    return this.kind(kind).mentionableInItemText === true;
+  }
+
+  /** The name an item is shown by, where its kind gives its items names; null where it does not. */
+  nameOf(kind: string, content: ItemContent): string | null {
+    const names = this.kind(kind).names;
+    return names == null ? null : textValue(content[names.shownBy]);
+  }
+
+  /** The names an item is found by for a marked mention, where its kind gives its items names. */
+  foundNamesOf(kind: string, content: ItemContent): string[] {
+    const names = this.kind(kind).names;
+    if (names == null) return [];
+    return [...new Set(names.foundBy.flatMap((field) => [textValue(content[field]), ...textsValue(content[field])]).filter((name) => name !== ""))];
+  }
+
+  /** The items an item's text marks as mentioned, in any of its text fields at any depth, each once. */
+  mentionedItems(kind: string, content: ItemContent): readonly string[] {
+    const cached = this.mentionsCache.get(content);
+    if (cached != null) return cached;
+    const mentioned = [
+      ...new Set(
+        placedFields(this.kind(kind).fields, content).flatMap(({ field, value }) => (field.type === "text" ? mentionsIn(textValue(value)).map(({ itemId }) => itemId) : [])),
+      ),
+    ];
+    this.mentionsCache.set(content, mentioned);
+    return mentioned;
   }
 
   /** The kinds of a basis stage's items that a stage covers, as its kinds cover them. */

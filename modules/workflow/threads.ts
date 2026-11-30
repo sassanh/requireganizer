@@ -85,8 +85,8 @@ export function inListOrder<Entry>(entries: readonly Entry[], threadOf: (entry: 
 }
 
 /**
- * A marked mention in a thread message's text: the part of it that names one
- * item, tied to the item by its id. It is written as a Markdown link to
+ * A marked mention in a thread message's or an item's text: the part of it
+ * that names one item, tied to the item by its id. It is written as a Markdown link to
  * `item:<id>`, so the text stays plain and every reader of Markdown keeps it
  * apart from the text around it. A writer gives the item's code as the link's
  * text, to be checked against the id; a kept message holds the id alone.
@@ -155,12 +155,18 @@ export function replaceAddedMentions(text: string, replace: (mention: AddedMenti
 }
 
 /**
- * A message's text as it is kept: trimmed, with each marked mention by its
- * item's id alone. The code a writer gave is never kept, since codes move;
- * the item's code is read from the id each time the message shows.
+ * A text with each marked mention by its item's id alone, as a thread
+ * message or an item's text keeps it. The code or name a writer gave is
+ * never kept, since both move; the item's is read from the id each time the
+ * text shows.
  */
+export function keptMentions(text: string): string {
+  return replaceMentions(text, ({ itemId }) => mentionMarkup("", itemId));
+}
+
+/** A message's text as it is kept: trimmed, with each marked mention by its item's id alone. */
 export function keptMessageText(text: string): string {
-  return replaceMentions(text.trim(), ({ itemId }) => mentionMarkup("", itemId));
+  return keptMentions(text.trim());
 }
 
 /** The item a link's address marks as mentioned, or null for any other link. */

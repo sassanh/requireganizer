@@ -11,8 +11,18 @@ import { SIGNATURE_STATE_CHIP_VARIANT, SIGNATURE_STATE_PALETTE, signatureStateOf
 import VersionDiff from "./VersionDiff";
 import WrittenText from "./WrittenText";
 
-/** How the page names an item: its code, "Module/CODE" for an item of another module, or "removed item" once it no longer exists. */
+/**
+ * How the page shows an item: by its name where its kind gives its items
+ * names, else by its code, "Module/CODE" for an item of another module; or
+ * "removed item" once it no longer exists.
+ */
 export function useItemName(): (id: string) => string {
+  const { module } = useWorkflowView();
+  return (id) => module.shownNameOf(id) ?? REMOVED_ITEM;
+}
+
+/** The code a marked mention in a thread message is sent with, which the module checks against its id: "Module/CODE" for an item of another module. */
+export function useMentionName(): (id: string) => string {
   const { module } = useWorkflowView();
   return (id) => module.itemNameOf(id) ?? REMOVED_ITEM;
 }
@@ -27,24 +37,24 @@ export function useItemLabel(): (id: string, options?: { detail?: string; reason
   return (id, { detail, reasons = [] } = {}) => {
     const named = module.namedItem(id);
     if (named == null) return REMOVED_ITEM;
-    const name = detail == null || detail === named.code ? named.name : `${named.name} ${detail}`;
+    const name = detail == null || detail === named.code || detail === named.shownName ? named.shownName : `${named.shownName} ${detail}`;
     return reasons.length === 0 ? name : `${name} · ${reasons.map((reason) => LINK_REASON_LABELS[reason]).join(" and ")}`;
   };
 }
 
 /** A named item at a glance: its code, kind, how it changed when that is known, its text, stage, and whether it is approved or signable. */
 function ItemPreview({ item, change }: { item: NamedItem; change: OutOfDateCause["change"] }) {
-  const { workflow } = useWorkflowView();
   return (
     <Stack spacing={0.5} sx={{ py: 0.5 }}>
       <Stack direction="row" sx={{ alignItems: "baseline", gap: 1 }}>
-        <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>{item.name}</Typography>
-        <Typography variant="caption">{workflow.kind(item.kind).label}</Typography>
+        <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>{item.shownName}</Typography>
+        {item.shownName !== item.name && <Typography variant="caption">{item.name}</Typography>}
+        <Typography variant="caption">{item.labels.kind}</Typography>
       </Stack>
       {change != null && <VersionDiff kind={item.kind} signed={change.from} current={change.to} caption="Since the version referenced here" />}
       <WrittenText text={item.text} />
       <Typography variant="caption">
-        {workflow.stage(item.stage).label} · {item.approved ? "Approved" : item.phase === "removed" ? "Removed" : item.signable ? "Signable" : "Not approved"}
+        {item.labels.stage} · {item.approved ? "Approved" : item.phase === "removed" ? "Removed" : item.signable ? "Signable" : "Not approved"}
       </Typography>
     </Stack>
   );

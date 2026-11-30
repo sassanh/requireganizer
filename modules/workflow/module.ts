@@ -35,10 +35,12 @@ import {
   type ThreadAnswer,
   type ThreadAuthor,
   addedMentionsIn,
+  keptMentions,
   keptMessageText,
   mentionMarkup,
   mentionsIn,
   replaceAddedMentions,
+  replaceMentions,
   type ThreadMessage,
 } from "./threads";
 import {
@@ -48,9 +50,11 @@ import {
   type LinkReason,
   type NotApprovedReason,
   parseUnitId,
+  REMOVED_ITEM,
   type SignableCategory,
   type SignatureFocusMove,
   type StageProgress,
+  type UnitAddress,
 } from "./units";
 
 export const ItemModel = types.model("Item", {
@@ -84,29 +88,69 @@ export const StageModel = types.model("Stage", {
 
 export type Stage = Instance<typeof StageModel>;
 
-/** Another module of the project, as this one resolves dependencies on its items. */
+/** One item of another module or of the product level, as a list of its items gives it. */
+export interface ListedItem {
+  id: string;
+  code: string;
+  stage: string;
+  kind: string;
+  /** The name it is shown by, where its kind gives its items names. */
+  name: string | null;
+  /** The names it is found by for a marked mention. */
+  foundBy: readonly string[];
+  /** Whether an item's text may mention it. */
+  mentionableInItemText: boolean;
+}
+
+/** Another module of the project, or the product level, as this module resolves dependencies on and mentions of its items. */
 export interface ModuleLookup {
   locateItem(id: string): { version: ItemVersion; kind: string; stage: string; phase: ItemPhase } | null;
   itemStanding(id: string): { approved: boolean; outOfDate: boolean } | null;
   /** Whether that module's item is signable. */
   signable(id: string): boolean;
   codeOf(id: string): string | null;
+  /** The name an item is shown by, where its kind gives its items names; null otherwise, or for an item it does not hold. */
+  nameOf(id: string): string | null;
+  /** The labels of an item's kind and stage, as its owner's definition gives them; null for an item it does not hold. */
+  labelsOf(id: string): { kind: string; stage: string } | null;
   /** An item's text as it is now, after its kind's prefix, or nothing for an item it does not hold. */
   textOf(id: string): string;
   /** The item a code or id names in that module. */
   itemNamed(name: string): string | null;
-  /** Every item of that module not yet removed, with its code and stage. */
-  listItems(): { id: string; code: string; stage: string }[];
+  /** Every item of that module not yet removed. */
+  listItems(): ListedItem[];
+  /** Whether that module's definition of a stage lets an item of every stage depend on the stage's items. */
+  everyStageMayDependOn(stage: string): boolean;
   /** The items an item of that module depends on, or none for an item it does not hold. */
   dependenciesOf(id: string): readonly string[];
   /** The items of that module out of date because of an item of another module. */
   outOfDateBecauseOf(id: string): string[];
 }
 
+/**
+ * Another owner of items that this module's items may depend on and mention:
+ * another module of the project, following the same workflow, or, with
+ * `level` "product", the product level, whose stages follow a workflow of
+ * their own.
+ */
 export interface LinkedModule {
   id: string;
   name: string;
+  level?: "product";
   lookup: ModuleLookup;
+}
+
+/** An item a text may mark as mentioned, as the list of items for marked mentions offers and finds it. */
+export interface MentionCandidate {
+  id: string;
+  /** Its code, "Module name/CODE" for an item of another module. */
+  code: string;
+  /** The name it is shown by, where its kind gives its items names. */
+  name: string | null;
+  /** The names it is found by for a marked mention. */
+  foundBy: readonly string[];
+  /** Whether it is of the text's own module. */
+  ownModule: boolean;
 }
 
 /** An item that an item, coverage, impact or marked mention names, of this module or another, as the page names and previews it. */
@@ -115,12 +159,16 @@ export interface NamedItem {
   /** The other module, for an item of another module. */
   module: { id: string; name: string } | null;
   code: string;
-  /** Its code, or "Module/CODE" for an item of another module. */
+  /** Its code, or "Module/CODE" for an item of another module, as agents name it. */
   name: string;
+  /** How the page shows it: by its name where its kind gives its items names, else as `name`. */
+  shownName: string;
   kind: string;
   /** Its text as it is now, after its kind's prefix. */
   text: string;
   stage: string;
+  /** The labels of its kind and stage, as the definition of its module, or of the product level, gives them. */
+  labels: { kind: string; stage: string };
   phase: ItemPhase;
   approved: boolean;
   /** Whether it is signable, on its own stage in its own module. */
@@ -130,6 +178,18 @@ export interface NamedItem {
 /** How the page and the agent interface name an item: its code, or "Module/CODE" for an item of another module than the one read. */
 function itemName(code: string, moduleName: string | null): string {
   return moduleName == null ? code : `${moduleName}/${code}`;
+}
+
+/** A unit named by the item it is on: the item itself, or its coverage or an impact on it. */
+function unitNamed(address: UnitAddress, itemName: string): string {
+  switch (address.kind) {
+    case "item":
+      return itemName;
+    case "coverage":
+      return `coverage of ${itemName}`;
+    case "impact":
+      return `impact of ${itemName}`;
+  }
 }
 
 /** The items a version of an item links to: those it lists, and those it counts as linking to without listing them. */
@@ -258,6 +318,10 @@ export function addedByChange(changes: readonly ItemChange[], added: readonly st
 /** The revision a basis records for an item that no longer exists. */
 const MISSING_REVISION = "missing";
 
+/** Where an item may depend on other items, as a refused dependency says. */
+const DEPENDENCY_PLACES =
+  "an item may depend only on items of its own stage, of a stage of its module that every stage may depend on, of another module in its stage or one it builds on, or of a product-level stage that every stage may depend on";
+
 /**
  * A stage's items in the order the page shows them: each of its kinds'
  * items in the order the stage holds them, those not removed first, then
@@ -330,7 +394,10 @@ function normalizedRecord(fields: readonly FieldDefinition[], content: RecordCon
         }
         case "records":
           return [field.name, recordsValue(value).map((record) => normalizedRecord(field.fields, record))];
-        case "text":
+        case "text": {
+          const text = keptMentions(textValue(value).trim());
+          return [field.name, text === "" ? null : text];
+        }
         case "choice": {
           const text = textValue(value).trim();
           return [field.name, text === "" ? null : text];
@@ -450,10 +517,14 @@ export function workflowModuleModel(workflow: Workflow) {
         return referencesOfVersion(item.kind, item);
       }
 
-      /** The items of its own stage an item counts as depending on without listing them: those its fields choose, and the items of single kinds it depends on. */
+      /**
+       * The items an item counts as depending on without listing them: those
+       * of its own stage its fields choose, the items of single kinds it
+       * depends on, and every item its text marks as mentioned.
+       */
       function derivedDependenciesOf(kind: string, content: ItemContent, stage: string, itemId: string | null): string[] {
         const single = singleItemsOf(workflow.kind(kind).dependsOnSingle ?? [], [stage]);
-        return [...new Set([...workflow.chosenDependencies(kind, content), ...single])].filter((id) => id !== itemId);
+        return [...new Set([...workflow.chosenDependencies(kind, content), ...single, ...workflow.mentionedItems(kind, content)])].filter((id) => id !== itemId);
       }
 
       /** Every item an item depends on: those it counts as depending on, then those it lists, each once. */
@@ -722,7 +793,7 @@ export function workflowModuleModel(workflow: Workflow) {
       );
 
       const stageComplete = keyedView((stage: string): boolean =>
-        countedItems(stage).length > 0 &&
+        (countedItems(stage).length > 0 || workflow.completeWhileEmpty(stage)) &&
         stageUnits(stage).every(({ approved }) => approved) &&
         threadsOnStage(stage).every(({ resolution }) => resolution != null),
       );
@@ -926,9 +997,8 @@ export function workflowModuleModel(workflow: Workflow) {
     })
     .views((self) => {
       const progress = (stage: string): StageProgress => {
-        const counted = self.stageUnits(stage).filter(({ kind }) => kind === "item");
-        if (counted.length === 0) return "empty";
-        return self.stageComplete(stage) ? "complete" : "in-progress";
+        if (self.stageComplete(stage)) return "complete";
+        return self.holdsItems(stage) ? "in-progress" : "empty";
       };
 
       /**
@@ -972,23 +1042,97 @@ export function workflowModuleModel(workflow: Workflow) {
         itemStanding: (id) => self.itemStanding(id),
         signable: (id) => self.signable(id),
         codeOf: (id) => self.codeOf(id),
+        nameOf: (id) => {
+          const located = self.locate(id);
+          return located == null ? null : workflow.nameOf(located.item.kind, located.item.content);
+        },
+        labelsOf: (id) => {
+          const located = self.locate(id);
+          return located == null ? null : { kind: workflow.kind(located.item.kind).label, stage: workflow.stage(located.stage).label };
+        },
         textOf: (id) => self.textOf(id),
         itemNamed,
         dependenciesOf: (id) => {
           const located = self.locate(id);
           return located == null ? [] : self.dependenciesOf(located.item);
         },
-        listItems: () =>
-          self.allItems
-            .filter(({ removal }) => phaseOf(removal) !== "removed")
-            .map(({ id }) => ({ id, code: self.codeOf(id)!, stage: self.locate(id)!.stage })),
+        listItems: () => listedItems(),
+        everyStageMayDependOn: (stage) => workflow.isStage(stage) && workflow.everyStageMayDependOn(stage),
         outOfDateBecauseOf: (id) => outOfDateBecauseOf(id),
       };
 
-      const mentionableItems = cachedView((): { id: string; name: string }[] => [
-        ...self.allItems.filter(({ removal }) => phaseOf(removal) !== "removed").map(({ id }) => ({ id, name: self.codeOf(id)! })),
-        ...self.linkedModules.flatMap((linked) => linked.lookup.listItems().map(({ id, code }) => ({ id, name: itemName(code, linked.name) }))),
+      /** Every item of this module not yet removed, in page order, as another module lists it. */
+      const listedItems = cachedView((): ListedItem[] =>
+        self.allItems
+          .filter(({ removal }) => phaseOf(removal) !== "removed")
+          .map(({ id, kind, content }) => ({
+            id,
+            code: self.codeOf(id)!,
+            stage: self.locate(id)!.stage,
+            kind,
+            name: workflow.nameOf(kind, content),
+            foundBy: workflow.foundNamesOf(kind, content),
+            mentionableInItemText: workflow.mentionableInItemText(kind),
+          })),
+      );
+
+      /**
+       * Whether an item of `stage` may depend on an item found at `place`:
+       * one of its own stage; of a stage of its own module whose definition
+       * lets every stage depend on it; of another module, in its stage or
+       * one it builds on, directly or through other stages; or of a stage of
+       * the product level whose definition lets every stage depend on it.
+       */
+      function mayDependOn(stage: string, place: { stage: string; module: LinkedModule | null }): boolean {
+        if (place.module == null) return place.stage === stage || workflow.everyStageMayDependOn(place.stage);
+        if (place.module.level === "product") return place.module.lookup.everyStageMayDependOn(place.stage);
+        return place.stage === stage || (workflow.isStage(place.stage) && workflow.buildsOn(stage, place.stage));
+      }
+
+      /** Every item an item of a stage may depend on, of this module, another or the product level, none whose removal is signed or, of this module, proposed. */
+      const dependableItems = keyedView(
+        (stage: string): string[] => [
+          ...workflow.stageIds
+            .filter((candidate) => mayDependOn(stage, { stage: candidate, module: null }))
+            .flatMap((candidate) => self.itemsOf(candidate).filter(({ removal }) => removal == null).map(({ id }) => id)),
+          ...self.linkedModules.flatMap((linked) =>
+            linked.lookup
+              .listItems()
+              .filter((listed) => mayDependOn(stage, { stage: listed.stage, module: linked }))
+              .map(({ id }) => id),
+          ),
+        ],
+        comparer.structural,
+      );
+
+      /**
+       * Every item a text of this module may mark as mentioned, of this
+       * module in page order, then of each other in module order and page
+       * order, none whose removal is signed; with whether an item's text
+       * may mention it.
+       */
+      const mentionCandidates = cachedView((): (MentionCandidate & { mentionableInItemText: boolean })[] => [
+        ...listedItems().map(({ id, code, name, foundBy, mentionableInItemText }) => ({ id, code, name, foundBy, ownModule: true, mentionableInItemText })),
+        ...self.linkedModules.flatMap((linked) =>
+          linked.lookup.listItems().map(({ id, code, name, foundBy, mentionableInItemText }) => ({
+            id,
+            code: itemName(code, linked.name),
+            name,
+            foundBy,
+            ownModule: false,
+            mentionableInItemText,
+          })),
+        ),
       ]);
+
+      /** The items an item's text in a stage may mark as mentioned: of kinds item text may mention, that the item may depend on, apart from itself. */
+      const itemTextMentionCandidates = keyedView((place: string): MentionCandidate[] => {
+        const [stage, itemId] = JSON.parse(place) as [string, string | null];
+        const dependable = new Set(dependableItems(stage));
+        return mentionCandidates()
+          .filter(({ id, mentionableInItemText }) => mentionableInItemText && id !== itemId && dependable.has(id))
+          .map(({ mentionableInItemText: _mentionable, ...candidate }) => candidate);
+      }, comparer.structural);
 
       /**
        * Every unit a stage shows, in the order its tabs show them: its items
@@ -1066,13 +1210,19 @@ export function workflowModuleModel(workflow: Workflow) {
         get lookup(): ModuleLookup {
           return lookup;
         },
+        mayDependOn,
+        dependableItems,
         /**
-         * Every item a thread message of this module can mention, by its name:
-         * this module's items in page order, then each other module's in
-         * module order and page order; none whose removal is signed.
+         * Every item a thread message of this module may mention: this
+         * module's items in page order, then each other module's in module
+         * order and page order; none whose removal is signed.
          */
-        get mentionableItems(): { id: string; name: string }[] {
-          return mentionableItems();
+        get messageMentionCandidates(): MentionCandidate[] {
+          return mentionCandidates();
+        },
+        /** The items the text of an item of `stage`, `itemId` or a new one for null, may mark as mentioned. */
+        itemTextMentionCandidates(stage: string, itemId: string | null): MentionCandidate[] {
+          return itemTextMentionCandidates(JSON.stringify([stage, itemId]));
         },
         /**
          * The item a written name names: a code or id of this module, or,
@@ -1092,25 +1242,28 @@ export function workflowModuleModel(workflow: Workflow) {
           }
           return { problem: `this module has no item ${name}.` };
         },
-        /** How the page names an item of this module or another, "Module/CODE" for another's, by its code alone; null once it no longer exists. */
+        /** How agents name an item of this module or another, by its code, "Module/CODE" for another's; null once it no longer exists. */
         itemNameOf(id: string): string | null {
           const linked = self.findLinked(id);
           return linked == null ? null : itemName((linked.module?.lookup ?? lookup).codeOf(id)!, linked.module?.name ?? null);
         },
-        /** An item that an item, coverage or impact of this module, or a marked mention in its threads, names, of this module or another; null once it no longer exists. */
+        /** An item that an item, coverage or impact of this module, or a marked mention in its threads or item text, names, of this module or another; null once it no longer exists. */
         namedItem(id: string): NamedItem | null {
           const linked = self.findLinked(id);
           if (linked == null) return null;
           const source = linked.module?.lookup ?? lookup;
           const code = source.codeOf(id)!;
+          const name = itemName(code, linked.module?.name ?? null);
           return {
             id,
             module: linked.module == null ? null : { id: linked.module.id, name: linked.module.name },
             code,
-            name: itemName(code, linked.module?.name ?? null),
+            name,
+            shownName: source.nameOf(id) ?? name,
             kind: linked.kind,
             text: source.textOf(id),
             stage: linked.stage,
+            labels: source.labelsOf(id)!,
             phase: linked.phase,
             approved: source.itemStanding(id)?.approved === true,
             signable: source.signable(id),
@@ -1119,23 +1272,27 @@ export function workflowModuleModel(workflow: Workflow) {
       };
     })
     .views((self) => ({
+      /** How the page shows an item of this module or another: by its name where its kind gives its items names, else by its code; null once it no longer exists. */
+      shownNameOf(id: string): string | null {
+        return self.namedItem(id)?.shownName ?? null;
+      },
+      /** A text with each marked mention as the item it marks is shown, for where the text shows as plain words, such as an option to find by typing. */
+      readableText(text: string): string {
+        return replaceMentions(text, ({ itemId }) => self.namedItem(itemId)?.shownName ?? REMOVED_ITEM);
+      },
       /** What a removed item said when it was removed, as a thread on it keeps it; null for none. */
       removedItemText(itemId: string): string | null {
         return self.threads.find((thread) => thread.removedUnit != null && thread.unitId != null && parseUnitId(thread.unitId).itemId === itemId)?.removedUnit?.text ?? null;
       },
-      /** A unit as the page names it: an item by its name, a coverage or an impact by the item it is on. */
+      /** A unit as the page shows it: an item by its shown name, a coverage or an impact by the item it is on. */
+      unitShownLabel(unitId: string): string {
+        const address = parseUnitId(unitId);
+        return unitNamed(address, self.namedItem(address.itemId)?.shownName ?? self.threads.find((thread) => thread.unitId === unitId)?.removedUnit?.name ?? "a removed item");
+      },
+      /** A unit as agents and kept records name it: an item by its code, a coverage or an impact by the item it is on. */
       unitLabel(unitId: string): string {
         const address = parseUnitId(unitId);
-        const itemName =
-          self.itemNameOf(address.itemId) ?? self.threads.find((thread) => thread.unitId === unitId)?.removedUnit?.name ?? "a removed item";
-        switch (address.kind) {
-          case "item":
-            return itemName;
-          case "coverage":
-            return `coverage of ${itemName}`;
-          case "impact":
-            return `impact of ${itemName}`;
-        }
+        return unitNamed(address, self.itemNameOf(address.itemId) ?? self.threads.find((thread) => thread.unitId === unitId)?.removedUnit?.name ?? "a removed item");
       },
       /**
        * What is wrong with each marked mention a message holds, one line
@@ -1195,13 +1352,13 @@ export function workflowModuleModel(workflow: Workflow) {
               problems.push(`${name} depends on ${dependency}, which is not an item of this project.`);
               continue;
             }
-            if (linked.module == null) {
-              if (linked.stage !== located.stage) {
-                problems.push(`${name} depends on ${self.codeOf(dependency)}, which is in another stage; it may depend only on items of its own stage or of another module.`);
-              }
-            } else if (linked.stage !== located.stage && !workflow.buildsOn(located.stage, linked.stage)) {
-              problems.push(`${name} depends on ${linked.module.name}'s ${linked.module.lookup.codeOf(dependency)}, whose stage is neither ${name}'s nor one it builds on.`);
-            }
+            if (!self.mayDependOn(located.stage, linked)) problems.push(`${name} depends on ${self.itemNameOf(dependency)}, which it may not: ${DEPENDENCY_PLACES}.`);
+          }
+          // A mention of an item since removed stays, shown as a mention of a removed item; a new one is checked with the item's links.
+          for (const mentioned of workflow.mentionedItems(located.item.kind, located.item.content)) {
+            const linked = self.findLinked(mentioned);
+            if (mentioned === id || linked == null || linked.phase === "removed") continue;
+            if (!self.mayDependOn(located.stage, linked)) problems.push(`${name}'s text mentions ${self.itemNameOf(mentioned)}, which it may not depend on: ${DEPENDENCY_PLACES}.`);
           }
           // Only dependencies can form a cycle; references always point to earlier stages.
           const seen = new Set<string>();
@@ -1364,7 +1521,18 @@ export function workflowModuleModel(workflow: Workflow) {
         }
       }
 
-      /** A record's problems against its fields: unknown fields, values of the wrong shape, required fields left empty, a choice outside its options. */
+      /** What is wrong with each marked mention a text field holds: one that gives a code or name gives the current one of the item its id names. */
+      function textMentionProblems(text: string, label: string): string[] {
+        return mentionsIn(text).flatMap(({ writtenAs, itemId }) => {
+          if (writtenAs === "") return [];
+          const meant = self.namedItem(itemId);
+          const markup = mentionMarkup(writtenAs, itemId);
+          if (meant == null) return [`${label}: ${markup}: ${itemId} names no item.`];
+          return meant.name === writtenAs || meant.shownName === writtenAs ? [] : [`${label}: ${markup}: the code of ${itemId} is ${meant.name}, not ${writtenAs}.`];
+        });
+      }
+
+      /** A record's problems against its fields: unknown fields, values of the wrong shape, required fields left empty, a choice outside its options, a marked mention giving another code. */
       function shapeProblems(fields: readonly FieldDefinition[], content: RecordContent, name: string, entry: string): string[] {
         const problems: string[] = [];
         const known = new Set(fields.map((field) => field.name));
@@ -1413,6 +1581,8 @@ export function workflowModuleModel(workflow: Workflow) {
                 if (field.required) problems.push(`${name} is missing ${field.label}.`);
               } else if (field.type === "choice" && !field.options.includes(textValue(value).trim())) {
                 problems.push(`${label} must be one of ${field.options.join(", ")}.`);
+              } else if (field.type === "text") {
+                problems.push(...textMentionProblems(textValue(value), label));
               }
               break;
           }
@@ -1484,6 +1654,16 @@ export function workflowModuleModel(workflow: Workflow) {
         }
         if (new Set(references).size !== references.length) problems.push(`${name} references an item twice.`);
         for (const reference of references) check(reference, null, `${name}'s references`);
+        const mentionable = new Set(self.itemTextMentionCandidates(stage, itemId).map(({ id }) => id));
+        for (const mentioned of workflow.mentionedItems(kind, content)) {
+          if (before.has(mentioned) || mentionable.has(mentioned)) continue;
+          const shown = self.itemNameOf(mentioned);
+          problems.push(
+            shown == null
+              ? `${name}'s text mentions ${mentioned}, which is not an item of this project.`
+              : `${name}'s text mentions ${shown}, which it may not: item text mentions only items of kinds whose definition lets it, other than the item itself, that the item may depend on.`,
+          );
+        }
         const derived = new Set(self.derivedDependenciesOf(kind, content, stage, itemId));
         for (const dependency of dependencies) {
           if (derived.has(dependency)) {
@@ -1560,7 +1740,7 @@ export function workflowModuleModel(workflow: Workflow) {
         if (change.type === "add") {
           if (addedId == null) return [];
           const item = self.locate(addedId)!.item;
-          const problems = linkProblems(change.stage, change.kind, item.content, change.references, change.dependencies, new Set(), null, addedName(change, label, single));
+          const problems = linkProblems(change.stage, change.kind, item.content, change.references, change.dependencies, new Set(), addedId, addedName(change, label, single));
           if (problems.length > 0) return problems;
           item.references = cast([...change.references]);
           item.dependencies = cast([...change.dependencies]);

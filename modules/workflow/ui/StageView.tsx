@@ -154,7 +154,7 @@ const ItemCard = observer(function ItemCard({ state, controls }: { state: ItemSt
       unitId={state.unitId}
       title={
         <Stack direction="row" sx={{ alignItems: "baseline", gap: 1 }}>
-          <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>{state.code}</Typography>
+          <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>{module.shownNameOf(state.itemId) ?? state.code}</Typography>
           <Typography variant="caption" color="text.secondary">{definition.label}</Typography>
         </Stack>
       }
@@ -310,7 +310,7 @@ const ImpactCard = observer(function ImpactCard({ state, controls }: { state: Im
   const kind = module.locate(state.itemId)?.item.kind ?? null;
   const [asking, setAsking] = useState(false);
   const [target, setTarget] = useState<string | null>(null);
-  const label = module.unitLabel(state.unitId).replace(/^impact of /, "");
+  const label = module.unitShownLabel(state.unitId).replace(/^impact of /, "");
   const named = module.namedItem(state.itemId);
   const candidates = module.itemsOf(state.stage).filter(({ removal }) => removal == null);
   const ask = async () => {
@@ -378,7 +378,7 @@ const ImpactCard = observer(function ImpactCard({ state, controls }: { state: Im
             size="small"
             sx={{ minWidth: 320 }}
             options={candidates.map(({ id }) => id)}
-            getOptionLabel={(id) => `${module.codeOf(id)} ${module.textOf(id)}`}
+            getOptionLabel={(id) => `${module.shownNameOf(id) ?? id} ${module.readableText(module.textOf(id))}`}
             renderValue={(id) => <ItemChip itemId={id} opens={false} />}
             renderOption={({ key, ...props }, id) => <li key={key} {...props}><ItemOption itemId={id} /></li>}
             value={target}
@@ -1055,7 +1055,7 @@ const StageView = observer(function StageView({ stage }: { stage: string }) {
     />
   );
 
-  const returnLabel = opener?.place == null ? "Back" : `Back to ${module.unitLabel(opener.place.unitId)}`;
+  const returnLabel = opener?.place == null ? "Back" : `Back to ${module.unitShownLabel(opener.place.unitId)}`;
 
   return (
     <Stack direction="row" sx={{ flexGrow: 1, minWidth: 0, minHeight: 0 }}>

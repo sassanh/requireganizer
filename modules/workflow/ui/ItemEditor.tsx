@@ -1,7 +1,7 @@
 "use client";
 
 import { Add, Close } from "@mui/icons-material";
-import { Alert, Autocomplete, Box, Button, Checkbox, Dialog, FormControlLabel, IconButton, InputAdornment, MenuItem, Paper, Stack, TextField, Tooltip, Typography } from "@mui/material";
+import { Alert, Autocomplete, Box, Button, Checkbox, Dialog, FormControlLabel, IconButton, MenuItem, Paper, Stack, TextField, Tooltip, Typography } from "@mui/material";
 import { observer } from "mobx-react-lite";
 import { type ReactNode, useEffect, useState } from "react";
 
@@ -9,34 +9,11 @@ import type { FieldDefinition, FieldPlace, ItemsFieldDefinition } from "../defin
 import { chosenItems, type FieldValue, flagValue, type RecordContent, recordsValue, recordValue, textsValue, textValue } from "../records";
 import { perform, useWorkflowView } from "./context";
 import ItemChip, { ItemOption } from "./ItemChip";
+import { MentionTextField } from "./MentionField";
 
 interface Option {
   id: string;
   label: string;
-}
-
-/**
- * A field's prefix, such as "The system must", set over the start of its
- * first line: the text indents its first line by the prefix's width, so the
- * two read as one sentence and the text wraps under the prefix.
- */
-function prefixedSlots(prefix: string, width: number, onWidth: (width: number) => void) {
-  return {
-    input: {
-      startAdornment: (
-        <Box
-          component="span"
-          ref={(element: HTMLSpanElement | null) => {
-            if (element != null) onWidth(element.offsetWidth);
-          }}
-          sx={{ position: "absolute", top: "8.5px", left: "14px", lineHeight: "1.4375em", color: "text.secondary", fontWeight: 600, pointerEvents: "none" }}
-        >
-          {prefix}
-        </Box>
-      ),
-    },
-    htmlInput: { style: { textIndent: width === 0 ? undefined : `${width + 4}px` } },
-  };
 }
 
 /**
@@ -63,7 +40,7 @@ const ItemsChoice = observer(function ItemsChoice({
   const [adding, setAdding] = useState(false);
   const slots = value.length === 0 || adding ? [...value, ""] : [...value];
   const canAddMore = !field.single;
-  const nameOf = (id: string) => `${module.codeOf(id) ?? ""} ${textValue(module.locate(id)?.item.content[field.shows])}`;
+  const nameOf = (id: string) => `${module.shownNameOf(id) ?? ""} ${module.readableText(textValue(module.locate(id)?.item.content[field.shows]))}`;
   const unchosen = options.filter(({ id }) => !slots.includes(id));
   return (
     <Stack spacing={1}>
@@ -161,6 +138,8 @@ function TextsEditor({ label, value, onChange }: { label: string; value: readonl
 interface Placement {
   content: RecordContent;
   path: FieldPlace["path"];
+  /** The item whose fields these are, by its stage and id, null for a new one: what its text may mention. */
+  item: { stage: string; itemId: string | null };
 }
 
 /**
@@ -181,10 +160,9 @@ const FieldsEditor = observer(function FieldsEditor({
   onChange: (record: RecordContent) => void;
   autoFocus?: boolean;
 }) {
-  const { module, workflow } = useWorkflowView();
+  const { module } = useWorkflowView();
   const place: FieldPlace = { content: placement.content, path: placement.path, record, module: module.reader };
   const set = (name: string, value: FieldValue) => onChange({ ...record, [name]: value });
-  const [prefixWidths, setPrefixWidths] = useState<Record<string, number>>({});
   return (
     <Stack spacing={1.5}>
       {fields.map((field, index) => {
@@ -195,17 +173,15 @@ const FieldsEditor = observer(function FieldsEditor({
               return <Select key={field.name} label={field.label} value={textValue(value)} values={field.offered(place).values} required={field.required} onChange={(chosen) => set(field.name, chosen)} />;
             }
             return (
-              <TextField
+              <MentionTextField
                 key={field.name}
                 label={field.label}
-                helperText={field.description}
-                multiline
-                minRows={field.prefix == null && placement.path.length === 0 ? 2 : 1}
-                size="small"
+                helperText={`${field.description} Type "#" to mention an item.`}
+                prefix={field.prefix}
+                itemText={placement.item}
                 autoFocus={autoFocus && index === 0}
                 value={textValue(value)}
-                onChange={(event) => set(field.name, event.target.value)}
-                slotProps={field.prefix == null ? undefined : prefixedSlots(field.prefix, prefixWidths[field.name] ?? 0, (width) => setPrefixWidths((widths) => (widths[field.name] === width ? widths : { ...widths, [field.name]: width })))}
+                onChange={(text) => set(field.name, text)}
               />
             );
           case "choice": {
@@ -268,7 +244,7 @@ const FieldsEditor = observer(function FieldsEditor({
                     <FieldsEditor
                       fields={field.fields}
                       record={entry}
-                      placement={{ content: placement.content, path: [...placement.path, { field: field.name, entry: field.entry, index: position, record: entry }] }}
+                      placement={{ ...placement, path: [...placement.path, { field: field.name, entry: field.entry, index: position, record: entry }] }}
                       onChange={(changed) => set(field.name, records.map((current, index) => (index === position ? changed : current)))}
                     />
                   </Box>
@@ -341,23 +317,20 @@ const ItemEditor = observer(function ItemEditor({
   const option = (id: string, label: string): Option => ({ id, label });
   const chosenKinds = workflow.chosenKinds(kind);
   const kindsNotOfferedAsReferences = [...chosenKinds, ...(definition.referencesSingle ?? []), ...(definition.mayNotReference ?? [])];
+  const shownOption = (id: string) => option(id, `${module.shownNameOf(id) ?? id} ${module.readableText(module.textOf(id))}`);
   const referenceOptions: Option[] = workflow.basisStages(stage).flatMap((basis) =>
     module.itemsOf(basis)
       .filter(({ kind: candidate, removal }) => removal == null && !kindsNotOfferedAsReferences.includes(candidate))
-      .map((item) => option(item.id, `${module.codeOf(item.id)} ${module.textOf(item.id)}`)),
+      .map(({ id }) => shownOption(id)),
   );
-  const counted = [...chosenKinds, ...(definition.dependsOnSingle ?? [])];
-  const ownOptions: Option[] = module.itemsOf(stage)
-    .filter(({ id, kind: candidate, removal }) => id !== itemId && removal == null && !counted.includes(candidate))
-    .map((item) => option(item.id, `${module.codeOf(item.id)} ${module.textOf(item.id)}`));
-  const otherOptions: Option[] = module.linkedModules.flatMap((linked) =>
-    linked.lookup
-      .listItems()
-      .filter((item) => item.stage === stage || workflow.buildsOn(stage, item.stage))
-      .map((item) => option(item.id, module.itemNameOf(item.id) ?? item.code)),
-  );
-  const dependencyOptions = [...ownOptions, ...otherOptions];
-  const labelOf = (options: Option[], id: string) => options.find((candidate) => candidate.id === id) ?? option(id, module.codeOf(id) ?? id);
+  // An item names the items of the kinds its fields choose in those fields, counts as depending on the items of single kinds it depends on, and on what its text mentions, so none of them is offered.
+  const kindsNotOfferedAsDependencies = [...chosenKinds, ...(definition.dependsOnSingle ?? [])];
+  const counted = new Set(module.linksOfVersion(kind, { content, references, dependencies }, itemId).countedDependencies);
+  const dependencyOptions: Option[] = module
+    .dependableItems(stage)
+    .filter((id) => id !== itemId && !counted.has(id) && !kindsNotOfferedAsDependencies.includes(module.locate(id)?.item.kind ?? ""))
+    .map(shownOption);
+  const labelOf = (options: Option[], id: string) => options.find((candidate) => candidate.id === id) ?? option(id, module.shownNameOf(id) ?? id);
 
   const save = async () => {
     const saved = await perform(
@@ -376,14 +349,15 @@ const ItemEditor = observer(function ItemEditor({
     <Stack
       sx={{ height: "100%", minHeight: 0 }}
       onKeyDown={(event) => {
-        if (event.key !== "Escape") return;
+        // Esc that closes the list of items for marked mentions leaves the editor open.
+        if (event.key !== "Escape" || event.defaultPrevented) return;
         event.stopPropagation();
         onCancel();
       }}
     >
       <Stack direction="row" sx={{ alignItems: "center", gap: 0.5, p: 1.5, pb: 0 }}>
         <Typography variant="subtitle1" sx={{ fontWeight: 700, flexGrow: 1 }}>
-          {itemId == null ? `Add ${definition.label.toLowerCase()}` : `Edit ${module.codeOf(itemId)}`}
+          {itemId == null ? `Add ${definition.label.toLowerCase()}` : `Edit ${module.shownNameOf(itemId)}`}
         </Typography>
         <Tooltip title="Close (Esc)">
           <IconButton size="small" onClick={onCancel}><Close fontSize="small" /></IconButton>
@@ -391,7 +365,7 @@ const ItemEditor = observer(function ItemEditor({
       </Stack>
       <Box sx={{ flexGrow: 1, minHeight: 0, overflowY: "auto", px: 1.5 }}>
         <Stack spacing={1.5} sx={{ mt: 1 }}>
-          <FieldsEditor fields={definition.fields} record={content} placement={{ content, path: [] }} onChange={(changed) => setContent({ ...changed })} autoFocus />
+          <FieldsEditor fields={definition.fields} record={content} placement={{ content, path: [], item: { stage, itemId } }} onChange={(changed) => setContent({ ...changed })} autoFocus />
           {referenceOptions.length > 0 && (
             <Autocomplete
               multiple

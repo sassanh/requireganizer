@@ -50,9 +50,9 @@ export function threadsAt(module: WorkflowModule, stage: string, place: string):
 
 /** What the threads at a place are on: the unit, the stage itself, or the unit that is gone. */
 function placeLabel(module: WorkflowModule, place: string, threads: readonly Thread[]): string {
-  if (module.unitState(place) != null) return module.unitLabel(place);
+  if (module.unitState(place) != null) return module.unitShownLabel(place);
   const first = threads[0];
-  return first?.unitId == null ? "the stage" : `${first.removedUnit?.name ?? module.unitLabel(first.unitId)}, removed`;
+  return first?.unitId == null ? "the stage" : `${first.removedUnit?.name ?? module.unitShownLabel(first.unitId)}, removed`;
 }
 
 /**

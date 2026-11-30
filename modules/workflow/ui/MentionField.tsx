@@ -1,6 +1,6 @@
 "use client";
 
-import { List, ListItemButton, Paper, Popper, TextField, Typography } from "@mui/material";
+import { Box, List, ListItemButton, Paper, Popper, TextField, Typography } from "@mui/material";
 import Document from "@tiptap/extension-document";
 import Mention, { type MentionNodeAttrs } from "@tiptap/extension-mention";
 import Paragraph from "@tiptap/extension-paragraph";
@@ -22,11 +22,12 @@ import {
   useState,
 } from "react";
 
-import { mentionMarkup } from "../threads";
+import type { MentionCandidate } from "../module";
+import { mentionMarkup, mentionsIn } from "../threads";
 import { useWorkflowView } from "./context";
-import ItemChip, { ItemOption, useItemName } from "./ItemChip";
+import ItemChip, { ItemOption, useMentionName } from "./ItemChip";
 
-/** A message being written, as its editor holds it: paragraphs of plain text and marked mentions. */
+/** A message or an item's text being written, as its editor holds it: paragraphs of plain text and marked mentions. */
 export type MessageDraft = JSONContent;
 
 const MENTION = "mention";
@@ -46,9 +47,25 @@ export function messageText(draft: MessageDraft | null, nameOf: (itemId: string)
     .join("\n");
 }
 
-interface Mentionable {
-  id: string;
-  name: string;
+/**
+ * The draft of a text as it is kept: each line a paragraph, each marked
+ * mention in it a mention of its item.
+ */
+export function draftOf(text: string): MessageDraft {
+  return {
+    type: "doc",
+    content: text.split("\n").map((line) => {
+      const content: JSONContent[] = [];
+      let last = 0;
+      for (const { start, end, itemId } of mentionsIn(line)) {
+        if (start > last) content.push({ type: "text", text: line.slice(last, start) });
+        content.push({ type: MENTION, attrs: { id: itemId } });
+        last = end;
+      }
+      if (last < line.length) content.push({ type: "text", text: line.slice(last) });
+      return { type: "paragraph", ...(content.length === 0 ? {} : { content }) };
+    }),
+  };
 }
 
 /** The text typed to find an item to mention: where it starts, with its "#" when it has one, and what is typed after the "#". */
@@ -58,37 +75,67 @@ interface MentionSearch {
   hash: boolean;
 }
 
-/** How many items the list shows at once; typing more of a code narrows it. */
+/** How many items the list shows at once; typing more narrows it. */
 const SHOWN = 50;
 
-/** Whether a "#" or a code may start after this character: at the start, or after anything that does not join it to a word, a code or a mention. */
+/** Whether a "#", a code or a name may start after this character: at the start, or after anything that does not join it to a word, a code or a mention. */
 function startsAfter(character: string | undefined): boolean {
   return character == null || !/[\p{L}\p{N}_\-/[\]#]/u.test(character);
 }
 
-/** The items the text typed to find one names: those whose name holds it, after a "#" in any case. */
-function matchesOf(search: Omit<MentionSearch, "start">, items: readonly Mentionable[]): Mentionable[] {
-  if (!search.hash) return items.filter(({ name }) => name.includes(search.typed));
+/** Every text an item is found by: its code, as the list writes it, its name and the names it is found by. */
+function foundTexts({ code, name, foundBy }: MentionCandidate): string[] {
+  return [code, ...(name == null ? [] : [name]), ...foundBy];
+}
+
+/** The items the text typed to find one names: those whose code or a name holds it, after a "#" in any case. */
+function matchesOf(search: Omit<MentionSearch, "start">, items: readonly MentionCandidate[]): MentionCandidate[] {
+  if (!search.hash) return items.filter((item) => foundTexts(item).some((text) => text.includes(search.typed)));
   const typed = search.typed.toLowerCase();
-  return items.filter(({ name }) => name.toLowerCase().includes(typed));
+  return items.filter((item) => foundTexts(item).some((text) => text.toLowerCase().includes(typed)));
+}
+
+/**
+ * What typed in full without a "#" opens the list: in a thread message an
+ * item's full code, and in an item's text in full a name the item is found by.
+ */
+function typedInFullWithoutHash(item: MentionCandidate, inItemText: boolean): readonly string[] {
+  return inItemText ? item.foundBy : [item.code];
 }
 
 /**
  * The search a paragraph's text before the caret makes: from its last "#"
- * while some item's name holds what follows it, or else an item's full name
- * typed without a "#", the longest the text ends with.
+ * while some item's code or name holds what follows it, or else what opens
+ * the list typed in full without a "#", the longest the text ends with.
  */
-function searchAt(before: string, items: readonly Mentionable[]): MentionSearch | null {
+function searchAt(before: string, items: readonly MentionCandidate[], inItemText: boolean): MentionSearch | null {
   const hash = before.lastIndexOf("#");
   if (hash >= 0 && startsAfter(before[hash - 1])) {
     const search = { start: hash, typed: before.slice(hash + 1), hash: true };
     if (matchesOf(search, items).length > 0) return search;
   }
   let full: string | null = null;
-  for (const { name } of items) {
-    if (before.endsWith(name) && startsAfter(before[before.length - name.length - 1]) && (full == null || name.length > full.length)) full = name;
+  for (const item of items) {
+    for (const text of typedInFullWithoutHash(item, inItemText)) {
+      if (before.endsWith(text) && startsAfter(before[before.length - text.length - 1]) && (full == null || text.length > full.length)) full = text;
+    }
   }
   return full == null ? null : { start: before.length - full.length, typed: full, hash: false };
+}
+
+/**
+ * The item typed in full, by its code as the list writes it or its name as a
+ * marked mention shows it: the one item that has it or, when several have
+ * it, the one of them of the text's own module; null when none of them or
+ * more than one of them is. `typedInFull` is false when no item has it.
+ */
+function itemTypedInFull(search: Omit<MentionSearch, "start">, items: readonly MentionCandidate[]): { typedInFull: boolean; id: string | null } {
+  const same = (text: string) => (search.hash ? text.toLowerCase() === search.typed.toLowerCase() : text === search.typed);
+  const having = items.filter(({ code, name }) => same(code) || (name != null && same(name)));
+  if (having.length === 0) return { typedInFull: false, id: null };
+  if (having.length === 1) return { typedInFull: true, id: having[0]!.id };
+  const own = having.filter(({ ownModule }) => ownModule);
+  return { typedInFull: true, id: own.length === 1 ? own[0]!.id : null };
 }
 
 /** The list a suggestion opened: what is typed, where, and how to accept an item for it. */
@@ -96,33 +143,34 @@ interface OpenList {
   from: number;
   typed: string;
   hash: boolean;
-  accept: (item: Mentionable) => void;
+  accept: (item: MentionCandidate) => void;
 }
 
 /** What the editor's suggestions ask of the field, as it renders now. */
 interface ListControls {
-  items: () => readonly Mentionable[];
+  items: () => readonly MentionCandidate[];
+  inItemText: boolean;
   nameOf: (itemId: string) => string;
   keyDown: (event: globalThis.KeyboardEvent) => boolean;
 }
 
 /**
- * One suggestion of the mention node: the "#" search, or an item's full
- * name typed without a "#". Both read the one search the text before the
+ * One suggestion of the mention node: the "#" search, or what opens the list
+ * typed in full without a "#". Both read the one search the text before the
  * caret makes, so at most one is open.
  */
 function suggestion(
   hash: boolean,
   controls: RefObject<ListControls | null>,
   showList: (list: OpenList | null) => void,
-): Omit<SuggestionOptions<Mentionable, MentionNodeAttrs>, "editor"> {
-  const show = (props: SuggestionProps<Mentionable, MentionNodeAttrs>) =>
+): Omit<SuggestionOptions<MentionCandidate, MentionNodeAttrs>, "editor"> {
+  const show = (props: SuggestionProps<MentionCandidate, MentionNodeAttrs>) =>
     showList({ from: props.range.from, typed: props.query, hash, accept: ({ id }) => props.command({ id }) });
   return {
     char: "#",
     findSuggestionMatch: ({ $position }) => {
       const before = $position.parent.textBetween(0, $position.parentOffset, undefined, MENTION_CHARACTER);
-      const search = searchAt(before, controls.current?.items() ?? []);
+      const search = searchAt(before, controls.current?.items() ?? [], controls.current?.inItemText ?? false);
       if (search == null || search.hash !== hash) return null;
       return { range: { from: $position.start() + search.start, to: $position.pos }, query: search.typed, text: before.slice(search.start) };
     },
@@ -153,44 +201,76 @@ interface FieldInput {
   value: string;
 }
 
-/** The editor in the place of a text field's input, so the field keeps its outline, label and focus. */
+/**
+ * The editor in the place of a text field's input, so the field keeps its
+ * outline, label and focus. A `prefix`, such as "The system must", is set
+ * over the start of the first line, which indents by its width, so the two
+ * read as one sentence and the text wraps under the prefix.
+ */
 const EditorInput = forwardRef<
   FieldInput,
-  { editor?: Editor | null; value?: unknown; className?: string; onFocus?: FocusEventHandler; onBlur?: FocusEventHandler }
->(function EditorInput({ editor = null, value, className, onFocus, onBlur }, ref) {
+  { editor?: Editor | null; prefix?: string; value?: unknown; className?: string; onFocus?: FocusEventHandler; onBlur?: FocusEventHandler }
+>(function EditorInput({ editor = null, prefix, value, className, onFocus, onBlur }, ref) {
   useImperativeHandle(ref, () => ({ focus: () => editor?.commands.focus(), value: typeof value === "string" ? value : "" }), [editor, value]);
+  const [prefixWidth, setPrefixWidth] = useState(0);
   return (
     <div className={className} onFocus={onFocus} onBlur={onBlur}>
-      <EditorContent editor={editor} />
+      <Box sx={{ position: "relative", "& .ProseMirror > p:first-of-type": { textIndent: prefix == null || prefixWidth === 0 ? undefined : `${prefixWidth + 4}px` } }}>
+        {prefix != null && (
+          <Box
+            component="span"
+            ref={(element: HTMLSpanElement | null) => {
+              if (element != null && element.offsetWidth !== prefixWidth) setPrefixWidth(element.offsetWidth);
+            }}
+            sx={{ position: "absolute", top: 0, left: 0, color: "text.secondary", fontWeight: 600, pointerEvents: "none" }}
+          >
+            {prefix}
+          </Box>
+        )}
+        <EditorContent editor={editor} />
+      </Box>
     </div>
   );
 });
 
 /**
- * A thread message being written: plain text, and marked mentions shown as
- * the chips of their items. Typing "#" opens the list of items for marked
- * mentions, of any module, and what follows the "#" narrows it to the items
- * whose name holds it; typing an item's full name without a "#" opens it
- * too. The item whose name is typed in full is highlighted. ↑ and ↓ move the
- * highlight, Enter or Tab accepts it and Esc closes the list; clicking an
+ * A thread message, or with `itemText` an item's text, being written: plain
+ * text, and marked mentions shown as the chips of their items. Typing "#"
+ * opens the list of items for marked mentions: in a thread message items of
+ * any module, in an item's text only those it may mention. What follows the
+ * "#" narrows it to the items whose code or name holds it. Typing in full
+ * without a "#" an item's code, in a thread message, or a name an item is
+ * found by, in an item's text, opens it too. The item whose code or name is
+ * typed in full is highlighted; when several have it, the one of the text's
+ * own module, and none when none or more than one of them is. ↑ and ↓ move
+ * the highlight, Enter or Tab accepts it and Esc closes the list; clicking an
  * item accepts it. Accepting replaces the typed text, and its "#", with a
  * marked mention of the item.
  */
 const MentionField = observer(function MentionField({
   label,
+  helperText = 'Type "#" to mention an item.',
+  prefix,
+  itemText = null,
   autoFocus = false,
   value,
   onChange,
   onKeyDown,
 }: {
   label: string;
+  helperText?: string;
+  /** Words shown in front of the text, which the text does not repeat. */
+  prefix?: string;
+  /** The item whose text this is, by its stage and id, null for a new one; null for a thread message. */
+  itemText?: { stage: string; itemId: string | null } | null;
   autoFocus?: boolean;
   value: MessageDraft | null;
   onChange: (value: MessageDraft) => void;
   onKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
 }) {
   const { module } = useWorkflowView();
-  const nameOf = useItemName();
+  const nameOf = useMentionName();
+  const candidates = itemText == null ? module.messageMentionCandidates : module.itemTextMentionCandidates(itemText.stage, itemText.itemId);
   const fieldId = useId();
   const listId = useId();
   const field = useRef<HTMLDivElement>(null);
@@ -213,12 +293,14 @@ const MentionField = observer(function MentionField({
     }),
   ]);
 
-  const matches = list == null ? [] : matchesOf(list, module.mentionableItems);
+  const matches = list == null ? [] : matchesOf(list, candidates);
   const open = focused && matches.length > 0;
-  const shown = matches.slice(0, SHOWN);
+  const typedInFull = list == null ? { typedInFull: false, id: null } : itemTypedInFull(list, matches);
+  // The item typed in full shows first, so it is never left out of the items shown.
+  const shown = (typedInFull.id == null ? matches : [...matches.filter(({ id }) => id === typedInFull.id), ...matches.filter(({ id }) => id !== typedInFull.id)]).slice(0, SHOWN);
   const searchKey = list == null ? "" : `${list.from}:${list.typed}`;
-  const exact = list == null ? -1 : shown.findIndex(({ name }) => (list.hash ? name.toLowerCase() === list.typed.toLowerCase() : name === list.typed));
-  const highlighted = highlight?.search === searchKey ? highlight.index : Math.max(exact, 0);
+  const initial = !typedInFull.typedInFull ? 0 : typedInFull.id == null ? -1 : shown.findIndex(({ id }) => id === typedInFull.id);
+  const highlighted = highlight?.search === searchKey ? highlight.index : initial;
 
   const editor = useEditor({
     extensions,
@@ -232,7 +314,8 @@ const MentionField = observer(function MentionField({
         "aria-labelledby": `${fieldId}-label`,
         "aria-autocomplete": "list",
         "aria-expanded": String(open),
-        ...(open ? { "aria-controls": listId, "aria-activedescendant": `${listId}-${highlighted}` } : {}),
+        ...(open ? { "aria-controls": listId } : {}),
+        ...(open && highlighted >= 0 ? { "aria-activedescendant": `${listId}-${highlighted}` } : {}),
       },
     },
     onFocus: () => setFocused(true),
@@ -248,11 +331,12 @@ const MentionField = observer(function MentionField({
     if (!open || list == null) return false;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       const step = event.key === "ArrowDown" ? 1 : -1;
-      setHighlight({ search: searchKey, index: (highlighted + step + shown.length) % shown.length });
+      const from = highlighted >= 0 ? highlighted : step === 1 ? -1 : 0;
+      setHighlight({ search: searchKey, index: (from + step + shown.length) % shown.length });
       return true;
     }
     const plain = !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
-    if ((event.key === "Enter" || event.key === "Tab") && plain) {
+    if ((event.key === "Enter" || event.key === "Tab") && plain && highlighted >= 0) {
       list.accept(shown[highlighted]!);
       return true;
     }
@@ -260,7 +344,7 @@ const MentionField = observer(function MentionField({
   };
 
   useLayoutEffect(() => {
-    controls.current = { items: () => module.mentionableItems, nameOf, keyDown };
+    controls.current = { items: () => candidates, inItemText: itemText != null, nameOf, keyDown };
   });
 
   useEffect(() => {
@@ -279,7 +363,7 @@ const MentionField = observer(function MentionField({
         ref={field}
         id={fieldId}
         label={label}
-        helperText='Type "#" to mention an item.'
+        helperText={helperText}
         size="small"
         multiline
         value={messageText(value, nameOf)}
@@ -287,7 +371,7 @@ const MentionField = observer(function MentionField({
         onKeyDown={(event) => {
           if (!event.defaultPrevented) onKeyDown?.(event);
         }}
-        slotProps={{ input: { inputComponent: EditorInput }, htmlInput: { editor } }}
+        slotProps={{ input: { inputComponent: EditorInput }, htmlInput: { editor, prefix } }}
         sx={{ "& .ProseMirror": { minHeight: "2.875em", outline: "none" }, "& .ProseMirror p": { m: 0 } }}
       />
       <Popper open={open} anchorEl={field.current} placement="top-start" sx={{ zIndex: (theme) => theme.zIndex.modal + 1 }}>
@@ -310,7 +394,7 @@ const MentionField = observer(function MentionField({
           </List>
           {matches.length > SHOWN && (
             <Typography variant="caption" color="text.secondary" sx={{ display: "block", px: 2, pb: 1 }}>
-              {matches.length - SHOWN} more: type more of the code to find them.
+              {matches.length - SHOWN} more: type more to find them.
             </Typography>
           )}
         </Paper>
@@ -318,5 +402,36 @@ const MentionField = observer(function MentionField({
     </>
   );
 });
+
+/**
+ * An item's text being written, as a text field of the item editor holds
+ * it: the text it keeps, each marked mention by its item's id alone, as
+ * `MentionField` writes it.
+ */
+export function MentionTextField({
+  value,
+  onChange,
+  ...field
+}: {
+  label: string;
+  helperText?: string;
+  prefix?: string;
+  itemText: { stage: string; itemId: string | null };
+  autoFocus?: boolean;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  const [draft, setDraft] = useState<MessageDraft>(() => draftOf(value));
+  return (
+    <MentionField
+      {...field}
+      value={draft}
+      onChange={(changed) => {
+        setDraft(changed);
+        onChange(messageText(changed, () => ""));
+      }}
+    />
+  );
+}
 
 export default MentionField;

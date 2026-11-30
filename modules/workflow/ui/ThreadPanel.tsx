@@ -13,7 +13,7 @@ import { autoScrollBehavior } from "lib/scroll";
 import type { Thread } from "../threads";
 import { threadPlace } from "../units";
 import { type MessagePlace, messageAttributes, messageElement, perform, useWorkflowView } from "./context";
-import { useItemName } from "./ItemChip";
+import { useMentionName } from "./ItemChip";
 import MentionField, { type MessageDraft, messageText } from "./MentionField";
 import { Slot, useAuthorLabel, useWaitsForSpecOwner, useWorkflowSlots } from "./slots";
 import WrittenText from "./WrittenText";
@@ -80,7 +80,7 @@ const ThreadPanel = observer(function ThreadPanel({
   onClose?: () => void;
 }) {
   const { module, preview } = useWorkflowView();
-  const nameOf = useItemName();
+  const nameOf = useMentionName();
   const open = threads.find(({ resolution }) => resolution == null) ?? null;
   const resolved = threads.filter(({ resolution }) => resolution != null);
   const slots = useWorkflowSlots();
@@ -94,7 +94,7 @@ const ThreadPanel = observer(function ThreadPanel({
   const [showResolved, setShowResolved] = useState(false);
   const sendLabel = "Send";
 
-  // Each marked mention is sent by its item's name now, which the store checks against its id.
+  // Each marked mention is sent by its item's code now, which the store checks against its id.
   const send = async (): Promise<string | null> => {
     const message = messageText(draft, nameOf).trim();
     if (message.length === 0) return null;
