@@ -22,6 +22,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 
 import { ActionTooltip } from "actions/ActionHint";
 import { NameField, RenameButton } from "components/RenameableName";
+import { VISUALLY_HIDDEN } from "components/visuallyHidden";
 import { ModuleWorkingSign } from "delegation/ui";
 import { isEditableTarget, isOverlayTarget, type ShortcutBinding, useShortcut } from "hooks/shortcuts";
 import { type ModuleSummary, PRODUCT_LEVEL_ID, PRODUCT_LEVEL_NAME } from "modules";
@@ -341,9 +342,6 @@ interface Held {
   by: "pointer" | "keyboard";
   droppedIn: readonly ModuleSummary[] | null;
 }
-
-/** Hides text from sight but not from screen readers. */
-const VISUALLY_HIDDEN = { position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)", whiteSpace: "nowrap" } as const;
 
 /** How many tiles the grid's first row holds: how far one row up or down moves. */
 function columnsOf(grid: HTMLElement): number {

@@ -4,6 +4,8 @@ import { CheckCircle, Lock, RadioButtonUnchecked, Timelapse } from "@mui/icons-m
 import { Box, LinearProgress, List, ListItemButton, Stack, Tooltip, Typography } from "@mui/material";
 import { observer } from "mobx-react-lite";
 
+import { VISUALLY_HIDDEN } from "components/visuallyHidden";
+
 import type { StageSummary } from "../module";
 import type { StageProgress } from "../units";
 import { STAGE_PROGRESS_LABELS } from "../units";
@@ -100,9 +102,9 @@ function StageButton({
               {summary.approved}/{summary.total}
             </Typography>
           </Stack>
-          <Typography variant="caption" color="text.secondary">
+          <Box component="span" sx={VISUALLY_HIDDEN}>
             {summary.open ? "Open" : "Closed"} · {STAGE_PROGRESS_LABELS[summary.progress]}
-          </Typography>
+          </Box>
         </>
       )}
     </ListItemButton>
@@ -131,7 +133,7 @@ const StageNavigation = observer(function StageNavigation({
       {summaries != null && (
         <Stack
           direction="row"
-          sx={{ alignItems: "center", gap: 1, p: 1, borderRadius: 1, bgcolor: module.isComplete ? "success.light" : "action.hover" }}
+          sx={{ alignItems: "center", gap: 1, p: 1, borderRadius: 1, bgcolor: (theme) => (module.isComplete ? theme.alpha(theme.vars.palette.success.main, 0.16) : theme.vars.palette.action.hover) }}
         >
           {module.isComplete ? <CheckCircle color="success" /> : <Timelapse color={holdsSignable ? "warning" : "action"} />}
           <Typography variant="subtitle2">{module.isComplete ? "Every stage is complete" : "Not every stage is complete"}</Typography>
