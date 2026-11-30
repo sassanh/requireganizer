@@ -82,6 +82,7 @@ export class SiblingModuleStores {
   applyModuleContext(store: Store, registry: ModuleRegistry | null): void {
     if (registry == null || !registry.modulesEnabled) {
       store.setLinkedModules([]);
+      store.nameModule(null);
       return;
     }
     this.link({ id: registry.shownId, store }, registry.productLevel, listedModules(registry));
@@ -98,14 +99,18 @@ export class SiblingModuleStores {
       this.link(null, state.productLevel, visibleModules(state));
       return;
     }
-    for (const entry of visibleModules(state)) this.storeFor(entry)?.setLinkedModules([]);
+    for (const entry of visibleModules(state)) {
+      const store = this.storeFor(entry);
+      store?.setLinkedModules([]);
+      store?.nameModule(null);
+    }
   }
 
   /**
    * Link the product level and the modules `entries` names, in their order,
    * the shown one's store for its own, forgetting every other store. Each
-   * module is linked to the product level and to every other module; the
-   * product level to none, as no item of it builds on a module.
+   * module is linked to the product level and to every other module, and
+   * named; the product level to none, as no item of it builds on a module.
    */
   private link(shown: { id: string; store: Store } | null, productLevel: ModuleContent, entries: readonly ModuleState[]): void {
     const owners: (Owner & { level?: "product" })[] = [
@@ -129,6 +134,7 @@ export class SiblingModuleStores {
               .filter((other) => other !== entry)
               .map((other) => ({ id: other.id, name: other.name, ...(other.level == null ? {} : { level: other.level }), lookup: other.store.lookup }));
       entry.store.setLinkedModules(linked);
+      entry.store.nameModule(entry.level === "product" ? null : entry.name);
     }
   }
 }

@@ -34,13 +34,24 @@ const ItemsChoice = observer(function ItemsChoice({
 }) {
   const { module, workflow } = useWorkflowView();
   const stage = workflow.stageOfKind(field.of);
-  const options = module
-    .itemsOf(stage)
-    .filter(({ id, kind, removal }) => kind === field.of && removal == null && (offered == null || offered.includes(id) || value.includes(id)));
+  const own = module.itemsOf(stage).filter(({ kind, removal }) => kind === field.of && removal == null).map(({ id }) => id);
+  const ofProductLevel =
+    field.productLevelToo === true
+      ? module.linkedModules
+          .filter(({ level }) => level === "product")
+          .flatMap((linked) => linked.lookup.listItems().filter(({ kind, stage: listedStage }) => kind === field.of && module.mayDependOn(stage, { stage: listedStage, module: linked })))
+          .map(({ id }) => id)
+      : [];
+  const options = [...own, ...ofProductLevel].filter((id) => offered == null || offered.includes(id) || value.includes(id)).map((id) => ({ id }));
   const [adding, setAdding] = useState(false);
   const slots = value.length === 0 || adding ? [...value, ""] : [...value];
   const canAddMore = !field.single;
-  const nameOf = (id: string) => `${module.shownNameOf(id) ?? ""} ${module.readableText(textValue(module.locate(id)?.item.content[field.shows]))}`;
+  const nameOf = (id: string) => {
+    const named = module.namedItem(id);
+    if (named == null) return id;
+    const shows = module.readableText(textValue(module.findLinked(id)?.version.content[field.shows]));
+    return [named.mark, named.shownName, shows === named.shownName ? "" : shows].filter((part) => part != null && part !== "").join(" ");
+  };
   const unchosen = options.filter(({ id }) => !slots.includes(id));
   return (
     <Stack spacing={1}>

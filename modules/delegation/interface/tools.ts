@@ -84,6 +84,25 @@ export interface WorkScope {
   desk?: Desk;
   moduleId?: string;
   labelOf?: (agentId: AgentId) => string;
+  /** What other modules give agents through this interface. */
+  additions?: readonly AgentInterfaceAddition[];
+}
+
+/**
+ * A read tool another module gives agents. It works on the module a call
+ * names, or the open one, as get_items does; `moduleName` is that module's
+ * name, null while the project has no modules or the product level is open.
+ */
+export interface AgentReadTool {
+  description: AgentToolDescription;
+  run(store: Store, args: Record<string, unknown>, moduleName: string | null): string;
+}
+
+/** What another module gives agents through this interface: more on each item get_items gives, and read tools of its own. */
+export interface AgentInterfaceAddition {
+  /** More on an item get_items gives, under `key`; `of` gives null for nothing. */
+  itemDetails?: { key: string; of(store: Store, itemId: string, moduleName: string | null): unknown };
+  readTools?: readonly AgentReadTool[];
 }
 
 type Arguments = Record<string, unknown>;
@@ -356,11 +375,12 @@ function parseFields(store: Store, kind: string, value: unknown, label: string, 
   if (!isRecord(value)) throw new UserFacingError(`${label}: fields must be an object mapping field names to values.`);
   return mapItemsFields(store.workflow.kind(kind).fields, value as RecordContent, (written, field) => {
     if (written == null) return [];
-    if (field.single && typeof written === "string") return [resolveLink(store, written, false, label, added)];
+    const productLevelToo = field.productLevelToo === true;
+    if (field.single && typeof written === "string") return [resolveLink(store, written, productLevelToo, label, added)];
     if (!Array.isArray(written) || !written.every((code) => typeof code === "string")) {
       throw new UserFacingError(`${label}: ${field.name} must be ${field.single ? "one code" : "a list of codes"} of a ${store.workflow.kind(field.of).label.toLowerCase()}.`);
     }
-    return (written as string[]).map((code) => resolveLink(store, code, false, label, added));
+    return (written as string[]).map((code) => resolveLink(store, code, productLevelToo, label, added));
   });
 }
 
@@ -1005,6 +1025,16 @@ const stageRulesTool: AgentTool = {
   },
 };
 
+/** What other modules give with an item get_items gives, each under its own key. */
+function itemDetails(store: Store, scope: WorkScope, itemId: string): Record<string, unknown> {
+  return Object.fromEntries(
+    (scope.additions ?? []).flatMap(({ itemDetails: details }) => {
+      const given = details?.of(store, itemId, scope.moduleName ?? null);
+      return details == null || given == null ? [] : [[details.key, given]];
+    }),
+  );
+}
+
 const itemsTool: AgentTool = {
   makes: null,
   description: {
@@ -1022,7 +1052,7 @@ const itemsTool: AgentTool = {
     },
   },
   inModule: true,
-  run: (store, args) => {
+  run: (store, args, scope) => {
     const stage = stageNamed(store, args.stage);
     const all = store.itemsOf(stage).map(({ id }) => id);
     const wanted = optionalStrings(args, "items", "get_items");
@@ -1036,7 +1066,7 @@ const itemsTool: AgentTool = {
     return JSON.stringify({
       stage,
       codesVersion: store.codesVersion,
-      items: chosen.map((id) => itemView(store, id)),
+      items: chosen.map((id) => ({ ...itemView(store, id), ...itemDetails(store, scope, id) })),
       ...(wanted == null ? coverageAndImpactViews(store, stage) : {}),
     });
   },
@@ -1347,8 +1377,20 @@ const reportCannotAnswerTool: AgentTool = {
 
 const READ_TOOLS: readonly AgentTool[] = [workflowStateTool, stageRulesTool, itemsTool, threadTool, threadsTool];
 
+/** The read tools other modules give, each working on the module a call names, as get_items does. */
+function addedReadTools(scope: WorkScope): AgentTool[] {
+  return (scope.additions ?? []).flatMap(({ readTools = [] }) =>
+    readTools.map((tool): AgentTool => ({
+      description: tool.description,
+      inModule: true,
+      makes: null,
+      run: (store, args, toolScope) => tool.run(store, args, toolScope.moduleName ?? null),
+    })),
+  );
+}
+
 function toolsFor(scope: WorkScope): AgentTool[] {
-  return [...READ_TOOLS, writeTool, reorderTool, replyTool, ...(scope.desk == null ? [] : [reportCannotAnswerTool]), ...(scope.addModule == null ? [] : [createModuleTool])];
+  return [...READ_TOOLS, ...addedReadTools(scope), writeTool, reorderTool, replyTool, ...(scope.desk == null ? [] : [reportCannotAnswerTool]), ...(scope.addModule == null ? [] : [createModuleTool])];
 }
 
 function toolNamed(name: string, scope: WorkScope): AgentTool {

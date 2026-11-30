@@ -1,5 +1,5 @@
 import { formatCode } from "./fragmentCodes";
-import { chosenItems, type FieldValue, type ItemContent, type RecordContent, recordsValue, recordValue, textsValue, textValue } from "./records";
+import { chosenItems, type FieldValue, type ItemContent, type RecordContent, recordsValue, recordValue, textValue } from "./records";
 import { mentionsIn } from "./threads";
 
 /** One item of the module, as a rule of a kind reads it. */
@@ -20,6 +20,12 @@ export interface ModuleReader {
   item(id: string): ReadItem | null;
   /** The items of a kind that are neither proposed for removal nor removed. */
   itemsOf(kind: string): ReadItem[];
+  /**
+   * The product level, read the same way, for a module of a project that
+   * has one; null for the product level itself, and for a module of a
+   * project without modules.
+   */
+  readonly productLevel: ModuleReader | null;
 }
 
 /** Where a field sits in an item being written, for a rule that narrows the values it offers. */
@@ -98,6 +104,13 @@ export interface ItemsFieldDefinition extends FieldBase {
   shows: string;
   /** Whether it chooses at most one item. */
   single?: boolean;
+  /**
+   * Whether, in a module, it also chooses items of its kind that the
+   * product level holds in a stage every stage may depend on, which the
+   * item counts as depending on; it chooses only its module's own when left
+   * out.
+   */
+  productLevelToo?: boolean;
   /** The items it offers where it sits, by id, when they depend on the rest of the item. */
   offered?: (place: FieldPlace) => Offer;
 }
@@ -221,13 +234,14 @@ export function referenceRuleCondition(rule: ReferenceRule, fields: readonly Fie
 /**
  * How the items of a kind are named, where its definition gives them names:
  * each item is shown by its name, never its code, and found by its names for
- * a marked mention.
+ * a marked mention. Both are read from the item as it is shown, so a name
+ * made of another item's name follows that item.
  */
 export interface ItemNames {
-  /** The required text field of the kind whose value is the name each item is shown by. */
-  shownBy: string;
-  /** The text or texts fields of the kind whose values are the names each item is found by for a marked mention. */
-  foundBy: readonly string[];
+  /** The name an item is shown by; never empty for an item its kind accepts. */
+  shownBy(parts: ShownParts): string;
+  /** The names an item is found by for a marked mention. */
+  foundBy(parts: ShownParts): readonly string[];
 }
 
 /** One kind of item a stage holds, such as user stories. */
@@ -273,6 +287,8 @@ export interface ItemKindDefinition {
   mentionableInItemText?: boolean;
   /** How its items are named, where they have names; shown by their codes when left out. */
   names?: ItemNames;
+  /** A mark shown with each of its items wherever the page names one; none when left out. */
+  mark?: string;
 }
 
 export interface StageDefinition {
@@ -287,6 +303,18 @@ export interface StageDefinition {
   everyStageMayDependOn?: boolean;
   /** Whether it may be complete while it holds no item; it may not when left out. */
   completeWhileEmpty?: boolean;
+  /**
+   * Whether it keeps its items from other modules: no item of another
+   * module may depend on them or mention them. An item of another module in
+   * the same stage, or in one building on it, may when left out.
+   */
+  keptFromOtherModules?: boolean;
+  /**
+   * Whether the page names the stage of a module's item after the module
+   * that holds it, such as "Finance's domain model"; by its label alone when
+   * left out.
+   */
+  namedByModule?: boolean;
 }
 
 /** One item of a kind as its published rules show it: its text as shown, and what it holds that its text does not show. */
@@ -332,7 +360,7 @@ const SHARED_RULES: readonly string[] = [
   "Two items of the same kind never give the same answer to its question, wholly or in part.",
   "An item serves each item it references: if the item were removed, each item it references would be less delivered.",
   "An item names no way of building the product, unless its kind's question asks for limits set from outside the product, or an item it references, directly or through other items, names that way.",
-  "A reference links an item to an item of a stage its own stage builds on; a dependency links it to an item of its own stage or of another module that it relies on.",
+  "A reference links an item to an item of a stage its own stage builds on, and a dependency links it to an item it relies on: of its own stage, of another module in its stage or a stage its stage builds on unless that stage keeps its items from other modules, or of a stage of its module or of the product level that every stage may depend on.",
   "An item is signed as it is shown. Write each item so that it can be judged on its own.",
 ];
 
@@ -403,15 +431,6 @@ export function defineWorkflow(definition: WorkflowDefinition): WorkflowDefiniti
       }
       for (const single of kind.dependsOnSingle ?? []) {
         if (ownKinds.get(single)?.single !== true) throw new Error(`${kind.kind} depends on ${single}, which is not a single kind of stage ${stage.id}.`);
-      }
-      if (kind.names != null) {
-        const field = (name: string) => kind.fields.find((candidate) => candidate.name === name);
-        const shown = field(kind.names.shownBy);
-        if (shown?.type !== "text" || !shown.required) throw new Error(`${kind.kind} is shown by ${kind.names.shownBy}, which is not a required text field of it.`);
-        for (const found of kind.names.foundBy) {
-          const type = field(found)?.type;
-          if (type !== "text" && type !== "texts") throw new Error(`${kind.kind} is found by ${found}, which is not a text or texts field of it.`);
-        }
       }
       if (seenCodes.has(kind.code)) throw new Error(`Item code ${kind.code} is defined twice.`);
       seenKinds.add(kind.kind);
@@ -611,22 +630,36 @@ export class Workflow {
     return this.stage(stage).completeWhileEmpty === true;
   }
 
+  /** How the page names a stage where it shows an item of it, held by the module `moduleName` names, or by the product level or the only module for null. */
+  stageLabelIn(stage: string, moduleName: string | null): string {
+    const { label, namedByModule } = this.stage(stage);
+    return namedByModule === true && moduleName != null ? `${moduleName}'s ${label.charAt(0).toLowerCase()}${label.slice(1)}` : label;
+  }
+
+  /** Whether a stage keeps its items from other modules: no item of another module may depend on them. */
+  keptFromOtherModules(stage: string): boolean {
+    return this.stage(stage).keptFromOtherModules === true;
+  }
+
   /** Whether an item's text may hold marked mentions of items of a kind. */
   mentionableInItemText(kind: string): boolean {
     return this.kind(kind).mentionableInItemText === true;
   }
 
   /** The name an item is shown by, where its kind gives its items names; null where it does not. */
-  nameOf(kind: string, content: ItemContent): string | null {
-    const names = this.kind(kind).names;
-    return names == null ? null : textValue(content[names.shownBy]);
+  nameOf(kind: string, parts: ShownParts): string | null {
+    return this.kind(kind).names?.shownBy(parts) ?? null;
   }
 
   /** The names an item is found by for a marked mention, where its kind gives its items names. */
-  foundNamesOf(kind: string, content: ItemContent): string[] {
+  foundNamesOf(kind: string, parts: ShownParts): string[] {
     const names = this.kind(kind).names;
-    if (names == null) return [];
-    return [...new Set(names.foundBy.flatMap((field) => [textValue(content[field]), ...textsValue(content[field])]).filter((name) => name !== ""))];
+    return names == null ? [] : [...new Set(names.foundBy(parts).filter((name) => name !== ""))];
+  }
+
+  /** The mark shown with each item of a kind wherever the page names one; null for none. */
+  markOf(kind: string): string | null {
+    return this.kind(kind).mark ?? null;
   }
 
   /** The items an item's text marks as mentioned, in any of its text fields at any depth, each once. */

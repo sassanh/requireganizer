@@ -69,6 +69,7 @@ import {
 import type { OutsideChanges, PersistenceAdapter } from "storage/persistence";
 import { Store } from "store";
 import { uuid } from "utilities";
+import type { MoveTarget } from "workflow";
 
 
 /** Streaming mutates the store every ~80ms; coalesce writes behind this delay. */
@@ -946,10 +947,62 @@ export class ProjectSession {
     this.publish();
   }
 
-  /** Link the shown store to the open project's other modules, so dependencies on their items resolve. */
+  /** Link the shown store to the open project's other modules, so dependencies on their items resolve, and let it move items to them. */
   private syncModuleContext(): void {
     const state = this.state;
     this.siblingStores.applyModuleContext(state.store, state.status === "ready" ? state.registry : null);
+    state.store.setMover(state.status === "ready" ? (ids, to) => this.moveItems(ids, to) : null);
+  }
+
+  /**
+   * Move items of what is shown, a module or the product level, to a stage
+   * of another, all or none, as the workflow's `takeOut` and `putIn` say;
+   * refused when an item that depends on a moved item could no longer
+   * depend on it where it goes. Runs within a change, which records it as
+   * one step.
+   */
+  private moveItems(ids: readonly string[], to: MoveTarget): void {
+    const state = this.readyState();
+    if (state == null) throw new UserFacingError("The project is not open yet. Try again in a moment.");
+    const { registry } = state;
+    const from = registry.shownId;
+    if (!registry.modulesEnabled) throw new UserFacingError("Items move between the product level and the modules of a project that has modules.");
+    if (to.owner === from) throw new UserFacingError("The items are there already.");
+    const live = (id: string): Store | null => (id === from ? state.store : this.siblingStores.storeOf(id));
+    const targetContent = contentWithId(registry, to.owner);
+    if (targetContent == null || live(to.owner) == null) throw new UserFacingError("That module could not be read.");
+    const copies = new Map<string, Store>([
+      [from, createStoreOf(from, moduleContentOf(state.store))],
+      [to.owner, createStoreOf(to.owner, targetContent)],
+    ]);
+    for (const [id, copy] of copies) {
+      copy.setLinkedModules(live(id)!.linkedModules.map((linked) => (copies.has(linked.id) ? { ...linked, lookup: copies.get(linked.id)!.lookup } : linked)));
+    }
+    const target = copies.get(to.owner)!;
+    target.putIn(to.stage, copies.get(from)!.takeOut([...ids]));
+    // Every item that depends on a moved item, wherever it is, must still be allowed to once the item moved.
+    const owners = [{ id: PRODUCT_LEVEL_ID, name: null as string | null }, ...listedModules(registry).map(({ id, name }) => ({ id, name }))];
+    const problems = owners.flatMap(({ id: owner, name }) => {
+      const store = copies.get(owner) ?? live(owner);
+      if (store == null || owner === to.owner) return [];
+      const linked = store.linkedModules.find(({ id }) => id === to.owner) ?? null;
+      return ids.flatMap((moved) =>
+        (store.linkingItems().get(moved) ?? [])
+          .filter((dependent) => !ids.includes(dependent))
+          .filter((dependent) => linked == null || !store.mayDependOn(store.locate(dependent)!.stage, { stage: to.stage, module: linked }))
+          .map((dependent) => `${name == null ? "The product level's" : `${name}'s`} ${store.shownNameOf(dependent) ?? store.codeOf(dependent)} depends on ${target.shownNameOf(moved) ?? moved}, which it could no longer depend on there.`),
+      );
+    });
+    if (problems.length > 0) throw new UserFacingError(problems.join("\n"));
+    for (const [id, copy] of copies) {
+      if (id === from) applySnapshot(state.store, getSnapshot(copy));
+    }
+    const content = moduleContentOf(target);
+    this.commitRegistry(
+      to.owner === PRODUCT_LEVEL_ID
+        ? { ...registry, productLevel: content }
+        : { ...registry, modules: registry.modules.map((module) => (module.id === to.owner ? { ...module, content } : module)) },
+    );
   }
 
   /**

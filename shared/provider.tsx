@@ -15,6 +15,7 @@ import { connectWebSocket, linkInProcess, linkUrlFor } from "connection";
 import type { AttentionOffer, PointedPlace } from "delegation";
 import { delegationContext, type DelegationPageValue, DelegationWorkflowSlots } from "delegation/ui";
 import { PROJECT_HOST_LOCATION } from "deployment";
+import { DomainModelWorkflowSlots } from "domain-model/ui";
 import type { ListedRestorePoint } from "history";
 import { archivedModuleSummaries, moduleSummaries } from "modules";
 import { type ConnectionStatus, ProjectClient } from "project-client";
@@ -265,9 +266,11 @@ export default function Providers({ children }: { children: React.ReactNode }) {
       <agentsContext.Provider value={agentsValue}>
         <delegationContext.Provider value={delegationValue}>
           <DelegationWorkflowSlots>
-            <storeContext.Provider value={store}>
-              <PageShell connection={connection}>{children}</PageShell>
-            </storeContext.Provider>
+            <DomainModelWorkflowSlots>
+              <storeContext.Provider value={store}>
+                <PageShell connection={connection}>{children}</PageShell>
+              </storeContext.Provider>
+            </DomainModelWorkflowSlots>
           </DelegationWorkflowSlots>
         </delegationContext.Provider>
       </agentsContext.Provider>

@@ -26,6 +26,7 @@ import {
   type WireError,
 } from "connection";
 import { ConfirmationNeededError, DelegationHost } from "delegation";
+import { DOMAIN_MODEL_AGENT_ADDITION } from "domain-model";
 import type { ChangeKind, FocusPlace } from "history";
 import { UserFacingError } from "lib/errors";
 import { PRODUCT_LEVEL_ID, visibleModuleNamed, visibleModules } from "modules";
@@ -60,6 +61,7 @@ function contentsOf(registry: ModuleRegistry | null): Map<string, ModuleContent>
 const PAGE_ACTION_KINDS = {
   writeItems: "edit",
   restoreSigned: "edit",
+  moveItems: "edit",
   sign: "signature",
   signSet: "signature",
   messageUnit: "thread message",
@@ -118,9 +120,14 @@ export class ProjectHost implements HostEndpoint {
     this.agents = new AgentsHost(agentsSession, templates, sessions, (view) => {
       if (this.links.size > 0) this.broadcast({ type: "agents", view });
     });
-    this.delegation = new DelegationHost(session, this.agents, (view) => {
-      if (this.links.size > 0) this.broadcast({ type: "delegation", view });
-    });
+    this.delegation = new DelegationHost(
+      session,
+      this.agents,
+      (view) => {
+        if (this.links.size > 0) this.broadcast({ type: "delegation", view });
+      },
+      [DOMAIN_MODEL_AGENT_ADDITION],
+    );
     const replacing = this.delegation.clearReplacing.bind(this.delegation);
     const moduleChange = <Result>(run: () => Result): Result => session.change("module change", run);
     this.api = {

@@ -3,6 +3,7 @@
 import type { Instance, SnapshotIn } from "mobx-state-tree";
 import { createContext, useContext } from "react";
 
+import { MODEL_EXAMPLES, MODULE_MODEL_STAGE, PRODUCT_MODEL_STAGE } from "domain-model";
 import { REQUIREMENTS_ENGINEERING_STAGES } from "requirements-engineering";
 import type { ModuleContent } from "storage";
 import { TEST_DESIGN_STAGES } from "test-design";
@@ -10,16 +11,18 @@ import { Workflow, workflowModuleModel } from "workflow";
 
 import { KIND_EXAMPLES } from "./examples";
 
-/** The workflow every module of a project follows. */
-export const WORKFLOW = new Workflow({ stages: [...REQUIREMENTS_ENGINEERING_STAGES, ...TEST_DESIGN_STAGES], examples: KIND_EXAMPLES });
+/** The workflow every module of a project follows: its own domain model beside the chain, then its chain of stages. */
+export const WORKFLOW = new Workflow({
+  stages: [MODULE_MODEL_STAGE, ...REQUIREMENTS_ENGINEERING_STAGES, ...TEST_DESIGN_STAGES],
+  examples: { ...KIND_EXAMPLES, ...MODEL_EXAMPLES },
+});
 
 /**
  * The workflow of the product level: the stages modules give for the whole
  * product, each module's after those of the modules listed before it, with
- * the examples of their kinds. No module gives one yet, so the product
- * level has no stage.
+ * the examples of their kinds. Domain model gives the product-wide model.
  */
-export const PRODUCT_LEVEL_WORKFLOW = new Workflow({ stages: [], examples: {} });
+export const PRODUCT_LEVEL_WORKFLOW = new Workflow({ stages: [PRODUCT_MODEL_STAGE], examples: MODEL_EXAMPLES });
 
 /** The model of what follows `workflow`: a module, or the product level. */
 function storeModel(workflow: Workflow) {

@@ -98,6 +98,8 @@ export interface ListedItem {
   name: string | null;
   /** The names it is found by for a marked mention. */
   foundBy: readonly string[];
+  /** The mark its kind shows with it wherever the page names it; null for none. */
+  mark: string | null;
   /** Whether an item's text may mention it. */
   mentionableInItemText: boolean;
 }
@@ -111,6 +113,8 @@ export interface ModuleLookup {
   codeOf(id: string): string | null;
   /** The name an item is shown by, where its kind gives its items names; null otherwise, or for an item it does not hold. */
   nameOf(id: string): string | null;
+  /** The mark an item's kind shows with it wherever the page names it; null for none, or for an item it does not hold. */
+  markOf(id: string): string | null;
   /** The labels of an item's kind and stage, as its owner's definition gives them; null for an item it does not hold. */
   labelsOf(id: string): { kind: string; stage: string } | null;
   /** An item's text as it is now, after its kind's prefix, or nothing for an item it does not hold. */
@@ -121,6 +125,10 @@ export interface ModuleLookup {
   listItems(): ListedItem[];
   /** Whether that module's definition of a stage lets an item of every stage depend on the stage's items. */
   everyStageMayDependOn(stage: string): boolean;
+  /** Whether that module's definition of a stage keeps the stage's items from other modules. */
+  keptFromOtherModules(stage: string): boolean;
+  /** That module's items, as a kind's rules read them. */
+  reader: ModuleReader;
   /** The items an item of that module depends on, or none for an item it does not hold. */
   dependenciesOf(id: string): readonly string[];
   /** The items of that module out of date because of an item of another module. */
@@ -149,6 +157,8 @@ export interface MentionCandidate {
   name: string | null;
   /** The names it is found by for a marked mention. */
   foundBy: readonly string[];
+  /** The mark its kind shows with it wherever the page names it; null for none. */
+  mark: string | null;
   /** Whether it is of the text's own module. */
   ownModule: boolean;
 }
@@ -163,6 +173,8 @@ export interface NamedItem {
   name: string;
   /** How the page shows it: by its name where its kind gives its items names, else as `name`. */
   shownName: string;
+  /** The mark its kind shows with it wherever the page names it; null for none. */
+  mark: string | null;
   kind: string;
   /** Its text as it is now, after its kind's prefix. */
   text: string;
@@ -305,6 +317,34 @@ export interface ReorderOutcome {
   recoded: { id: string; before: string; after: string }[];
 }
 
+/** An item as it leaves its module, or the product level, for another: what it holds and the threads on it. */
+export interface MovedItem {
+  id: string;
+  kind: string;
+  content: ItemContent;
+  dependencies: readonly string[];
+  signature: ItemSignature | null;
+  threads: readonly Thread[];
+}
+
+/** Where items move: another module of the project or the product level, by the id the project gives it, and a stage of it holding their kinds. */
+export interface MoveTarget {
+  owner: string;
+  stage: string;
+}
+
+/**
+ * How the project moves items of one of its modules, or of the product
+ * level, to another, all or none: what a module's store cannot do alone, as
+ * it changes the project's other modules.
+ */
+export type ItemMover = (ids: readonly string[], to: MoveTarget) => void;
+
+/** What a moved item's signature covers: never a revision, so the move counts as a change of the item until it is signed again. */
+function movedCovers(covers: string): string {
+  return `moved ${covers}`;
+}
+
 /**
  * The item a write added by its change number `change`, counting its
  * changes from 1, given the items it added in the order of their changes;
@@ -320,7 +360,7 @@ const MISSING_REVISION = "missing";
 
 /** Where an item may depend on other items, as a refused dependency says. */
 const DEPENDENCY_PLACES =
-  "an item may depend only on items of its own stage, of a stage of its module that every stage may depend on, of another module in its stage or one it builds on, or of a product-level stage that every stage may depend on";
+  "an item may depend only on items of its own stage, of a stage of its module that every stage may depend on, of another module in its stage or one it builds on unless that stage keeps its items from other modules, or of a product-level stage that every stage may depend on";
 
 /**
  * A stage's items in the order the page shows them: each of its kinds'
@@ -429,6 +469,10 @@ export function workflowModuleModel(workflow: Workflow) {
       linkedModules: [] as LinkedModule[],
       /** Whether this is an earlier state of the module, shown in a preview, in which nothing is signable. */
       inPreview: false,
+      /** The name of the module this is, as the project names it; null for the product level, and while the project has no modules. */
+      moduleName: null as string | null,
+      /** How the project moves this module's items to another; null where items cannot move, such as in a preview. */
+      mover: null as ItemMover | null,
     }))
     .views((self) => {
       const itemsOf = (stage: string): readonly Item[] => self.stages.get(stage)?.items ?? [];
@@ -879,6 +923,9 @@ export function workflowModuleModel(workflow: Workflow) {
           if (!workflow.isKind(kind)) return [];
           return itemsOf(workflow.stageOfKind(kind)).filter((item) => item.kind === kind && item.removal == null).map(readItem);
         },
+        get productLevel() {
+          return self.linkedModules.find(({ level }) => level === "product")?.lookup.reader ?? null;
+        },
       };
 
       function readItem(item: Item): ReadItem {
@@ -894,12 +941,13 @@ export function workflowModuleModel(workflow: Workflow) {
         };
       }
 
-      /** A chosen item by the field its items field shows, or by its code when that is empty. */
+      /** A chosen item, of this module or of the product level, by the field its items field shows, or by its code when that is empty. */
       function chosenName(field: FieldDefinition | undefined, id: string): string {
-        const located = locate(id);
-        if (located == null) return "a removed item";
-        const shown = field?.type === "items" ? textValue(located.item.content[field.shows]) : "";
-        return shown === "" ? codeById(id)! : shown;
+        const linked = findLinked(id);
+        if (linked == null) return "a removed item";
+        const shown = field?.type === "items" ? textValue(linked.version.content[field.shows]) : "";
+        if (shown !== "") return shown;
+        return linked.module == null ? codeById(id)! : (linked.module.lookup.codeOf(id) ?? id);
       }
 
       function shownParts(kind: string, content: ItemContent): ShownParts {
@@ -955,6 +1003,7 @@ export function workflowModuleModel(workflow: Workflow) {
         get reader(): ModuleReader {
           return reader;
         },
+        shownParts,
         shownText,
         displayOf,
         chosenOf,
@@ -1044,11 +1093,15 @@ export function workflowModuleModel(workflow: Workflow) {
         codeOf: (id) => self.codeOf(id),
         nameOf: (id) => {
           const located = self.locate(id);
-          return located == null ? null : workflow.nameOf(located.item.kind, located.item.content);
+          return located == null ? null : workflow.nameOf(located.item.kind, self.shownParts(located.item.kind, located.item.content));
+        },
+        markOf: (id) => {
+          const located = self.locate(id);
+          return located == null ? null : workflow.markOf(located.item.kind);
         },
         labelsOf: (id) => {
           const located = self.locate(id);
-          return located == null ? null : { kind: workflow.kind(located.item.kind).label, stage: workflow.stage(located.stage).label };
+          return located == null ? null : { kind: workflow.kind(located.item.kind).label, stage: workflow.stageLabelIn(located.stage, self.moduleName) };
         },
         textOf: (id) => self.textOf(id),
         itemNamed,
@@ -1058,6 +1111,8 @@ export function workflowModuleModel(workflow: Workflow) {
         },
         listItems: () => listedItems(),
         everyStageMayDependOn: (stage) => workflow.isStage(stage) && workflow.everyStageMayDependOn(stage),
+        keptFromOtherModules: (stage) => workflow.isStage(stage) && workflow.keptFromOtherModules(stage),
+        reader: self.reader,
         outOfDateBecauseOf: (id) => outOfDateBecauseOf(id),
       };
 
@@ -1070,8 +1125,9 @@ export function workflowModuleModel(workflow: Workflow) {
             code: self.codeOf(id)!,
             stage: self.locate(id)!.stage,
             kind,
-            name: workflow.nameOf(kind, content),
-            foundBy: workflow.foundNamesOf(kind, content),
+            name: workflow.nameOf(kind, self.shownParts(kind, content)),
+            foundBy: workflow.foundNamesOf(kind, self.shownParts(kind, content)),
+            mark: workflow.markOf(kind),
             mentionableInItemText: workflow.mentionableInItemText(kind),
           })),
       );
@@ -1080,12 +1136,14 @@ export function workflowModuleModel(workflow: Workflow) {
        * Whether an item of `stage` may depend on an item found at `place`:
        * one of its own stage; of a stage of its own module whose definition
        * lets every stage depend on it; of another module, in its stage or
-       * one it builds on, directly or through other stages; or of a stage of
-       * the product level whose definition lets every stage depend on it.
+       * one it builds on, directly or through other stages, unless that
+       * stage's definition keeps its items from other modules; or of a stage
+       * of the product level whose definition lets every stage depend on it.
        */
       function mayDependOn(stage: string, place: { stage: string; module: LinkedModule | null }): boolean {
         if (place.module == null) return place.stage === stage || workflow.everyStageMayDependOn(place.stage);
         if (place.module.level === "product") return place.module.lookup.everyStageMayDependOn(place.stage);
+        if (place.module.lookup.keptFromOtherModules(place.stage)) return false;
         return place.stage === stage || (workflow.isStage(place.stage) && workflow.buildsOn(stage, place.stage));
       }
 
@@ -1112,13 +1170,14 @@ export function workflowModuleModel(workflow: Workflow) {
        * may mention it.
        */
       const mentionCandidates = cachedView((): (MentionCandidate & { mentionableInItemText: boolean })[] => [
-        ...listedItems().map(({ id, code, name, foundBy, mentionableInItemText }) => ({ id, code, name, foundBy, ownModule: true, mentionableInItemText })),
+        ...listedItems().map(({ id, code, name, foundBy, mark, mentionableInItemText }) => ({ id, code, name, foundBy, mark, ownModule: true, mentionableInItemText })),
         ...self.linkedModules.flatMap((linked) =>
-          linked.lookup.listItems().map(({ id, code, name, foundBy, mentionableInItemText }) => ({
+          linked.lookup.listItems().map(({ id, code, name, foundBy, mark, mentionableInItemText }) => ({
             id,
             code: itemName(code, linked.name),
             name,
             foundBy,
+            mark,
             ownModule: false,
             mentionableInItemText,
           })),
@@ -1260,6 +1319,7 @@ export function workflowModuleModel(workflow: Workflow) {
             code,
             name,
             shownName: source.nameOf(id) ?? name,
+            mark: source.markOf(id),
             kind: linked.kind,
             text: source.textOf(id),
             stage: linked.stage,
@@ -1397,7 +1457,7 @@ export function workflowModuleModel(workflow: Workflow) {
             const offer = field.offered({ content: item.content, path: placed.path, record: placed.record, module: self.reader });
             for (const value of chosen) {
               if (offer.values.includes(value)) continue;
-              const shown = field.type === "items" ? self.codeOf(value) ?? value : `"${value}"`;
+              const shown = field.type === "items" ? self.itemNameOf(value) ?? value : `"${value}"`;
               problems.push(`${name}${placeLabel(placed.path)}: ${field.label} cannot be ${shown}: ${offer.rule}`);
             }
           }
@@ -1645,12 +1705,34 @@ export function workflowModuleModel(workflow: Workflow) {
             problems.push(`${label} names ${code}, which is removed.`);
           }
         };
+        /** An item an items field that chooses the product level's items too chooses there: of its kind, in a stage every stage may depend on, and not removed. */
+        const checkOfProductLevel = (reference: string, expectedKind: string, label: string) => {
+          const productLevel = self.linkedModules.find(({ level }) => level === "product");
+          const located = productLevel?.lookup.locateItem(reference) ?? null;
+          if (productLevel == null || located == null) {
+            if (!before.has(reference)) problems.push(`${label} names ${self.itemNameOf(reference) ?? reference}, which is not an item of this module or of the product level.`);
+            return;
+          }
+          const code = self.itemNameOf(reference);
+          if (located.kind !== expectedKind) {
+            problems.push(`${label} chooses ${code}, but it is not a ${workflow.kind(expectedKind).label.toLowerCase()}.`);
+          } else if (before.has(reference)) {
+            return;
+          } else if (!self.mayDependOn(stage, { stage: located.stage, module: productLevel })) {
+            problems.push(`${label} names ${code}, which no item of this module may depend on.`);
+          } else if (located.phase !== "active") {
+            problems.push(`${label} names ${code}, which is removed.`);
+          }
+        };
         for (const placed of placedFields(definition.fields, content)) {
           if (placed.field.type !== "items") continue;
           const label = `${name}${placeLabel(placed.path)}: ${placed.field.label}`;
           const chosen = chosenItems(placed.value);
           if (new Set(chosen).size !== chosen.length) problems.push(`${label} chooses an item twice.`);
-          for (const reference of chosen) check(reference, placed.field.of, label);
+          for (const reference of chosen) {
+            if (placed.field.productLevelToo === true && self.locate(reference) == null) checkOfProductLevel(reference, placed.field.of, label);
+            else check(reference, placed.field.of, label);
+          }
         }
         if (new Set(references).size !== references.length) problems.push(`${name} references an item twice.`);
         for (const reference of references) check(reference, null, `${name}'s references`);
@@ -1868,6 +1950,87 @@ export function workflowModuleModel(workflow: Workflow) {
       return {
         setLinkedModules(modules: LinkedModule[]) {
           self.linkedModules = modules;
+        },
+        /** Name the module this is, as the project names it; null for the product level, and while the project has no modules. */
+        nameModule(name: string | null) {
+          self.moduleName = name;
+        },
+        /** Give how the project moves this module's items to another. */
+        setMover(mover: ItemMover | null) {
+          self.mover = mover;
+        },
+        /**
+         * Move items, all or none, to a stage of another module or of the
+         * product level that holds their kinds, as a module's definition asks:
+         * the project takes them out of this module and puts them in there.
+         */
+        moveItems(ids: string[], to: MoveTarget) {
+          if (self.mover == null) throw new UserFacingError("Items cannot be moved here.");
+          self.mover(ids, to);
+        },
+        /**
+         * Take items out of this module for another, all or none, with the
+         * threads on them, and return them. An item proposed for removal,
+         * one that references items, and one another item references stay.
+         * The stage each leaves asks for an impact on it as on its removal,
+         * as does each stage that took it in.
+         */
+        takeOut(ids: string[]): MovedItem[] {
+          const problems = ids.flatMap((id) => {
+            const located = self.locate(id);
+            if (located == null) return [`There is no item ${id}.`];
+            const name = self.codeOf(id)!;
+            if (located.item.removal != null) return [`${name} is proposed for removal.`];
+            if (located.item.references.length > 0 || self.referencesOf(located.item).length > 0) return [`${name} references items of its module, which it cannot keep elsewhere.`];
+            const referencing = (self.linkingItems().get(id) ?? []).filter((other) => self.referencesOf(self.locate(other)!.item).includes(id));
+            return referencing.length === 0 ? [] : [`${name} is referenced by ${referencing.map((other) => self.codeOf(other)).join(", ")}.`];
+          });
+          if (problems.length > 0) throw new UserFacingError(problems.join("\n"));
+          const moving = new Set(ids);
+          const moved: MovedItem[] = ids.map((id) => {
+            const { item } = self.locate(id)!;
+            return { id, kind: item.kind, content: item.content, dependencies: [...item.dependencies], signature: item.signature, threads: self.threads.filter(({ unitId }) => unitId === id) };
+          });
+          self.threads = self.threads.filter(({ unitId }) => unitId == null || !moving.has(unitId));
+          for (const id of ids) {
+            const located = self.locate(id)!;
+            stageNode(located.stage).intake.set(id, self.versionOf(id)!);
+            deleteItem(id);
+          }
+          return moved;
+        },
+        /**
+         * Put items another module, or the product level, took out into a
+         * stage of this one, keeping their ids and threads. Each counts as
+         * changed until it is signed again. Throws every problem the items
+         * have here, by the same rules as a write.
+         */
+        putIn(stage: string, moved: readonly MovedItem[]) {
+          if (!workflow.isStage(stage)) throw new UserFacingError(`There is no stage ${stage}.`);
+          const definition = workflow.stage(stage);
+          const misplaced = moved.filter(({ kind }) => !definition.kinds.some((held) => held.kind === kind));
+          if (misplaced.length > 0) throw new UserFacingError(`${definition.label} holds no ${misplaced.map(({ kind }) => kind).join(", ")}.`);
+          const taken = moved.filter(({ id }) => self.locate(id) != null);
+          if (taken.length > 0) throw new UserFacingError(`Items ${taken.map(({ id }) => id).join(", ")} are here already.`);
+          const afresh = !self.holdsItems(stage);
+          const node = stageNode(stage);
+          for (const { id, kind, content, dependencies, signature } of moved) {
+            node.items.push(
+              ItemModel.create({ id, kind, content, references: [], dependencies: [...dependencies], signature: signature == null ? null : { ...signature, covers: movedCovers(signature.covers) } }),
+            );
+            node.intake.delete(id);
+          }
+          self.threads = [...self.threads, ...moved.flatMap(({ threads }) => threads.map((thread) => ({ ...thread, stage })))];
+          takeIn(stage, afresh);
+          const ids = moved.map(({ id }) => id);
+          for (const id of ids) {
+            const { item } = self.locate(id)!;
+            item.basis = self.currentBasisOf(item);
+          }
+          const problems = moved.flatMap(({ id, kind, content, dependencies }) => linkProblems(stage, kind, content, [], dependencies, new Set(), id, self.codeOf(id)!));
+          problems.push(...self.dependencyProblems(ids));
+          if (problems.length === 0) problems.push(...self.kindProblems(ids));
+          if (problems.length > 0) throw new UserFacingError(problems.join("\n"));
         },
         /** Mark this as an earlier state of the module, shown in a preview. */
         markInPreview() {
@@ -2124,7 +2287,7 @@ export function workflowModuleModel(workflow: Workflow) {
  * which only shows a completion they already held, marking an earlier state
  * shown in a preview, and the recording itself.
  */
-const NOT_RECORDING_COMPLETIONS = new Set(["recordCompletions", "setLinkedModules", "markInPreview", "afterCreate"]);
+const NOT_RECORDING_COMPLETIONS = new Set(["recordCompletions", "setLinkedModules", "nameModule", "setMover", "markInPreview", "afterCreate"]);
 
 export type WorkflowModuleModel = ReturnType<typeof workflowModuleModel>;
 export type WorkflowModule = Instance<WorkflowModuleModel>;

@@ -10,7 +10,7 @@ import { asksAnnotation, choicesOf, findingsOf, notedUnitId, proposalOf, replyAg
 import { type TakeContext, whyCannotTake } from "./availability";
 import { type ConfirmationNote, ConfirmationNeededError, Desk, type SpecOwnerAction, type WaitingThreadState } from "./desk";
 import { replyRulesText } from "./interface/replyRules";
-import { agentToolChange, agentToolDescriptions, callAgentTool, type WorkScope } from "./interface/tools";
+import { type AgentInterfaceAddition, agentToolChange, agentToolDescriptions, callAgentTool, type WorkScope } from "./interface/tools";
 import { type Failure, type ReplyChange, type ThreadPlace, threadKey } from "./record";
 import {
   askText,
@@ -203,6 +203,8 @@ export class DelegationHost {
     private readonly agents: AgentsHost,
     /** Send the view to every client. */
     private readonly broadcast: (view: DelegationView) => void,
+    /** What other modules give agents through the agent interface. */
+    private readonly additions: readonly AgentInterfaceAddition[] = [],
   ) {
     this.desk = new Desk(
       () => {
@@ -639,7 +641,7 @@ export class DelegationHost {
       });
       this.session.pointOut(places, text, agent?.label ?? "An agent");
     };
-    const base: WorkScope = { desk: this.desk, moduleId: registry.shownId, labelOf: this.labelOf, pointOut };
+    const base: WorkScope = { desk: this.desk, moduleId: registry.shownId, labelOf: this.labelOf, pointOut, additions: this.additions };
     if (!registry.modulesEnabled) return base;
     // While the product level is shown, a call naming no module works on it, and every module is another.
     const moduleName = shownModule(registry)?.name;

@@ -27,8 +27,13 @@ export function useMentionName(): (id: string) => string {
   return (id) => module.itemNameOf(id) ?? REMOVED_ITEM;
 }
 
+/** A named item's name as the page shows it wherever it names the item: after its kind's mark, if it has one. */
+export function markedName(named: Pick<NamedItem, "mark" | "shownName">): string {
+  return named.mark == null ? named.shownName : `${named.mark} ${named.shownName}`;
+}
+
 /**
- * An item as a chip reads: its name, then `detail`, such as the name an
+ * An item as a chip reads: its marked name, then `detail`, such as the name an
  * items field shows, then each reason it makes an out-of-date item out of
  * date, such as "REQ-40 · not approved".
  */
@@ -37,7 +42,7 @@ export function useItemLabel(): (id: string, options?: { detail?: string; reason
   return (id, { detail, reasons = [] } = {}) => {
     const named = module.namedItem(id);
     if (named == null) return REMOVED_ITEM;
-    const name = detail == null || detail === named.code || detail === named.shownName ? named.shownName : `${named.shownName} ${detail}`;
+    const name = detail == null || detail === named.code || detail === named.shownName ? markedName(named) : `${markedName(named)} ${detail}`;
     return reasons.length === 0 ? name : `${name} · ${reasons.map((reason) => LINK_REASON_LABELS[reason]).join(" and ")}`;
   };
 }
@@ -47,7 +52,7 @@ function ItemPreview({ item, change }: { item: NamedItem; change: OutOfDateCause
   return (
     <Stack spacing={0.5} sx={{ py: 0.5 }}>
       <Stack direction="row" sx={{ alignItems: "baseline", gap: 1 }}>
-        <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>{item.shownName}</Typography>
+        <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>{markedName(item)}</Typography>
         {item.shownName !== item.name && <Typography variant="caption">{item.name}</Typography>}
         <Typography variant="caption">{item.labels.kind}</Typography>
       </Stack>

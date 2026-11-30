@@ -38,7 +38,7 @@ import { SIGNABLE_CATEGORY_LABELS, STAGE_PROGRESS_LABELS, threadPlace, unitInPla
 import { type MessagePlace, perform, type RemovedUnitMark, type RevealRequest, shownWithRemoved, type ThreadMark, useWorkflowNavigation, useWorkflowView } from "./context";
 import CountedLabel from "./CountedLabel";
 import { FrameSchedule, FrameScheduleProvider } from "./frameSchedule";
-import ItemChip, { ItemOption, useItemLabel } from "./ItemChip";
+import ItemChip, { ItemOption, markedName, useItemLabel } from "./ItemChip";
 import ItemEditor, { type EditorTarget } from "./ItemEditor";
 import { SIGNATURE_STATE_PALETTE, signatureStateOf, stageSignatureState } from "./signatureState";
 import { Slot, useWaitsForSpecOwner, useWorkflowSlots } from "./slots";
@@ -141,6 +141,7 @@ const ItemCard = observer(function ItemCard({ state, controls }: { state: ItemSt
   const cardState = signatureStateOf(state.approved, signable);
   const mark = preview?.of(state.unitId) ?? null;
   const definition = workflow.kind(state.itemKind);
+  const named = module.namedItem(state.itemId);
   // What the item causes for other units shows only outside a preview, which shows what an earlier state holds.
   const dependents = preview == null ? module.dependentsOutOfDate(state.itemId) : [];
   const unreferenced = preview == null ? module.stagesNotReferencing(state.itemId) : [];
@@ -154,7 +155,7 @@ const ItemCard = observer(function ItemCard({ state, controls }: { state: ItemSt
       unitId={state.unitId}
       title={
         <Stack direction="row" sx={{ alignItems: "baseline", gap: 1 }}>
-          <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>{module.shownNameOf(state.itemId) ?? state.code}</Typography>
+          <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>{named == null ? state.code : markedName(named)}</Typography>
           <Typography variant="caption" color="text.secondary">{definition.label}</Typography>
         </Stack>
       }
