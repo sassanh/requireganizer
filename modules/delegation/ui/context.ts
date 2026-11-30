@@ -17,8 +17,8 @@ export interface DelegationPageValue {
   dismissOffer: (offerId: string) => Promise<void>;
   /** A pointed unit as the spec owner reads where it is, such as "REQ-04, Requirements". */
   placeLabel: (place: PointedPlace) => string;
-  /** A stage's label. */
-  stageLabel: (stage: string) => string;
+  /** A register's label. */
+  registerLabel: (register: string) => string;
   /** The module the page shows. */
   activeModuleId: string;
   /** Every module of the open project, each with its name while the project has modules turned on. */

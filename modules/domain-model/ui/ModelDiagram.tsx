@@ -10,7 +10,7 @@ import { unitOpenerContext, useWorkflowView } from "workflow/ui";
 import { CHARACTER_WIDTH, diagramOf, layOut, LINE_HEIGHT, PADDING, type PlacedNode } from "../diagram";
 import { KIND_OF_LINK, MODEL, THING } from "../identifiers";
 import { ModelReading } from "../model";
-import { modelLevelOf } from "../stages";
+import { modelLevelOf } from "../registers";
 
 const FONT = { fontFamily: "monospace", fontSize: 12 } as const;
 
@@ -44,7 +44,7 @@ function neighbour(nodes: readonly PlacedNode[], from: PlacedNode, key: string):
 }
 
 /**
- * The diagram of the model the stage holds: at the product level the whole
+ * The diagram of the model the register holds: at the product level the whole
  * product's model, in a module the module's own model and the product-wide
  * things it relates to or makes kinds of. Each box is reached with Tab or
  * the arrow keys and opened with Enter or a click.
@@ -61,7 +61,7 @@ const DiagramView = observer(function DiagramView({ onOpened }: { onOpened: () =
     const named = module.namedItem(id);
     if (named == null || openUnit == null) return;
     onOpened();
-    openUnit({ module: named.module?.id ?? null, stage: MODEL, unitId: id }, null);
+    openUnit({ module: named.module?.id ?? null, register: MODEL, unitId: id }, null);
   };
   const onKeyDown = (event: KeyboardEvent<SVGGElement>, node: PlacedNode) => {
     if (event.key === "Enter" || event.key === " ") {
@@ -122,7 +122,7 @@ const DiagramView = observer(function DiagramView({ onOpened }: { onOpened: () =
   );
 });
 
-/** The button under the model stage's header that shows the model's diagram, by pointer or keyboard, and the diagram it shows. */
+/** The button under the model register's header that shows the model's diagram, by pointer or keyboard, and the diagram it shows. */
 export default function ModelDiagramButton() {
   const { workflow } = useWorkflowView();
   const [open, setOpen] = useState(false);

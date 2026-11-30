@@ -4,15 +4,15 @@ import { describe, it } from "node:test";
 import { agentToolDescriptions, callAgentTool } from "../modules/delegation/interface/tools";
 import { Store } from "../shared/store";
 
-function itemOf(store: Store, stage: string, code: string): string {
-  const id = store.itemsOf(stage).find(({ id: candidate }) => store.codeOf(candidate) === code)?.id;
+function itemOf(store: Store, register: string, code: string): string {
+  const id = store.itemsOf(register).find(({ id: candidate }) => store.codeOf(candidate) === code)?.id;
   assert.ok(id != null, `${code} exists`);
   return id;
 }
 
-function signAll(store: Store, stage: string): void {
+function signAll(store: Store, register: string): void {
   for (let round = 0; round < 5; round += 1) {
-    for (const unit of store.stageUnits(stage)) {
+    for (const unit of store.registerUnits(register)) {
       if (store.signable(unit.unitId)) store.sign(unit.unitId, store.signingCovers(unit.unitId)!);
     }
   }
@@ -20,21 +20,21 @@ function signAll(store: Store, stage: string): void {
 
 function overview(store: Store): void {
   store.writeItems([
-    { type: "add", stage: "module-overview", kind: "purpose", content: { text: "Owners get a trusted spec." }, references: [], dependencies: [] },
+    { type: "add", register: "module-overview", kind: "purpose", content: { text: "Owners get a trusted spec." }, references: [], dependencies: [] },
   ]);
 }
 
 /** Writes a capability, then a feature under it and two target users, each stage signed in turn. */
 function scope(store: Store): void {
   store.writeItems([
-    { type: "add", stage: "capabilities", kind: "capability", content: { name: "Staging", description: "Staged workflow." }, references: [], dependencies: [] },
+    { type: "add", register: "capabilities", kind: "capability", content: { name: "Staging", description: "Staged workflow." }, references: [], dependencies: [] },
   ]);
   signAll(store, "capabilities");
   const capability = itemOf(store, "capabilities", "CAP-01");
   store.writeItems([
-    { type: "add", stage: "features-and-target-users", kind: "feature", content: { name: "Order", description: "Stages in order.", capability: [capability] }, references: [], dependencies: [] },
-    { type: "add", stage: "features-and-target-users", kind: "target-user", content: { name: "owner", description: "Decides." }, references: [], dependencies: [] },
-    { type: "add", stage: "features-and-target-users", kind: "target-user", content: { name: "agent", description: "Writes." }, references: [], dependencies: [] },
+    { type: "add", register: "features-and-target-users", kind: "feature", content: { name: "Order", description: "Stages in order.", capability: [capability] }, references: [], dependencies: [] },
+    { type: "add", register: "features-and-target-users", kind: "target-user", content: { name: "owner", description: "Decides." }, references: [], dependencies: [] },
+    { type: "add", register: "features-and-target-users", kind: "target-user", content: { name: "agent", description: "Writes." }, references: [], dependencies: [] },
   ]);
   signAll(store, "features-and-target-users");
 }
@@ -100,7 +100,7 @@ describe("reordering items", () => {
 
     const reply = await callAgentTool(store, "reorder_items", {
       codesVersion: state.codesVersion,
-      stage: "features-and-target-users",
+      register: "features-and-target-users",
       order: ["FEA-01", "USR-02", "USR-01"],
     });
 

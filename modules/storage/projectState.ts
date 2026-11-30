@@ -15,12 +15,13 @@ import type {
 import { serializeCanonical } from "./canonicalJson";
 
 /**
- * Version of a stored or exported project. 8 holds the product level's
- * content beside each module's content whole, with no view state and no
+ * Version of a stored or exported project. 9 holds the product level's
+ * content beside each module's content whole, each as its registers and
+ * its threads, each thread in its register, with no view state and no
  * description, thread resolutions and times that may be null, each thread
- * message with its id, and threads on stages themselves.
+ * message with its id, and threads on registers themselves.
  */
-export const PROJECT_SCHEMA_VERSION = 8 as const;
+export const PROJECT_SCHEMA_VERSION = 9 as const;
 
 /** One item as a module stores it. */
 export interface StoredItem {
@@ -34,19 +35,19 @@ export interface StoredItem {
   removal: Removal | null;
 }
 
-/** One stage of a module: its items and the signatures on its coverages and impacts. */
-export interface StageContent {
+/** One register of a module: its items and, for a stage, what it took in and the signatures on its coverages and impacts. */
+export interface RegisterContent {
   items: StoredItem[];
   intake: Record<string, ItemVersion>;
   coverages: Record<string, CoverageSignature>;
   impacts: Record<string, ImpactSignature>;
-  /** When the stage last became complete; null when unknown, such as in a project imported without signature times. */
+  /** When the register last became complete; null when unknown, such as in a project imported without signature times. */
   completedAt: string | null;
 }
 
-/** Everything one module, or the product level, holds: its stages and its threads. */
+/** Everything one module, or the product level, holds: its registers and its threads. */
 export interface ModuleContent {
-  stages: Record<string, StageContent>;
+  registers: Record<string, RegisterContent>;
   threads: Thread[];
 }
 

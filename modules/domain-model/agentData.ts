@@ -4,9 +4,9 @@ import { textsValue, textValue } from "workflow";
 
 import { DOMAIN_RULE, FACT, KIND_OF_LINK, type Level, RELATIONSHIP, SET_OF_WORDS, THING, WORDS_VALUE } from "./identifiers";
 import { chosenOne, type Entry, ModelReading } from "./model";
-import { modelLevelOf } from "./stages";
+import { modelLevelOf } from "./registers";
 
-/** The model a store holds or sees, at its level; null for a store without a model stage. */
+/** The model a store holds or sees, at its level; null for a store without a model register. */
 function readingOf(store: Store): ModelReading | null {
   const level = modelLevelOf(store.workflow);
   return level == null ? null : new ModelReading(store.reader, level);

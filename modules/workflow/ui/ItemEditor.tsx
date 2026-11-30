@@ -33,13 +33,13 @@ const ItemsChoice = observer(function ItemsChoice({
   onChange: (value: string[]) => void;
 }) {
   const { module, workflow } = useWorkflowView();
-  const stage = workflow.stageOfKind(field.of);
-  const own = module.itemsOf(stage).filter(({ kind, removal }) => kind === field.of && removal == null).map(({ id }) => id);
+  const register = workflow.registerOfKind(field.of);
+  const own = module.itemsOf(register).filter(({ kind, removal }) => kind === field.of && removal == null).map(({ id }) => id);
   const ofProductLevel =
     field.productLevelToo === true
       ? module.linkedModules
           .filter(({ level }) => level === "product")
-          .flatMap((linked) => linked.lookup.listItems().filter(({ kind, stage: listedStage }) => kind === field.of && module.mayDependOn(stage, { stage: listedStage, module: linked })))
+          .flatMap((linked) => linked.lookup.listItems().filter(({ kind, register: listedRegister }) => kind === field.of && module.mayDependOn(register, { register: listedRegister, module: linked })))
           .map(({ id }) => id)
       : [];
   const options = [...own, ...ofProductLevel].filter((id) => offered == null || offered.includes(id) || value.includes(id)).map((id) => ({ id }));
@@ -149,8 +149,8 @@ function TextsEditor({ label, value, onChange }: { label: string; value: readonl
 interface Placement {
   content: RecordContent;
   path: FieldPlace["path"];
-  /** The item whose fields these are, by its stage and id, null for a new one: what its text may mention. */
-  item: { stage: string; itemId: string | null };
+  /** The item whose fields these are, by its register and id, null for a new one: what its text may mention. */
+  item: { register: string; itemId: string | null };
 }
 
 /**
@@ -272,22 +272,23 @@ const FieldsEditor = observer(function FieldsEditor({
   );
 });
 
-/** What the editor writes: a new item of `kind` in `stage`, or a change to `itemId`. */
+/** What the editor writes: a new item of `kind` in `register`, or a change to `itemId`. */
 export interface EditorTarget {
-  stage: string;
+  register: string;
   kind: string;
   itemId: string | null;
 }
 
 /**
- * Write one item of a stage in a side panel, so the list keeps its layout
+ * Write one item of a register in a side panel, so the list keeps its layout
  * and stays readable beside it, or over the whole screen on a narrow one:
  * a new one of `kind`, or a change to `itemId`.
  * Its fields come from its kind, its references from the stages its stage
- * builds on, and its dependencies from its own stage and other modules.
+ * builds on, and its dependencies from the items the kind of its register
+ * lets it depend on.
  */
 const ItemEditor = observer(function ItemEditor({
-  target: { stage, kind, itemId },
+  target: { register, kind, itemId },
   full,
   confirmingDiscard,
   onSaved,
@@ -327,9 +328,10 @@ const ItemEditor = observer(function ItemEditor({
 
   const option = (id: string, label: string): Option => ({ id, label });
   const chosenKinds = workflow.chosenKinds(kind);
-  const kindsNotOfferedAsReferences = [...chosenKinds, ...(definition.referencesSingle ?? []), ...(definition.mayNotReference ?? [])];
+  const stageKind = workflow.stageKind(kind);
+  const kindsNotOfferedAsReferences = [...chosenKinds, ...(stageKind?.referencesSingle ?? []), ...(stageKind?.mayNotReference ?? [])];
   const shownOption = (id: string) => option(id, `${module.shownNameOf(id) ?? id} ${module.readableText(module.textOf(id))}`);
-  const referenceOptions: Option[] = workflow.basisStages(stage).flatMap((basis) =>
+  const referenceOptions: Option[] = workflow.basisOfKind(kind).flatMap((basis) =>
     module.itemsOf(basis)
       .filter(({ kind: candidate, removal }) => removal == null && !kindsNotOfferedAsReferences.includes(candidate))
       .map(({ id }) => shownOption(id)),
@@ -338,7 +340,7 @@ const ItemEditor = observer(function ItemEditor({
   const kindsNotOfferedAsDependencies = [...chosenKinds, ...(definition.dependsOnSingle ?? [])];
   const counted = new Set(module.linksOfVersion(kind, { content, references, dependencies }, itemId).countedDependencies);
   const dependencyOptions: Option[] = module
-    .dependableItems(stage)
+    .dependableItems(register)
     .filter((id) => id !== itemId && !counted.has(id) && !kindsNotOfferedAsDependencies.includes(module.locate(id)?.item.kind ?? ""))
     .map(shownOption);
   const labelOf = (options: Option[], id: string) => options.find((candidate) => candidate.id === id) ?? option(id, module.shownNameOf(id) ?? id);
@@ -348,7 +350,7 @@ const ItemEditor = observer(function ItemEditor({
       () =>
         module.writeItems([
           itemId == null
-            ? { type: "add", stage, kind, content, references, dependencies }
+            ? { type: "add", register, kind, content, references, dependencies }
             : { type: "change", item: itemId, content, references, dependencies },
         ]),
       "The item could not be saved.",
@@ -376,7 +378,7 @@ const ItemEditor = observer(function ItemEditor({
       </Stack>
       <Box sx={{ flexGrow: 1, minHeight: 0, overflowY: "auto", px: 1.5 }}>
         <Stack spacing={1.5} sx={{ mt: 1 }}>
-          <FieldsEditor fields={definition.fields} record={content} placement={{ content, path: [], item: { stage, itemId } }} onChange={(changed) => setContent({ ...changed })} autoFocus />
+          <FieldsEditor fields={definition.fields} record={content} placement={{ content, path: [], item: { register, itemId } }} onChange={(changed) => setContent({ ...changed })} autoFocus />
           {referenceOptions.length > 0 && (
             <Autocomplete
               multiple

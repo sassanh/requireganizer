@@ -47,7 +47,7 @@ export function useItemLabel(): (id: string, options?: { detail?: string; reason
   };
 }
 
-/** A named item at a glance: its code, kind, how it changed when that is known, its text, stage, and whether it is approved or signable. */
+/** A named item at a glance: its code, kind, how it changed when that is known, its text, register, and whether it is approved or signable. */
 function ItemPreview({ item, change }: { item: NamedItem; change: OutOfDateCause["change"] }) {
   return (
     <Stack spacing={0.5} sx={{ py: 0.5 }}>
@@ -59,7 +59,7 @@ function ItemPreview({ item, change }: { item: NamedItem; change: OutOfDateCause
       {change != null && <VersionDiff kind={item.kind} signed={change.from} current={change.to} caption="Since the version referenced here" />}
       <WrittenText text={item.text} />
       <Typography variant="caption">
-        {item.labels.stage} · {item.approved ? "Approved" : item.phase === "removed" ? "Removed" : item.signable ? "Signable" : "Not approved"}
+        {item.labels.register} · {item.approved ? "Approved" : item.phase === "removed" ? "Removed" : item.signable ? "Signable" : "Not approved"}
       </Typography>
     </Stack>
   );
@@ -80,7 +80,7 @@ const itemPreviewContext = createContext<ItemPreviews | null>(null);
 /**
  * The one preview every item chip of the page shows its item in: MUI's
  * tooltip, beside whichever chip the pointer rests on or the keyboard
- * focuses. A stage shows hundreds of chips, and a tooltip of each chip's own
+ * focuses. A register shows hundreds of chips, and a tooltip of each chip's own
  * would cost more to render than all the rest of its card.
  */
 export function ItemPreviewProvider({ children }: { children: ReactNode }) {
@@ -166,7 +166,7 @@ function usePreview(content: () => ReactNode) {
  * Every place the page names an item shows it as this chip: hovering or
  * focusing it previews the item, in the page's one item preview, which lets
  * the pointer through to the chips beneath it, and clicking it or pressing
- * Enter on it opens the item in its stage and module. Its colour shows the
+ * Enter on it opens the item in its register and module. Its colour shows the
  * item's own state: green once it is approved, orange while it is signable,
  * and the normal grey otherwise. With `reasons`, the label says why the item
  * makes the item naming it out of date; with `change`, the preview shows how
@@ -190,7 +190,7 @@ const ItemChip = observer(function ItemChip({
   change?: OutOfDateCause["change"];
   /** False where opening the item would leave work behind, such as in an editor. */
   opens?: boolean;
-  as?: { kind: "coverage" | "impact"; unitId: string; stage: string } | null;
+  as?: { kind: "coverage" | "impact"; unitId: string; register: string } | null;
   /** The thread opening it opens, with the focus on that message. */
   thread?: MessagePlace | null;
   onDelete?: (event: unknown) => void;
@@ -204,9 +204,9 @@ const ItemChip = observer(function ItemChip({
   const removedText = named == null ? module.removedItemText(itemId) : null;
   const preview = usePreview(() => (named == null ? <WrittenText text={removedText ?? ""} /> : <ItemPreview item={named} change={change} />));
   const shownLabel = `${as == null ? "" : as.kind === "coverage" ? "Coverage of " : "Impact of "}${label(itemId, { detail, reasons })}`;
-  const target = as ?? (named == null ? null : { unitId: named.id, stage: named.stage });
+  const target = as ?? (named == null ? null : { unitId: named.id, register: named.register });
   const open = (event: MouseEvent<HTMLElement>) => {
-    if (target != null) openUnit({ module: named?.module?.id ?? null, stage: target.stage, unitId: target.unitId, message: thread }, placeOf(event.currentTarget));
+    if (target != null) openUnit({ module: named?.module?.id ?? null, register: target.register, unitId: target.unitId, message: thread }, placeOf(event.currentTarget));
   };
   return (
     <Chip

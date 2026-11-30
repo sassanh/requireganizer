@@ -10,8 +10,8 @@ import MoveEntry from "./MoveEntry";
 import ThingHoldings from "./ThingHoldings";
 
 /**
- * Domain model's parts of the workflow's stage and unit views, after those
- * the slots already hold: the diagram under the model stage's header, moving
+ * Domain model's parts of the workflow's register and unit views, after those
+ * the slots already hold: the diagram under the model register's header, moving
  * a thing or a set of words beside its actions, and on each thing all it
  * holds.
  */
@@ -20,10 +20,10 @@ export default function DomainModelWorkflowSlots({ children }: { children: React
   const slots = useMemo<WorkflowSlots>(
     () => ({
       ...outer,
-      stage: (props) => (
+      register: (props) => (
         <>
-          {outer.stage?.(props)}
-          {props.stage === MODEL && <ModelDiagramButton />}
+          {outer.register?.(props)}
+          {props.register === MODEL && <ModelDiagramButton />}
         </>
       ),
       unit: (props) => (

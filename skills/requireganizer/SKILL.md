@@ -1,12 +1,14 @@
 ---
 name: requireganizer
-description: The person's signed spec for this repository, kept in Requireganizer as module overview, capabilities, features, target users, user stories, quality goals, constraints, requirements, acceptance criteria, the boundary tests use and abstract tests, each traced to what it builds on. Read it before implementing to build what was decided instead of guessing, and name the items your code covers. Write stage items through its MCP tools for the person to sign. Use when the repository has a requireganizer.json, the requireganizer MCP tools are available, or the user mentions Requireganizer.
+description: The person's signed spec for this repository, kept in Requireganizer as module overview, capabilities, features, target users, user stories, quality goals, constraints, requirements, acceptance criteria, the boundary tests use and abstract tests, each traced to what it builds on. Read it before implementing to build what was decided instead of guessing, and name the items your code covers. Write register items through its MCP tools for the person to sign. Use when the repository has a requireganizer.json, the requireganizer MCP tools are available, or the user mentions Requireganizer.
 ---
 
 # Requireganizer
 
-Requireganizer keeps a project's specification as stages. Each stage builds
-on the stages before it and opens once they are complete:
+Requireganizer keeps a project's specification in registers. Each module
+holds its own domain model in a register beside the chain, and the product
+level holds the product-wide model. The chain is made of stages; each stage
+builds on the stages before it and opens once they are complete:
 
 1. Module Overview
 2. Capabilities, building on Module Overview
@@ -28,20 +30,20 @@ tool signs.
 - Call `get_workflow_state` first, and again after anything changes. Its
   `threadsAssignedToYou` lists the threads the person assigned you, each with
   its `id`: an answer to their message, or the writing or a review of the
-  thread's stage, as its `asks` says. Read each thread with `get_thread`.
-- For a thread asking to write a stage, write it with `write_items`, then
+  thread's register, as its `asks` says. Read each thread with `get_thread`.
+- For a thread asking to write a register, write it with `write_items`, then
   answer the thread with a reply, in the `answers` of your last write or with
   `reply_to_thread`.
-- For a thread asking to review a stage, check each unit against the published
+- For a thread asking to review a register, check each unit against the published
   rules that apply to it, then answer the thread with `reply_to_thread`,
-  giving `findings`: each names the rule exactly as `get_stage_rules`
+  giving `findings`: each names the rule exactly as `get_register_rules`
   publishes it, how it is broken, and every unit that breaks it that way;
-  give none when no unit breaks a rule. Where the stage lets its units be
+  give none when no unit breaks a rule. Where the register lets its units be
   signed in a set, the thread asks for `choices` and a `proposal` too.
 - When you cannot answer a thread assigned to you, pass its `id`, which
   names its module, to `report_cannot_answer` with why.
-- Before writing a stage, read the rules of each kind of item it holds with
-  `get_stage_rules`, and follow them: the person signs against the same
+- Before writing a register, read the rules of each kind of item it holds with
+  `get_register_rules`, and follow them: the person signs against the same
   rules.
 - To work on a module other than the one the person has open, pass `module`
   to a tool that takes one, named by `get_workflow_state` under
@@ -57,9 +59,9 @@ tool signs.
 - When you tell the person which requirement or criterion your code covers,
   name the item as Requireganizer shows it.
 
-## When writing a stage
+## When writing a register
 
-- Write each item in the fields `get_stage_rules` lists. A capability and a
+- Write each item in the fields `get_register_rules` lists. A capability and a
   target user are each a name and a one-sentence description; a feature adds
   the code of the one capability it belongs to. A user story is its target
   users, as codes, an outcome and a reason. A quality goal is a quality and a
@@ -81,13 +83,13 @@ tool signs.
   code and gives each input one value: written out (text in double quotes),
   `"empty": true` where its type is possibly empty, a table column, or an
   earlier named step's result. A Then step expects an
-  observation, a result, a duration or a refusal. `get_stage_rules` gives an
+  observation, a result, a duration or a refusal. `get_register_rules` gives an
   example of an operation's fields and of an abstract test's.
 - Write, change and remove items with `write_items`. Check what it reports it
   added, changed and proposed for removal against what you meant to do,
   before telling the person.
 - To change the order the page shows items in, use `reorder_items` with every
-  item of the stage once. It moves codes, not content, and needs no signature.
+  item of the register once. It moves codes, not content, and needs no signature.
 - Fix exactly what a refused write names and write again. Never weaken the
   items to get past a check.
 - If the stage you need is closed, the person has signatures to give first.
@@ -98,13 +100,13 @@ tool signs.
   build on it until it is complete again. So one write never changes a stage
   together with a stage that builds on it: change the earlier stage, wait for
   the person to sign it, then change the later one.
-- When you lack the information a stage needs, ask the person. Do not invent
+- When you lack the information a register needs, ask the person. Do not invent
   scope.
 
 ## Threads from the person
 
 - Answer the threads `get_workflow_state` lists as assigned to you, on an
-  item, coverage or impact or on a stage itself. To change items, use
+  item, coverage or impact or on a register itself. To change items, use
   `write_items` and name the thread in its `answers`, with a reply saying
   what changed. To ask or to disagree, use `reply_to_thread`. Any reply of
   yours to a thread assigned to you may give `findings`, with or without

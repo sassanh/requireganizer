@@ -9,7 +9,7 @@ describe("module navigation over MCP", () => {
     const store = Store.create({});
     const other = Store.create({});
     other.writeItems([
-      { type: "add", stage: "module-overview", kind: "purpose", content: { text: "Owners get a trusted spec." }, references: [], dependencies: [] },
+      { type: "add", register: "module-overview", kind: "purpose", content: { text: "Owners get a trusted spec." }, references: [], dependencies: [] },
     ]);
     const asked: string[] = [];
     const open = {
@@ -27,7 +27,7 @@ describe("module navigation over MCP", () => {
       },
     };
 
-    const read = JSON.parse(await callAgentTool(store, "get_items", { stage: "module-overview", module: "Checkout" }, open)) as {
+    const read = JSON.parse(await callAgentTool(store, "get_items", { register: "module-overview", module: "Checkout" }, open)) as {
       codesVersion: string;
       items: { code: string; id: string; text: string }[];
     };
@@ -38,7 +38,7 @@ describe("module navigation over MCP", () => {
       { code: "PUR", id: other.itemsOf("module-overview")[0]!.id, text: "Owners get a trusted spec." },
     ]);
     // Naming the open module reads the open module.
-    const own = JSON.parse(await callAgentTool(store, "get_items", { stage: "module-overview", module: "Accounts" }, open)) as { items: unknown[] };
+    const own = JSON.parse(await callAgentTool(store, "get_items", { register: "module-overview", module: "Accounts" }, open)) as { items: unknown[] };
     assert.deepEqual(own.items, []);
     assert.deepEqual(asked, ["Checkout"]);
   });

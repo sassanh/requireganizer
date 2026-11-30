@@ -30,7 +30,7 @@ export function SignatureLine({ signature, counts, what = "Signed" }: { signatur
 }
 
 /**
- * The frame every unit of a stage shows in: its approval and every reason
+ * The frame every unit of a register shows in: its approval and every reason
  * it is not approved, its signature, and the sign and thread actions,
  * reachable from the keyboard while the frame has focus. The thread opens
  * outside the frame, so new messages never change the frame's height.
@@ -40,8 +40,8 @@ export function SignatureLine({ signature, counts, what = "Signed" }: { signatur
  * or while it waits on something else. A reason a signature would settle
  * shows orange; every other reason stays neutral. In a preview, the frame
  * says what bringing its state back would do to the unit, and offers no
- * signing. In a stage of many units the frame is there from the start, to
- * focus and to scroll to, and shows its content when the stage's schedule
+ * signing. In a register of many units the frame is there from the start, to
+ * focus and to scroll to, and shows its content when the register's schedule
  * says so.
  */
 const UnitFrame = observer(function UnitFrame({
@@ -52,7 +52,7 @@ const UnitFrame = observer(function UnitFrame({
   reasons,
   reasonNotes = {},
   signLabel = "Sign",
-  stageOpen,
+  editable,
   onOpenThread,
   onSign,
   actions,
@@ -66,7 +66,7 @@ const UnitFrame = observer(function UnitFrame({
   reasons: readonly NotApprovedReason[];
   reasonNotes?: Partial<Record<NotApprovedReason, ReactNode>>;
   signLabel?: string;
-  stageOpen: boolean;
+  editable: boolean;
   /** Opens the unit's threads beside the given element. */
   onOpenThread: (anchor: HTMLElement) => void;
   onSign: () => void;
@@ -142,7 +142,7 @@ const UnitFrame = observer(function UnitFrame({
       <Stack data-unit-actions direction="row" sx={{ alignItems: "center", gap: 0.5, justifyContent: "flex-end", mt: 0.5 }}>
         {actions}
         <Slot name="unit" props={{ unitId, preview: preview != null }} />
-        {(stageOpen || threads.length > 0) && (
+        {(editable || threads.length > 0) && (
           <ActionTooltip name={threadTitle === "" ? threadLabel : threadTitle} shortcut={threadShortcut}>
             <Button
               {...{ [THREAD_BUTTON]: true }}

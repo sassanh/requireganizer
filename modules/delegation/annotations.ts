@@ -30,7 +30,7 @@ export interface Choice extends NotedUnit {
   choice: string;
 }
 
-/** A unit of a proposal: the unit, of the thread's stage, and what a signature on it covered when the agent reviewed it. */
+/** A unit of a proposal: the unit, of the thread's register, and what a signature on it covered when the agent reviewed it. */
 export interface ProposedUnit {
   unitId: string;
   covers: string;
@@ -43,7 +43,7 @@ export function notedUnitId(noted: Pick<NotedUnit, "itemId" | "unit">): string {
   return noted.unit == null ? noted.itemId : noted.unit.kind === "coverage" ? coverageUnitId(noted.unit.stage, noted.itemId) : impactUnitId(noted.unit.stage, noted.itemId);
 }
 
-/** What a thread asks of the agent it is assigned to: an answer to the spec owner's message, or the update or a review of the thread's stage. */
+/** What a thread asks of the agent it is assigned to: an answer to the spec owner's message, or the update or a review of the thread's register. */
 export type AskKind = "message" | "update" | "review";
 
 /** What Delegation says of an agent's reply: the agent that wrote it, its findings and choices, and the proposal it gives, if any. */
@@ -59,12 +59,12 @@ function own(message: Pick<ThreadMessage, "annotations">): Record<string, unknow
   return isRecord(value) ? value : null;
 }
 
-/** The annotation of the spec owner's message that asks for a stage to be updated or reviewed. */
+/** The annotation of the spec owner's message that asks for a register to be updated or reviewed. */
 export function asksAnnotation(kind: "update" | "review"): Readonly<Record<string, unknown>> {
   return { [OWN]: { asks: kind } };
 }
 
-/** What a thread asks: what its first message asked, for a thread opened by asking for its stage to be updated or reviewed, else an answer to the spec owner's message. */
+/** What a thread asks: what its first message asked, for a thread opened by asking for its register to be updated or reviewed, else an answer to the spec owner's message. */
 export function threadAsks(thread: Thread): AskKind {
   const asks = own(thread.messages[0]!)?.asks;
   return asks === "update" || asks === "review" ? asks : "message";

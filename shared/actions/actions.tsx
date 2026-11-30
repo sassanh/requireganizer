@@ -43,8 +43,8 @@ export const signShortcut: ShortcutSpec = { key: "s" };
 /** Open the focused unit's threads, to write a message or reply. */
 export const threadShortcut: ShortcutSpec = { key: "c" };
 
-/** Open a thread on the stage shown, a thread of its own. */
-export const stageThreadShortcut: ShortcutSpec = { key: "c", shift: true };
+/** Open a thread on the register shown, a thread of its own. */
+export const registerThreadShortcut: ShortcutSpec = { key: "c", shift: true };
 
 /** Resolve the open thread; the send key with Shift, so it works while the message is being written. */
 export const resolveShortcut: ShortcutSpec = { key: "Enter", mod: true, shift: true };
@@ -52,7 +52,7 @@ export const resolveShortcut: ShortcutSpec = { key: "Enter", mod: true, shift: t
 /** Go back to where the item shown was opened from. */
 export const returnShortcut: ShortcutSpec = { key: "b" };
 
-/** In a preview, move to the next difference it marks, across stages and modules. */
+/** In a preview, move to the next difference it marks, across registers and modules. */
 export const nextMarkShortcut: ShortcutSpec = { key: "n" };
 
 /** In a preview, move to the previous difference it marks. */

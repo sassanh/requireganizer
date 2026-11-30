@@ -1,7 +1,7 @@
 import { createStoreOf, PRODUCT_LEVEL_ID } from "modules";
 import type { SignatureRecord, Thread } from "workflow";
 
-import { type ModuleContent, moduleContentOf, type ProjectState, serializeProject, type StageContent } from "./projectState";
+import { type ModuleContent, moduleContentOf, type ProjectState, serializeProject, type RegisterContent } from "./projectState";
 
 /** What an export holds besides the product level, every module and their items. */
 export interface ExportOptions {
@@ -58,24 +58,24 @@ function exportedSignatures<Signature extends SignatureRecord>(
 }
 
 /**
- * A stage with every signature it records as the export holds it: on its
+ * A register with every signature it records as the export holds it: on its
  * items, on their removals, on its coverages and on its impacts. Without
  * signatures, an item is unsigned; removed items are already left out.
  */
-function exportedStage(stage: StageContent, option: ExportOptions["signatures"]): StageContent {
-  if (option === "with times") return stage;
+function exportedRegister(register: RegisterContent, option: ExportOptions["signatures"]): RegisterContent {
+  if (option === "with times") return register;
   const signed = <Signature extends SignatureRecord>(signature: Signature | null): Signature | null =>
     signature == null ? null : exportedSignature(signature, option);
   return {
-    ...stage,
-    items: stage.items.map((item) => ({
+    ...register,
+    items: register.items.map((item) => ({
       ...item,
       signature: signed(item.signature),
       removal: item.removal == null ? null : { ...item.removal, signature: signed(item.removal.signature) },
     })),
-    coverages: exportedSignatures(stage.coverages, option),
-    impacts: exportedSignatures(stage.impacts, option),
-    // An export without signature times holds no time the stage became complete either.
+    coverages: exportedSignatures(register.coverages, option),
+    impacts: exportedSignatures(register.impacts, option),
+    // An export without signature times holds no time the register became complete either.
     completedAt: null,
   };
 }
@@ -96,8 +96,8 @@ function exportedContent(id: string, stored: ModuleContent, options: ExportOptio
   const content = options.signatures === "none" ? withoutRemovedItems(id, stored) : stored;
   return {
     ...content,
-    stages: Object.fromEntries(
-      Object.entries(content.stages).map(([stage, stored]) => [stage, exportedStage(stored, options.signatures)]),
+    registers: Object.fromEntries(
+      Object.entries(content.registers).map(([register, stored]) => [register, exportedRegister(stored, options.signatures)]),
     ),
     threads: exportedThreads(content.threads, options.threads),
   };

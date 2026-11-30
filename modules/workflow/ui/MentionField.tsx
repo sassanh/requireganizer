@@ -261,8 +261,8 @@ const MentionField = observer(function MentionField({
   helperText?: string;
   /** Words shown in front of the text, which the text does not repeat. */
   prefix?: string;
-  /** The item whose text this is, by its stage and id, null for a new one; null for a thread message. */
-  itemText?: { stage: string; itemId: string | null } | null;
+  /** The item whose text this is, by its register and id, null for a new one; null for a thread message. */
+  itemText?: { register: string; itemId: string | null } | null;
   autoFocus?: boolean;
   value: MessageDraft | null;
   onChange: (value: MessageDraft) => void;
@@ -270,7 +270,7 @@ const MentionField = observer(function MentionField({
 }) {
   const { module } = useWorkflowView();
   const nameOf = useMentionName();
-  const candidates = itemText == null ? module.messageMentionCandidates : module.itemTextMentionCandidates(itemText.stage, itemText.itemId);
+  const candidates = itemText == null ? module.messageMentionCandidates : module.itemTextMentionCandidates(itemText.register, itemText.itemId);
   const fieldId = useId();
   const listId = useId();
   const field = useRef<HTMLDivElement>(null);
@@ -416,7 +416,7 @@ export function MentionTextField({
   label: string;
   helperText?: string;
   prefix?: string;
-  itemText: { stage: string; itemId: string | null };
+  itemText: { register: string; itemId: string | null };
   autoFocus?: boolean;
   value: string;
   onChange: (value: string) => void;

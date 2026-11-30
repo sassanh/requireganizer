@@ -1,7 +1,7 @@
 import type { FocusPlace } from "history";
 
 /**
- * A request to show a place of the project in its module and stage with the
+ * A request to show a place of the project in its module and register with the
  * focus on it, from wherever the page is: after undo or redo, at a mark of a
  * preview, for an offer of the coding agent's, or for a thread waiting for
  * an agent. With `leavePreview`, the page shows the project now first. With
@@ -29,7 +29,7 @@ export function subscribePlaceRequests(listener: (request: PlaceRequest) => void
 
 let shown: FocusPlace | null = null;
 
-/** Where the page shows the focus now, in the project now or in a preview, as the stage shown last said. */
+/** Where the page shows the focus now, in the project now or in a preview, as the register shown last said. */
 export function shownFocus(): FocusPlace | null {
   return shown;
 }

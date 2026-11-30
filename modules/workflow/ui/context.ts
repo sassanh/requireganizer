@@ -18,7 +18,7 @@ export type UnitMark =
       content: boolean;
       signature: boolean;
       threads: boolean;
-      /** For an item in another place in its stage: its label there and now. */
+      /** For an item in another place in its register: its label there and now. */
       place: { then: string; now: string } | null;
       versionNow: ItemVersion | null;
     };
@@ -45,7 +45,7 @@ export interface RemovedUnitMark {
   itemKind: string | null;
   label: string;
   textNow: string;
-  /** The unit it follows; null at the start of its stage. */
+  /** The unit it follows; null at the start of its register. */
   after: string | null;
 }
 
@@ -53,15 +53,15 @@ export interface RemovedUnitMark {
 export interface PreviewMarks {
   /** How bringing the state back would change a unit it shows; null for one it leaves as it is. */
   of(unitId: string): UnitMark | null;
-  /** The units of a stage it would remove. */
-  removed(stage: string): readonly RemovedUnitMark[];
-  /** The threads of a stage on units neither state holds that it would change, in order. */
-  threads(stage: string): readonly (ThreadMark & { threadId: string })[];
-  /** How many units and threads of a stage are marked. */
-  count(stage: string): number;
+  /** The units of a register it would remove. */
+  removed(register: string): readonly RemovedUnitMark[];
+  /** The threads of a register on units neither state holds that it would change, in order. */
+  threads(register: string): readonly (ThreadMark & { threadId: string })[];
+  /** How many units and threads of a register are marked. */
+  count(register: string): number;
 }
 
-/** A stage's units as a preview shows them: those of its state, with each one it would remove after the unit it follows. */
+/** A register's units as a preview shows them: those of its state, with each one it would remove after the unit it follows. */
 export function shownWithRemoved(shown: readonly string[], removed: readonly RemovedUnitMark[]): string[] {
   const placed = [...shown];
   for (const mark of removed) {
@@ -92,10 +92,10 @@ export function useWorkflowView(): WorkflowView {
   return view;
 }
 
-/** Where a unit shows: its module, or null for the module the page shows, its stage, and the unit, as `threadPlace` names a thread's; with `message`, its thread open with the focus on that message. */
+/** Where a unit shows: its module, or null for the module the page shows, its register, and the unit, as `threadPlace` names a thread's; with `message`, its thread open with the focus on that message. */
 export interface UnitPlace {
   module: string | null;
-  stage: string;
+  register: string;
   unitId: string;
   message?: MessagePlace | null;
 }
@@ -136,7 +136,7 @@ export function placeOf(element: Element): RevealRequest | null {
 }
 
 /**
- * Show a unit in its module and stage, focused, as a new history entry. The
+ * Show a unit in its module and register, focused, as a new history entry. The
  * entry left behind records `from`, the unit card or thread message it was
  * opened from, so going back focuses it again.
  */
@@ -168,10 +168,10 @@ export interface WorkflowNavigation {
   /** The unit to reveal, until the page has revealed it. */
   revealRequest: RevealRequest | null;
   revealed(request: RevealRequest): void;
-  /** A request to give the stage itself the focus, until the page has. */
-  stageFocusRequest: object | null;
-  stageFocused(request: object): void;
-  /** The focus moved to a unit of the stage shown, or to the stage itself for null. */
+  /** A request to give the register itself the focus, until the page has. */
+  registerFocusRequest: object | null;
+  registerFocused(request: object): void;
+  /** The focus moved to a unit of the register shown, or to the register itself for null. */
   focused(unitId: string | null): void;
   /** Make a change that sends `move` with it; resolves to the unit the change moved the focus to, null for none. */
   withFocusMove(move: SignatureFocusMove, run: () => unknown): Promise<string | null>;

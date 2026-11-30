@@ -1,6 +1,6 @@
 # Engineering workflow
 
-Each module of a product holds its spec as stages. A stage builds on the stages before it: it opens once they are complete, its items reference their items, and it asks for a coverage of each of their items of the kinds it covers.
+Each module of a product, and the product level, holds its spec in registers, each holding items of given kinds that are written, discussed and signed. A stage is the kind of register on the chain: it builds on the stages before it, opens once they are complete, its items reference their items, and it asks for a coverage of each of their items of the kinds it covers. Every module also holds its own domain model in a register of another kind, beside the chain, and the product level holds the product-wide model.
 
 ```text
 Module Overview → Capabilities → Features and Target Users → Needs
@@ -24,19 +24,23 @@ Abstract tests build on both Acceptance Criteria and Boundary.
 
 ## Published rules
 
-Every writer and every signer of a kind works to the same published rules. A kind's rules start with the question its items answer, then hold its own rules, the rules every kind shares, and examples: one item of the kind, and for each kind in its stage and in the stages next to it, an item of that kind that could pass for one of this kind, with a sentence saying why it does not. A rule a form can enforce, such as a required field, is enforced when the item is saved instead.
+Every writer and every signer of a kind works to the same published rules. A kind's rules start with the question its items answer, then hold its own rules, the rules every kind shares, and examples: one item of the kind, and for each kind in its register and in the stages next to it, an item of that kind that could pass for one of this kind, with a sentence saying why it does not. A rule a form can enforce, such as a required field, is enforced when the item is saved instead.
 
 ## Progress
 
-A stage is open while every stage it builds on, directly or through other stages, is complete. A closed stage stays readable but takes no writing, signing or thread activity. A stage is complete when it holds at least one item and every item, coverage and impact in it is approved. Changing a complete stage keeps the stages building on it readable but closed until it is complete again.
+A stage is open while every stage it builds on, directly or through other stages, is complete. A closed stage stays readable but takes no writing, signing or thread activity. A register of another kind is never closed. A register is complete when every item, coverage and impact in it is approved and no thread on the register itself is open; a stage also needs at least one item. Changing a complete stage keeps the stages building on it readable but closed until it is complete again.
 
 ## Signatures
 
 A signature covers the exact version it was given for: an item's content, references and dependencies; a coverage's item and the items referencing it; an impact's item version or its removal. It records who gave it. An item, coverage or impact is approved while a signature on it counts, no thread on it is open, and, for an item, it is neither out of date nor proposed for removal.
 
-An item, a proposed removal, a coverage or an impact is signable while its stage is open, no preview is shown, and a signature would record something new: no signature on it counts or, for an item, it rests on an older version of an item it references or depends on. A signature is offered only on what is signable.
+An item, a proposed removal, a coverage or an impact is signable while its register is not a closed stage, no preview is shown, and a signature would record something new: no signature on it counts or, for an item, it rests on an older version of an item it references or depends on. A signature is offered only on what is signable.
 
 Removing a signed item proposes its removal, which is signable; an item never signed is removed at once. An item changed since its last signature, or proposed for removal, can be returned to the signed version.
+
+## Dependencies
+
+An item of a stage may depend on an item of a register of another kind, of its own module or the product level; of its own stage; or of another module or the product level, in its stage or one it builds on, directly or through other stages. An entry of a domain model may depend only on entries of its own model and of the product-wide model.
 
 ## Out of date
 
@@ -48,4 +52,4 @@ A coverage is one signature per item of a covered kind: the items referencing it
 
 ## Threads
 
-The spec owner opens a thread with a message on a stage, an item, a coverage or an impact, with at most one open thread per unit and any number on a stage. Each message of theirs sets the thread waiting for an agent, which they assign it to as they send it or later. The agent that has it replies alone or with changes to any items, and only the spec owner resolves a thread.
+The spec owner opens a thread with a message on a register, an item, a coverage or an impact, with at most one open thread per unit and any number on a register. Each message of theirs sets the thread waiting for an agent, which they assign it to as they send it or later. The agent that has it replies alone or with changes to any items, and only the spec owner resolves a thread.

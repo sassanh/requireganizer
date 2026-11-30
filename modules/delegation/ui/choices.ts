@@ -31,10 +31,10 @@ export interface Choices {
   templates: TemplateChoice[];
 }
 
-/** Where a thread is, or is to be: its module and stage, and the thread once it is open. */
+/** Where a thread is, or is to be: its module and register, and the thread once it is open. */
 export interface ChoicePlace {
   moduleId: string;
-  stage: string;
+  register: string;
   threadId: string | null;
 }
 
@@ -43,12 +43,12 @@ export const heldThreads = (view: DelegationView): (WaitingView & HeldThread)[] 
 /** The agents a thread at a place can be assigned to, each with why it cannot take it, if it cannot. */
 export function choicesFor(agents: AgentsView, view: DelegationView, store: Store, place: ChoicePlace): Choices {
   const held = heldThreads(view);
-  const readOnly = readOnlyThread(held, store, place.moduleId, place.stage);
+  const readOnly = readOnlyThread(held, store, place.moduleId, place.register);
   const readOnlyHolder = readOnly == null ? null : agents.agents.find(({ id }) => id === readOnly.holder.agentId);
   const context: TakeContext = {
     thread: place.threadId == null ? null : { moduleId: place.moduleId, threadId: place.threadId },
-    stageOpen: store.stageOpen(place.stage),
-    stageLabel: store.workflow.isStage(place.stage) ? store.workflow.stage(place.stage).label : place.stage,
+    registerClosed: store.isClosed(place.register),
+    registerLabel: store.workflow.isRegister(place.register) ? store.workflow.register(place.register).label : place.register,
     readOnlyBy: readOnly == null ? null : { agentId: readOnly.holder.agentId, agentLabel: readOnlyHolder == null ? "another agent" : agentLabel(readOnlyHolder), summary: readOnly.summary },
     startedIn: view.startedIn,
   };
@@ -66,8 +66,8 @@ export function choicesFor(agents: AgentsView, view: DelegationView, store: Stor
   const others = agents.agents
     .filter((agent) => !offeredIds.includes(agent.id) && (availableForEveryThread(agent) || (agent.kind === "internal" && agent.name == null && !agent.archived && startedHere(agent.id))))
     .flatMap((agent) => choice(agent.id) ?? []);
-  const templateProblem = !context.stageOpen
-    ? `${context.stageLabel} is closed, so its threads can be assigned once it opens.`
+  const templateProblem = context.registerClosed
+    ? `${context.registerLabel} is closed, so its threads can be assigned once it opens.`
     : context.readOnlyBy != null
       ? `Only ${context.readOnlyBy.agentLabel} can take threads here while it has “${context.readOnlyBy.summary}”.`
       : null;

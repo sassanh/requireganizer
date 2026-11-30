@@ -30,7 +30,7 @@ import {
   replaceMentions,
   revisionOf,
   signerLabel,
-  STAGE_PROGRESS_LABELS,
+  REGISTER_PROGRESS_LABELS,
   type Thread,
   type ThreadAnswer,
   type ThreadMessage,
@@ -48,7 +48,7 @@ type RecordContent = ItemContent;
 /** A unit an agent points the spec owner to: of the open module, or of another by its name. */
 export interface PointedUnit {
   module: string | null;
-  stage: string;
+  register: string;
   unitId: string;
 }
 
@@ -138,9 +138,9 @@ function optionalStrings(args: Record<string, unknown>, name: string, label: str
   return value as string[];
 }
 
-function stageNamed(store: Store, name: unknown): string {
-  if (!store.workflow.isStage(name)) {
-    throw new UserFacingError(`There is no stage ${JSON.stringify(name)}. The stages are ${store.workflow.stageIds.join(", ")}.`);
+function registerNamed(store: Store, name: unknown): string {
+  if (!store.workflow.isRegister(name)) {
+    throw new UserFacingError(`There is no register ${JSON.stringify(name)}. The registers are ${store.workflow.registerIds.join(", ")}.`);
   }
   return name;
 }
@@ -223,7 +223,7 @@ function itemView(store: Store, id: string): Record<string, unknown> {
  * by which a reply names it.
  */
 function threadUnit(store: Store, thread: Thread): Record<string, unknown> {
-  if (thread.unitId == null) return { on: "the stage itself" };
+  if (thread.unitId == null) return { on: "the register itself" };
   return thread.removedUnit == null
     ? { unit: store.unitLabel(thread.unitId) }
     : { unit: `${thread.removedUnit.name} (removed)`, unitRemoved: true, removedUnitText: thread.removedUnit.text };
@@ -298,9 +298,9 @@ function threadView(store: Store, scope: WorkScope, thread: Thread, reading: Thr
   return {
     threadId: thread.id,
     ...threadUnit(store, thread),
-    stage: thread.stage,
+    register: thread.register,
     ...(thread.unitId == null && threadAsks(thread) !== "message"
-      ? { asks: asksForProposal(store, thread) ? `review the stage, with a proposal. ${PROPOSAL_RULE}` : `${threadAsks(thread)} the stage` }
+      ? { asks: asksForProposal(store, thread) ? `review the register, with a proposal. ${PROPOSAL_RULE}` : `${threadAsks(thread)} the register` }
       : {}),
     status: reading.status(thread),
     messages: thread.messages.map((message) => {
@@ -330,15 +330,15 @@ function threadWithUnit(store: Store, scope: WorkScope, thread: Thread, reading:
   };
 }
 
-function coverageAndImpactViews(store: Store, stage: string): Record<string, unknown> {
-  const coverages = store.coverageStates(stage).map((coverage) => ({
+function coverageAndImpactViews(store: Store, register: string): Record<string, unknown> {
+  const coverages = store.coverageStates(register).map((coverage) => ({
     unit: store.unitLabel(coverage.unitId),
     approved: coverage.approved,
     ...(coverage.approved ? {} : { notApprovedBecause: coverage.reasons.map((reason) => NOT_APPROVED_REASON_LABELS[reason]) }),
     referencedBy: coverage.referencing.map((id) => store.codeOf(id)),
     ...(coverage.openThread == null ? {} : { openThreadId: coverage.openThread.id }),
   }));
-  const impacts = store.impactStates(stage).map((impact) => {
+  const impacts = store.impactStates(register).map((impact) => {
     const kind = store.locate(impact.itemId)?.item.kind ?? null;
     return {
       unit: store.unitLabel(impact.unitId),
@@ -401,14 +401,14 @@ function parseChanges(store: Store, value: unknown): ItemChange[] {
       const dependencies = optionalStrings(entry, "dependencies", label)?.map((name) => resolveLink(store, name, true, label, added));
       switch (entry.action) {
         case "add": {
-          const stage = stageNamed(store, entry.stage);
-          const kinds = store.workflow.stage(stage).kinds;
+          const register = registerNamed(store, entry.register);
+          const kinds = store.workflow.register(register).kinds;
           const kind = entry.kind ?? (kinds.length === 1 ? kinds[0]!.kind : undefined);
           if (typeof kind !== "string") {
             throw new UserFacingError(`${label}: name the kind, one of ${kinds.map(({ kind: name }) => name).join(", ")}.`);
           }
           if (!store.workflow.isKind(kind)) throw new UserFacingError(`${label}: there is no kind ${kind}.`);
-          return [{ type: "add", id: added.get(index + 1)!, stage, kind, content: parseFields(store, kind, entry.fields, label, added) ?? {}, references: references ?? [], dependencies: dependencies ?? [] }];
+          return [{ type: "add", id: added.get(index + 1)!, register, kind, content: parseFields(store, kind, entry.fields, label, added) ?? {}, references: references ?? [], dependencies: dependencies ?? [] }];
         }
         case "change": {
           const item = resolveLink(store, stringArgument(entry, "item"), false, label);
@@ -472,19 +472,20 @@ function parseAnswers(store: Store, scope: WorkScope, value: unknown, codesVersi
 }
 
 /** A noted unit an agent names: an item by its code, or "Module name/CODE", or its coverage or impact with the stage that holds it. Throws what is wrong. */
-function parseNotedUnit(store: Store, scope: WorkScope, entry: Record<string, unknown>, named: string): { noted: Omit<NotedUnit, "revision">; holder: Store; kind: string | null; stage: string } {
+function parseNotedUnit(store: Store, scope: WorkScope, entry: Record<string, unknown>, named: string): { noted: Omit<NotedUnit, "revision">; holder: Store; kind: string | null; register: string } {
   if (typeof entry.item !== "string" || entry.item.trim().length === 0) throw new UserFacingError(`${named} names no item. Give its code, or "Module name/CODE" for another module's.`);
   const unit = entry.unit ?? "item";
   if (unit !== "item" && unit !== "coverage" && unit !== "impact") throw new UserFacingError(`${named}: unit must be item, coverage or impact.`);
   const found = store.itemOfName(entry.item.trim(), true);
   const linked = "id" in found ? store.findLinked(found.id) : null;
   if (!("id" in found) || linked == null) throw new UserFacingError(`${named}: ${"problem" in found ? found.problem : `${entry.item} names no item.`}`);
-  if (unit === "item") return { noted: { itemId: found.id }, holder: store, kind: linked.kind, stage: store.workflow.stageOfKind(linked.kind) };
-  if (!store.workflow.isStage(entry.stage)) throw new UserFacingError(`${named}: give the stage that holds the ${unit}.`);
-  const noted = { itemId: found.id, unit: { kind: unit, stage: entry.stage } } as const;
+  if (unit === "item") return { noted: { itemId: found.id }, holder: store, kind: linked.kind, register: store.workflow.registerOfKind(linked.kind) };
+  const stage = entry.stage;
+  if (typeof stage !== "string" || !store.workflow.isStage(stage)) throw new UserFacingError(`${named}: give the stage that holds the ${unit}.`);
+  const noted = { itemId: found.id, unit: { kind: unit, stage } } as const;
   const holder = holderOf(store, scope, noted);
-  if (holder?.unitState(notedUnitId(noted)) == null) throw new UserFacingError(`${named}: ${entry.item} has no ${unit} in ${store.workflow.stage(entry.stage).label}.`);
-  return { noted, holder, kind: null, stage: entry.stage };
+  if (holder?.unitState(notedUnitId(noted)) == null) throw new UserFacingError(`${named}: ${entry.item} has no ${unit} in ${store.workflow.register(stage).label}.`);
+  return { noted, holder, kind: null, register: stage };
 }
 
 /** What a noted unit is now, as a note records it. */
@@ -497,7 +498,7 @@ function revisionOfNoted(holder: Store, noted: Omit<NotedUnit, "revision">): str
  * What a reply gives besides its text: findings, each naming a unit of any
  * module, a published rule that applies to it and how the unit breaks it;
  * choices, each naming a unit and what the choice is; and a proposal, the
- * units of the thread's stage proposed for signing in one act. Throws every
+ * units of the thread's register proposed for signing in one act. Throws every
  * problem at once, so the call changes nothing.
  */
 function parseNotes(store: Store, scope: WorkScope, value: { findings?: unknown; choices?: unknown; proposal?: unknown }, label: string): SentNotes {
@@ -528,14 +529,14 @@ function parseNotes(store: Store, scope: WorkScope, value: { findings?: unknown;
     return entry.units.map((unitEntry, index): Finding => {
       const unitNamed = `${named}, unit ${index + 1}`;
       if (!isRecord(unitEntry)) throw new UserFacingError(`${unitNamed} must be an object, { item, unit, stage }.`);
-      const { noted, holder, kind, stage } = parseNotedUnit(store, scope, unitEntry, unitNamed);
+      const { noted, holder, kind, register } = parseNotedUnit(store, scope, unitEntry, unitNamed);
       const rules =
         kind != null
           ? [store.workflow.publishedRules(kind)]
-          : store.workflow.stage(stage).kinds.map(({ kind: stageKind }) => store.workflow.publishedRules(stageKind));
+          : store.workflow.register(register).kinds.map(({ kind: stageKind }) => store.workflow.publishedRules(stageKind));
       if (!rules.some((published) => [...published.rules, ...published.shared].includes(rule))) {
-        const whose = kind != null ? store.workflow.kind(kind).plural.toLowerCase() : `the items of ${store.workflow.stage(stage).label}`;
-        throw new UserFacingError(`${unitNamed}: ${rule.length === 0 ? "the finding names no rule" : `“${rule}” is not a published rule of ${whose}`}. Give the rule exactly as get_stage_rules publishes it, among the kind's rules or the shared rules.`);
+        const whose = kind != null ? store.workflow.kind(kind).plural.toLowerCase() : `the items of ${store.workflow.register(register).label}`;
+        throw new UserFacingError(`${unitNamed}: ${rule.length === 0 ? "the finding names no rule" : `“${rule}” is not a published rule of ${whose}`}. Give the rule exactly as get_register_rules publishes it, among the kind's rules or the shared rules.`);
       }
       return { ...noted, revision: revisionOfNoted(holder, noted), rule, how };
     });
@@ -583,8 +584,8 @@ function touchedBy(store: Store, changes: readonly ItemChange[]): Set<string> {
   const items = new Set(changes.flatMap((change) => (change.type === "add" ? [] : [change.item])));
   const touched = new Set(items);
   if (items.size === 0) return touched;
-  for (const stage of store.workflow.stageIds) {
-    for (const unit of store.stageUnits(stage)) {
+  for (const register of store.workflow.registerIds) {
+    for (const unit of store.registerUnits(register)) {
       if (unit.kind === "item") continue;
       const state = store.unitState(unit.unitId);
       if (state == null || state.kind === "item") continue;
@@ -599,7 +600,7 @@ function touchedBy(store: Store, changes: readonly ItemChange[]): Set<string> {
  * and the units its own changes touch: a proposal and choices only in a
  * thread asking for a proposal, which a reply always answers with one; no
  * note on what the reply's changes touch; each proposed unit signable in a
- * set, of the thread's stage, with no finding or choice; each choice on such
+ * set, of the thread's register, with no finding or choice; each choice on such
  * a unit; and each such unit left out with a finding or a choice.
  */
 function notesProblems(store: Store, thread: Thread, notes: SentNotes, touched: ReadonlySet<string>): string[] {
@@ -614,20 +615,20 @@ function notesProblems(store: Store, thread: Thread, notes: SentNotes, touched: 
   }
   for (const choice of notes.choices) {
     const unitId = notedUnitId(choice);
-    if (store.unitState(unitId)?.stage !== thread.stage || !store.signableInSet(unitId)) problems.push(`${label(unitId)} is not a unit of this stage that can be signed in a set, so no choice is named on it.`);
+    if (store.unitState(unitId)?.register !== thread.register || !store.signableInSet(unitId)) problems.push(`${label(unitId)} is not a unit of this register that can be signed in a set, so no choice is named on it.`);
   }
   const proposed = new Set<string>();
   for (const { unitId } of notes.proposal ?? []) {
     proposed.add(unitId);
-    if (store.unitState(unitId)?.stage !== thread.stage) problems.push(`${label(unitId)} is not of the stage the thread is on, so it is not proposed.`);
+    if (store.unitState(unitId)?.register !== thread.register) problems.push(`${label(unitId)} is not of the register the thread is on, so it is not proposed.`);
     else if (!store.signableInSet(unitId)) problems.push(`${label(unitId)} is not signable in a set, so it is not proposed.`);
     if (noted.has(unitId)) problems.push(`${label(unitId)} has a finding or a choice in this reply, so it is left out of the proposal.`);
     if (touched.has(unitId)) problems.push(`${label(unitId)} is changed by this reply's own changes, so it is not proposed.`);
   }
   if (asks && notes.proposal != null) {
-    const missing = store.stageUnits(thread.stage).filter(({ unitId }) => store.signableInSet(unitId) && !proposed.has(unitId) && !noted.has(unitId) && !touched.has(unitId));
+    const missing = store.registerUnits(thread.register).filter(({ unitId }) => store.signableInSet(unitId) && !proposed.has(unitId) && !noted.has(unitId) && !touched.has(unitId));
     if (missing.length > 0) {
-      problems.push(`Each signable unit of the stage left out of the proposal needs a finding or a choice: ${missing.map(({ unitId }) => label(unitId)).join(", ")}.`);
+      problems.push(`Each signable unit of the register left out of the proposal needs a finding or a choice: ${missing.map(({ unitId }) => label(unitId)).join(", ")}.`);
     }
   }
   return problems;
@@ -647,7 +648,7 @@ const FINDINGS_PROPERTY = {
     type: "object",
     properties: {
       units: { type: "array", minItems: 1, items: { type: "object", properties: NOTED_UNIT_PROPERTIES, required: ["item"], additionalProperties: false }, description: "Every unit that breaks the rule this way." },
-      rule: { type: "string", minLength: 1, description: "The rule they break, exactly as get_stage_rules publishes it among a kind's rules or the shared rules." },
+      rule: { type: "string", minLength: 1, description: "The rule they break, exactly as get_register_rules publishes it among a kind's rules or the shared rules." },
       how: { type: "string", minLength: 1, description: "How they break the rule." },
     },
     required: ["units", "rule", "how"],
@@ -657,7 +658,7 @@ const FINDINGS_PROPERTY = {
 
 const CHOICES_PROPERTY = {
   type: "array",
-  description: `Only in a reply to a thread asking for a proposal: for each unit of the stage that can be signed in a set and that you leave out because it makes a choice the items it rests on leave open to more than one reasonable answer, that choice. The spec owner sees it on the unit while the unit is unchanged. ${PROPOSAL_RULE}`,
+  description: `Only in a reply to a thread asking for a proposal: for each unit of the register that can be signed in a set and that you leave out because it makes a choice the items it rests on leave open to more than one reasonable answer, that choice. The spec owner sees it on the unit while the unit is unchanged. ${PROPOSAL_RULE}`,
   items: {
     type: "object",
     properties: { ...NOTED_UNIT_PROPERTIES, choice: { type: "string", minLength: 1, description: "The choice the unit makes, which is the spec owner's to decide." } },
@@ -668,7 +669,7 @@ const CHOICES_PROPERTY = {
 
 const PROPOSAL_PROPERTY = {
   type: "array",
-  description: `Required in a reply to a thread asking for a proposal, and refused in any other: the units of the thread's stage, each signable and of what its stage lets be signed in a set, that the spec owner can sign in one act as you reviewed them; an empty list when you leave every unit out. Every such unit you leave out needs a finding or a choice, unless this reply's own changes touch it. ${PROPOSAL_RULE}`,
+  description: `Required in a reply to a thread asking for a proposal, and refused in any other: the units of the thread's register, each signable and of what its register lets be signed in a set, that the spec owner can sign in one act as you reviewed them; an empty list when you leave every unit out. Every such unit you leave out needs a finding or a choice, unless this reply's own changes touch it. ${PROPOSAL_RULE}`,
   items: { type: "object", properties: NOTED_UNIT_PROPERTIES, required: ["item"], additionalProperties: false },
 };
 
@@ -732,14 +733,15 @@ function parsePointerTarget(store: Store, scope: WorkScope, value: unknown, chan
   const own = store.locate(named.id);
   const linked = own == null ? store.linkedModules.find((other) => other.lookup.locateItem(named.id) != null) : undefined;
   const moduleName = own == null ? (linked?.name ?? null) : null;
-  const itemStage = own?.stage ?? linked?.lookup.locateItem(named.id)?.stage;
-  if (itemStage == null) throw nothing();
-  if (unit === "item") return { kind: "unit", unit: { module: moduleName, stage: itemStage, unitId: named.id }, name };
-  if (!store.workflow.isStage(value.stage)) throw nothing();
-  const unitId = unit === "coverage" ? coverageUnitId(value.stage, named.id) : impactUnitId(value.stage, named.id);
+  const itemRegister = own?.register ?? linked?.lookup.locateItem(named.id)?.register;
+  if (itemRegister == null) throw nothing();
+  if (unit === "item") return { kind: "unit", unit: { module: moduleName, register: itemRegister, unitId: named.id }, name };
+  const stage = value.stage;
+  if (typeof stage !== "string" || !store.workflow.isStage(stage)) throw nothing();
+  const unitId = unit === "coverage" ? coverageUnitId(stage, named.id) : impactUnitId(stage, named.id);
   const holder = moduleName == null ? store : scope.otherModule?.(moduleName).store;
   if (holder?.unitState(unitId) == null) throw nothing();
-  return { kind: "unit", unit: { module: moduleName, stage: value.stage, unitId }, name };
+  return { kind: "unit", unit: { module: moduleName, register: stage, unitId }, name };
 }
 
 /**
@@ -774,7 +776,7 @@ function pointOut(store: Store, scope: WorkScope, pointer: Pointer, changes: rea
   const resolved = pointer.targets.map((target): { unit: PointedUnit; name: string } => {
     if (target.kind === "unit") return target;
     const itemId = addedByChange(changes, added, target.change)!;
-    return { unit: { module: null, stage: store.locate(itemId)!.stage, unitId: itemId }, name: store.codeOf(itemId)! };
+    return { unit: { module: null, register: store.locate(itemId)!.register, unitId: itemId }, name: store.codeOf(itemId)! };
   });
   // A unit of the module the call works on is named by that module, which need not be the one shown.
   scope.pointOut?.(resolved.map(({ unit }) => ({ ...unit, module: unit.module ?? scope.moduleName ?? null })), pointer.text);
@@ -784,8 +786,8 @@ function pointOut(store: Store, scope: WorkScope, pointer: Pointer, changes: rea
 /** Every item's code, by id, as a write names them before it runs. */
 function codesNow(store: Store): Map<string, string> {
   const codes = new Map<string, string>();
-  for (const stage of store.workflow.stageIds) {
-    for (const { id } of store.itemsOf(stage)) {
+  for (const register of store.workflow.registerIds) {
+    for (const { id } of store.itemsOf(register)) {
       const code = store.codeOf(id);
       if (code != null) codes.set(id, code);
     }
@@ -815,7 +817,7 @@ function outcomeLines(store: Store, outcome: ChangeOutcome, codesBefore: Readonl
   ];
 }
 
-const STAGE_PROPERTY = { type: "string", description: "A stage id, as get_workflow_state lists them." };
+const REGISTER_PROPERTY = { type: "string", description: "A register id, as get_workflow_state lists them." };
 
 /** The desk and the module a call works on, as the desk names it; null while the project has no desk. */
 function deskOf(scope: WorkScope): { desk: Desk; moduleId: string } | null {
@@ -880,19 +882,19 @@ function assignedNamedBy(tool: AgentTool, args: Arguments, scope: WorkScope, age
   return scope.desk.requireAssigned(agent.id, value);
 }
 
-/** The stages a write would close: open before it and closed after, tried on a copy of the module. */
-function stagesClosedBy(store: Store, changes: readonly ItemChange[]): string[] {
+/** The registers a write would close: open before it and closed after, tried on a copy of the module. */
+function registersClosedBy(store: Store, changes: readonly ItemChange[]): string[] {
   const trial = getType(store).create(getSnapshot(store)) as Store;
   trial.setLinkedModules(store.linkedModules);
   trial.writeItemsUnchecked([...changes]);
-  return store.workflow.stageIds.filter((stage) => store.stageOpen(stage) && !trial.stageOpen(stage));
+  return store.workflow.registerIds.filter((register) => !store.isClosed(register) && trial.isClosed(register));
 }
 
-/** The stage each change changes. */
-function stagesChangedBy(store: Store, changes: readonly ItemChange[]): string[] {
+/** The register each change changes. */
+function registersChangedBy(store: Store, changes: readonly ItemChange[]): string[] {
   return [...new Set(changes.flatMap((change) => {
-    const stage = change.type === "add" ? change.stage : store.locate(change.item)?.stage;
-    return stage == null ? [] : [stage];
+    const register = change.type === "add" ? change.register : store.locate(change.item)?.register;
+    return register == null ? [] : [register];
   }))];
 }
 
@@ -921,26 +923,25 @@ const workflowStateTool: AgentTool = {
   description: {
     name: "get_workflow_state",
     description:
-      "Get a module's workflow state: the one the spec owner has open, or the one module names. It says whether every stage is complete, and for each stage whether it is open (every stage it builds on is complete, so it can be written, signed and discussed) or closed, its progress (empty, in progress, complete), how many of its items, coverages and impacts are approved out of how many, what in it is signable, whether its items, and whether its coverages and impacts, can be signed in a set (signedInSet), and its open threads. Its open threads include those on the stage itself. threadsAssignedToYou lists the threads of the module you read that the spec owner assigned to you, each with the id of its assignment, which you pass back, its thread and what it asks: an answer to the spec owner's message, or the update or a review of the thread's stage. Items are named by the codes of codesVersion. Pass module to read another module's state.",
+      "Get a module's workflow state: the one the spec owner has open, or the one module names. It says whether every register is complete, and for each register its kind (stage, or another kind of register, which is never closed), for a stage whether it is open (every stage it builds on is complete, so it can be written, signed and discussed) or closed, its progress (empty, in progress, complete), how many of its items, coverages and impacts are approved out of how many, what in it is signable, whether its items, and whether its coverages and impacts, can be signed in a set (signedInSet), and its open threads. Its open threads include those on the register itself. threadsAssignedToYou lists the threads of the module you read that the spec owner assigned to you, each with the id of its assignment, which you pass back, its thread and what it asks: an answer to the spec owner's message, or the update or a review of the thread's register. Items are named by the codes of codesVersion. Pass module to read another module's state.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
   },
   inModule: true,
   run: (store, _args, scope, agent) => {
     const mine = assignedToCaller(store, scope, agent);
     const reading = readingOf(scope, agent);
-    const stages = store.workflow.stageIds.map((stage) => {
-      const summary = store.stageSummary(stage);
-      const definition = store.workflow.stage(stage);
+    const registers = store.workflow.registerIds.map((register) => {
+      const summary = store.registerSummary(register);
+      const definition = store.workflow.register(register);
       return {
-        stage,
+        register,
         label: definition.label,
-        buildsOn: definition.buildsOn,
-        state: summary.open ? "open" : "closed",
-        progress: STAGE_PROGRESS_LABELS[summary.progress],
+        ...(definition.kind === "stage" ? { kind: "stage", buildsOn: definition.buildsOn, state: summary.open === true ? "open" : "closed" } : { kind: definition.kind.name }),
+        progress: REGISTER_PROGRESS_LABELS[summary.progress],
         approved: `${summary.approved} of ${summary.total}`,
         signable: summary.signable,
         signedInSet: definition.signedInSet,
-        openThreads: store.threadsOfStage(stage).filter(({ resolution }) => resolution == null).map((thread) => threadView(store, scope, thread, reading)),
+        openThreads: store.threadsOfRegister(register).filter(({ resolution }) => resolution == null).map((thread) => threadView(store, scope, thread, reading)),
       };
     });
     return JSON.stringify({
@@ -948,26 +949,26 @@ const workflowStateTool: AgentTool = {
       otherModules: store.linkedModules.filter(({ level }) => level !== "product").map(({ name }) => name),
       codesVersion: store.codesVersion,
       complete: store.isComplete,
-      stages,
+      registers,
       threadsAssignedToYou: mine.map(({ thread, waiting }) => ({
         id: waiting.holder.assignmentId,
         asks:
           waiting.kind === "message"
             ? "an answer to the spec owner's message"
             : waiting.kind === "update"
-              ? "the update of the stage"
+              ? "the update of the register"
               : asksForProposal(store, thread)
-                ? `a review of the stage, with a proposal: answer with findings, choices and proposal. ${PROPOSAL_RULE}`
-                : "a review of the stage",
+                ? `a review of the register, with a proposal: answer with findings, choices and proposal. ${PROPOSAL_RULE}`
+                : "a review of the register",
         threadId: thread.id,
         ...threadUnit(store, thread),
-        stage: thread.stage,
+        register: thread.register,
       })),
     });
   },
 };
 
-/** A field as get_stage_rules describes it, a record's fields within it. */
+/** A field as get_register_rules describes it, a record's fields within it. */
 function fieldView(field: FieldDefinition): Record<string, unknown> {
   return {
     name: field.name,
@@ -982,21 +983,22 @@ function fieldView(field: FieldDefinition): Record<string, unknown> {
   };
 }
 
-const stageRulesTool: AgentTool = {
+const registerRulesTool: AgentTool = {
   makes: null,
   description: {
-    name: "get_stage_rules",
+    name: "get_register_rules",
     description:
-      "Read the published rules of each kind of item one stage holds, the same the spec owner reads and signs against, and the shared rules every kind follows. For each kind: the question its items answer, which decides what belongs in an item of it; its own rules; its code and fields; the kinds of the stages it builds on whose coverage its items give; what it must reference: for each entry, at least one item of any of its kinds, and with when only an item whose field holds that option, such as a requirement whose type is constraint; the kinds it never references; the single items it counts as referencing or depending on without listing them; an example of its fields where the shape is not plain; and examples: one item of the kind, then items of other kinds, or wrong items of the same kind, that could pass for one, each with why it is not. Each field has a type: text; choice, one of its options; flag, true or false; texts, a list of texts; items, a list of codes of the kind it chooses, or one code, never a list, when single, which count as the item's references when that kind is in a stage this stage builds on, or as its dependencies when it is in this stage, and are never listed again in references or dependencies; record, an object of its own fields, or null for none; records, a list of such objects, one per entry. A field with shownAfter holds only what follows those words. A refused write names the field by its place, such as \"AT-01, Then step 2: Comparison\". Read them before writing a stage.",
-    inputSchema: { type: "object", properties: { stage: STAGE_PROPERTY }, required: ["stage"], additionalProperties: false },
+      "Read the published rules of each kind of item one register holds, the same the spec owner reads and signs against, and the shared rules every kind follows. For each kind: the question its items answer, which decides what belongs in an item of it; its own rules; its code and fields; the kinds of the stages it builds on whose coverage its items give; what it must reference: for each entry, at least one item of any of its kinds, and with when only an item whose field holds that option, such as a requirement whose type is constraint; the kinds it never references; the single items it counts as referencing or depending on without listing them; an example of its fields where the shape is not plain; and examples: one item of the kind, then items of other kinds, or wrong items of the same kind, that could pass for one, each with why it is not. Each field has a type: text; choice, one of its options; flag, true or false; texts, a list of texts; items, a list of codes of the kind it chooses, or one code, never a list, when single, which count as the item's references when that kind is in a stage this stage builds on, or as its dependencies when it is in this register, and are never listed again in references or dependencies; record, an object of its own fields, or null for none; records, a list of such objects, one per entry. A field with shownAfter holds only what follows those words. A refused write names the field by its place, such as \"AT-01, Then step 2: Comparison\". Read them before writing a register.",
+    inputSchema: { type: "object", properties: { register: REGISTER_PROPERTY }, required: ["register"], additionalProperties: false },
   },
   run: (store, args) => {
-    const stage = store.workflow.stage(stageNamed(store, args.stage));
+    const register = store.workflow.register(registerNamed(store, args.register));
     return JSON.stringify({
-      stage: stage.id,
-      label: stage.label,
-      buildsOn: stage.buildsOn,
-      kinds: stage.kinds.map((kind) => {
+      register: register.id,
+      label: register.label,
+      ...(register.kind === "stage" ? { buildsOn: register.buildsOn } : {}),
+      kinds: register.kinds.map((kind) => {
+        const stageKind = store.workflow.stageKind(kind.kind);
         const published = store.workflow.publishedRules(kind.kind);
         return {
           kind: kind.kind,
@@ -1006,12 +1008,12 @@ const stageRulesTool: AgentTool = {
           code: kind.code,
           ...(kind.single ? { single: true } : {}),
           fields: kind.fields.map(fieldView),
-          ...(kind.covers == null ? {} : { covers: kind.covers }),
-          ...(kind.mustReference == null
+          ...(stageKind?.covers == null ? {} : { covers: stageKind.covers }),
+          ...(stageKind?.mustReference == null
             ? {}
-            : { mustReference: kind.mustReference.map((rule) => ({ atLeastOneOf: rule.kinds, ...(rule.when == null ? {} : { when: rule.when }) })) }),
-          ...(kind.mayNotReference == null ? {} : { neverReferences: kind.mayNotReference }),
-          ...(kind.referencesSingle == null ? {} : { countsAsReferencing: kind.referencesSingle }),
+            : { mustReference: stageKind.mustReference.map((rule) => ({ atLeastOneOf: rule.kinds, ...(rule.when == null ? {} : { when: rule.when }) })) }),
+          ...(stageKind?.mayNotReference == null ? {} : { neverReferences: stageKind.mayNotReference }),
+          ...(stageKind?.referencesSingle == null ? {} : { countsAsReferencing: stageKind.referencesSingle }),
           ...(kind.dependsOnSingle == null ? {} : { countsAsDependingOn: kind.dependsOnSingle }),
           ...(kind.example == null ? {} : { exampleFields: kind.example }),
           examples: {
@@ -1020,7 +1022,7 @@ const stageRulesTool: AgentTool = {
           },
         };
       }),
-      sharedRules: store.workflow.sharedRules,
+      sharedRules: store.workflow.sharedRules(register.id),
     });
   },
 };
@@ -1040,34 +1042,34 @@ const itemsTool: AgentTool = {
   description: {
     name: "get_items",
     description:
-      "List one stage's items in the order the page shows them, with the codesVersion a write naming them by code sends back: each with its code and id, kind, whether it is approved and if not why, its text as the spec owner reads it, its fields (an items field as codes), its references and dependencies by code (another module's as \"Module name/CODE\"), what makes it out of date, which items it makes out of date, who signed it, what its last signature covered where that differs from it now (sinceSigned), and its open thread. Read without items to also get the stage's coverages and impacts. Pass items, as codes or ids, to read only those. Pass module to read a stage of another module without opening it, such as to mention one of its items: the codes are then that module's, written \"Module name/CODE\" from the open module, and the codesVersion is that module's.",
+      "List one register's items in the order the page shows them, with the codesVersion a write naming them by code sends back: each with its code and id, kind, whether it is approved and if not why, its text as the spec owner reads it, its fields (an items field as codes), its references and dependencies by code (another module's as \"Module name/CODE\"), what makes it out of date, which items it makes out of date, who signed it, what its last signature covered where that differs from it now (sinceSigned), and its open thread. Read without items to also get the register's coverages and impacts. Pass items, as codes or ids, to read only those. Pass module to read a register of another module without opening it, such as to mention one of its items: the codes are then that module's, written \"Module name/CODE\" from the open module, and the codesVersion is that module's.",
     inputSchema: {
       type: "object",
       properties: {
-        stage: STAGE_PROPERTY,
-        items: { type: "array", items: { type: "string" }, description: "Codes or ids of the items to read; all of the stage's items when left out." },
+        register: REGISTER_PROPERTY,
+        items: { type: "array", items: { type: "string" }, description: "Codes or ids of the items to read; all of the register's items when left out." },
       },
-      required: ["stage"],
+      required: ["register"],
       additionalProperties: false,
     },
   },
   inModule: true,
   run: (store, args, scope) => {
-    const stage = stageNamed(store, args.stage);
-    const all = store.itemsOf(stage).map(({ id }) => id);
+    const register = registerNamed(store, args.register);
+    const all = store.itemsOf(register).map(({ id }) => id);
     const wanted = optionalStrings(args, "items", "get_items");
     const chosen = wanted == null
       ? all
       : wanted.map((name) => {
           const id = store.itemNamed(name);
-          if (id == null || !all.includes(id)) throw new UserFacingError(`${store.stageLabel(stage)} has no item ${name}.`);
+          if (id == null || !all.includes(id)) throw new UserFacingError(`${store.registerLabel(register)} has no item ${name}.`);
           return id;
         });
     return JSON.stringify({
-      stage,
+      register,
       codesVersion: store.codesVersion,
       items: chosen.map((id) => ({ ...itemView(store, id), ...itemDetails(store, scope, id) })),
-      ...(wanted == null ? coverageAndImpactViews(store, stage) : {}),
+      ...(wanted == null ? coverageAndImpactViews(store, register) : {}),
     });
   },
 };
@@ -1078,7 +1080,7 @@ const threadTool: AgentTool = {
   description: {
     name: "get_thread",
     description:
-      "Read one thread, open or resolved: whom it waits for; what it is on, a unit or the stage itself, and for a thread opened by asking for its stage to be updated or reviewed, what it asks; every message, with who wrote it, when, and the findings it gives, each with its item, the rule and how, and whether the item changed since; for an item, the item as get_items gives it; for a removed unit, what it said when it was removed (removedUnitText), by which a reply names it. A marked mention in a message reads [CODE](item:ID), by the item's code now, or as [removed item](item:ID) once its item is gone; any other code in a message is plain text. A channel event about a thread assigned to you names the thread.",
+      "Read one thread, open or resolved: whom it waits for; what it is on, a unit or the register itself, and for a thread opened by asking for its register to be updated or reviewed, what it asks; every message, with who wrote it, when, and the findings it gives, each with its item, the rule and how, and whether the item changed since; for an item, the item as get_items gives it; for a removed unit, what it said when it was removed (removedUnitText), by which a reply names it. A marked mention in a message reads [CODE](item:ID), by the item's code now, or as [removed item](item:ID) once its item is gone; any other code in a message is plain text. A channel event about a thread assigned to you names the thread.",
     inputSchema: {
       type: "object",
       properties: { threadId: { type: "string", description: "The thread to read." } },
@@ -1100,11 +1102,11 @@ const threadsTool: AgentTool = {
   description: {
     name: "get_threads",
     description:
-      "Read every thread of the module, open and resolved, with all their messages and their findings and, for an item, the item as get_items gives it, oldest first; pass a stage to read only its threads, including those on the stage itself and those whose unit was removed. Messages read as in get_thread.",
-    inputSchema: { type: "object", properties: { stage: STAGE_PROPERTY }, additionalProperties: false },
+      "Read every thread of the module, open and resolved, with all their messages and their findings and, for an item, the item as get_items gives it, oldest first; pass a register to read only its threads, including those on the register itself and those whose unit was removed. Messages read as in get_thread.",
+    inputSchema: { type: "object", properties: { register: REGISTER_PROPERTY }, additionalProperties: false },
   },
   run: (store, args, scope, agent) => {
-    const threads = args.stage == null ? store.threads : store.threadsOfStage(stageNamed(store, args.stage));
+    const threads = args.register == null ? store.threads : store.threadsOfRegister(registerNamed(store, args.register));
     const reading = readingOf(scope, agent);
     return JSON.stringify(threads.map((thread) => threadWithUnit(store, scope, thread, reading)));
   },
@@ -1128,7 +1130,7 @@ const writeTool: AgentTool = {
   description: {
     name: "write_items",
     description:
-      "Write, change and remove items of any open stages, all or none, following the published rules of each kind of item, from get_stage_rules. Name items by the codes of the codesVersion you send. An item missing a required field, referencing none of a kind it must reference, or breaking a rule of its kind (such as a name another item already has, a value of the wrong type, or an operation a step does not offer), is refused with each problem; the rules are checked once all the changes are applied, so their order does not matter. One write never changes a stage together with a stage that builds on it: change the earlier stage, and the later one once the earlier is complete again. Name an item this write adds, wherever a code goes, as \"change:N\", N being the place of its add change among the changes, counting from 1, so one write can add items that name each other. An added or changed item rests on the current versions of what it references and depends on; an item changed to exactly what it was stays as it was. Removing a signed item proposes its removal, which the spec owner signs; an item never signed is removed at once. Changing an item proposed for removal withdraws the removal, even when the change leaves it exactly as it was. A reference links to an item of a stage this stage builds on; a dependency links to an item of the same stage, or of another module as \"Module name/CODE\" in the same stage or one it builds on. The reply names each item by the code you named it by, with its new code where that moved, and an added item by its new code. Pass answers to reply, with findings, to the threads assigned to you that these changes answer, and pointTo to point the spec owner to a set of items, coverages and impacts that need them. Only the spec owner signs and resolves threads.",
+      "Write, change and remove items of any registers that are not closed stages, all or none, following the published rules of each kind of item, from get_register_rules. Name items by the codes of the codesVersion you send. An item missing a required field, referencing none of a kind it must reference, or breaking a rule of its kind (such as a name another item already has, a value of the wrong type, or an operation a step does not offer), is refused with each problem; the rules are checked once all the changes are applied, so their order does not matter. One write never changes a stage together with a stage that builds on it: change the earlier stage, and the later one once the earlier is complete again. Name an item this write adds, wherever a code goes, as \"change:N\", N being the place of its add change among the changes, counting from 1, so one write can add items that name each other. An added or changed item rests on the current versions of what it references and depends on; an item changed to exactly what it was stays as it was. Removing a signed item proposes its removal, which the spec owner signs; an item never signed is removed at once. Changing an item proposed for removal withdraws the removal, even when the change leaves it exactly as it was. A reference links to an item of a stage this stage builds on; a dependency links to an item the kind of its register lets it depend on, as get_register_rules publishes in the shared rules, one of another module written as \"Module name/CODE\". The reply names each item by the code you named it by, with its new code where that moved, and an added item by its new code. Pass answers to reply, with findings, to the threads assigned to you that these changes answer, and pointTo to point the spec owner to a set of items, coverages and impacts that need them. Only the spec owner signs and resolves threads.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1139,12 +1141,12 @@ const writeTool: AgentTool = {
             type: "object",
             properties: {
               action: { type: "string", enum: ["add", "change", "remove"] },
-              stage: { type: "string", description: "For add: the stage id." },
-              kind: { type: "string", description: "For add: the kind of item, when the stage holds several." },
+              register: { type: "string", description: "For add: the register id." },
+              kind: { type: "string", description: "For add: the kind of item, when the register holds several." },
               item: { type: "string", description: "For change and remove: the item's code." },
               fields: {
                 type: "object",
-                description: "For add and change: the item's fields by name, as get_stage_rules lists them: a text or choice field as text, a flag as true or false, a texts field as a list of texts, an items field as a list of codes, or one code when single, each code or \"change:N\" for an item this write adds, a record field as an object of its fields, a records field as a list of such objects, items fields within them as codes too; such as a user story's {\"targetUsers\": [\"USR-01\"], \"outcome\": \"…\", \"reason\": \"…\", \"priority\": \"P1\"}. get_stage_rules gives an example of the fields of an operation and of an abstract test. null empties an optional field. A change replaces only the fields it names, a records field as a whole.",
+                description: "For add and change: the item's fields by name, as get_register_rules lists them: a text or choice field as text, a flag as true or false, a texts field as a list of texts, an items field as a list of codes, or one code when single, each code or \"change:N\" for an item this write adds, a record field as an object of its fields, a records field as a list of such objects, items fields within them as codes too; such as a user story's {\"targetUsers\": [\"USR-01\"], \"outcome\": \"…\", \"reason\": \"…\", \"priority\": \"P1\"}. get_register_rules gives an example of the fields of an operation and of an abstract test. null empties an optional field. A change replaces only the fields it names, a records field as a whole.",
               },
               references: { type: "array", items: { type: "string" }, description: "Codes of the items it references, besides those its items fields choose, or \"change:N\" for an item this write adds; a change replaces them all." },
               dependencies: { type: "array", items: { type: "string" }, description: "Codes of the items it depends on, or \"change:N\" for an item this write adds; a change replaces them all." },
@@ -1173,11 +1175,11 @@ const writeTool: AgentTool = {
     const pointer = parsePointer(store, scope, args.pointTo, changes);
     const found = deskOf(scope);
     if (found != null && agent != null) {
-      const stages = stagesChangedBy(store, changes);
+      const registers = registersChangedBy(store, changes);
       const othersHold = found.desk.held().some((waiting) => waiting.moduleId === found.moduleId && waiting.holder.agentId !== agent.id);
       const problems = found.desk.writeProblems(
         agent.id,
-        { moduleId: found.moduleId, stages, closes: othersHold && changes.length > 0 ? stagesClosedBy(store, changes) : [], answers: answers.map(({ threadId }) => threadId) },
+        { moduleId: found.moduleId, registers, closes: othersHold && changes.length > 0 ? registersClosedBy(store, changes) : [], answers: answers.map(({ threadId }) => threadId) },
         scope.labelOf ?? ((agentId) => agentId),
       );
       if (problems.length > 0) throw new UserFacingError(problems.join("\n"));
@@ -1231,39 +1233,39 @@ const reorderTool: AgentTool = {
   description: {
     name: "reorder_items",
     description:
-      "Put the items of one open stage in the order the page shows them, all or none. Name every item the stage holds, by code, once each, in the order you want, including one proposed for removal or waiting for impacts; get_items lists them. Reordering changes no item's fields, references, dependencies, version or signature, and needs no signature. Codes are positions, so a moved item may get another code: the reply names each item whose code changed. A reorder changes codesVersion; read get_items again before naming items or relying on their order.",
+      "Put the items of one register that is not a closed stage in the order the page shows them, all or none. Name every item the register holds, by code, once each, in the order you want, including one proposed for removal or waiting for impacts; get_items lists them. Reordering changes no item's fields, references, dependencies, version or signature, and needs no signature. Codes are positions, so a moved item may get another code: the reply names each item whose code changed. A reorder changes codesVersion; read get_items again before naming items or relying on their order.",
     inputSchema: {
       type: "object",
       properties: {
         codesVersion: { type: "string", description: "The codesVersion of the get_items or get_workflow_state read the codes come from." },
-        stage: STAGE_PROPERTY,
+        register: REGISTER_PROPERTY,
         order: {
           type: "array",
           items: { type: "string" },
-          description: "Every code of the stage's items, once each, in the order the page should show them.",
+          description: "Every code of the register's items, once each, in the order the page should show them.",
         },
       },
-      required: ["codesVersion", "stage", "order"],
+      required: ["codesVersion", "register", "order"],
       additionalProperties: false,
     },
   },
   run: (store, args, scope, agent) => {
     requireCodesVersion(store, args);
-    const stage = stageNamed(store, args.stage);
+    const register = registerNamed(store, args.register);
     const found = deskOf(scope);
     if (found != null && agent != null) {
-      const problems = found.desk.writeProblems(agent.id, { moduleId: found.moduleId, stages: [stage], closes: [], answers: [] }, scope.labelOf ?? ((agentId) => agentId));
+      const problems = found.desk.writeProblems(agent.id, { moduleId: found.moduleId, registers: [register], closes: [], answers: [] }, scope.labelOf ?? ((agentId) => agentId));
       if (problems.length > 0) throw new UserFacingError(problems.join("\n"));
     }
     const codes = optionalStrings(args, "order", "reorder_items");
     if (codes == null) throw new UserFacingError("order must be a list of codes.");
     const itemIds = codes.map((code) => {
       const id = store.itemNamed(code);
-      if (id == null) throw new UserFacingError(`${store.stageLabel(stage)} has no item ${code}.`);
+      if (id == null) throw new UserFacingError(`${store.registerLabel(register)} has no item ${code}.`);
       return id;
     });
-    const outcome = store.reorderItems(stage, itemIds);
-    const label = store.stageLabel(stage);
+    const outcome = store.reorderItems(register, itemIds);
+    const label = store.registerLabel(register);
     if (!outcome.reordered) return `${label} is already in that order.`;
     const moved = outcome.recoded.length === 0
       ? "No codes moved."
@@ -1278,7 +1280,7 @@ const replyTool: AgentTool = {
   description: {
     name: "reply_to_thread",
     description:
-      `Add a message to an open thread of an open stage, on a unit or on the stage itself, without changing items, such as to ask what the spec owner means, to say why the unit should stay as it is, or to answer a thread asking to review a stage with findings and, where it asks for one, choices and a proposal. A message of the agent the thread is assigned to answers it, which ends the assignment; any other agent's leaves it waiting with the agent it is assigned to, who is told of it, and may give no findings. To answer with changes, use write_items with answers. Pass pointTo to point the spec owner to a set of items, coverages and impacts that need them. Only the spec owner resolves a thread. ${replyRulesText()}`,
+      `Add a message to an open thread of a register that is not a closed stage, on a unit or on the register itself, without changing items, such as to ask what the spec owner means, to say why the unit should stay as it is, or to answer a thread asking to review a register with findings and, where it asks for one, choices and a proposal. A message of the agent the thread is assigned to answers it, which ends the assignment; any other agent's leaves it waiting with the agent it is assigned to, who is told of it, and may give no findings. To answer with changes, use write_items with answers. Pass pointTo to point the spec owner to a set of items, coverages and impacts that need them. Only the spec owner resolves a thread. ${replyRulesText()}`,
     inputSchema: {
       type: "object",
       properties: {
@@ -1332,7 +1334,7 @@ const createModuleTool: AgentTool = {
   description: {
     name: "create_module",
     description:
-      "Create a module the spec owner asked for, empty at its first stage. The spec owner's page stays where it is; pass module with the new module's name to read and write it.",
+      "Create a module the spec owner asked for, empty. The spec owner's page stays where it is; pass module with the new module's name to read and write it.",
     inputSchema: {
       type: "object",
       properties: { name: { type: "string", minLength: 1, description: "The module's name, as the spec owner gave it." } },
@@ -1375,7 +1377,7 @@ const reportCannotAnswerTool: AgentTool = {
   },
 };
 
-const READ_TOOLS: readonly AgentTool[] = [workflowStateTool, stageRulesTool, itemsTool, threadTool, threadsTool];
+const READ_TOOLS: readonly AgentTool[] = [workflowStateTool, registerRulesTool, itemsTool, threadTool, threadsTool];
 
 /** The read tools other modules give, each working on the module a call names, as get_items does. */
 function addedReadTools(scope: WorkScope): AgentTool[] {

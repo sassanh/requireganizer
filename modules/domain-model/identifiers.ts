@@ -1,4 +1,4 @@
-/** The model stage: a module's own model in each module, and the product-wide model at the product level. */
+/** The model register: a module's own model in each module, and the product-wide model at the product level. */
 export const MODEL = "domain-model";
 
 export const THING = "thing";

@@ -93,8 +93,8 @@ export interface TextsFieldDefinition extends FieldBase {
 
 /**
  * A choice of items of one kind, by id: of a basis stage, which the item
- * counts as referencing, or of its own stage, which it counts as depending
- * on, so its links never list them again.
+ * counts as referencing, or of its own register, which it counts as
+ * depending on, so its links never list them again.
  */
 export interface ItemsFieldDefinition extends FieldBase {
   type: "items";
@@ -106,9 +106,8 @@ export interface ItemsFieldDefinition extends FieldBase {
   single?: boolean;
   /**
    * Whether, in a module, it also chooses items of its kind that the
-   * product level holds in a stage every stage may depend on, which the
-   * item counts as depending on; it chooses only its module's own when left
-   * out.
+   * product level holds and the item may depend on, which the item counts
+   * as depending on; it chooses only its module's own when left out.
    */
   productLevelToo?: boolean;
   /** The items it offers where it sits, by id, when they depend on the rest of the item. */
@@ -244,7 +243,7 @@ export interface ItemNames {
   foundBy(parts: ShownParts): readonly string[];
 }
 
-/** One kind of item a stage holds, such as user stories. */
+/** One kind of item a register holds, such as user stories. */
 export interface ItemKindDefinition {
   kind: string;
   /** The singular name, such as "User story". */
@@ -262,15 +261,7 @@ export interface ItemKindDefinition {
   /** Its own published rules, each a sentence, after its question; every kind also publishes the shared rules. */
   rules: readonly string[];
   fields: readonly FieldDefinition[];
-  /** Kinds of a basis stage whose items' coverage its items give: the coverage of each such item is asked in its stage. */
-  covers?: readonly string[];
-  /** What an item must reference, through its references or an items field: each entry that applies to it, at least one item of any of its kinds. */
-  mustReference?: readonly ReferenceRule[];
-  /** Kinds of a basis stage whose items an item never references. */
-  mayNotReference?: readonly string[];
-  /** Single kinds of a basis stage whose item every item of this kind counts as referencing, without listing it. */
-  referencesSingle?: readonly string[];
-  /** Single kinds of its own stage whose item every item of this kind counts as depending on, without listing it. */
+  /** Single kinds of its own register whose item every item of this kind counts as depending on, without listing it. */
   dependsOnSingle?: readonly string[];
   /**
    * The item's problems that span fields or items, beyond each field's
@@ -291,30 +282,115 @@ export interface ItemKindDefinition {
   mark?: string;
 }
 
-export interface StageDefinition {
+/** A kind of item a stage holds: what its items cover and reference of the stages the stage builds on. */
+export interface StageItemKindDefinition extends ItemKindDefinition {
+  /** Kinds of a basis stage whose items' coverage its items give: the coverage of each such item is asked in its stage. */
+  covers?: readonly string[];
+  /** What an item must reference, through its references or an items field: each entry that applies to it, at least one item of any of its kinds. */
+  mustReference?: readonly ReferenceRule[];
+  /** Kinds of a basis stage whose items an item never references. */
+  mayNotReference?: readonly string[];
+  /** Single kinds of a basis stage whose item every item of this kind counts as referencing, without listing it. */
+  referencesSingle?: readonly string[];
+}
+
+/**
+ * Whose registers hold an item that a dependency names, from where the
+ * depending item is: its own module, or the product level for an item of
+ * the product level; the product level; or another module.
+ */
+export type DependencyOwner = "own" | "product level" | "another module";
+
+/** Which registers of those owners: the one of the depending item's register, or every register of a kind other than stage. */
+export type DependableRegisters = "own" | "not stages";
+
+/** Which registers an item of a stage may depend on: also the stages its stage builds on, directly or through other stages. */
+type StageDependableRegisters = DependableRegisters | "own or built on";
+
+/** One place an item of a register may depend on items of: registers of some owners. */
+export interface DependencyPlace<Registers extends string = DependableRegisters> {
+  registers: Registers;
+  owners: readonly DependencyOwner[];
+}
+
+/** A kind of register other than stage, as a module defines it: what the items of its registers may depend on. */
+export interface RegisterKind {
+  /** Its name in a published rule, such as "glossary". */
+  name: string;
+  /** The places whose items the items of its registers may depend on, and no other. */
+  dependencies: readonly DependencyPlace[];
+}
+
+interface RegisterBase<Kind extends ItemKindDefinition> {
   id: string;
   label: string;
-  /** The stages it builds on directly. Which kinds of their items it covers, its kinds say. */
-  buildsOn: readonly string[];
-  kinds: readonly ItemKindDefinition[];
+  kinds: readonly Kind[];
   /** Whether its items, and whether its coverages and impacts, can be signed in a set an agent proposes. */
   signedInSet: { items: boolean; coveragesAndImpacts: boolean };
-  /** Whether an item of every stage of its module may depend on its items; only its own stage's may when left out. */
-  everyStageMayDependOn?: boolean;
-  /** Whether it may be complete while it holds no item; it may not when left out. */
-  completeWhileEmpty?: boolean;
   /**
-   * Whether it keeps its items from other modules: no item of another
-   * module may depend on them or mention them. An item of another module in
-   * the same stage, or in one building on it, may when left out.
-   */
-  keptFromOtherModules?: boolean;
-  /**
-   * Whether the page names the stage of a module's item after the module
-   * that holds it, such as "Finance's domain model"; by its label alone when
-   * left out.
+   * Whether the page names the register of a module's item after the
+   * module that holds it, such as "Finance's glossary"; by its label
+   * alone when left out.
    */
   namedByModule?: boolean;
+}
+
+/**
+ * A stage: the one kind of register on the chain. Only a stage builds on
+ * stages, covers kinds of their items, asks for coverages and impacts, is
+ * open or closed, and needs an item to be complete.
+ */
+export interface StageDefinition extends RegisterBase<StageItemKindDefinition> {
+  kind: "stage";
+  /** The stages it builds on directly. Which kinds of their items it covers, its kinds say. */
+  buildsOn: readonly string[];
+}
+
+/** A register of a kind other than stage: never closed, and complete while empty. */
+export interface OtherRegisterDefinition extends RegisterBase<ItemKindDefinition> {
+  kind: RegisterKind;
+}
+
+/** A part of a module or of the product level that holds items of given kinds, written, discussed and signed. */
+export type RegisterDefinition = StageDefinition | OtherRegisterDefinition;
+
+/** What an item of a stage may depend on: the stage kind's answer to which items its registers' items may depend on. */
+const STAGE_DEPENDENCIES: readonly DependencyPlace<StageDependableRegisters>[] = [
+  { registers: "not stages", owners: ["own", "product level"] },
+  { registers: "own", owners: ["own"] },
+  { registers: "own or built on", owners: ["another module", "product level"] },
+];
+
+/** How a published rule names an owner. */
+const OWNER_WORDS: Record<DependencyOwner, string> = {
+  own: "its own module",
+  "product level": "the product level",
+  "another module": "another module",
+};
+
+/** A list of words joined as a sentence lists them: "a", "a or b", "a, b or c". */
+function listed(words: readonly string[], separator: string, last: string): string {
+  return words.length <= 1 ? (words[0] ?? "") : `${words.slice(0, -1).join(separator)}${last}${words.at(-1)}`;
+}
+
+/**
+ * The limit on which items an item of a register of a kind, named `name`,
+ * may depend on, as one clause of a published rule, worded from the same
+ * places the system checks a dependency against.
+ */
+function dependencyLimit(name: string, places: readonly DependencyPlace<StageDependableRegisters>[]): string {
+  const registersWords = (registers: StageDependableRegisters): string => {
+    switch (registers) {
+      case "own":
+        return `its own ${name}`;
+      case "not stages":
+        return "a register of a kind other than stage";
+      case "own or built on":
+        return `its own ${name} or a stage it builds on, directly or through other stages`;
+    }
+  };
+  const clauses = places.map(({ registers, owners }) => `${registersWords(registers)}, of ${listed(owners.map((owner) => OWNER_WORDS[owner]), ", ", " or ")}`);
+  return `an item of a ${name} may depend only on an item of ${listed(clauses, "; ", "; or ")}`;
 }
 
 /** One item of a kind as its published rules show it: its text as shown, and what it holds that its text does not show. */
@@ -338,10 +414,10 @@ export interface KindExamples {
   /** One item of the kind. */
   good: KindExample;
   /**
-   * For each other kind held by its stage, by a stage its stage builds on
-   * or by a stage building on its stage, one item of that kind that could
-   * pass for an item of this kind; and any item of this kind written as
-   * something it is not.
+   * For each other kind held by its register, by a stage its register
+   * builds on or by a stage building on its register, one item of that
+   * kind that could pass for an item of this kind; and any item of this
+   * kind written as something it is not.
    */
   traps: readonly KindTrap[];
 }
@@ -354,27 +430,22 @@ export interface PublishedRules {
   examples: KindExamples;
 }
 
-/** The published rules every kind of item holds after its own. */
-const SHARED_RULES: readonly string[] = [
-  "An item states only what answers its kind's question.",
-  "Two items of the same kind never give the same answer to its question, wholly or in part.",
-  "An item serves each item it references: if the item were removed, each item it references would be less delivered.",
-  "An item names no way of building the product, unless its kind's question asks for limits set from outside the product, or an item it references, directly or through other items, names that way.",
-  "A reference links an item to an item of a stage its own stage builds on, and a dependency links it to an item it relies on: of its own stage, of another module in its stage or a stage its stage builds on unless that stage keeps its items from other modules, or of a stage of its module or of the product level that every stage may depend on.",
-  "An item is signed as it is shown. Write each item so that it can be judged on its own.",
-];
-
-/** The stages of a module, each after the stages it builds on, and the examples published with each kind's rules. */
+/** The registers of a module, each stage after the stages it builds on, and the examples published with each kind's rules. */
 export interface WorkflowDefinition {
-  stages: readonly StageDefinition[];
+  registers: readonly RegisterDefinition[];
   /** By kind. */
   examples: Readonly<Record<string, KindExamples>>;
 }
 
-/** The kinds held by a stage, by the stages it builds on directly and by the stages building on it directly. */
-function neighbourKinds(stages: readonly StageDefinition[], stage: StageDefinition): Set<string> {
-  const neighbours = stages.filter(
-    (candidate) => candidate.id === stage.id || stage.buildsOn.includes(candidate.id) || candidate.buildsOn.includes(stage.id),
+/** The stages a register builds on directly: none for a register that is not a stage. */
+function basisOf(register: RegisterDefinition): readonly string[] {
+  return register.kind === "stage" ? register.buildsOn : [];
+}
+
+/** The kinds held by a register, by the stages it builds on directly and by the stages building on it directly. */
+function neighbourKinds(registers: readonly RegisterDefinition[], register: RegisterDefinition): Set<string> {
+  const neighbours = registers.filter(
+    (candidate) => candidate.id === register.id || basisOf(register).includes(candidate.id) || basisOf(candidate).includes(register.id),
   );
   return new Set(neighbours.flatMap((candidate) => candidate.kinds.map(({ kind }) => kind)));
 }
@@ -386,61 +457,63 @@ function neighbourKinds(stages: readonly StageDefinition[], stage: StageDefiniti
  * kind next to it.
  */
 export function defineWorkflow(definition: WorkflowDefinition): WorkflowDefinition {
-  const seenStages = new Map<string, StageDefinition>();
+  const seenRegisters = new Map<string, RegisterDefinition>();
   const seenKinds = new Set<string>();
   const seenCodes = new Set<string>();
-  for (const stage of definition.stages) {
-    if (seenStages.has(stage.id)) throw new Error(`Stage ${stage.id} is defined twice.`);
-    for (const basis of stage.buildsOn) {
-      if (!seenStages.has(basis)) throw new Error(`Stage ${stage.id} builds on ${basis}, which is not defined before it.`);
+  for (const register of definition.registers) {
+    if (seenRegisters.has(register.id)) throw new Error(`Register ${register.id} is defined twice.`);
+    for (const basis of basisOf(register)) {
+      if (seenRegisters.get(basis)?.kind !== "stage") throw new Error(`Stage ${register.id} builds on ${basis}, which is not a stage defined before it.`);
     }
-    const basisKinds = new Map(
-      stage.buildsOn.flatMap((basis) => seenStages.get(basis)!.kinds.map((kind) => [kind.kind, kind] as const)),
-    );
-    const ownKinds = new Map(stage.kinds.map((kind) => [kind.kind, kind] as const));
+    const basisKinds = new Map(basisOf(register).flatMap((basis) => seenRegisters.get(basis)!.kinds.map((kind) => [kind.kind, kind] as const)));
+    const ownKinds = new Map<string, ItemKindDefinition>(register.kinds.map((kind) => [kind.kind, kind] as const));
     const coveredBy = new Map<string, string>();
-    for (const kind of stage.kinds) {
+    for (const kind of register.kinds) {
       if (seenKinds.has(kind.kind)) throw new Error(`Item kind ${kind.kind} is defined twice.`);
       for (const field of itemsFields(kind.fields)) {
         const chosen = basisKinds.get(field.of) ?? ownKinds.get(field.of);
-        if (chosen == null) throw new Error(`${kind.kind}.${field.name} chooses ${field.of}, which neither stage ${stage.id} nor a stage it builds on holds.`);
+        if (chosen == null) throw new Error(`${kind.kind}.${field.name} chooses ${field.of}, which neither register ${register.id} nor a stage it builds on holds.`);
         if (!chosen.fields.some(({ name, type }) => name === field.shows && type === "text")) {
           throw new Error(`${kind.kind}.${field.name} shows ${field.shows}, which is not a text field of ${field.of}.`);
         }
       }
-      for (const covered of kind.covers ?? []) {
-        if (!basisKinds.has(covered)) throw new Error(`${kind.kind} covers ${covered}, which no stage ${stage.id} builds on holds.`);
-        const other = coveredBy.get(covered);
-        if (other != null) throw new Error(`${kind.kind} and ${other} both cover ${covered}.`);
-        coveredBy.set(covered, kind.kind);
-      }
-      for (const rule of kind.mustReference ?? []) {
-        if (rule.kinds.length === 0) throw new Error(`${kind.kind} has a rule of what it must reference that names no kind.`);
-        if (rule.when == null) continue;
-        const { field, is } = rule.when;
-        const condition = kind.fields.find(({ name }) => name === field);
-        if (condition?.type !== "choice" || !condition.options.includes(is)) {
-          throw new Error(`${kind.kind} must reference ${rule.kinds.join(", ")} when ${field} is ${is}, which is not an option of a choice field of it.`);
-        }
-      }
-      for (const linked of [...(kind.mustReference ?? []).flatMap(({ kinds }) => kinds), ...(kind.mayNotReference ?? [])]) {
-        if (!basisKinds.has(linked)) throw new Error(`${kind.kind} names ${linked} among what it references, which no stage ${stage.id} builds on holds.`);
-      }
-      for (const single of kind.referencesSingle ?? []) {
-        if (basisKinds.get(single)?.single !== true) throw new Error(`${kind.kind} references ${single}, which is not a single kind of a stage ${stage.id} builds on.`);
-      }
       for (const single of kind.dependsOnSingle ?? []) {
-        if (ownKinds.get(single)?.single !== true) throw new Error(`${kind.kind} depends on ${single}, which is not a single kind of stage ${stage.id}.`);
+        if (ownKinds.get(single)?.single !== true) throw new Error(`${kind.kind} depends on ${single}, which is not a single kind of register ${register.id}.`);
       }
       if (seenCodes.has(kind.code)) throw new Error(`Item code ${kind.code} is defined twice.`);
       seenKinds.add(kind.kind);
       seenCodes.add(kind.code);
     }
-    seenStages.set(stage.id, stage);
+    if (register.kind === "stage") {
+      for (const kind of register.kinds) {
+        for (const covered of kind.covers ?? []) {
+          if (!basisKinds.has(covered)) throw new Error(`${kind.kind} covers ${covered}, which no stage ${register.id} builds on holds.`);
+          const other = coveredBy.get(covered);
+          if (other != null) throw new Error(`${kind.kind} and ${other} both cover ${covered}.`);
+          coveredBy.set(covered, kind.kind);
+        }
+        for (const rule of kind.mustReference ?? []) {
+          if (rule.kinds.length === 0) throw new Error(`${kind.kind} has a rule of what it must reference that names no kind.`);
+          if (rule.when == null) continue;
+          const { field, is } = rule.when;
+          const condition = kind.fields.find(({ name }) => name === field);
+          if (condition?.type !== "choice" || !condition.options.includes(is)) {
+            throw new Error(`${kind.kind} must reference ${rule.kinds.join(", ")} when ${field} is ${is}, which is not an option of a choice field of it.`);
+          }
+        }
+        for (const linked of [...(kind.mustReference ?? []).flatMap(({ kinds }) => kinds), ...(kind.mayNotReference ?? [])]) {
+          if (!basisKinds.has(linked)) throw new Error(`${kind.kind} names ${linked} among what it references, which no stage ${register.id} builds on holds.`);
+        }
+        for (const single of kind.referencesSingle ?? []) {
+          if (basisKinds.get(single)?.single !== true) throw new Error(`${kind.kind} references ${single}, which is not a single kind of a stage ${register.id} builds on.`);
+        }
+      }
+    }
+    seenRegisters.set(register.id, register);
   }
-  for (const stage of definition.stages) {
-    const neighbours = neighbourKinds(definition.stages, stage);
-    for (const { kind } of stage.kinds) {
+  for (const register of definition.registers) {
+    const neighbours = neighbourKinds(definition.registers, register);
+    for (const { kind } of register.kinds) {
       const examples = definition.examples[kind];
       if (examples == null) throw new Error(`${kind} has no examples.`);
       const trapped = examples.traps.map((trap) => trap.kind).filter((trapKind) => trapKind !== kind);
@@ -451,55 +524,120 @@ export function defineWorkflow(definition: WorkflowDefinition): WorkflowDefiniti
     }
   }
   for (const kind of Object.keys(definition.examples)) {
-    if (!seenKinds.has(kind)) throw new Error(`Examples are given for ${kind}, which no stage holds.`);
+    if (!seenKinds.has(kind)) throw new Error(`Examples are given for ${kind}, which no register holds.`);
   }
   return definition;
+}
+
+/**
+ * Where an item a dependency names is, as the item depending on it sees it:
+ * its register, whose module or product level holds it, and whether that
+ * register is a stage there.
+ */
+export interface DependencyTarget {
+  register: string;
+  owner: DependencyOwner;
+  isStage: boolean;
 }
 
 /** Questions about a workflow definition that every part of the engine asks the same way. */
 export class Workflow {
   readonly definition: WorkflowDefinition;
-  private readonly stagesById: Map<string, StageDefinition>;
-  private readonly kindsByName: Map<string, { kind: ItemKindDefinition; stage: StageDefinition }>;
+  private readonly registersById: Map<string, RegisterDefinition>;
+  private readonly kindsByName: Map<string, { kind: ItemKindDefinition; register: RegisterDefinition }>;
   private readonly upstreamCache = new Map<string, readonly string[]>();
   /** The items each stored content mentions, by the content, which never changes once stored. */
   private readonly mentionsCache = new WeakMap<ItemContent, readonly string[]>();
 
   constructor(definition: WorkflowDefinition) {
     this.definition = defineWorkflow(definition);
-    this.stagesById = new Map(definition.stages.map((stage) => [stage.id, stage]));
+    this.registersById = new Map(definition.registers.map((register) => [register.id, register]));
     this.kindsByName = new Map(
-      definition.stages.flatMap((stage) => stage.kinds.map((kind) => [kind.kind, { kind, stage }] as const)),
+      definition.registers.flatMap((register) => register.kinds.map((kind) => [kind.kind, { kind, register }] as const)),
     );
   }
 
-  get stageIds(): string[] {
-    return this.definition.stages.map(({ id }) => id);
+  get registerIds(): string[] {
+    return this.definition.registers.map(({ id }) => id);
   }
 
-  get firstStage(): string {
-    return this.definition.stages[0]!.id;
+  get firstRegister(): string {
+    return this.definition.registers[0]!.id;
   }
 
-  /** The published rules every kind holds after its own. */
-  get sharedRules(): readonly string[] {
-    return SHARED_RULES;
+  /**
+   * The places whose items an item of a register may depend on: those its
+   * register's kind gives. The one source of both the check of a
+   * dependency and the rule that states it.
+   */
+  private dependencyPlaces(register: string): readonly DependencyPlace<StageDependableRegisters>[] {
+    const { kind } = this.register(register);
+    return kind === "stage" ? STAGE_DEPENDENCIES : kind.dependencies;
   }
 
-  /** A kind's published rules: its question, its own rules, the rules every kind shares, and its examples. */
+  /** The name of a register's kind, as a published rule gives it. */
+  private kindNameOf(register: string): string {
+    const { kind } = this.register(register);
+    return kind === "stage" ? "stage" : kind.name;
+  }
+
+  /** Whether an item of `register` may depend on an item at `target`, as the kind of its register says. */
+  mayDependOn(register: string, target: DependencyTarget): boolean {
+    return this.dependencyPlaces(register).some(({ registers, owners }) => {
+      if (!owners.includes(target.owner)) return false;
+      switch (registers) {
+        case "own":
+          return target.register === register;
+        case "not stages":
+          return !target.isStage;
+        case "own or built on":
+          return target.register === register || this.buildsOn(register, target.register);
+      }
+    });
+  }
+
+  /** Which items an item of a register may depend on, as one clause: what a refused dependency and the published rules say. */
+  dependencyLimit(register: string): string {
+    return dependencyLimit(this.kindNameOf(register), this.dependencyPlaces(register));
+  }
+
+  /** The published rules every kind of a register holds after its own. */
+  sharedRules(register: string): readonly string[] {
+    return [
+      "An item states only what answers its kind's question.",
+      "Two items of the same kind never give the same answer to its question, wholly or in part.",
+      "An item serves each item it references: if the item were removed, each item it references would be less delivered.",
+      "An item names no way of building the product, unless its kind's question asks for limits set from outside the product, or an item it references, directly or through other items, names that way.",
+      `A reference links an item to an item of a stage its own stage builds on, and a dependency links it to an item it relies on: ${this.dependencyLimit(register)}.`,
+      "An item is signed as it is shown. Write each item so that it can be judged on its own.",
+    ];
+  }
+
+  /** A kind's published rules: its question, its own rules, the rules every kind of its register shares, and its examples. */
   publishedRules(kind: string): PublishedRules {
     const definition = this.kind(kind);
-    return { question: definition.question, rules: definition.rules, shared: SHARED_RULES, examples: this.definition.examples[kind]! };
+    return { question: definition.question, rules: definition.rules, shared: this.sharedRules(this.registerOfKind(kind)), examples: this.definition.examples[kind]! };
   }
 
-  isStage(id: unknown): id is string {
-    return typeof id === "string" && this.stagesById.has(id);
+  isRegister(id: unknown): id is string {
+    return typeof id === "string" && this.registersById.has(id);
   }
 
-  stage(id: string): StageDefinition {
-    const stage = this.stagesById.get(id);
-    if (stage == null) throw new Error(`No stage ${id}.`);
-    return stage;
+  register(id: string): RegisterDefinition {
+    const register = this.registersById.get(id);
+    if (register == null) throw new Error(`No register ${id}.`);
+    return register;
+  }
+
+  /** Whether a register is a stage. */
+  isStage(id: string): boolean {
+    return this.registersById.get(id)?.kind === "stage";
+  }
+
+  /** A register as a stage; null for a register of another kind. */
+  asStage(id: string): StageDefinition | null {
+    const register = this.register(id);
+    return register.kind === "stage" ? register : null;
   }
 
   kind(name: string): ItemKindDefinition {
@@ -508,22 +646,30 @@ export class Workflow {
     return entry.kind;
   }
 
+  /** A kind as a stage holds it, with what it covers and references there; null for a kind of a register that is not a stage. */
+  stageKind(name: string): StageItemKindDefinition | null {
+    const entry = this.kindsByName.get(name);
+    if (entry == null) throw new Error(`No item kind ${name}.`);
+    return entry.register.kind === "stage" ? (entry.kind as StageItemKindDefinition) : null;
+  }
+
   /**
-   * The code of one of a stage's items: its kind's code alone for a kind of
-   * a single item, otherwise numbered among the stage's items of its kind.
+   * The code of one of a register's items: its kind's code alone for a kind
+   * of a single item, otherwise numbered among the register's items of its
+   * kind.
    */
-  codeOf(item: { kind: string }, stageItems: readonly { kind: string }[]): string {
-    const sameKind = stageItems.filter(({ kind }) => kind === item.kind);
+  codeOf(item: { kind: string }, registerItems: readonly { kind: string }[]): string {
+    const sameKind = registerItems.filter(({ kind }) => kind === item.kind);
     return this.codeAt(item.kind, sameKind.indexOf(item) + 1, sameKind.length);
   }
 
-  /** The code of every one of a stage's items, by id, as `codeOf` gives it, in one pass over them. */
-  codesOf(stageItems: readonly { id: string; kind: string }[]): Map<string, string> {
+  /** The code of every one of a register's items, by id, as `codeOf` gives it, in one pass over them. */
+  codesOf(registerItems: readonly { id: string; kind: string }[]): Map<string, string> {
     const counts = new Map<string, number>();
-    for (const { kind } of stageItems) counts.set(kind, (counts.get(kind) ?? 0) + 1);
+    for (const { kind } of registerItems) counts.set(kind, (counts.get(kind) ?? 0) + 1);
     const places = new Map<string, number>();
     return new Map(
-      stageItems.map(({ id, kind }) => {
+      registerItems.map(({ id, kind }) => {
         const place = (places.get(kind) ?? 0) + 1;
         places.set(kind, place);
         return [id, this.codeAt(kind, place, counts.get(kind)!)];
@@ -531,7 +677,7 @@ export class Workflow {
     );
   }
 
-  /** The code of the item at `place` among `count` items of a kind in a stage, counting from 1. */
+  /** The code of the item at `place` among `count` items of a kind in a register, counting from 1. */
   private codeAt(kind: string, place: number, count: number): string {
     const definition = this.kind(kind);
     return definition.single ? definition.code : formatCode(definition.code, place, count);
@@ -549,53 +695,49 @@ export class Workflow {
     return typeof name === "string" && this.kindsByName.has(name);
   }
 
-  stageOfKind(name: string): string {
+  registerOfKind(name: string): string {
     const entry = this.kindsByName.get(name);
     if (entry == null) throw new Error(`No item kind ${name}.`);
-    return entry.stage.id;
-  }
-
-  /** The stages a stage builds on directly. */
-  basisStages(id: string): readonly string[] {
-    return this.stage(id).buildsOn;
+    return entry.register.id;
   }
 
   /** The stages a stage builds on, directly or through other stages. */
-  upstreamStages(id: string): readonly string[] {
-    const cached = this.upstreamCache.get(id);
+  upstreamStages(stage: StageDefinition): readonly string[] {
+    const cached = this.upstreamCache.get(stage.id);
     if (cached != null) return cached;
     const found = new Set<string>();
-    const visit = (stage: string) => {
-      for (const basis of this.basisStages(stage)) {
-        if (found.has(basis)) continue;
-        found.add(basis);
-        visit(basis);
+    const visit = (basis: StageDefinition) => {
+      for (const id of basis.buildsOn) {
+        if (found.has(id)) continue;
+        found.add(id);
+        visit(this.asStage(id)!);
       }
     };
-    visit(id);
-    const ordered = this.stageIds.filter((stage) => found.has(stage));
-    this.upstreamCache.set(id, ordered);
+    visit(stage);
+    const ordered = this.registerIds.filter((id) => found.has(id));
+    this.upstreamCache.set(stage.id, ordered);
     return ordered;
   }
 
-  /** Whether `later` builds on `earlier`, directly or through other stages. */
+  /** Whether register `later` is a stage that builds on `earlier`, directly or through other stages. */
   buildsOn(later: string, earlier: string): boolean {
-    return this.upstreamStages(later).includes(earlier);
+    const stage = this.asStage(later);
+    return stage != null && this.upstreamStages(stage).includes(earlier);
   }
 
-  /** The stages that build on a stage directly. */
+  /** The stages that build on a register directly. */
   stagesBuildingOn(id: string): string[] {
-    return this.definition.stages.filter(({ buildsOn }) => buildsOn.includes(id)).map((stage) => stage.id);
+    return this.definition.registers.filter((register) => basisOf(register).includes(id)).map((register) => register.id);
   }
 
   /** The kind of a stage whose items give the coverage of items of `covered`, if the stage asks for that coverage. */
-  coveringKind(stage: string, covered: string): string | null {
-    return this.stage(stage).kinds.find((kind) => kind.covers?.includes(covered) === true)?.kind ?? null;
+  coveringKind(stage: StageDefinition, covered: string): string | null {
+    return stage.kinds.find((kind) => kind.covers?.includes(covered) === true)?.kind ?? null;
   }
 
-  /** The stages that build on the kind's stage directly and cover the kind, with the kind's coverage asked there. */
+  /** The stages that build on the kind's register directly and cover the kind, with the kind's coverage asked there. */
   coveringStages(kind: string): string[] {
-    return this.stagesBuildingOn(this.stageOfKind(kind)).filter((stage) => this.coveringKind(stage, kind) != null);
+    return this.stagesBuildingOn(this.registerOfKind(kind)).filter((stage) => this.coveringKind(this.asStage(stage)!, kind) != null);
   }
 
   /** The kinds whose items an item of `kind` chooses through an items field, at any depth, rather than its links. */
@@ -603,42 +745,32 @@ export class Workflow {
     return [...new Set(itemsFields(this.kind(kind).fields).map((field) => field.of))];
   }
 
-  /** The items an item's items fields choose, at any depth, of the kinds `stage` holds. */
-  private chosenIn(kind: string, content: ItemContent, stages: readonly string[]): string[] {
+  /** The items an item's items fields choose, at any depth, of the kinds `registers` hold. */
+  private chosenIn(kind: string, content: ItemContent, registers: readonly string[]): string[] {
     return placedFields(this.kind(kind).fields, content).flatMap(({ field, value }) =>
-      field.type === "items" && stages.includes(this.stageOfKind(field.of)) ? chosenItems(value) : [],
+      field.type === "items" && registers.includes(this.registerOfKind(field.of)) ? chosenItems(value) : [],
     );
+  }
+
+  /** The stages an item of a kind references items of: those its register builds on directly, if it is a stage. */
+  basisOfKind(kind: string): readonly string[] {
+    return basisOf(this.register(this.registerOfKind(kind)));
   }
 
   /** The items of a basis stage an item's items fields choose, which it counts as referencing. */
   chosenReferences(kind: string, content: ItemContent): string[] {
-    return [...new Set(this.chosenIn(kind, content, this.basisStages(this.stageOfKind(kind))))];
+    return [...new Set(this.chosenIn(kind, content, this.basisOfKind(kind)))];
   }
 
-  /** The items of its own stage an item's items fields choose, which it counts as depending on. */
+  /** The items of its own register an item's items fields choose, which it counts as depending on. */
   chosenDependencies(kind: string, content: ItemContent): string[] {
-    return [...new Set(this.chosenIn(kind, content, [this.stageOfKind(kind)]))];
+    return [...new Set(this.chosenIn(kind, content, [this.registerOfKind(kind)]))];
   }
 
-  /** Whether an item of every stage of the module may depend on the items of a stage. */
-  everyStageMayDependOn(stage: string): boolean {
-    return this.stage(stage).everyStageMayDependOn === true;
-  }
-
-  /** Whether a stage may be complete while it holds no item. */
-  completeWhileEmpty(stage: string): boolean {
-    return this.stage(stage).completeWhileEmpty === true;
-  }
-
-  /** How the page names a stage where it shows an item of it, held by the module `moduleName` names, or by the product level or the only module for null. */
-  stageLabelIn(stage: string, moduleName: string | null): string {
-    const { label, namedByModule } = this.stage(stage);
+  /** How the page names a register where it shows an item of it, held by the module `moduleName` names, or by the product level or the only module for null. */
+  registerLabelIn(register: string, moduleName: string | null): string {
+    const { label, namedByModule } = this.register(register);
     return namedByModule === true && moduleName != null ? `${moduleName}'s ${label.charAt(0).toLowerCase()}${label.slice(1)}` : label;
-  }
-
-  /** Whether a stage keeps its items from other modules: no item of another module may depend on them. */
-  keptFromOtherModules(stage: string): boolean {
-    return this.stage(stage).keptFromOtherModules === true;
   }
 
   /** Whether an item's text may hold marked mentions of items of a kind. */
@@ -676,8 +808,8 @@ export class Workflow {
   }
 
   /** The kinds of a basis stage's items that a stage covers, as its kinds cover them. */
-  coveredKinds(stage: string, basis: string): string[] {
-    const held = new Set(this.stage(basis).kinds.map(({ kind }) => kind));
-    return this.stage(stage).kinds.flatMap((kind) => (kind.covers ?? []).filter((covered) => held.has(covered)));
+  coveredKinds(stage: StageDefinition, basis: string): string[] {
+    const held = new Set(this.register(basis).kinds.map(({ kind }) => kind));
+    return stage.kinds.flatMap((kind) => (kind.covers ?? []).filter((covered) => held.has(covered)));
   }
 }

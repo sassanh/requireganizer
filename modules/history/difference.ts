@@ -13,7 +13,7 @@ export type UnitChange =
       content: boolean;
       signature: boolean;
       threads: boolean;
-      /** For an item in another place in its stage: its code there and now. */
+      /** For an item in another place in its register: its code there and now. */
       place: { then: string; now: string } | null;
       /** For an item whose content differs, its version now, to show how the earlier one differs. */
       versionNow: ItemVersion | null;
@@ -22,7 +22,7 @@ export type UnitChange =
       change: "remove";
       /** Its text now, which the earlier state lacks. */
       textNow: string;
-      /** The item of both states that comes before it now; null at the start of its stage. */
+      /** The item of both states that comes before it now; null at the start of its register. */
       after: string | null;
     };
 
@@ -30,14 +30,14 @@ export type UnitChange =
  * One item that bringing an earlier state back would add or remove, or one
  * item, coverage or impact it would change, by what each state stores of it:
  * a coverage's or impact's signature and threads, never its coming or going
- * with the items it is on. Named by its module, its stage and its label, as
+ * with the items it is on. Named by its module, its register and its label, as
  * the project names it now: "a removed item" for one it no longer holds.
  */
 export type UnitDifference = UnitChange & {
   moduleId: string;
   /** The module's name. */
   module: string;
-  stage: string;
+  register: string;
   unitId: string;
   unitKind: UnitState["kind"];
   itemKind: string | null;
@@ -45,20 +45,20 @@ export type UnitDifference = UnitChange & {
 };
 
 /**
- * A thread on a removed unit or on a stage itself whose messages or
+ * A thread on a removed unit or on a register itself whose messages or
  * resolution bringing an earlier state back would change: the messages only
  * one of the two holds.
  */
 export interface ThreadDifference {
   moduleId: string;
   module: string;
-  stage: string;
+  register: string;
   threadId: string;
-  /** Where it shows: the unit it was on, or its own place for a thread on the stage itself. */
+  /** Where it shows: the unit it was on, or its own place for a thread on the register itself. */
   unitId: string;
-  /** The name its unit had when it was removed, or that it is on the stage. */
+  /** The name its unit had when it was removed, or that it is on the register. */
   label: string;
-  /** What its unit said when it was removed; empty for a thread on the stage itself. */
+  /** What its unit said when it was removed; empty for a thread on the register itself. */
   text: string;
   /** The texts of its messages only the earlier state holds, which bringing it back would add. */
   messagesAdded: string[];
@@ -88,8 +88,8 @@ export interface ModuleDifference {
 /**
  * How an earlier state differs from the project now: its modules, whether
  * it has modules turned on, then unit by unit and thread by thread on
- * removed units and on stages themselves, in the order the modules
- * and stages show them. `modulesEnabled` is the earlier state's, when it
+ * removed units and on registers themselves, in the order the modules
+ * and registers show them. `modulesEnabled` is the earlier state's, when it
  * differs.
  */
 export interface StateDifference {
@@ -124,7 +124,7 @@ export type StoredUnitDifference = (
     }
 ) & {
   moduleId: string;
-  stage: string;
+  register: string;
   unitId: string;
   unitKind: UnitState["kind"];
   itemKind: string | null;
@@ -133,7 +133,7 @@ export type StoredUnitDifference = (
 /** A `ThreadDifference` as a step keeps it, naming the thread's pieces. */
 export interface StoredThreadDifference {
   moduleId: string;
-  stage: string;
+  register: string;
   threadId: string;
   /** The thread's piece in the earlier state; null when that state lacks it. */
   earlier: Address | null;
@@ -184,7 +184,7 @@ function places(value: unknown, label: string): number[] {
 }
 
 function parseUnitDifference(value: unknown, label: string): StoredUnitDifference {
-  const shared = ["moduleId", "stage", "unitId", "unitKind", "itemKind"];
+  const shared = ["moduleId", "register", "unitId", "unitKind", "itemKind"];
   if (!isRecord(value)) throw new InvalidJsonError(`${label} must be an object.`);
   const keys = value.change === "add" ? [] : value.change === "change" ? ["content", "signature", "threads", "place", "itemNow"] : value.change === "remove" ? ["itemNow", "after"] : null;
   if (keys == null) throw new InvalidJsonError(`${label} must be an add, a change or a remove.`);
@@ -192,7 +192,7 @@ function parseUnitDifference(value: unknown, label: string): StoredUnitDifferenc
   if (!UNIT_KINDS.includes(fields.unitKind as UnitState["kind"])) throw new InvalidJsonError(`${label} unitKind must be item, coverage or impact.`);
   const base = {
     moduleId: readText(fields.moduleId, `${label} moduleId`),
-    stage: readText(fields.stage, `${label} stage`),
+    register: readText(fields.register, `${label} register`),
     unitId: readText(fields.unitId, `${label} unitId`),
     unitKind: fields.unitKind as UnitState["kind"],
     itemKind: textOrNull(fields.itemKind, `${label} itemKind`),
@@ -218,13 +218,13 @@ function parseUnitDifference(value: unknown, label: string): StoredUnitDifferenc
 }
 
 function parseThreadDifference(value: unknown, label: string): StoredThreadDifference {
-  const fields = exactRecord(value, label, ["moduleId", "stage", "threadId", "earlier", "now", "messagesAdded", "messagesRemoved", "resolutionDiffers"]);
+  const fields = exactRecord(value, label, ["moduleId", "register", "threadId", "earlier", "now", "messagesAdded", "messagesRemoved", "resolutionDiffers"]);
   const earlier = addressOrNull(fields.earlier, `${label} earlier`);
   const now = addressOrNull(fields.now, `${label} now`);
   if (earlier == null && now == null) throw new InvalidJsonError(`${label} must name the thread's piece in one of its states.`);
   return {
     moduleId: readText(fields.moduleId, `${label} moduleId`),
-    stage: readText(fields.stage, `${label} stage`),
+    register: readText(fields.register, `${label} register`),
     threadId: readText(fields.threadId, `${label} threadId`),
     earlier,
     now,
@@ -271,10 +271,10 @@ function kept<Value>(values: Map<string, Value>, key: string, limit: number, mak
   return value;
 }
 
-/** The stages and modules whose pieces a comparer keeps read at most, across the states it compares. */
+/** The registers and modules whose pieces a comparer keeps read at most, across the states it compares. */
 const KEPT_READS = 2_000;
 
-/** The states no session shows whose models are kept at most, for the stages of one state read one after another. */
+/** The states no session shows whose models are kept at most, for the registers of one state read one after another. */
 const KEPT_STATES = 4;
 
 /** The model of a module a session shows, when it holds the module version given; null for one it does not show. */
@@ -283,22 +283,22 @@ export type LiveStoreOf = (module: ModulePieces) => Store | null;
 /** The model of a module of the project now; null for a module it no longer holds. */
 export type ModelNowOf = (moduleId: string) => Store | null;
 
-/** One item of a stage's piece, read, with its piece's address. */
+/** One item of a register's piece, read, with its piece's address. */
 interface ItemRead {
   id: string;
   address: Address;
   item: StoredItem;
 }
 
-/** A stage's piece, read: its items in the order the stage holds them and in the order the page shows them, and the signatures on its coverages and impacts. */
-interface StageRead {
+/** A register's piece, read: its items in the order the register holds them and in the order the page shows them, and the signatures on its coverages and impacts. */
+interface RegisterRead {
   held: ItemRead[];
   shown: ItemRead[];
   coverages: Record<string, unknown>;
   impacts: Record<string, unknown>;
 }
 
-const NO_STAGE: StageRead = { held: [], shown: [], coverages: {}, impacts: {} };
+const NO_REGISTER: RegisterRead = { held: [], shown: [], coverages: {}, impacts: {} };
 
 /** A thread of a module version, read, with its piece's address. */
 interface ThreadRead {
@@ -308,14 +308,14 @@ interface ThreadRead {
 
 /**
  * A module version's threads, read: those on units by unit, in the order
- * the module holds them, and those on removed units or on a stage itself
+ * the module holds them, and those on removed units or on a register itself
  * by thread.
  */
 interface ThreadsRead {
   byUnit: Map<string, ThreadRead[]>;
   removed: Map<string, ThreadRead>;
-  /** The addresses of each stage's threads, joined, by stage. */
-  stages: Map<string, string>;
+  /** The addresses of each register's threads, joined, by register. */
+  registers: Map<string, string>;
 }
 
 /** What a comparison reads of an item as its content and as its signature: what differs for it to change. */
@@ -356,15 +356,15 @@ function placed(then: readonly string[], now: readonly string[]): { id: string; 
 
 /**
  * Compares states of the project kept as pieces by what each stores, with
- * no model: a module or a stage held at one address in both states is the
- * same and is not read, and what a stage's piece or a module's threads hold
+ * no model: a module or a register held at one address in both states is the
+ * same and is not read, and what a register's piece or a module's threads hold
  * is read once and kept by its address. Undo and redo also read, from the
- * models that derive units, which units a stage shows, to place the focus.
+ * models that derive units, which units a register shows, to place the focus.
  */
 export class StateComparer {
   private readonly states = new Map<Address, SiblingModuleStores>();
   private readonly modules = new Map<Address, ModulePieces[]>();
-  private readonly stages = new Map<string, StageRead>();
+  private readonly registers = new Map<string, RegisterRead>();
   private readonly threads = new Map<Address, ThreadsRead>();
   private readonly places = new Map<Address, Map<string, number>>();
   private readonly shown = new Map<string, string[]>();
@@ -392,57 +392,57 @@ export class StateComparer {
     return models.storeOf(module.id)!;
   }
 
-  /** A module version's stage, read from its piece; an empty one for a module the state lacks, or a stage the module holds none of. */
-  private stageOf(module: ModulePieces | null, stage: string): StageRead {
-    const address = module?.stages[stage];
-    if (address == null) return NO_STAGE;
-    return kept(this.stages, `${address} ${stage}`, KEPT_READS, () => {
-      const read = this.pieces.stageAt(address);
+  /** A module version's register, read from its piece; an empty one for a module the state lacks, or a register the module holds none of. */
+  private registerOf(module: ModulePieces | null, register: string): RegisterRead {
+    const address = module?.registers[register];
+    if (address == null) return NO_REGISTER;
+    return kept(this.registers, `${address} ${register}`, KEPT_READS, () => {
+      const read = this.pieces.registerAt(address);
       const held = read.items.map((itemAddress) => {
         const item = this.pieces.itemAt(itemAddress);
         return { id: item.id, address: itemAddress, item };
       });
-      const shown = shownItemOrder(WORKFLOW.stage(stage).kinds, held.map(({ item }) => item)).map((item) => held.find(({ id }) => id === item.id)!);
+      const shown = shownItemOrder(WORKFLOW.register(register).kinds, held.map(({ item }) => item)).map((item) => held.find(({ id }) => id === item.id)!);
       return { held, shown, coverages: read.coverages, impacts: read.impacts };
     });
   }
 
   private threadsOf(module: ModulePieces | null): ThreadsRead {
-    if (module == null) return { byUnit: new Map(), removed: new Map(), stages: new Map() };
+    if (module == null) return { byUnit: new Map(), removed: new Map(), registers: new Map() };
     return kept(this.threads, module.address, KEPT_READS, () => {
-      const read: ThreadsRead = { byUnit: new Map(), removed: new Map(), stages: new Map() };
+      const read: ThreadsRead = { byUnit: new Map(), removed: new Map(), registers: new Map() };
       for (const address of module.threads) {
         const thread = this.pieces.threadAt(address);
         if (thread.removedUnit == null && thread.unitId != null) read.byUnit.set(thread.unitId, [...(read.byUnit.get(thread.unitId) ?? []), { address, thread }]);
         else read.removed.set(thread.id, { address, thread });
-        read.stages.set(thread.stage, `${read.stages.get(thread.stage) ?? ""} ${address}`);
+        read.registers.set(thread.register, `${read.registers.get(thread.register) ?? ""} ${address}`);
       }
       return read;
     });
   }
 
-  /** Each item's place among a module version's items: by stage, then as its stage holds it. */
+  /** Each item's place among a module version's items: by register, then as its register holds it. */
   private placesOf(module: ModulePieces): Map<string, number> {
     return kept(this.places, module.address, KEPT_READS, () => {
-      const ids = WORKFLOW.stageIds.flatMap((stage) => this.stageOf(module, stage).held.map(({ id }) => id));
+      const ids = WORKFLOW.registerIds.flatMap((register) => this.registerOf(module, register).held.map(({ id }) => id));
       return new Map(ids.map((id, place) => [id, place]));
     });
   }
 
-  /** The stages of two versions of a module whose stored content or threads differ. */
-  private stagesToCompare(from: ModulePieces | null, to: ModulePieces | null): string[] {
-    if (from == null || to == null) return WORKFLOW.stageIds;
-    const fromThreads = this.threadsOf(from).stages;
-    const toThreads = this.threadsOf(to).stages;
-    return WORKFLOW.stageIds.filter((stage) => from.stages[stage] !== to.stages[stage] || fromThreads.get(stage) !== toThreads.get(stage));
+  /** The registers of two versions of a module whose stored content or threads differ. */
+  private registersToCompare(from: ModulePieces | null, to: ModulePieces | null): string[] {
+    if (from == null || to == null) return WORKFLOW.registerIds;
+    const fromThreads = this.threadsOf(from).registers;
+    const toThreads = this.threadsOf(to).registers;
+    return WORKFLOW.registerIds.filter((register) => from.registers[register] !== to.registers[register] || fromThreads.get(register) !== toThreads.get(register));
   }
 
   /**
-   * The stages that may differ between the states at two addresses, each
+   * The registers that may differ between the states at two addresses, each
    * with its module in both, in the order `to` shows its modules, then
    * those only `from` holds.
    */
-  private stagePairs(from: Address, to: Address): StagePair[] {
+  private registerPairs(from: Address, to: Address): RegisterPair[] {
     if (from === to) return [];
     const fromModules = this.modulesAt(from);
     const toModules = this.modulesAt(to);
@@ -452,14 +452,14 @@ export class StateComparer {
       const fromModule = fromById.get(shown.id) ?? null;
       const toModule = toModules.find(({ id }) => id === shown.id) ?? null;
       if (fromModule?.address === toModule?.address) return [];
-      return this.stagesToCompare(fromModule, toModule).map((stage) => ({ moduleId: shown.id, stage, fromModule, toModule }));
+      return this.registersToCompare(fromModule, toModule).map((register) => ({ moduleId: shown.id, register, fromModule, toModule }));
     });
   }
 
-  /** What going from `now` to `then` adds, changes or removes in one stage, items first, in the order `then` shows them, then coverages and impacts. */
-  private stageDifference({ moduleId, stage, fromModule: nowModule, toModule: thenModule }: StagePair): StoredUnitDifference[] {
-    const now = this.stageOf(nowModule, stage);
-    const then = this.stageOf(thenModule, stage);
+  /** What going from `now` to `then` adds, changes or removes in one register, items first, in the order `then` shows them, then coverages and impacts. */
+  private registerDifference({ moduleId, register, fromModule: nowModule, toModule: thenModule }: RegisterPair): StoredUnitDifference[] {
+    const now = this.registerOf(nowModule, register);
+    const then = this.registerOf(thenModule, register);
     const threadsNow = this.threadsOf(nowModule).byUnit;
     const threadsThen = this.threadsOf(thenModule).byUnit;
     const threadsDiffer = (unitId: string) => addressesOf(threadsNow.get(unitId)) !== addressesOf(threadsThen.get(unitId));
@@ -467,14 +467,14 @@ export class StateComparer {
     const thenById = new Map(then.shown.map((read) => [read.id, read]));
     const sharedThen = then.shown.filter(({ id }) => nowById.has(id)).map(({ id }) => id);
     const sharedNow = now.shown.filter(({ id }) => thenById.has(id)).map(({ id }) => id);
-    const codeIn = (stageRead: StageRead, read: ItemRead) => WORKFLOW.codeOf(read.item, stageRead.held.map(({ item }) => item));
+    const codeIn = (registerRead: RegisterRead, read: ItemRead) => WORKFLOW.codeOf(read.item, registerRead.held.map(({ item }) => item));
     const items = placed(
       then.shown.map(({ id }) => id),
       now.shown.map(({ id }) => id),
     ).flatMap(({ id, after }): StoredUnitDifference[] => {
       const inNow = nowById.get(id);
       const inThen = thenById.get(id);
-      const base = { moduleId, stage, unitId: id, unitKind: "item" as const, itemKind: (inThen ?? inNow)!.item.kind };
+      const base = { moduleId, register, unitId: id, unitKind: "item" as const, itemKind: (inThen ?? inNow)!.item.kind };
       if (inNow == null) return [{ ...base, change: "add" }];
       if (inThen == null) return [{ ...base, change: "remove", itemNow: inNow.address, after }];
       const moved = sharedThen.indexOf(id) !== sharedNow.indexOf(id);
@@ -496,37 +496,37 @@ export class StateComparer {
     });
     const placeOf = (itemId: string) =>
       (thenModule == null ? undefined : this.placesOf(thenModule).get(itemId)) ?? (nowModule == null ? undefined : this.placesOf(nowModule).get(itemId)) ?? Number.POSITIVE_INFINITY;
-    const signed = (kind: "coverage" | "impact", unitIdOf: (stage: string, itemId: string) => string): StoredUnitDifference[] => {
-      const signatures = (read: StageRead) => (kind === "coverage" ? read.coverages : read.impacts);
+    const signed = (kind: "coverage" | "impact", unitIdOf: (register: string, itemId: string) => string): StoredUnitDifference[] => {
+      const signatures = (read: RegisterRead) => (kind === "coverage" ? read.coverages : read.impacts);
       const onThreads = [...threadsNow.keys(), ...threadsThen.keys()].flatMap((unitId) => {
         const address = parseUnitId(unitId);
-        return address.kind === kind && address.stage === stage ? [address.itemId] : [];
+        return address.kind === kind && address.stage === register ? [address.itemId] : [];
       });
       const itemIds = [...new Set([...Object.keys(signatures(now)), ...Object.keys(signatures(then)), ...onThreads])];
       return itemIds
         .sort((left, right) => placeOf(left) - placeOf(right) || left.localeCompare(right))
         .flatMap((itemId): StoredUnitDifference[] => {
-          const unitId = unitIdOf(stage, itemId);
+          const unitId = unitIdOf(register, itemId);
           const signature = serializeCanonical(signatures(now)[itemId] ?? null) !== serializeCanonical(signatures(then)[itemId] ?? null);
           const threads = threadsDiffer(unitId);
           if (!signature && !threads) return [];
-          return [{ moduleId, stage, unitId, unitKind: kind, itemKind: null, change: "change", content: false, signature, threads, place: null, itemNow: null }];
+          return [{ moduleId, register, unitId, unitKind: kind, itemKind: null, change: "change", content: false, signature, threads, place: null, itemNow: null }];
         });
     };
     return [...items, ...signed("coverage", coverageUnitId), ...signed("impact", impactUnitId)];
   }
 
-  /** The threads on removed units or on the stage itself of one stage whose messages or resolution differ between `now` and `then`. */
-  private threadDifferences({ moduleId, stage, fromModule: nowModule, toModule: thenModule }: StagePair): StoredThreadDifference[] {
+  /** The threads on removed units or on the register itself of one register whose messages or resolution differ between `now` and `then`. */
+  private threadDifferences({ moduleId, register, fromModule: nowModule, toModule: thenModule }: RegisterPair): StoredThreadDifference[] {
     const now = this.threadsOf(nowModule).removed;
     const then = this.threadsOf(thenModule).removed;
     // A thread on an item either state holds is that item's.
-    const holds = (unitId: string) => [nowModule, thenModule].some((module) => this.stageOf(module, stage).held.some(({ id }) => id === unitId));
+    const holds = (unitId: string) => [nowModule, thenModule].some((module) => this.registerOf(module, register).held.some(({ id }) => id === unitId));
     return [...new Set([...then.keys(), ...now.keys()])].flatMap((threadId): StoredThreadDifference[] => {
       const inThen = then.get(threadId) ?? null;
       const inNow = now.get(threadId) ?? null;
       const shown = (inThen ?? inNow)!.thread;
-      if (shown.stage !== stage || (shown.unitId != null && holds(shown.unitId))) return [];
+      if (shown.register !== register || (shown.unitId != null && holds(shown.unitId))) return [];
       const messages = (read: ThreadRead | null) => read?.thread.messages.map((message) => serializeCanonical(message)) ?? [];
       const only = (read: ThreadRead | null, other: ThreadRead | null) => {
         const others = messages(other);
@@ -536,7 +536,7 @@ export class StateComparer {
       const messagesRemoved = only(inNow, inThen);
       const resolutionDiffers = serializeCanonical(inThen?.thread.resolution ?? null) !== serializeCanonical(inNow?.thread.resolution ?? null);
       if (messagesAdded.length === 0 && messagesRemoved.length === 0 && !resolutionDiffers) return [];
-      return [{ moduleId, stage, threadId, earlier: inThen?.address ?? null, now: inNow?.address ?? null, messagesAdded, messagesRemoved, resolutionDiffers }];
+      return [{ moduleId, register, threadId, earlier: inThen?.address ?? null, now: inNow?.address ?? null, messagesAdded, messagesRemoved, resolutionDiffers }];
     });
   }
 
@@ -552,12 +552,12 @@ export class StateComparer {
 
   /** `difference`, as a step keeps it. */
   stored(here: Address, there: Address): StoredDifference {
-    const pairs = this.stagePairs(here, there);
+    const pairs = this.registerPairs(here, there);
     const enabledThen = this.pieces.modulesEnabledAt(there);
     return {
       modulesEnabled: here !== there && enabledThen !== this.pieces.modulesEnabledAt(here) ? enabledThen : null,
       modules: this.moduleDifferences(here, there),
-      units: pairs.flatMap((pair) => this.stageDifference(pair)),
+      units: pairs.flatMap((pair) => this.registerDifference(pair)),
       threads: pairs.flatMap((pair) => this.threadDifferences(pair)),
     };
   }
@@ -633,10 +633,10 @@ export class StateComparer {
       return {
         moduleId: thread.moduleId,
         module: moduleName(thread.moduleId),
-        stage: thread.stage,
+        register: thread.register,
         threadId: thread.threadId,
         unitId: threadPlace(shown),
-        label: shown.unitId == null ? "Thread on the stage" : (shown.removedUnit?.name ?? "a removed item"),
+        label: shown.unitId == null ? "Thread on the register" : (shown.removedUnit?.name ?? "a removed item"),
         text: shown.removedUnit?.text ?? "",
         messagesAdded: texts(earlier, thread.messagesAdded),
         messagesRemoved: texts(current, thread.messagesRemoved),
@@ -647,10 +647,10 @@ export class StateComparer {
     return { same: here === there, modulesEnabled: stored.modulesEnabled, modules, units, threads };
   }
 
-  /** The units a module's stage shows in the state at an address, in order, read once. */
-  private shownOf(state: Address, module: ModulePieces, stage: string, live: LiveStoreOf): string[] {
-    return kept(this.shown, `${state} ${module.id} ${stage}`, KEPT_READS, () =>
-      this.storeIn(state, module, live).unitsInShownOrder(stage).map(({ unitId }) => unitId),
+  /** The units a module's register shows in the state at an address, in order, read once. */
+  private shownOf(state: Address, module: ModulePieces, register: string, live: LiveStoreOf): string[] {
+    return kept(this.shown, `${state} ${module.id} ${register}`, KEPT_READS, () =>
+      this.storeIn(state, module, live).unitsInShownOrder(register).map(({ unitId }) => unitId),
     );
   }
 
@@ -660,34 +660,34 @@ export class StateComparer {
    * `live` shows `to`.
    */
   prepare(from: Address, to: Address, live: LiveStoreOf): void {
-    for (const { stage, fromModule } of this.stagePairs(from, to)) {
-      if (fromModule != null) this.shownOf(from, fromModule, stage, live);
+    for (const { register, fromModule } of this.registerPairs(from, to)) {
+      if (fromModule != null) this.shownOf(from, fromModule, register, live);
     }
   }
 
-  /** The units a module's stage shows in the state at an address, in order; null when that state shows no such module or stage. */
-  shownUnits(address: Address, moduleId: string, stage: string, live: LiveStoreOf): string[] | null {
+  /** The units a module's register shows in the state at an address, in order; null when that state shows no such module or register. */
+  shownUnits(address: Address, moduleId: string, register: string, live: LiveStoreOf): string[] | null {
     const pieces = this.modulesAt(address).find(({ id }) => id === moduleId);
-    if (pieces == null || !WORKFLOW.isStage(stage)) return null;
-    return this.shownOf(address, pieces, stage, live);
+    if (pieces == null || !WORKFLOW.isRegister(register)) return null;
+    return this.shownOf(address, pieces, register, live);
   }
 
   /**
    * The units a change from the state at `before` to the one at `after` was
    * made on: those it added, removed or changed, in the order the modules
-   * and stages of `after` show them.
+   * and registers of `after` show them.
    */
   unitsChanged(before: Address, after: Address): ChangedUnit[] {
-    return this.stagePairs(before, after)
-      .flatMap((pair) => this.stageDifference(pair))
-      .map(({ moduleId, stage, unitId }) => ({ moduleId, stage, unitId }));
+    return this.registerPairs(before, after)
+      .flatMap((pair) => this.registerDifference(pair))
+      .map(({ moduleId, register, unitId }) => ({ moduleId, register, unitId }));
   }
 }
 
-/** A stage whose units may differ between two states, with its module in each; null where a state lacks the module. */
-interface StagePair {
+/** A register whose units may differ between two states, with its module in each; null where a state lacks the module. */
+interface RegisterPair {
   moduleId: string;
-  stage: string;
+  register: string;
   fromModule: ModulePieces | null;
   toModule: ModulePieces | null;
 }
@@ -695,6 +695,6 @@ interface StagePair {
 /** A unit a change was made on. */
 export interface ChangedUnit {
   moduleId: string;
-  stage: string;
+  register: string;
   unitId: string;
 }

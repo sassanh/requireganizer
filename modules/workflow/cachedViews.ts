@@ -4,7 +4,7 @@ import { computed, type IComputedValue, type IEqualsComparer } from "mobx";
  * A derivation per key, cached until something it read changes. A MobX
  * computed is cached only while a reaction observes it; these stay cached
  * between unobserved reads too (an action's, the server's), so a view read
- * once per row and once per stage costs one derivation per change, not one
+ * once per row and once per register costs one derivation per change, not one
  * per read. Each key's cache lives as long as the store that owns it.
  */
 export function keyedView<Key, Value>(

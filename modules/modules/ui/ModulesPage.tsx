@@ -51,7 +51,7 @@ function cellFocus(root: HTMLElement, list: CellList, id: string): HTMLElement |
 /** The grid module cards show in, as many columns as fit. */
 const MODULE_GRID = { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gridAutoRows: "1fr", gap: 2, alignItems: "stretch" } as const;
 
-/** A module card's surface: filled and rounder, unlike the outlined cards inside a stage. */
+/** A module card's surface: filled and rounder, unlike the outlined cards inside a register. */
 const MODULE_SURFACE = {
   borderRadius: 3,
   bgcolor: (theme: Theme) => `rgba(${theme.vars.palette.primary.mainChannel} / 0.08)`,
@@ -62,31 +62,31 @@ function errorText(caught: unknown): string {
 }
 
 /**
- * One strip segment per stage, each opening the module on that stage: filled
+ * One strip segment per register, each opening the module on that register: filled
  * when complete, and for the first that is not, orange and filled as far as
  * its units are approved.
  */
-const StageStrip = observer(function StageStrip({ store, onOpenStage }: { store: Store; onOpenStage: (stage: string) => void }) {
-  const stages = store.workflow.stageIds.map((stage) => {
-    const summary = store.stageSummary(stage);
-    return { stage, label: store.workflow.stage(stage).label, complete: summary.progress === "complete", approved: summary.approved, total: summary.total };
+const RegisterStrip = observer(function RegisterStrip({ store, onOpenRegister }: { store: Store; onOpenRegister: (register: string) => void }) {
+  const registers = store.workflow.registerIds.map((register) => {
+    const summary = store.registerSummary(register);
+    return { register, label: store.workflow.register(register).label, complete: summary.progress === "complete", approved: summary.approved, total: summary.total };
   });
-  const edge = stages.find(({ complete }) => !complete) ?? null;
-  const completed = stages.filter(({ complete }) => complete).length;
+  const edge = registers.find(({ complete }) => !complete) ?? null;
+  const completed = registers.filter(({ complete }) => complete).length;
   return (
     <Stack sx={{ gap: 0.75 }}>
       <Stack direction="row" sx={{ gap: 0.5 }}>
-        {stages.map(({ stage, label, complete, approved, total }) => {
-          const current = stage === edge?.stage;
+        {registers.map(({ register, label, complete, approved, total }) => {
+          const current = register === edge?.register;
           const state = complete ? "complete" : current ? `${approved} of ${total} approved` : "not complete";
           const filled = total === 0 ? 0 : (100 * approved) / total;
           return (
-            <Tooltip key={stage} title={`Open ${label}: ${state}`}>
+            <Tooltip key={register} title={`Open ${label}: ${state}`}>
               <ButtonBase
                 aria-label={`Open ${label}, ${state}`}
                 onClick={(event) => {
                   event.stopPropagation();
-                  onOpenStage(stage);
+                  onOpenRegister(register);
                 }}
                 sx={{
                   flex: 1,
@@ -103,9 +103,9 @@ const StageStrip = observer(function StageStrip({ store, onOpenStage }: { store:
           );
         })}
       </Stack>
-      <Typography variant="body2">{edge == null ? "Every stage complete" : edge.label}</Typography>
+      <Typography variant="body2">{edge == null ? "Every register complete" : edge.label}</Typography>
       <Typography variant="caption" color="text.secondary">
-        {completed} of {stages.length} stages complete
+        {completed} of {registers.length} registers complete
       </Typography>
     </Stack>
   );
@@ -114,7 +114,7 @@ const StageStrip = observer(function StageStrip({ store, onOpenStage }: { store:
 /** What in a module waits for the spec owner: units to sign and threads; nothing shows when nothing does. */
 const WaitingBadges = observer(function WaitingBadges({ store }: { store: Store }) {
   const waitsForSpecOwner = useWaitsForSpecOwner();
-  const toSign = store.workflow.stageIds.reduce((total, stage) => total + Object.values(store.stageSummary(stage).signable).reduce((sum, count) => sum + count, 0), 0);
+  const toSign = store.workflow.registerIds.reduce((total, register) => total + Object.values(store.registerSummary(register).signable).reduce((sum, count) => sum + count, 0), 0);
   const threads = store.threads.filter((thread) => thread.resolution == null && waitsForSpecOwner(thread)).length;
   if (toSign === 0 && threads === 0) return null;
   return (
@@ -126,7 +126,7 @@ const WaitingBadges = observer(function WaitingBadges({ store }: { store: Store 
 });
 
 /** A module of the list: its name, how far its spec has come and what waits; it opens the module, and the open one is framed. */
-function ModuleCard({ module, onOpen, onError }: { module: ModuleSummary; onOpen: (id: string, stage?: string) => void; onError: (message: string) => void }) {
+function ModuleCard({ module, onOpen, onError }: { module: ModuleSummary; onOpen: (id: string, register?: string) => void; onError: (message: string) => void }) {
   const { moduleStore, renameModule, archiveModule } = useProject();
   const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null);
   const [renaming, setRenaming] = useState(false);
@@ -194,7 +194,7 @@ function ModuleCard({ module, onOpen, onError }: { module: ModuleSummary; onOpen
       <Stack direction="row" sx={{ gap: 0.75, flexWrap: "wrap", alignItems: "center", "&:empty": { display: "none" } }}>
         <ModuleWorkingSign moduleId={module.id} />
       </Stack>
-      {store != null && <StageStrip store={store} onOpenStage={(stage) => onOpen(module.id, stage)} />}
+      {store != null && <RegisterStrip store={store} onOpenRegister={(register) => onOpen(module.id, register)} />}
       {store != null && <WaitingBadges store={store} />}
       <Menu
         anchorEl={menuAnchor}
@@ -233,7 +233,7 @@ function ModuleCard({ module, onOpen, onError }: { module: ModuleSummary; onOpen
  * it opens the product level, framed while it is open. It has no actions
  * and is never arranged.
  */
-const ProductLevelCard = observer(function ProductLevelCard({ onOpen }: { onOpen: (id: string, stage?: string) => void }) {
+const ProductLevelCard = observer(function ProductLevelCard({ onOpen }: { onOpen: (id: string, register?: string) => void }) {
   const { moduleStore, shownId } = useProject();
   const store = moduleStore(PRODUCT_LEVEL_ID);
   const open = shownId === PRODUCT_LEVEL_ID;
@@ -268,7 +268,7 @@ const ProductLevelCard = observer(function ProductLevelCard({ onOpen }: { onOpen
       }}
     >
       <Typography variant="h6">{PRODUCT_LEVEL_NAME}</Typography>
-      {store != null && <StageStrip store={store} onOpenStage={(stage) => onOpen(PRODUCT_LEVEL_ID, stage)} />}
+      {store != null && <RegisterStrip store={store} onOpenRegister={(register) => onOpen(PRODUCT_LEVEL_ID, register)} />}
       {store != null && <WaitingBadges store={store} />}
     </Paper>
   );
@@ -667,7 +667,7 @@ function ArchivedModules({ onError }: { onError: (message: string) => void }) {
  * each opening its module, with the archived ones on request; arranging
  * turns the cards into tiles to drag into another order.
  */
-export default function ModulesPage({ onOpen }: { onOpen: (id: string, stage?: string) => void }) {
+export default function ModulesPage({ onOpen }: { onOpen: (id: string, register?: string) => void }) {
   const { activeProject, modules, shownId } = useProject();
   const [error, setError] = useState<string | null>(null);
   const [arranging, setArranging] = useState(false);

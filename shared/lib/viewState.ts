@@ -2,18 +2,18 @@ import { isRecord } from "./json";
 
 /**
  * Where the spec owner was looking in a project, as this page remembers it:
- * the module it showed, and the stage and the unit with the focus each
+ * the module it showed, and the register and the unit with the focus each
  * module showed. It lives in the page's own storage, not in the project, so
  * looking around changes nothing stored, and another machine opens the
  * project at its first module.
  */
 interface ProjectView {
   moduleId: string | null;
-  stages: Record<string, string>;
+  registers: Record<string, string>;
   units: Record<string, string>;
 }
 
-const NO_VIEW: ProjectView = { moduleId: null, stages: {}, units: {} };
+const NO_VIEW: ProjectView = { moduleId: null, registers: {}, units: {} };
 
 /** The entries of a record whose values are text. */
 function texts(value: unknown): Record<string, string> {
@@ -28,7 +28,7 @@ function readView(projectId: string): ProjectView {
   try {
     const value: unknown = JSON.parse(window.localStorage.getItem(storageKey(projectId)) ?? "null");
     if (!isRecord(value)) return NO_VIEW;
-    return { moduleId: typeof value.moduleId === "string" ? value.moduleId : null, stages: texts(value.stages), units: texts(value.units) };
+    return { moduleId: typeof value.moduleId === "string" ? value.moduleId : null, registers: texts(value.registers), units: texts(value.units) };
   } catch {
     // No storage, as while rendering on a server, or nothing readable in it.
     return NO_VIEW;
@@ -53,17 +53,17 @@ export function rememberModule(projectId: string, moduleId: string): void {
   writeView(projectId, (view) => ({ ...view, moduleId }));
 }
 
-/** The stage this page last showed in a module of the project. */
-export function rememberedStage(projectId: string, moduleId: string): string | null {
-  return readView(projectId).stages[moduleId] ?? null;
+/** The register this page last showed in a module of the project. */
+export function rememberedRegister(projectId: string, moduleId: string): string | null {
+  return readView(projectId).registers[moduleId] ?? null;
 }
 
-export function rememberStage(projectId: string, moduleId: string, stage: string): void {
-  if (rememberedStage(projectId, moduleId) === stage) return;
-  writeView(projectId, (view) => ({ ...view, stages: { ...view.stages, [moduleId]: stage } }));
+export function rememberRegister(projectId: string, moduleId: string, register: string): void {
+  if (rememberedRegister(projectId, moduleId) === register) return;
+  writeView(projectId, (view) => ({ ...view, registers: { ...view.registers, [moduleId]: register } }));
 }
 
-/** The unit that last had the focus in a module of the project, on the stage it showed; null for none. */
+/** The unit that last had the focus in a module of the project, on the register it showed; null for none. */
 export function rememberedUnit(projectId: string, moduleId: string): string | null {
   return readView(projectId).units[moduleId] ?? null;
 }

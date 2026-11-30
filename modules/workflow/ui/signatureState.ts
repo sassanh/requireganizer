@@ -1,4 +1,4 @@
-import type { StageSummary } from "../module";
+import type { RegisterSummary } from "../module";
 
 /**
  * Which of three a unit or a named item is: approved, signable, or neither.
@@ -33,8 +33,8 @@ export function signatureStateOf(approved: boolean, signable: boolean): Signatur
   return approved ? "approved" : signable ? "signable" : "not-signable";
 }
 
-/** A stage's state: approved once complete, signable while it holds anything signable, and neither otherwise, an empty stage included. */
-export function stageSignatureState(summary: StageSummary): SignatureState {
+/** A register's state: approved once complete, signable while it holds anything signable, and neither otherwise, an empty register included. */
+export function registerSignatureState(summary: RegisterSummary): SignatureState {
   if (summary.progress === "complete") return "approved";
   return Object.values(summary.signable).some((count) => count > 0) ? "signable" : "not-signable";
 }

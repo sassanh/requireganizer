@@ -199,7 +199,7 @@ export class HistoryKeeper {
    *   first unit it was made on, else the focus stays;
    * - redo of an agent's: what it pointed to first, else the focus stays.
    * A unit that does not exist after the move gives way to the one in its
-   * place, else to its stage. Null leaves the focus where it is.
+   * place, else to its register. Null leaves the focus where it is.
    */
   commitMove(move: HistoryMove, live: LiveStoreOf): FocusPlace | null {
     const left = this.current.currentState;
@@ -208,7 +208,7 @@ export class HistoryKeeper {
     const { step } = move;
     const madeOn = () => (changesWholeProject(step.kind) ? [] : this.comparer.unitsChanged(step.before, step.after));
     const exists = (place: FocusPlace) =>
-      place.unitId == null || this.comparer.shownUnits(move.state, place.moduleId, place.stage, live)?.includes(place.unitId) === true;
+      place.unitId == null || this.comparer.shownUnits(move.state, place.moduleId, place.register, live)?.includes(place.unitId) === true;
     const asPlace = (unit: ChangedUnit | undefined): FocusPlace | null => (unit == null ? null : { ...unit });
     let target: FocusPlace | null;
     if (move.direction === "undo") {
@@ -219,8 +219,8 @@ export class HistoryKeeper {
       target = step.by.named;
     }
     if (target == null || target.unitId == null || exists(target)) return target;
-    const shownBefore = left == null ? null : this.comparer.shownUnits(left, target.moduleId, target.stage, live);
-    if (this.comparer.shownUnits(move.state, target.moduleId, target.stage, live) == null) return null;
+    const shownBefore = left == null ? null : this.comparer.shownUnits(left, target.moduleId, target.register, live);
+    if (this.comparer.shownUnits(move.state, target.moduleId, target.register, live) == null) return null;
     return { ...target, unitId: unitInPlaceOf(target.unitId, shownBefore ?? [], (unitId) => exists({ ...target, unitId })) };
   }
 

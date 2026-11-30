@@ -25,6 +25,7 @@ export const TEST_DESIGN_STAGES: readonly StageDefinition[] = [
   {
     id: BOUNDARY,
     label: "Boundary",
+    kind: "stage",
     buildsOn: [ACCEPTANCE_CRITERIA],
     signedInSet: { items: true, coveragesAndImpacts: true },
     kinds: [
@@ -141,6 +142,7 @@ export const TEST_DESIGN_STAGES: readonly StageDefinition[] = [
   {
     id: ABSTRACT_TESTS,
     label: "Abstract tests",
+    kind: "stage",
     buildsOn: [ACCEPTANCE_CRITERIA, BOUNDARY],
     signedInSet: { items: true, coveragesAndImpacts: true },
     kinds: [

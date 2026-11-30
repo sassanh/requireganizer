@@ -13,14 +13,14 @@ import WrittenText from "./WrittenText";
 /**
  * The open thread at one place of the module the view shows, on one line
  * where it fits: whom it waits for, in the attention colour while that is
- * the spec owner; what it is on, the way there, and, on the stage itself,
- * that it keeps the stage from being complete; and its last message cut to
- * one line. Shown in its own stage, with `onOpenHere`, a thread on the stage
- * itself is on "the stage", which opens it there. Nothing shows once no
+ * the spec owner; what it is on, the way there, and, on the register itself,
+ * that it keeps the register from being complete; and its last message cut to
+ * one line. Shown in its own register, with `onOpenHere`, a thread on the register
+ * itself is on "the register", which opens it there. Nothing shows once no
  * thread there is open.
  */
 const ThreadRow = observer(function ThreadRow({
-  stage,
+  register,
   place,
   who: whoGiven,
   moduleName = null,
@@ -28,14 +28,14 @@ const ThreadRow = observer(function ThreadRow({
   actions = null,
   onOpenHere,
 }: {
-  stage: string;
+  register: string;
   /** Where the thread is, as `threadPlace` names it. */
   place: string;
   /** Whom it waits for, in place of what the page's modules say, such as with since when. */
   who?: string;
-  /** The module's name, shown with a stage's while the project has modules turned on. */
+  /** The module's name, shown with a register's while the project has modules turned on. */
   moduleName?: string | null;
-  /** Shown before what the thread is on, such as its module and stage. */
+  /** Shown before what the thread is on, such as its module and register. */
   context?: ReactNode;
   /** Shown at the end of the row; its controls act alone. */
   actions?: ReactNode;
@@ -44,7 +44,7 @@ const ThreadRow = observer(function ThreadRow({
   const labelOf = useAuthorLabel();
   const { module } = useWorkflowView();
   const waitOf = useThreadWait();
-  const threads = threadsAt(module, stage, place);
+  const threads = threadsAt(module, register, place);
   const thread = threads.find(({ resolution }) => resolution == null);
   if (thread == null) return null;
   const { forSpecOwner, who } = waitOf(thread);
@@ -68,7 +68,7 @@ const ThreadRow = observer(function ThreadRow({
       </Typography>
       {context}
       {thread.unitId == null && onOpenHere != null ? (
-        <Chip size="small" variant="outlined" label="The stage" {...{ [THREAD_BUTTON]: true }} onClick={(event) => onOpenHere(event.currentTarget)} />
+        <Chip size="small" variant="outlined" label="The register" {...{ [THREAD_BUTTON]: true }} onClick={(event) => onOpenHere(event.currentTarget)} />
       ) : (
         <ThreadOwner thread={thread} moduleName={moduleName} />
       )}

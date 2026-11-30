@@ -65,7 +65,7 @@ const PAGE_ACTION_KINDS = {
   sign: "signature",
   signSet: "signature",
   messageUnit: "thread message",
-  openStageThread: "thread message",
+  openRegisterThread: "thread message",
   replyAsSpecOwner: "thread message",
   resolveThread: "thread resolution",
 } as const satisfies { readonly [Name in keyof Store]?: ChangeKind };
@@ -197,11 +197,11 @@ export class ProjectHost implements HostEndpoint {
       runStoreAction: (call) => {
         const assignTo = call.assignTo ?? null;
         if (this.shown != null) this.delegation.clearStoreAction(this.shown.store, call.name, call.args, call.confirmed ?? [], assignTo);
-        // The stage is read before the action, which may remove the unit it starts from, such as a signed removal.
-        const stage = call.focusMove == null ? null : (this.shown?.store.unitState(call.focusMove.from)?.stage ?? null);
+        // The register is read before the action, which may remove the unit it starts from, such as a signed removal.
+        const register = call.focusMove == null ? null : (this.shown?.store.unitState(call.focusMove.from)?.register ?? null);
         let focusMovedTo: FocusPlace | null = null;
         const result = session.change(pageActionKind(call.name), () => this.runStoreAction(call), "spec owner", () => {
-          focusMovedTo = this.focusAfter(call, stage);
+          focusMovedTo = this.focusAfter(call, register);
           return focusMovedTo;
         });
         if (this.shown != null) this.delegation.storeActionDone(this.shown.store, call.name, call.args, result, assignTo);
@@ -340,14 +340,14 @@ export class ProjectHost implements HostEndpoint {
     return action(...call.args);
   }
 
-  /** Where a store action that moves the focus within `stage` moved it, read once it ran; null for one that does not. */
-  private focusAfter(call: StoreActionCall, stage: string | null): FocusPlace | null {
+  /** Where a store action that moves the focus within `register` moved it, read once it ran; null for one that does not. */
+  private focusAfter(call: StoreActionCall, register: string | null): FocusPlace | null {
     const { focusMove } = call;
     const shown = this.shown;
     const { registry } = this.session.getSnapshot();
     if (focusMove == null || shown == null || registry == null) return null;
     const unitId = shown.store.unitAfterSigning(focusMove);
-    return stage == null || unitId == null ? null : { moduleId: registry.shownId, stage, unitId };
+    return register == null || unitId == null ? null : { moduleId: registry.shownId, register, unitId };
   }
 
   private runPersistence(call: PersistenceCall): unknown {

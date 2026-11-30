@@ -9,15 +9,15 @@ import type { DelegationView, WaitingView } from "../host";
 import Confirmation from "./Confirmation";
 import { useDelegation } from "./context";
 
-/** Where an agent work sign shows: a unit, a stage, or a module in the list of modules. */
+/** Where an agent work sign shows: a unit, a register, or a module in the list of modules. */
 export type WorkingPlace =
   | { kind: "unit"; moduleId: string; unitId: string }
-  | { kind: "stage"; moduleId: string; stage: string }
+  | { kind: "register"; moduleId: string; register: string }
   | { kind: "module"; moduleId: string };
 
 /**
  * The threads agents have that a sign stands for: on a unit, its thread; on
- * a stage, the threads on it and on its units; on a module, every thread of
+ * a register, the threads on it and on its units; on a module, every thread of
  * the module.
  */
 export function heldAt(view: DelegationView, place: WorkingPlace): WaitingView[] {
@@ -26,8 +26,8 @@ export function heldAt(view: DelegationView, place: WorkingPlace): WaitingView[]
     switch (place.kind) {
       case "unit":
         return waiting.thread.unitId === place.unitId;
-      case "stage":
-        return waiting.stage === place.stage;
+      case "register":
+        return waiting.register === place.register;
       case "module":
         return true;
     }

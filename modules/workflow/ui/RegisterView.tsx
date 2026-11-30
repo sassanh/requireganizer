@@ -27,20 +27,20 @@ import { observer } from "mobx-react-lite";
 import { Fragment, type UIEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { ActionTooltip } from "actions/ActionHint";
-import { returnShortcut, signShortcut, stageThreadShortcut, threadShortcut } from "actions/actions";
+import { returnShortcut, signShortcut, registerThreadShortcut, threadShortcut } from "actions/actions";
 import { autoScrollBehavior } from "lib/scroll";
 
 import { type FieldDefinition, itemsFields, referenceRuleCondition } from "../definition";
 import type { CoverageState, ImpactState, ItemState, OutOfDateCause, UnitState, WorkflowModule } from "../module";
 import { revisionOf, textValue, type ItemVersion } from "../records";
 import { inListOrder, mentionMarkup, type Thread } from "../threads";
-import { SIGNABLE_CATEGORY_LABELS, STAGE_PROGRESS_LABELS, threadPlace, unitInPlaceOf } from "../units";
+import { SIGNABLE_CATEGORY_LABELS, REGISTER_PROGRESS_LABELS, threadPlace, unitInPlaceOf } from "../units";
 import { type MessagePlace, perform, type RemovedUnitMark, type RevealRequest, shownWithRemoved, type ThreadMark, useWorkflowNavigation, useWorkflowView } from "./context";
 import CountedLabel from "./CountedLabel";
 import { FrameSchedule, FrameScheduleProvider } from "./frameSchedule";
 import ItemChip, { ItemOption, markedName, useItemLabel } from "./ItemChip";
 import ItemEditor, { type EditorTarget } from "./ItemEditor";
-import { SIGNATURE_STATE_PALETTE, signatureStateOf, stageSignatureState } from "./signatureState";
+import { SIGNATURE_STATE_PALETTE, signatureStateOf, registerSignatureState } from "./signatureState";
 import { Slot, useWaitsForSpecOwner, useWorkflowSlots } from "./slots";
 import ThreadCard, { THREAD_GRID, ThreadMarkNote } from "./ThreadCard";
 import ThreadRow from "./ThreadRow";
@@ -53,7 +53,7 @@ interface CardControls {
   openThread: (unitId: string, anchor: HTMLElement) => void;
   edit: (itemId: string) => void;
   sign: (unitId: string) => void;
-  stageOpen: boolean;
+  editable: boolean;
 }
 
 /** The colours that tell the options of a cued choice field apart, by the option's position. */
@@ -149,7 +149,7 @@ const ItemCard = observer(function ItemCard({ state, controls }: { state: ItemSt
   const changedSinceSigned = signed != null && revisionOf(signed) !== state.revision;
   const removed = state.phase === "removed";
   const waitingImpacts =
-    removed && preview == null ? workflow.stageIds.filter((stage) => module.impactStates(stage).some(({ itemId }) => itemId === state.itemId)) : [];
+    removed && preview == null ? workflow.registerIds.filter((register) => module.impactStates(register).some(({ itemId }) => itemId === state.itemId)) : [];
   return (
     <UnitFrame
       unitId={state.unitId}
@@ -164,11 +164,11 @@ const ItemCard = observer(function ItemCard({ state, controls }: { state: ItemSt
       reasons={removed ? [] : state.reasons}
       reasonNotes={state.outOfDateCauses.length === 0 ? {} : { "out-of-date": <CauseLines causes={state.outOfDateCauses} /> }}
       signLabel={state.phase === "proposed-removal" ? "Sign removal" : state.outOfDate && state.signatureCounts ? "Sign as it is" : "Sign"}
-      stageOpen={controls.stageOpen}
+      editable={controls.editable}
       onOpenThread={(anchor) => controls.openThread(state.unitId, anchor)}
       onSign={() => controls.sign(state.unitId)}
       actions={
-        controls.stageOpen && !removed && (
+        controls.editable && !removed && (
           <>
             {state.phase === "active" && (
               <ActionTooltip name="Edit">
@@ -204,8 +204,8 @@ const ItemCard = observer(function ItemCard({ state, controls }: { state: ItemSt
       )}
       {removed && (
         <Alert severity="info" sx={{ mb: 1 }}>
-          Removed. It leaves the stage once every impact on its removal is signed
-          {waitingImpacts.length > 0 ? `, in ${wordList(waitingImpacts.map((stage) => workflow.stage(stage).label), "and")}` : ""}.
+          Removed. It leaves the register once every impact on its removal is signed
+          {waitingImpacts.length > 0 ? `, in ${wordList(waitingImpacts.map((register) => workflow.register(register).label), "and")}` : ""}.
         </Alert>
       )}
       <Fields kind={state.itemKind} version={state.version} choices={false} />
@@ -223,7 +223,7 @@ const ItemCard = observer(function ItemCard({ state, controls }: { state: ItemSt
       )}
       {unreferenced.length > 0 && (
         <Typography variant="body2" color="warning.main" sx={{ mt: 1 }}>
-          No item of {unreferenced.map((stage) => workflow.stage(stage).label).join(" or ")} references it.
+          No item of {unreferenced.map((register) => workflow.register(register).label).join(" or ")} references it.
         </Typography>
       )}
       <Box sx={{ mt: 1 }}>
@@ -284,13 +284,13 @@ const CoverageCard = observer(function CoverageCard({ state, controls }: { state
       approved={state.approved}
       reasons={state.reasons}
       signLabel="Sign: fully covered"
-      stageOpen={controls.stageOpen}
+      editable={controls.editable}
       onOpenThread={(anchor) => controls.openThread(state.unitId, anchor)}
       onSign={() => controls.sign(state.unitId)}
     >
       {covered != null && kind != null && <Fields kind={kind} version={covered} />}
       <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
-        Signing confirms that these items of {workflow.stage(state.stage).label} referencing it cover it fully:
+        Signing confirms that these items of {workflow.register(state.register).label} referencing it cover it fully:
       </Typography>
       {state.referencing.length === 0 ? (
         <Typography variant="body2" color="warning.main" sx={{ mt: 0.5 }}>No item references it.</Typography>
@@ -313,7 +313,7 @@ const ImpactCard = observer(function ImpactCard({ state, controls }: { state: Im
   const [target, setTarget] = useState<string | null>(null);
   const label = module.unitShownLabel(state.unitId).replace(/^impact of /, "");
   const named = module.namedItem(state.itemId);
-  const candidates = module.itemsOf(state.stage).filter(({ removal }) => removal == null);
+  const candidates = module.itemsOf(state.register).filter(({ removal }) => removal == null);
   const ask = async () => {
     if (target == null) return;
     const changed = named == null ? label : mentionMarkup(named.name, named.id);
@@ -338,11 +338,11 @@ const ImpactCard = observer(function ImpactCard({ state, controls }: { state: Im
       approved={state.approved}
       reasons={state.reasons}
       signLabel="Sign: nothing relies on it unreferenced"
-      stageOpen={controls.stageOpen}
+      editable={controls.editable}
       onOpenThread={(anchor) => controls.openThread(state.unitId, anchor)}
       onSign={() => controls.sign(state.unitId)}
       actions={
-        controls.stageOpen && (
+        controls.editable && (
           <Button size="small" onClick={() => setAsking(!asking)}>
             Ask for the missing reference
           </Button>
@@ -350,7 +350,7 @@ const ImpactCard = observer(function ImpactCard({ state, controls }: { state: Im
       }
     >
       <Typography variant="body2" color="text.secondary">
-        Signing confirms that no approved item of {workflow.stage(state.stage).label} relies on this {state.after == null ? "removal" : "change"} without referencing {label}.
+        Signing confirms that no approved item of {workflow.register(state.register).label} relies on this {state.after == null ? "removal" : "change"} without referencing {label}.
       </Typography>
       <Stack direction={{ xs: "column", md: "row" }} sx={{ gap: 2, mt: 1 }}>
         <Box sx={{ flex: 1 }}>
@@ -445,37 +445,38 @@ function wordList(names: readonly string[], joiner: "and" | "or"): string {
 }
 
 /**
- * The published rules of a stage's kinds, opened at one, each other kind a
- * tab away: its question first, then its stage's place, its fields and
+ * The published rules of a register's kinds, opened at one, each other kind a
+ * tab away: its question first, then its register's place, its fields and
  * links, its rules, the shared rules and its examples.
  */
-function RulesDialog({ stage, initialKind, onClose }: { stage: string; initialKind: string; onClose: () => void }) {
+function RulesDialog({ register, initialKind, onClose }: { register: string; initialKind: string; onClose: () => void }) {
   const { workflow } = useWorkflowView();
-  const stageDefinition = workflow.stage(stage);
+  const registerDefinition = workflow.register(register);
   const [kind, setKind] = useState(initialKind);
   const definition = workflow.kind(kind);
+  const stageKind = workflow.stageKind(kind);
   const published = workflow.publishedRules(kind);
   const label = (name: string) => workflow.kind(name).label.toLowerCase();
   const plural = (name: string) => workflow.kind(name).plural.toLowerCase();
   const links = new Set([
-    ...(definition.covers == null ? [] : [`Its items give the coverage of the ${wordList(definition.covers.map(plural), "and")}.`]),
-    ...(definition.mustReference ?? []).map((rule) => {
+    ...(stageKind?.covers == null ? [] : [`Its items give the coverage of the ${wordList(stageKind.covers.map(plural), "and")}.`]),
+    ...(stageKind?.mustReference ?? []).map((rule) => {
       const condition = referenceRuleCondition(rule, definition.fields);
       return `Each ${condition == null ? "" : `whose ${condition} `}references at least one ${wordList(rule.kinds.map(label), "or")}.`;
     }),
     ...itemsFields(definition.fields).map(
-      (field) => `Each counts as ${workflow.stageOfKind(field.of) === stage ? "depending on" : "referencing"} the ${plural(field.of)} its ${field.label} field chooses, without listing them.`,
+      (field) => `Each counts as ${workflow.registerOfKind(field.of) === register ? "depending on" : "referencing"} the ${plural(field.of)} its ${field.label} field chooses, without listing them.`,
     ),
-    ...(definition.mayNotReference ?? []).map((name) => `Each references no ${label(name)}.`),
-    ...(definition.referencesSingle ?? []).map((name) => `Each counts as referencing the ${label(name)}, without listing it.`),
+    ...(stageKind?.mayNotReference ?? []).map((name) => `Each references no ${label(name)}.`),
+    ...(stageKind?.referencesSingle ?? []).map((name) => `Each counts as referencing the ${label(name)}, without listing it.`),
     ...(definition.dependsOnSingle ?? []).map((name) => `Each counts as depending on the ${label(name)}, without listing it.`),
   ]);
   return (
     <Dialog open onClose={onClose} maxWidth="md" fullWidth>
       <DialogTitle>{definition.plural}: published rules</DialogTitle>
-      {stageDefinition.kinds.length > 1 && (
+      {registerDefinition.kinds.length > 1 && (
         <Tabs value={kind} onChange={(_event, chosen: string) => setKind(chosen)} variant="scrollable" scrollButtons="auto" aria-label="Kinds of item" sx={{ px: 2, borderBottom: 1, borderColor: "divider" }}>
-          {stageDefinition.kinds.map((each) => (
+          {registerDefinition.kinds.map((each) => (
             <Tab key={each.kind} value={each.kind} label={each.plural} sx={{ textTransform: "none" }} />
           ))}
         </Tabs>
@@ -484,9 +485,9 @@ function RulesDialog({ stage, initialKind, onClose }: { stage: string; initialKi
         <Typography variant="subtitle1">The question {definition.single ? "it answers" : "each answers"}</Typography>
         <Typography variant="body1" sx={{ fontWeight: 600, mb: 2 }}>{published.question}</Typography>
         <Typography variant="body2" sx={{ mb: 1 }}>
-          {stageDefinition.buildsOn.length === 0
-            ? `${stageDefinition.label} builds on no stage.`
-            : `${stageDefinition.label} builds on ${wordList(stageDefinition.buildsOn.map((basis) => workflow.stage(basis).label), "and")}.`}
+          {registerDefinition.kind !== "stage" || registerDefinition.buildsOn.length === 0
+            ? `${registerDefinition.label} builds on no stage.`
+            : `${registerDefinition.label} builds on ${wordList(registerDefinition.buildsOn.map((basis) => workflow.register(basis).label), "and")}.`}
           {` Code ${definition.code}${definition.single ? ", one item only" : ""}.`}
         </Typography>
         {[...links].map((line) => (
@@ -544,16 +545,16 @@ function isEditable(target: EventTarget | null): boolean {
 }
 
 /**
- * The keys of the tabs holding what belongs to the whole stage rather than
- * to one kind: its coverages, its impacts, and its threads on the stage
+ * The keys of the tabs holding what belongs to the whole register rather than
+ * to one kind: its coverages, its impacts, and its threads on the register
  * itself and on units that are gone. Their prefix keeps them apart from the
  * kinds' own names.
  */
-const COVERAGES_TAB = "whole-stage:coverages";
-const IMPACTS_TAB = "whole-stage:impacts";
-const RESOLVED_TAB = "whole-stage:resolved";
+const COVERAGES_TAB = "whole-register:coverages";
+const IMPACTS_TAB = "whole-register:impacts";
+const RESOLVED_TAB = "whole-register:resolved";
 
-/** The tab that shows a unit: its own kind for an item, and the stage's coverages or impacts for those. */
+/** The tab that shows a unit: its own kind for an item, and the register's coverages or impacts for those. */
 function tabOf(unit: { kind: UnitState["kind"]; itemKind?: string | null }): string {
   switch (unit.kind) {
     case "item":
@@ -566,13 +567,13 @@ function tabOf(unit: { kind: UnitState["kind"]; itemKind?: string | null }): str
 }
 
 /**
- * One stage: its name with the way to its published rules, its state,
+ * One register: its name with the way to its published rules, its state,
  * progress and what in it is signable, a row for each open thread on it or
  * on its units, then its tab bar. The kinds' tabs come first; to their
- * right, apart from them, a tab holds the stage's coverages and one its
- * impacts, each where the stage can hold any, and last one its resolved
+ * right, apart from them, a tab holds the register's coverages and one its
+ * impacts, each where the register can hold any, and last one its resolved
  * threads. Every tab shows at all times, saying when it holds nothing. A
- * kind's tab shows that kind's items and its add button; a whole-stage tab
+ * kind's tab shows that kind's items and its add button; a whole-register tab
  * shows what no one kind holds. j and k move between the units shown,
  * Shift+J and Shift+K between the signable ones, whatever tab they are in,
  * g and Shift+G to the first and last, s signs the focused one (Shift+S then
@@ -581,58 +582,61 @@ function tabOf(unit: { kind: UnitState["kind"]; itemKind?: string | null }): str
  * right, where it follows the focused card, or full screen on a narrow
  * screen.
  */
-const StageView = observer(function StageView({ stage }: { stage: string }) {
+const RegisterView = observer(function RegisterView({ register }: { register: string }) {
   const { module, workflow, preview } = useWorkflowView();
-  const definition = workflow.stage(stage);
-  const summary = module.stageSummary(stage);
-  /** Whether the stage's work can be changed: it is open, and not an earlier state of it a preview shows. */
-  const editable = summary.open && preview == null;
+  const definition = workflow.register(register);
+  const summary = module.registerSummary(register);
+  /** Whether the register's work can be changed: it is not a closed stage, and not an earlier state of it a preview shows. */
+  const editable = summary.open !== false && preview == null;
+  const stage = workflow.asStage(register);
+  /** The stages a closed stage waits for to be complete. */
+  const waitingFor = stage == null || summary.open !== false ? [] : workflow.upstreamStages(stage).filter((upstream) => !module.registerComplete(upstream));
   /** The units a preview would remove, which its state lacks, each with the tab it shows in. */
-  const removedMarks = (preview?.removed(stage) ?? []).map((mark) => ({ mark, tab: tabOf({ kind: mark.unitKind, itemKind: mark.itemKind }) }));
+  const removedMarks = (preview?.removed(register) ?? []).map((mark) => ({ mark, tab: tabOf({ kind: mark.unitKind, itemKind: mark.itemKind }) }));
   const firstKind = definition.kinds[0]!.kind;
   const [shownTab, setShownTab] = useState(firstKind);
   /** The sets of units other modules offer to show alone, and the one shown, if any. */
-  const filters = useWorkflowSlots().unitFilters?.({ stage }) ?? [];
+  const filters = useWorkflowSlots().unitFilters?.({ register }) ?? [];
   const [filterId, setFilterId] = useState<string | null>(null);
   const filter = filters.find(({ id }) => id === filterId) ?? null;
   const inFilter = (unitId: string) => filter == null || filter.unitIds.has(unitId);
-  const allUnits = module.stageUnits(stage).filter(({ unitId }) => inFilter(unitId));
+  const allUnits = module.registerUnits(register).filter(({ unitId }) => inFilter(unitId));
   const coverages = allUnits.filter((unit): unit is CoverageState => unit.kind === "coverage");
   const impacts = allUnits.filter((unit): unit is ImpactState => unit.kind === "impact");
   const waitsForSpecOwner = useWaitsForSpecOwner();
-  const stageThreads = module.threadsOfStage(stage);
-  /** The stage's threads in the order threads are listed: each open one a row of the header, at a place of its own, and each resolved one a card of the Resolved tab. */
-  const listedThreads = inListOrder(stageThreads, (listed) => listed);
+  const registerThreads = module.threadsOfRegister(register);
+  /** The register's threads in the order threads are listed: each open one a row of the header, at a place of its own, and each resolved one a card of the Resolved tab. */
+  const listedThreads = inListOrder(registerThreads, (listed) => listed);
   const openPlaces = listedThreads.flatMap((listed) => (listed.resolution == null ? [threadPlace(listed)] : []));
   const resolvedThreads = listedThreads.filter((listed) => listed.resolution != null);
-  const threadsWaiting = stageThreads.filter(waitsForSpecOwner).length;
+  const threadsWaiting = registerThreads.filter(waitsForSpecOwner).length;
   /** The threads on units neither state holds that a preview would change, and of those the ones its state lacks. */
-  const threadMarks = preview?.threads(stage) ?? [];
+  const threadMarks = preview?.threads(register) ?? [];
   const threadsOnlyNow = threadMarks.filter(({ onlyNow }) => onlyNow);
   const kindTabs = definition.kinds.map(({ kind }) => kind);
   const marksIn = (tab: string) => removedMarks.filter((entry) => entry.tab === tab).map(({ mark }) => mark);
   /**
-   * The tabs of what belongs to the whole stage, after the kinds' tabs:
-   * coverages where its kinds cover any kind, impacts where it builds on a
-   * stage, and resolved threads.
+   * The tabs of what belongs to the whole register, after the kinds' tabs:
+   * for a stage, coverages where its kinds cover any kind and impacts where
+   * it builds on a stage; and resolved threads.
    */
   const wholeTabs = [
-    ...(definition.kinds.some(({ covers }) => (covers ?? []).length > 0) ? [COVERAGES_TAB] : []),
-    ...(definition.buildsOn.length > 0 ? [IMPACTS_TAB] : []),
+    ...(definition.kind === "stage" && definition.kinds.some(({ covers }) => (covers ?? []).length > 0) ? [COVERAGES_TAB] : []),
+    ...(definition.kind === "stage" && definition.buildsOn.length > 0 ? [IMPACTS_TAB] : []),
     RESOLVED_TAB,
   ];
   const activeTab = shownTab;
   const kindShown = kindTabs.includes(activeTab);
   const units = allUnits.filter((unit) => tabOf(unit) === activeTab);
-  /** Every removed item the stage still shows, its card at the end of its kind's tab. */
-  const removedStates = module.itemsOf(stage).flatMap((item) => {
+  /** Every removed item the register still shows, its card at the end of its kind's tab. */
+  const removedStates = module.itemsOf(register).flatMap((item) => {
     const state = module.itemState(item.id);
     return state?.phase === "removed" ? [state] : [];
   });
   const removedItems = removedStates.filter((state) => state.itemKind === activeTab && inFilter(state.unitId));
-  /** Every unit the stage shows, in the order its tabs show them: each kind's items and removed items, then its coverages and impacts; only those of the set shown alone, if one is. */
-  const orderedUnits = (): UnitState[] => module.unitsInShownOrder(stage).filter(({ unitId }) => inFilter(unitId));
-  /** Where the threads open are, as `threadPlace` names it, or null for the box that opens a thread on the stage; where the overlay shows; and whether its box takes the focus. */
+  /** Every unit the register shows, in the order its tabs show them: each kind's items and removed items, then its coverages and impacts; only those of the set shown alone, if one is. */
+  const orderedUnits = (): UnitState[] => module.unitsInShownOrder(register).filter(({ unitId }) => inFilter(unitId));
+  /** Where the threads open are, as `threadPlace` names it, or null for the box that opens a thread on the register; where the overlay shows; and whether its box takes the focus. */
   const [thread, setThread] = useState<{ place: string | null; anchor: HTMLElement | null; autoFocus: boolean; message?: MessagePlace } | null>(null);
   const [chosenForm, setChosenForm] = useThreadForm();
   const narrow = useMediaQuery((theme) => theme.breakpoints.down("md"));
@@ -749,7 +753,7 @@ const StageView = observer(function StageView({ stage }: { stage: string }) {
   const sign = async (unitId: string, toSignable = false) => {
     if (!module.signable(unitId)) return;
     const actionsAt = actionsTopOf(unitId);
-    // The order the person saw, across the stage's tabs: a signature can move its own unit, such as a removed item to the end of its kind's tab.
+    // The order the person saw, across the register's tabs: a signature can move its own unit, such as a removed item to the end of its kind's tab.
     // The move goes with the signature: the project works out once where it moves the focus, the step records that for redo, and the page goes there.
     const focusMove = { from: unitId, shownBefore: orderedUnits().map(({ unitId: id }) => id), toSignable };
     let next: string | null = null;
@@ -771,7 +775,7 @@ const StageView = observer(function StageView({ stage }: { stage: string }) {
     reveal(next);
   };
 
-  /** Move to the next or previous signable unit, across the stage's tabs and wrapping around. */
+  /** Move to the next or previous signable unit, across the register's tabs and wrapping around. */
   const moveToSignable = (direction: 1 | -1) => {
     const all = orderedUnits();
     const index = all.findIndex(({ unitId }) => unitId === focusedUnit());
@@ -783,7 +787,7 @@ const StageView = observer(function StageView({ stage }: { stage: string }) {
   const openThread = (place: string, anchor: HTMLElement | null, autoFocus = true, message?: MessagePlace) => setThread({ place, anchor, autoFocus, message });
 
   const newThreadButton = useRef<HTMLButtonElement>(null);
-  /** Show the box that opens a thread on the stage, beside the header's button for it. */
+  /** Show the box that opens a thread on the register, beside the header's button for it. */
   const openNewThread = () => setThread({ place: null, anchor: newThreadButton.current, autoFocus: true });
 
   const headerRef = useRef<HTMLDivElement>(null);
@@ -791,7 +795,7 @@ const StageView = observer(function StageView({ stage }: { stage: string }) {
   const threadRow = (place: string) =>
     Array.from(headerRef.current?.querySelectorAll<HTMLElement>("[data-thread-row]") ?? []).find((row) => row.dataset.threadRow === place);
 
-  /** Close the open thread and give the focus back to its card or row, or to the button for the box that opens a thread on the stage. */
+  /** Close the open thread and give the focus back to its card or row, or to the button for the box that opens a thread on the register. */
   const closeThread = () => {
     const place = thread?.place;
     setThread(null);
@@ -802,12 +806,12 @@ const StageView = observer(function StageView({ stage }: { stage: string }) {
     opener?.focus({ preventScroll: true });
   };
 
-  /** The unit with the focus, as the stage last saw it, so the focus can go to the one in its place should it go. */
+  /** The unit with the focus, as the register last saw it, so the focus can go to the one in its place should it go. */
   const focusedUnitRef = useRef<string | null>(null);
 
   /**
    * The project hears where the focus is. A docked thread follows the card
-   * that takes the focus; a thread shown over the stage closes, as it does
+   * that takes the focus; a thread shown over the register closes, as it does
    * on a click away.
    */
   const followFocus = (target: EventTarget) => {
@@ -822,9 +826,9 @@ const StageView = observer(function StageView({ stage }: { stage: string }) {
 
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.defaultPrevented || isEditable(event.target) || event.metaKey || event.ctrlKey || event.altKey) return;
-    // Keys act wherever the focus is on the page, except in a dialog or menu outside the stage, which has keys of its own.
-    const inStage = event.target instanceof Node && containerRef.current?.contains(event.target) === true;
-    if (!inStage && event.target instanceof Element && event.target.closest('[role="dialog"], [role="menu"], [role="listbox"]') != null) return;
+    // Keys act wherever the focus is on the page, except in a dialog or menu outside the register, which has keys of its own.
+    const inRegister = event.target instanceof Node && containerRef.current?.contains(event.target) === true;
+    if (!inRegister && event.target instanceof Element && event.target.closest('[role="dialog"], [role="menu"], [role="listbox"]') != null) return;
     const unit = focusedUnit();
     switch (event.key) {
       case "g":
@@ -866,14 +870,14 @@ const StageView = observer(function StageView({ stage }: { stage: string }) {
           returnToOpener();
         }
         return;
-      case stageThreadShortcut.key.toUpperCase():
+      case registerThreadShortcut.key.toUpperCase():
         if (editable) {
           event.preventDefault();
           openNewThread();
         }
         return;
       case threadShortcut.key:
-        if (unit != null && ((editable && module.unitState(unit) != null) || threadsAt(module, stage, unit).length > 0)) {
+        if (unit != null && ((editable && module.unitState(unit) != null) || threadsAt(module, register, unit).length > 0)) {
           event.preventDefault();
           const card = cards().find((candidate) => candidate.dataset.unitCard === unit);
           openThread(unit, card?.querySelector<HTMLElement>("[data-unit-actions]") ?? card ?? null);
@@ -886,13 +890,13 @@ const StageView = observer(function StageView({ stage }: { stage: string }) {
   // to by the browser's history, is revealed once its card shows; a thread
   // message, in its thread, opened beside the card.
   // A unit to reveal in another tab shows once its tab does, as does a
-  // resolved thread whose unit is gone or that is on the stage itself; an
+  // resolved thread whose unit is gone or that is on the register itself; an
   // open one is in the header.
   useEffect(() => {
     if (revealRequest == null) return;
     const requested = module.unitState(revealRequest.unitId);
-    const removedMark = preview?.removed(stage).find(({ unitId }) => unitId === revealRequest.unitId);
-    const tab = requested != null && requested.stage === stage
+    const removedMark = preview?.removed(register).find(({ unitId }) => unitId === revealRequest.unitId);
+    const tab = requested != null && requested.register === register
       ? tabOf(requested)
       : (!openPlaces.includes(revealRequest.unitId) && resolvedThreads.some((resolved) => threadPlace(resolved) === revealRequest.unitId)) ||
           threadsOnlyNow.some(({ unitId }) => unitId === revealRequest.unitId)
@@ -901,23 +905,23 @@ const StageView = observer(function StageView({ stage }: { stage: string }) {
           ? null
           : tabOf({ kind: removedMark.unitKind, itemKind: removedMark.itemKind });
     if (tab != null) setShownTab(tab);
-  }, [revealRequest, module, stage, preview, openPlaces, resolvedThreads, threadsOnlyNow]);
+  }, [revealRequest, module, register, preview, openPlaces, resolvedThreads, threadsOnlyNow]);
 
-  // The stage itself takes the focus when asked to, such as when undo puts it there.
-  const { stageFocusRequest, stageFocused } = useWorkflowNavigation();
+  // The register itself takes the focus when asked to, such as when undo puts it there.
+  const { registerFocusRequest, registerFocused } = useWorkflowNavigation();
   useEffect(() => {
-    if (stageFocusRequest == null) return;
-    stageFocused(stageFocusRequest);
+    if (registerFocusRequest == null) return;
+    registerFocused(registerFocusRequest);
     containerRef.current?.focus({ preventScroll: true });
-  }, [stageFocusRequest, stageFocused]);
+  }, [registerFocusRequest, registerFocused]);
 
-  // The focus is on the stage until a unit takes it.
+  // The focus is on the register until a unit takes it.
   useEffect(() => {
     if (focusedUnitRef.current == null) focused(null);
   }, [focused]);
 
   // When the unit with the focus is gone, such as removed by the coding
-  // agent, the focus goes to the unit now in its place, else to the stage.
+  // agent, the focus goes to the unit now in its place, else to the register.
   const shownBefore = useRef<{ module: WorkflowModule; units: string[] } | null>(null);
   useEffect(() => {
     const units = orderedUnits().map(({ unitId }) => unitId);
@@ -945,14 +949,14 @@ const StageView = observer(function StageView({ stage }: { stage: string }) {
   useEffect(() => {
     if (revealRequest == null || handledRequest.current === revealRequest) return;
     const { unitId, message } = revealRequest;
-    if (message != null && module.unitState(unitId) == null && !stageThreads.some(({ id }) => id === message.threadId)) {
+    if (message != null && module.unitState(unitId) == null && !registerThreads.some(({ id }) => id === message.threadId)) {
       handledRequest.current = revealRequest;
       revealed(revealRequest);
       return;
     }
     const card = cards().find((candidate) => candidate.dataset.unitCard === unitId);
     if (card == null) {
-      // An open thread on the stage itself or on a removed unit is a row of the header.
+      // An open thread on the register itself or on a removed unit is a row of the header.
       const row = threadRow(unitId);
       if (row == null) return;
       handledRequest.current = revealRequest;
@@ -982,19 +986,18 @@ const StageView = observer(function StageView({ stage }: { stage: string }) {
     return () => window.removeEventListener("keydown", listener);
   }, []);
 
-  // The cards keep the same controls while the stage stays open or closed, so
+  // The cards keep the same controls while the register stays editable or not, so
   // a change renders only the cards it changes; the handlers are the latest.
   const handlers = useRef({ openThread, requestEditor, sign });
   handlers.current = { openThread, requestEditor, sign };
-  const stageOpen = editable;
   const controls = useMemo<CardControls>(
     () => ({
       openThread: (unitId, anchor) => handlers.current.openThread(unitId, anchor),
-      edit: (itemId) => handlers.current.requestEditor({ stage, kind: module.itemState(itemId)!.itemKind, itemId }),
+      edit: (itemId) => handlers.current.requestEditor({ register, kind: module.itemState(itemId)!.itemKind, itemId }),
       sign: (unitId) => void handlers.current.sign(unitId),
-      stageOpen,
+      editable,
     }),
-    [stage, module, stageOpen],
+    [register, module, editable],
   );
   const signableParts = (Object.entries(SIGNABLE_CATEGORY_LABELS) as [keyof typeof SIGNABLE_CATEGORY_LABELS, string][])
     .filter(([category]) => summary.signable[category] > 0)
@@ -1022,7 +1025,7 @@ const StageView = observer(function StageView({ stage }: { stage: string }) {
       </Tooltip>
     </Stack>
   );
-  /** The kind whose rules the Rules button shows: the shown one, or the first while a whole-stage tab is shown. */
+  /** The kind whose rules the Rules button shows: the shown one, or the first while a whole-register tab is shown. */
   const kindForRules = kindShown ? activeTab : firstKind;
   const rulesButton = (
     <Button size="small" startIcon={<MenuBook />} onClick={() => setRulesOpen(true)}>
@@ -1079,8 +1082,8 @@ const StageView = observer(function StageView({ stage }: { stage: string }) {
             <Typography variant={compact ? "subtitle1" : "h5"}>{definition.label}</Typography>
             {rulesButton}
             {compact ? progressBar : <Box sx={{ flexGrow: 1 }} />}
-            <Chip size={compact ? "small" : "medium"} label={summary.open ? "Open" : "Closed"} color={summary.open ? "primary" : "default"} variant="outlined" />
-            <Chip size={compact ? "small" : "medium"} label={STAGE_PROGRESS_LABELS[summary.progress]} color={SIGNATURE_STATE_PALETTE[stageSignatureState(summary)]} />
+            {summary.open != null && <Chip size={compact ? "small" : "medium"} label={summary.open ? "Open" : "Closed"} color={summary.open ? "primary" : "default"} variant="outlined" />}
+            <Chip size={compact ? "small" : "medium"} label={REGISTER_PROGRESS_LABELS[summary.progress]} color={SIGNATURE_STATE_PALETTE[registerSignatureState(summary)]} />
           </Stack>
           {!compact && progressBar}
           <Stack direction="row" sx={{ alignItems: "center", gap: 1, flexWrap: "wrap" }}>
@@ -1088,8 +1091,8 @@ const StageView = observer(function StageView({ stage }: { stage: string }) {
               {signableParts.length === 0 ? "Nothing is signable." : `Signable: ${signableParts.join(", ")}.`}
               {threadsWaiting > 0 ? ` ${threadsWaiting} ${threadsWaiting === 1 ? "thread waits" : "threads wait"} for you.` : ""}
             </Typography>
-            <Slot name="stage" props={{ stage, preview: preview != null }} />
-            <ActionTooltip name="New thread on the stage" shortcut={stageThreadShortcut}>
+            <Slot name="register" props={{ register, preview: preview != null }} />
+            <ActionTooltip name="New thread on the register" shortcut={registerThreadShortcut}>
               <span>
                 <Button
                   ref={newThreadButton}
@@ -1108,13 +1111,13 @@ const StageView = observer(function StageView({ stage }: { stage: string }) {
           {openPlaces.length > 0 && (
             <Stack spacing={0.5} aria-label="Open threads">
               {openPlaces.map((place) => (
-                <ThreadRow key={place} stage={stage} place={place} onOpenHere={(anchor) => openThread(place, anchor)} />
+                <ThreadRow key={place} register={register} place={place} onOpenHere={(anchor) => openThread(place, anchor)} />
               ))}
             </Stack>
           )}
-          {!summary.open && !compact && (
+          {waitingFor.length > 0 && !compact && (
             <Alert severity="info">
-              Closed until {workflow.upstreamStages(stage).filter((upstream) => !module.stageComplete(upstream)).map((upstream) => workflow.stage(upstream).label).join(" and ")} {workflow.upstreamStages(stage).filter((upstream) => !module.stageComplete(upstream)).length === 1 ? "is" : "are"} complete. Its work stays readable.
+              Closed until {waitingFor.map((upstream) => workflow.register(upstream).label).join(" and ")} {waitingFor.length === 1 ? "is" : "are"} complete. Its work stays readable.
             </Alert>
           )}
           <Stack direction="row" sx={{ alignItems: "center", gap: 1, borderBottom: 1, borderColor: "divider" }}>
@@ -1134,7 +1137,7 @@ const StageView = observer(function StageView({ stage }: { stage: string }) {
               onChange={(_event, tab: string) => setShownTab(tab)}
               variant="scrollable"
               scrollButtons={false}
-              aria-label="The whole stage"
+              aria-label="The whole register"
               sx={{ flexShrink: 1, minWidth: 0, minHeight: 40 }}
             >
               {wholeTabs.includes(COVERAGES_TAB) && unitsTab(COVERAGES_TAB, "Coverages")}
@@ -1166,9 +1169,9 @@ const StageView = observer(function StageView({ stage }: { stage: string }) {
             {editable && kindShown && (
               <Stack direction="row" sx={{ gap: 1, flexWrap: "wrap" }}>
                 {definition.kinds
-                  .filter((kind) => kind.kind === activeTab && (!kind.single || !module.itemsOf(stage).some((item) => item.kind === kind.kind && item.removal == null)))
+                  .filter((kind) => kind.kind === activeTab && (!kind.single || !module.itemsOf(register).some((item) => item.kind === kind.kind && item.removal == null)))
                   .map((kind) => (
-                    <Button key={kind.kind} startIcon={<Add />} variant={editor?.itemId == null && editor?.kind === kind.kind ? "contained" : "outlined"} onClick={() => requestEditor({ stage, kind: kind.kind, itemId: null })}>
+                    <Button key={kind.kind} startIcon={<Add />} variant={editor?.itemId == null && editor?.kind === kind.kind ? "contained" : "outlined"} onClick={() => requestEditor({ register, kind: kind.kind, itemId: null })}>
                       Add {kind.label.toLowerCase()}
                     </Button>
                   ))}
@@ -1208,18 +1211,18 @@ const StageView = observer(function StageView({ stage }: { stage: string }) {
           </Stack>
           </FrameScheduleProvider>
           <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 3 }}>
-            Keyboard: j or ↓ next, k or ↑ previous, Shift+J or Shift+K next or previous signable, g first, Shift+G last, s sign, Shift+S sign and go to the next signable, c open the thread or start one, Shift+C new thread on the stage, Esc close it.
+            Keyboard: j or ↓ next, k or ↑ previous, Shift+J or Shift+K next or previous signable, g first, Shift+G last, s sign, Shift+S sign and go to the next signable, c open the thread or start one, Shift+C new thread on the register, Esc close it.
           </Typography>
-          {rulesOpen && <RulesDialog stage={stage} initialKind={kindForRules} onClose={() => setRulesOpen(false)} />}
+          {rulesOpen && <RulesDialog register={register} initialKind={kindForRules} onClose={() => setRulesOpen(false)} />}
         </Box>
       </Stack>
       {thread != null && (
         <ThreadView
-          stage={stage}
+          register={register}
           place={thread.place}
           form={threadForm}
           anchor={thread.anchor}
-          stageOpen={editable}
+          editable={editable}
           autoFocus={thread.autoFocus}
           focusMessage={messageToFocus ?? thread.message ?? null}
           onMessageFocused={messageFocused}
@@ -1256,4 +1259,4 @@ const StageView = observer(function StageView({ stage }: { stage: string }) {
   );
 });
 
-export default StageView;
+export default RegisterView;

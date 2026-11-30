@@ -24,7 +24,7 @@ import { WaitControls } from "./ThreadList";
 import WorkingSign from "./WorkingSign";
 
 /** Why a unit of a set was left unsigned, as the spec owner reads it. */
-const UNSIGNED_REASONS: Record<UnsignedReason, string> = { changed: "changed since the proposal", "not-signable": "not signable", "not-in-set": "not signed in sets in its stage" };
+const UNSIGNED_REASONS: Record<UnsignedReason, string> = { changed: "changed since the proposal", "not-signable": "not signable", "not-in-set": "not signed in sets in its register" };
 
 /** Who gave a note or a proposal, as the spec owner reads it now. */
 function useReplyAgent(): (place: ReplyPlace) => string {
@@ -33,30 +33,30 @@ function useReplyAgent(): (place: ReplyPlace) => string {
 }
 
 /**
- * Under a stage's header: the agent work sign and the ways to ask for the
- * stage to be updated or reviewed and, from a complete stage, for every
+ * Under a register's header: the agent work sign and the ways to ask for the
+ * register to be updated or reviewed and, from a complete register, for every
  * stage building on it that may be asked to be updated, in one step. Each
- * ask opens a thread of its own on the stage it asks for.
+ * ask opens a thread of its own on the register it asks for.
  */
-const StageAsks = observer(function StageAsks({ stage }: { stage: string }) {
-  const { client, view, activeModuleId, moduleStore, stageLabel } = useDelegation();
+const RegisterAsks = observer(function RegisterAsks({ register }: { register: string }) {
+  const { client, view, activeModuleId, moduleStore, registerLabel } = useDelegation();
   const agents = useAgents().view;
   const store = moduleStore(activeModuleId);
   if (store == null) return null;
-  const asks = view.asks.find((entry) => entry.moduleId === activeModuleId && entry.stage === stage);
-  const choices = (asked: string) => choicesFor(agents, view, store, { moduleId: activeModuleId, stage: asked, threadId: null });
+  const asks = view.asks.find((entry) => entry.moduleId === activeModuleId && entry.register === register);
+  const choices = (asked: string) => choicesFor(agents, view, store, { moduleId: activeModuleId, register: asked, threadId: null });
   const parts: ReactNode[] = [
     ...(asks?.update === true
-      ? [<SendChoice key="update" label="Ask to update" variant="outlined" choices={choices(stage)} onSend={(to) => attempt(() => client.askToUpdate(activeModuleId, [stage], to), "The update could not be asked for.")} />]
+      ? [<SendChoice key="update" label="Ask to update" variant="outlined" choices={choices(register)} onSend={(to) => attempt(() => client.askToUpdate(activeModuleId, [register], to), "The update could not be asked for.")} />]
       : []),
     ...(asks?.review === true
-      ? [<SendChoice key="review" label="Ask to review" variant="outlined" choices={choices(stage)} onSend={(to) => attempt(() => client.askToReview(activeModuleId, stage, to), "The review could not be asked for.")} />]
+      ? [<SendChoice key="review" label="Ask to review" variant="outlined" choices={choices(register)} onSend={(to) => attempt(() => client.askToReview(activeModuleId, register, to), "The review could not be asked for.")} />]
       : []),
     ...(asks != null && asks.updateAfter.length > 0
       ? [
           <SendChoice
             key="update after"
-            label={`Ask to update ${asks.updateAfter.map(stageLabel).join(", ")}`}
+            label={`Ask to update ${asks.updateAfter.map(registerLabel).join(", ")}`}
             variant="outlined"
             choices={choices(asks.updateAfter[0]!)}
             onSend={(to) => attempt(() => client.askToUpdate(activeModuleId, asks.updateAfter, to), "The updates could not be asked for.")}
@@ -66,7 +66,7 @@ const StageAsks = observer(function StageAsks({ stage }: { stage: string }) {
   ];
   return (
     <Stack direction="row" sx={{ alignItems: "center", gap: 1, flexWrap: "wrap" }}>
-      <WorkingSign place={{ kind: "stage", moduleId: activeModuleId, stage }} />
+      <WorkingSign place={{ kind: "register", moduleId: activeModuleId, register }} />
       {parts}
     </Stack>
   );
@@ -83,7 +83,7 @@ function openReply(delegation: DelegationPageValue, place: ReplyPlace): void {
   const thread = delegation.moduleStore(place.moduleId)?.threads.find(({ id }) => id === place.threadId);
   if (thread == null) return;
   const index = thread.messages.findIndex(({ id }) => id === place.messageId);
-  requestPlace({ moduleId: place.moduleId, stage: thread.stage, unitId: threadPlace(thread) }, { leavePreview: true, message: { threadId: thread.id, index } });
+  requestPlace({ moduleId: place.moduleId, register: thread.register, unitId: threadPlace(thread) }, { leavePreview: true, message: { threadId: thread.id, index } });
 }
 
 /**
@@ -156,10 +156,10 @@ const UnitWalk = observer(function UnitWalk({ moduleId, label, color, units, cha
   const shown = index == null ? null : units[index];
   const go = (next: number) => {
     const unit = units[next];
-    const stage = unit == null ? undefined : store?.unitState(unit.unitId)?.stage;
-    if (unit == null || stage == null) return;
+    const register = unit == null ? undefined : store?.unitState(unit.unitId)?.register;
+    if (unit == null || register == null) return;
     setIndex(next);
-    requestPlace({ moduleId, stage, unitId: unit.unitId }, { leavePreview: true });
+    requestPlace({ moduleId, register, unitId: unit.unitId }, { leavePreview: true });
   };
   return (
     <Stack spacing={0.25} sx={{ pl: 1, borderLeft: 2, borderColor: color, alignItems: "flex-start" }}>
@@ -230,7 +230,7 @@ const ReplySummary = observer(function ReplySummary({ moduleId, threadId, notes,
             <SendChoice
               label="Ask to fix these"
               variant="outlined"
-              choices={choicesFor(agents, delegation.view, store, { moduleId, stage: thread.stage, threadId })}
+              choices={choicesFor(agents, delegation.view, store, { moduleId, register: thread.register, threadId })}
               onSend={(to) => attempt(async () => delegation.withAssignment(to, () => store.replyAsSpecOwner(threadId, FIX_FINDINGS)), "The ask to fix could not be sent.")}
             />
           )}
@@ -325,7 +325,7 @@ const MessageNotes = observer(function MessageNotes({ threadId, messageId }: { t
 });
 
 /** Where a thread's send button sends, as its key names it. */
-const sendPlace = ({ stage, unitId, threadId }: Pick<ThreadSendProps, "stage" | "unitId" | "threadId">) => `${stage} ${unitId ?? ""} ${threadId ?? ""}`;
+const sendPlace = ({ register, unitId, threadId }: Pick<ThreadSendProps, "register" | "unitId" | "threadId">) => `${register} ${unitId ?? ""} ${threadId ?? ""}`;
 
 /** The thread's send button: it sends the message and assigns the thread to the agent chosen, or to none. */
 const ThreadSend = observer(function ThreadSend({ label, disabled, ...props }: ThreadSendProps & { label: string; disabled: boolean }) {
@@ -338,22 +338,22 @@ const ThreadSend = observer(function ThreadSend({ label, disabled, ...props }: T
       label={label}
       place={sendPlace(props)}
       disabled={disabled}
-      choices={choicesFor(agents, delegation.view, store, { moduleId: delegation.activeModuleId, stage: props.stage, threadId: props.threadId })}
+      choices={choicesFor(agents, delegation.view, store, { moduleId: delegation.activeModuleId, register: props.register, threadId: props.threadId })}
       onSend={(to) => attempt(() => delegation.withAssignment(to, props.send), "The message could not be sent.")}
     />
   );
 });
 
 /**
- * The sets of a stage's units its latest review offers to show alone: the
+ * The sets of a register's units its latest review offers to show alone: the
  * units its findings name, those its choices name, and those it proposes
  * that can still be signed as proposed; none for a set that names nothing.
  */
-function reviewFilters(delegation: DelegationPageValue, labelOf: (agentId: string) => string, stage: string): UnitFilter[] {
+function reviewFilters(delegation: DelegationPageValue, labelOf: (agentId: string) => string, register: string): UnitFilter[] {
   const { view, activeModuleId } = delegation;
   const replies = [...view.notes.map(({ messageId, at, agentId, writtenBy, moduleId }) => ({ messageId, at, agentId, writtenBy, moduleId })), ...view.proposals]
     .filter(({ moduleId }) => moduleId === activeModuleId)
-    .filter(({ messageId }) => delegation.moduleStore(activeModuleId)?.threads.some((thread) => thread.stage === stage && thread.unitId == null && thread.messages.some(({ id }) => id === messageId)) === true);
+    .filter(({ messageId }) => delegation.moduleStore(activeModuleId)?.threads.some((thread) => thread.register === register && thread.unitId == null && thread.messages.some(({ id }) => id === messageId)) === true);
   const latest = replies.sort((left, right) => (left.at ?? "").localeCompare(right.at ?? "")).at(-1);
   if (latest == null) return [];
   const by = latest.agentId == null ? latest.writtenBy : labelOf(latest.agentId);
@@ -368,7 +368,7 @@ function reviewFilters(delegation: DelegationPageValue, labelOf: (agentId: strin
 }
 
 /**
- * Delegation's parts of the workflow's stage, unit, thread and message
+ * Delegation's parts of the workflow's register, unit, thread and message
  * views, filled in the slots the workflow leaves for other modules; whom
  * each open thread waits for; and who wrote each message, as the spec owner
  * reads each agent now. Nothing shows in a preview of an earlier state.
@@ -389,13 +389,13 @@ export default function DelegationWorkflowSlots({ children }: { children: ReactN
       threadWaits.set(thread.id, holder == null ? { forSpecOwner: true, who: "Waits for you to assign it" } : { forSpecOwner: false, who: `${labelOf(holder.agentId)} has it` });
     }
     return {
-      stage: ({ stage, preview }) => (preview ? null : <StageAsks stage={stage} />),
+      register: ({ register, preview }) => (preview ? null : <RegisterAsks register={register} />),
       unit: ({ unitId, preview }) => (preview ? null : <UnitWorking unitId={unitId} />),
       unitNotes: ({ unitId, preview }) => (preview ? null : <UnitNotes unitId={unitId} />),
       thread: ({ threadId, preview }) => (preview ? null : <ThreadWaiting threadId={threadId} />),
       message: ({ threadId, messageId, preview }) => (preview ? null : <MessageNotes threadId={threadId} messageId={messageId} />),
       threadWaits,
-      unitFilters: ({ stage }) => reviewFilters(delegation, labelOf, stage),
+      unitFilters: ({ register }) => reviewFilters(delegation, labelOf, register),
       messageAuthor: (message: ThreadMessage) => {
         if (message.author.kind !== "agent") return authorLabel(message.author);
         const agentId = replyAgent(message);

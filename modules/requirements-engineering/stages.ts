@@ -60,6 +60,7 @@ export const REQUIREMENTS_ENGINEERING_STAGES: readonly StageDefinition[] = [
   {
     id: MODULE_OVERVIEW,
     label: "Module Overview",
+    kind: "stage",
     buildsOn: [],
     signedInSet: { items: false, coveragesAndImpacts: false },
     kinds: [
@@ -79,6 +80,7 @@ export const REQUIREMENTS_ENGINEERING_STAGES: readonly StageDefinition[] = [
   {
     id: CAPABILITIES,
     label: "Capabilities",
+    kind: "stage",
     buildsOn: [MODULE_OVERVIEW],
     signedInSet: { items: false, coveragesAndImpacts: false },
     kinds: [
@@ -102,6 +104,7 @@ export const REQUIREMENTS_ENGINEERING_STAGES: readonly StageDefinition[] = [
   {
     id: FEATURES_AND_TARGET_USERS,
     label: "Features and Target Users",
+    kind: "stage",
     buildsOn: [CAPABILITIES],
     signedInSet: { items: false, coveragesAndImpacts: false },
     kinds: [
@@ -147,6 +150,7 @@ export const REQUIREMENTS_ENGINEERING_STAGES: readonly StageDefinition[] = [
   {
     id: NEEDS,
     label: "Needs",
+    kind: "stage",
     buildsOn: [FEATURES_AND_TARGET_USERS],
     signedInSet: { items: false, coveragesAndImpacts: true },
     kinds: [
@@ -212,6 +216,7 @@ export const REQUIREMENTS_ENGINEERING_STAGES: readonly StageDefinition[] = [
   {
     id: REQUIREMENTS,
     label: "Requirements",
+    kind: "stage",
     buildsOn: [NEEDS],
     signedInSet: { items: true, coveragesAndImpacts: true },
     kinds: [
@@ -253,6 +258,7 @@ export const REQUIREMENTS_ENGINEERING_STAGES: readonly StageDefinition[] = [
   {
     id: ACCEPTANCE_CRITERIA,
     label: "Acceptance Criteria",
+    kind: "stage",
     buildsOn: [REQUIREMENTS],
     signedInSet: { items: true, coveragesAndImpacts: true },
     kinds: [

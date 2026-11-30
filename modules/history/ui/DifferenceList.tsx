@@ -44,28 +44,28 @@ export function differingParts(unit: Extract<UnitDifference, { change: "change" 
 }
 
 /**
- * A thread whose messages or resolution differ: what it is on, a stage or a
+ * A thread whose messages or resolution differ: what it is on, a register or a
  * removed item, as the way to it in the project now, while its module is
  * there.
  */
 function ChangedThread({ thread, reading }: { thread: ThreadDifference; reading: Reading }) {
   const { moduleStore, modulesEnabled } = useProject();
   const store = moduleStore(thread.moduleId);
-  // A thread on the stage itself keeps no text of a unit.
-  const onStage = thread.text === "";
-  const changed = `${onStage ? `The thread on ${WORKFLOW.stage(thread.stage).label}` : `The thread on the removed item “${thread.text}”`} ${CHANGE_SIGNS.change.name[reading]}`;
+  // A thread on the register itself keeps no text of a unit.
+  const onRegister = thread.text === "";
+  const changed = `${onRegister ? `The thread on ${WORKFLOW.register(thread.register).label}` : `The thread on the removed item “${thread.text}”`} ${CHANGE_SIGNS.change.name[reading]}`;
   return (
     <Box component="span" aria-label={changed} sx={{ display: "inline-flex", alignItems: "center", gap: 0.5, minWidth: 0, maxWidth: "100%", color: "warning.main" }}>
       <Typography variant="caption">~ thread on</Typography>
       {store == null ? (
         <Typography variant="caption" noWrap>
-          {onStage ? WORKFLOW.stage(thread.stage).label : `“${thread.text}”`}
+          {onRegister ? WORKFLOW.register(thread.register).label : `“${thread.text}”`}
         </Typography>
       ) : (
         <InModule store={store} moduleId={thread.moduleId}>
           <ItemPreviewProvider>
             <ThreadOwner
-              thread={{ id: thread.threadId, stage: thread.stage, unitId: onStage ? null : thread.unitId, removedUnit: onStage ? null : { name: thread.label, text: thread.text } }}
+              thread={{ id: thread.threadId, register: thread.register, unitId: onRegister ? null : thread.unitId, removedUnit: onRegister ? null : { name: thread.label, text: thread.text } }}
               moduleName={modulesEnabled ? thread.module : null}
             />
           </ItemPreviewProvider>
@@ -77,8 +77,8 @@ function ChangedThread({ thread, reading }: { thread: ThreadDifference; reading:
 
 /**
  * What a step added, changed or removed, or what bringing an earlier state
- * back would, each by its module, its stage and its code, and each thread
- * on a removed item by what that item said, grouped by stage under its
+ * back would, each by its module, its register and its code, and each thread
+ * on a removed item by what that item said, grouped by register under its
  * module where the project has several.
  */
 export default function DifferenceList({
@@ -99,17 +99,17 @@ export default function DifferenceList({
       </Typography>
     );
   }
-  const groups: { module: string; moduleName: string; stage: string; units: UnitDifference[]; threads: ThreadDifference[] }[] = [];
-  const groupOf = (moduleId: string, moduleName: string, stage: string) => {
-    let group = groups.find((entry) => entry.module === moduleId && entry.stage === stage);
+  const groups: { module: string; moduleName: string; register: string; units: UnitDifference[]; threads: ThreadDifference[] }[] = [];
+  const groupOf = (moduleId: string, moduleName: string, register: string) => {
+    let group = groups.find((entry) => entry.module === moduleId && entry.register === register);
     if (group == null) {
-      group = { module: moduleId, moduleName, stage, units: [], threads: [] };
+      group = { module: moduleId, moduleName, register, units: [], threads: [] };
       groups.push(group);
     }
     return group;
   };
-  for (const unit of difference.units) groupOf(unit.moduleId, unit.module, unit.stage).units.push(unit);
-  for (const thread of difference.threads) groupOf(thread.moduleId, thread.module, thread.stage).threads.push(thread);
+  for (const unit of difference.units) groupOf(unit.moduleId, unit.module, unit.register).units.push(unit);
+  for (const thread of difference.threads) groupOf(thread.moduleId, thread.module, thread.register).threads.push(thread);
   const turned = difference.modulesEnabled == null ? null : `modules ${difference.modulesEnabled ? "on" : "off"}`;
   return (
     <Box sx={{ display: "grid", gridTemplateColumns: "auto 1fr", columnGap: 1.5, rowGap: 0.25, mt: 0.5, pl: 1, borderLeft: 2, borderColor: "divider" }}>
@@ -137,14 +137,14 @@ export default function DifferenceList({
         </>
       )}
       {groups.map((group, index) => (
-        <Fragment key={`${group.module} ${group.stage}`}>
+        <Fragment key={`${group.module} ${group.register}`}>
           {withModules && group.module !== groups[index - 1]?.module && (
             <Typography variant="caption" sx={{ gridColumn: "1 / -1", color: "text.secondary", fontWeight: 600 }}>
               {group.moduleName}
             </Typography>
           )}
           <Typography variant="caption" sx={{ color: "text.secondary" }}>
-            {WORKFLOW.stage(group.stage).label}
+            {WORKFLOW.register(group.register).label}
           </Typography>
           <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", columnGap: 1, rowGap: 0.25, minWidth: 0 }}>
             {group.units.map((unit) => {

@@ -1,4 +1,4 @@
-/** A unit's address: an item by its id, a coverage or an impact by its stage and the item it is on. */
+/** A unit's address: an item by its id, a coverage or an impact by the stage that asks for it and the item it is on. */
 export type UnitAddress =
   | { kind: "item"; itemId: string }
   | { kind: "coverage"; stage: string; itemId: string }
@@ -13,12 +13,12 @@ export function impactUnitId(stage: string, itemId: string): string {
 }
 
 /**
- * Where a thread shows in its stage: on its unit, or, for a thread on the
- * stage itself, in a place of its own among the stage's threads, which
- * names no unit.
+ * Where a thread shows in its register: on its unit, or, for a thread on
+ * the register itself, in a place of its own among the register's threads,
+ * which names no unit.
  */
 export function threadPlace(thread: { id: string; unitId: string | null }): string {
-  return thread.unitId ?? `stage-thread:${thread.id}`;
+  return thread.unitId ?? `register-thread:${thread.id}`;
 }
 
 export function parseUnitId(unitId: string): UnitAddress {
@@ -31,7 +31,7 @@ export function parseUnitId(unitId: string): UnitAddress {
 
 /**
  * Where signing a unit moves the focus: from `from`, among the units its
- * stage showed before the signature, in `shownBefore`, to the next one,
+ * register showed before the signature, in `shownBefore`, to the next one,
  * wrapping around, that is not approved, or with `toSignable` that is
  * signable. The page sends it with the signature, so the step records the
  * move with the change.
@@ -43,9 +43,9 @@ export interface SignatureFocusMove {
 }
 
 /**
- * The unit now in the place of one that is gone: of the units its stage
+ * The unit now in the place of one that is gone: of the units its register
  * showed around it, in `shownBefore`, the next that still exists, else the
- * nearest before it that does; null for the stage itself, when none does or
+ * nearest before it that does; null for the register itself, when none does or
  * the unit was not shown there.
  */
 export function unitInPlaceOf(unitId: string, shownBefore: readonly string[], exists: (unitId: string) => boolean): string | null {
@@ -94,10 +94,10 @@ export const SIGNABLE_CATEGORY_LABELS: Record<SignableCategory, string> = {
   "proposed-removal": "proposed for removal",
 };
 
-/** A stage's progress: whether it holds items, and whether everything in it is approved. */
-export type StageProgress = "empty" | "in-progress" | "complete";
+/** A register's progress: whether it holds items, and whether everything in it is approved. */
+export type RegisterProgress = "empty" | "in-progress" | "complete";
 
-export const STAGE_PROGRESS_LABELS: Record<StageProgress, string> = {
+export const REGISTER_PROGRESS_LABELS: Record<RegisterProgress, string> = {
   empty: "Empty",
   "in-progress": "In progress",
   complete: "Complete",

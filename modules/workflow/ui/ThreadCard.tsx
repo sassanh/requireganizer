@@ -34,10 +34,10 @@ export function ThreadMarkNote({ mark }: { mark: ThreadMark | null }) {
 }
 
 /**
- * A resolved thread of the module the view shows, on the stage itself or on
+ * A resolved thread of the module the view shows, on the register itself or on
  * a unit, as a card: what it is on, when it was resolved, its first message
- * and who wrote in it last. Shown in its own stage, with `onOpen`, the card
- * opens it there, and a thread on the stage itself is on "the stage";
+ * and who wrote in it last. Shown in its own register, with `onOpen`, the card
+ * opens it there, and a thread on the register itself is on "the register";
  * elsewhere what it is on is the way there. A footer, when given, shows
  * under it. Nothing shows for an open thread, which its row shows.
  */
@@ -49,7 +49,7 @@ const ThreadCard = observer(function ThreadCard({
   onOpen,
 }: {
   thread: Thread;
-  /** The module's name, shown with a stage's while the project has modules turned on. */
+  /** The module's name, shown with a register's while the project has modules turned on. */
   moduleName?: string | null;
   marks?: readonly (ThreadMark & { threadId: string })[];
   footer?: ReactNode;
@@ -91,7 +91,7 @@ const ThreadCard = observer(function ThreadCard({
     >
       <Stack direction="row" sx={{ alignItems: "center", gap: 1 }}>
         <Box sx={{ minWidth: 0, flexGrow: 1 }} onClick={(event) => event.stopPropagation()}>
-          {shown.unitId == null && onOpen != null ? <Typography variant="subtitle2">The stage</Typography> : <ThreadOwner thread={shown} moduleName={moduleName} />}
+          {shown.unitId == null && onOpen != null ? <Typography variant="subtitle2">The register</Typography> : <ThreadOwner thread={shown} moduleName={moduleName} />}
         </Box>
         <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: "nowrap" }}>
           Resolved{shown.resolution.at == null ? "" : ` ${new Date(shown.resolution.at).toLocaleString()}`}

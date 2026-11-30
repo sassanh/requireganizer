@@ -38,7 +38,7 @@ function WaitActions({ waiting }: { waiting: WaitingView }) {
         <SendChoice
           label="Assign"
           variant="text"
-          choices={choicesFor(agents, view, store, { moduleId: waiting.moduleId, stage: waiting.stage, threadId: waiting.thread.id })}
+          choices={choicesFor(agents, view, store, { moduleId: waiting.moduleId, register: waiting.register, threadId: waiting.thread.id })}
           onSend={(to) => {
             if (to != null) attempt(() => client.assignThread(waiting.key, to), "The thread could not be assigned.");
           }}
@@ -132,17 +132,17 @@ export function useThreadGroups(): Map<Group, ListedThread[]> {
 
 /**
  * One thread of the lists: what it is on, the way there; its module and
- * stage, and its unit when it is on one; and, while it waits for an agent,
+ * register, and its unit when it is on one; and, while it waits for an agent,
  * since when, which agent has it and since when, or that no agent has it,
  * with the ways to act on it.
  */
 const Listed = observer(function Listed({ listed, onGo }: { listed: ListedThread; onGo: () => void }) {
-  const { view, stageLabel } = useDelegation();
+  const { view, registerLabel } = useDelegation();
   const agents = useAgents().view.agents;
   const { thread, place, moduleId, moduleName, store } = listed;
   const waiting = view.waiting.find((each) => each.moduleId === moduleId && each.thread.id === thread.id) ?? null;
   const labelOf = (agentId: string) => labelOfId(agents, agentId) ?? "An agent";
-  const where = [moduleName, stageLabel(thread.stage), ...(waiting == null ? [] : [waitText(waiting, labelOf)])].filter((part) => part != null).join(" · ");
+  const where = [moduleName, registerLabel(thread.register), ...(waiting == null ? [] : [waitText(waiting, labelOf)])].filter((part) => part != null).join(" · ");
   const context = (
     <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: "nowrap" }}>
       {where}
@@ -152,7 +152,7 @@ const Listed = observer(function Listed({ listed, onGo }: { listed: ListedThread
     <InModule store={store} moduleId={moduleId} onLeave={onGo}>
       {thread.resolution == null ? (
         <ThreadRow
-          stage={thread.stage}
+          register={thread.register}
           place={place}
           moduleName={moduleName}
           who={waiting?.holder == null ? undefined : `${labelOf(waiting.holder.agentId)} has it`}

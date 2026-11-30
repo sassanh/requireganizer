@@ -96,10 +96,10 @@ function Home() {
     router.push(`${pathname}?${next.toString()}`);
   }, [modulesEnabled, pathname, router]);
   const closeEnablingModules = useCallback(() => setEnablingModules(false), []);
-  // Opening a module from the list lands on the stage asked for, or else
-  // on the stage this page remembers for it.
+  // Opening a module from the list lands on the register asked for, or else
+  // on the register this page remembers for it.
   const openModule = useCallback(
-    (id: string, stage?: string) => {
+    (id: string, register?: string) => {
       const next = new URLSearchParams(window.location.search);
       next.delete("view");
       if (id !== shownId) {
@@ -107,8 +107,8 @@ function Home() {
         next.delete("step");
         next.delete("unit");
       }
-      if (stage != null) {
-        next.set("step", stage);
+      if (register != null) {
+        next.set("step", register);
         next.delete("unit");
       }
       router.push(`${pathname}?${next.toString()}`);
@@ -201,7 +201,7 @@ function Home() {
     }
     const next = new URLSearchParams(searchParams.toString());
     next.set("module", shownId);
-    // Arriving from another module lands on the stage this page remembers
+    // Arriving from another module lands on the register this page remembers
     // for it, with no unit of the other module focused.
     if (inUrl != null) {
       next.delete("step");

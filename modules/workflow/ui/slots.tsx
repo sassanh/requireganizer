@@ -4,9 +4,9 @@ import { createContext, type ReactNode, useCallback, useContext } from "react";
 
 import { authorLabel, type Thread, type ThreadMessage, waitsForSpecOwner } from "../threads";
 
-/** Where a thread's message goes: its stage, the unit or null for the stage itself or a unit gone, the thread, if open, and how to send it. */
+/** Where a thread's message goes: its register, the unit or null for the register itself or a unit gone, the thread, if open, and how to send it. */
 export interface ThreadSendProps {
-  stage: string;
+  register: string;
   unitId: string | null;
   threadId: string | null;
   /** Sends the message written and resolves to the thread it went to, or null when nothing was sent. */
@@ -14,13 +14,13 @@ export interface ThreadSendProps {
 }
 
 /**
- * The places in a stage, a unit and a thread where another module shows a
+ * The places in a register, a unit and a thread where another module shows a
  * part of its own, such as who is answering. The page fills them where it
  * composes its modules; the workflow names no module that fills them.
  */
 export interface WorkflowSlots {
-  /** Under a stage's header. */
-  stage?: (props: { stage: string; preview: boolean }) => ReactNode;
+  /** Under a register's header. */
+  register?: (props: { register: string; preview: boolean }) => ReactNode;
   /** In a unit's frame, beside its actions. */
   unit?: (props: { unitId: string; preview: boolean }) => ReactNode;
   /** In a unit's frame, under its content, on lines of their own. */
@@ -35,8 +35,8 @@ export interface WorkflowSlots {
    * few words, such as "Ada has it".
    */
   threadWaits?: ReadonlyMap<string, ThreadWait>;
-  /** The sets of a stage's units another module offers to show alone, such as those an agent's review proposes. */
-  unitFilters?: (props: { stage: string }) => readonly UnitFilter[];
+  /** The sets of a register's units another module offers to show alone, such as those an agent's review proposes. */
+  unitFilters?: (props: { register: string }) => readonly UnitFilter[];
   /** Who wrote a message, as another module names its authors, in place of the name it was written with. */
   messageAuthor?: (message: ThreadMessage) => string;
   /** In place of a thread's send button, and what its send key does. */
@@ -49,7 +49,7 @@ export interface WorkflowSlots {
 
 export const workflowSlotsContext = createContext<WorkflowSlots>({});
 
-type ShownSlot = "stage" | "unit" | "unitNotes" | "thread" | "message";
+type ShownSlot = "register" | "unit" | "unitNotes" | "thread" | "message";
 
 /** What fills a slot, or nothing while no module fills it. */
 export function Slot<Name extends ShownSlot>({ name, props }: { name: Name; props: Parameters<NonNullable<WorkflowSlots[Name]>>[0] }) {
@@ -62,7 +62,7 @@ export function useWorkflowSlots(): WorkflowSlots {
   return useContext(workflowSlotsContext);
 }
 
-/** A set of a stage's units the stage can show alone, with what the spec owner reads it as. */
+/** A set of a register's units the register can show alone, with what the spec owner reads it as. */
 export interface UnitFilter {
   id: string;
   label: string;

@@ -47,29 +47,29 @@ export default function PreviewControls() {
         const index = modules.findIndex(({ id }) => id === moduleId);
         return index === -1 ? modules.length : index;
       };
-      // Each mark and the focus by where the preview shows it: one stage's units, with those it would remove, then its threads on removed units.
-      const stageOrders = new Map<string, { units: string[]; threads: string[] }>();
-      const stageOrder = (moduleId: string, stage: string) => {
-        const key = `${moduleId} ${stage}`;
-        let order = stageOrders.get(key);
+      // Each mark and the focus by where the preview shows it: one register's units, with those it would remove, then its threads on removed units.
+      const registerOrders = new Map<string, { units: string[]; threads: string[] }>();
+      const registerOrder = (moduleId: string, register: string) => {
+        const key = `${moduleId} ${register}`;
+        let order = registerOrders.get(key);
         if (order == null) {
           const marks = previewMarksOf(preview.difference, moduleId);
-          const shown = moduleStore(moduleId)?.unitsInShownOrder(stage).map(({ unitId }) => unitId) ?? [];
-          order = { units: shownWithRemoved(shown, marks.removed(stage)), threads: marks.threads(stage).map(({ unitId }) => unitId) };
-          stageOrders.set(key, order);
+          const shown = moduleStore(moduleId)?.unitsInShownOrder(register).map(({ unitId }) => unitId) ?? [];
+          order = { units: shownWithRemoved(shown, marks.removed(register)), threads: marks.threads(register).map(({ unitId }) => unitId) };
+          registerOrders.set(key, order);
         }
         return order;
       };
       const positionOf = (place: FocusPlace) => {
         if (place.unitId == null) return -1;
-        const { units, threads } = stageOrder(place.moduleId, place.stage);
+        const { units, threads } = registerOrder(place.moduleId, place.register);
         const position = units.indexOf(place.unitId);
         if (position !== -1) return position;
         const thread = threads.indexOf(place.unitId);
         return thread === -1 ? -1 : threadMarkPosition(thread);
       };
       const mark = adjacentMark(preview.difference, shownFocus(), direction, rankOf, positionOf);
-      if (mark != null) requestPlace({ moduleId: mark.moduleId, stage: mark.stage, unitId: mark.unitId });
+      if (mark != null) requestPlace({ moduleId: mark.moduleId, register: mark.register, unitId: mark.unitId });
     },
     [preview, modules, moduleStore],
   );

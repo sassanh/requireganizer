@@ -105,13 +105,13 @@ function checkImpact(value: unknown, label: string): void {
   if (impact.after !== null) checkVersion(impact.after, `${label} after`);
 }
 
-function checkItem(workflow: Workflow, stage: string, value: unknown, label: string, ids: Set<string>): void {
+function checkItem(workflow: Workflow, register: string, value: unknown, label: string, ids: Set<string>): void {
   const item = exactRecord(value, label, ["id", "kind", "content", "references", "dependencies", "basis", "signature", "removal"]);
   if (typeof item.id !== "string" || item.id.length === 0) throw new InvalidJsonError(`${label} has no id.`);
   if (ids.has(item.id)) throw new InvalidJsonError(`${label} has the id ${item.id}, which another item has.`);
   ids.add(item.id);
-  if (!workflow.isKind(item.kind) || workflow.stageOfKind(item.kind) !== stage) {
-    throw new InvalidJsonError(`${label} has kind ${JSON.stringify(item.kind)}, which ${workflow.stage(stage).label} does not hold.`);
+  if (!workflow.isKind(item.kind) || workflow.registerOfKind(item.kind) !== register) {
+    throw new InvalidJsonError(`${label} has kind ${JSON.stringify(item.kind)}, which ${workflow.register(register).label} does not hold.`);
   }
   checkContent(item.content, `${label} content`);
   readTexts(item.references, `${label} references`);
@@ -136,11 +136,11 @@ function checkMessage(value: unknown, label: string): void {
 }
 
 function checkThread(workflow: Workflow, value: unknown, label: string): void {
-  const thread = exactRecord(value, label, ["id", "unitId", "stage", "removedUnit", "messages", "resolution"]);
+  const thread = exactRecord(value, label, ["id", "unitId", "register", "removedUnit", "messages", "resolution"]);
   readText(thread.id, `${label} id`);
   if (thread.unitId !== null) readText(thread.unitId, `${label} unit id`);
-  if (!workflow.isStage(thread.stage)) throw new InvalidJsonError(`${label} is in ${JSON.stringify(thread.stage)}, which is no stage.`);
-  if (thread.removedUnit !== null && thread.unitId === null) throw new InvalidJsonError(`${label} is on its stage, so it has no removed unit.`);
+  if (!workflow.isRegister(thread.register)) throw new InvalidJsonError(`${label} is in ${JSON.stringify(thread.register)}, which is no register.`);
+  if (thread.removedUnit !== null && thread.unitId === null) throw new InvalidJsonError(`${label} is on its register, so it has no removed unit.`);
   if (thread.removedUnit !== null) {
     const removed = exactRecord(thread.removedUnit, `${label} removed unit`, ["name", "text"]);
     readText(removed.name, `${label} removed unit name`);
@@ -154,24 +154,27 @@ function checkThread(workflow: Workflow, value: unknown, label: string): void {
 }
 
 /**
- * A module's or the product level's content, checked: every stage is one
- * its workflow defines, every item is of a kind its stage holds, and every
+ * A module's or the product level's content, checked: every register is one
+ * its workflow defines, every item is of a kind its register holds, and every
  * record has exactly the keys Requireganizer stores. It is returned as
  * given.
  */
 function parseContent(workflow: Workflow, value: unknown, label: string): ModuleContent {
-  const content = exactRecord(value, label, ["stages", "threads"]);
-  if (!isRecord(content.stages)) throw new InvalidJsonError(`${label} stages must be an object.`);
+  const content = exactRecord(value, label, ["registers", "threads"]);
+  if (!isRecord(content.registers)) throw new InvalidJsonError(`${label} registers must be an object.`);
   const ids = new Set<string>();
-  for (const [stage, entry] of Object.entries(content.stages)) {
-    if (!workflow.isStage(stage)) throw new InvalidJsonError(`${label} has a stage ${JSON.stringify(stage)}, which is no stage.`);
-    const stageLabel = `${label}, ${workflow.stage(stage).label}`;
-    const stored = exactRecord(entry, stageLabel, ["items", "intake", "coverages", "impacts", "completedAt"]);
-    checkTime(stored.completedAt, `${stageLabel} completion time`);
-    checkList(stored.items, `${stageLabel} item`, (item, itemLabel) => checkItem(workflow, stage, item, itemLabel, ids));
-    checkEntries(stored.intake, `${stageLabel} intake of`, checkVersion);
-    checkEntries(stored.coverages, `${stageLabel} coverage of`, checkCoverage);
-    checkEntries(stored.impacts, `${stageLabel} impact on`, checkImpact);
+  for (const [register, entry] of Object.entries(content.registers)) {
+    if (!workflow.isRegister(register)) throw new InvalidJsonError(`${label} has a register ${JSON.stringify(register)}, which is no register.`);
+    const registerLabel = `${label}, ${workflow.register(register).label}`;
+    const stored = exactRecord(entry, registerLabel, ["items", "intake", "coverages", "impacts", "completedAt"]);
+    checkTime(stored.completedAt, `${registerLabel} completion time`);
+    checkList(stored.items, `${registerLabel} item`, (item, itemLabel) => checkItem(workflow, register, item, itemLabel, ids));
+    checkEntries(stored.intake, `${registerLabel} intake of`, checkVersion);
+    checkEntries(stored.coverages, `${registerLabel} coverage of`, checkCoverage);
+    checkEntries(stored.impacts, `${registerLabel} impact on`, checkImpact);
+    if (!workflow.isStage(register) && [stored.intake, stored.coverages, stored.impacts].some((entries) => Object.keys(entries as object).length > 0)) {
+      throw new InvalidJsonError(`${registerLabel} is not a stage, so it takes in no item and holds no coverage or impact.`);
+    }
   }
   checkList(content.threads, `${label} thread`, (thread, threadLabel) => checkThread(workflow, thread, threadLabel));
   // The shape is the same whatever the workflow.

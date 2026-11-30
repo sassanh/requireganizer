@@ -11,7 +11,7 @@ import {
   type ModuleContent,
   type ModuleState,
   type ProjectState,
-  type StageContent,
+  type RegisterContent,
   type StoredItem,
 } from "./projectState";
 
@@ -20,10 +20,10 @@ export type Address = string;
 
 /**
  * Where a piece sits in a state: the project without the product level and
- * its modules, the product level or a module without its stages and
- * threads, a stage without its items, an item, or a thread.
+ * its modules, the product level or a module without its registers and
+ * threads, a register without its items, an item, or a thread.
  */
-export type PieceLevel = "project" | "product level" | "module" | "stage" | "item" | "thread";
+export type PieceLevel = "project" | "product level" | "module" | "register" | "item" | "thread";
 
 export interface Piece {
   bytes: string;
@@ -55,7 +55,7 @@ export function childrenOf(level: PieceLevel, bytes: string): (readonly [Address
         ...(typeof node.productLevel === "string" ? [[node.productLevel, "product level"] as const] : []),
         ...textsOf(node.modules).map((address) => [address, "module"] as const),
       ];
-    case "stage":
+    case "register":
       return textsOf(node.items).map((address) => [address, "item"] as const);
     case "product level":
     case "module":
@@ -63,23 +63,23 @@ export function childrenOf(level: PieceLevel, bytes: string): (readonly [Address
   }
 }
 
-/** The pieces a content's piece names: its stages and its threads. */
+/** The pieces a content's piece names: its registers and its threads. */
 function contentChildren(value: unknown): (readonly [Address, PieceLevel])[] {
   const content = isRecord(value) ? value : {};
-  const stages = isRecord(content.stages) ? textsOf(Object.values(content.stages)) : [];
+  const registers = isRecord(content.registers) ? textsOf(Object.values(content.registers)) : [];
   return [
-    ...stages.map((address) => [address, "stage"] as const),
+    ...registers.map((address) => [address, "register"] as const),
     ...textsOf(content.threads).map((address) => [address, "thread"] as const),
   ];
 }
 
-/** A module of a state as its pieces name it: its identity, and the addresses of its piece, its stages and its threads. */
+/** A module of a state as its pieces name it: its identity, and the addresses of its piece, its registers and its threads. */
 export interface ModulePieces {
   id: string;
   name: string;
   archivedAt: string | null;
   address: Address;
-  stages: Record<string, Address>;
+  registers: Record<string, Address>;
   threads: Address[];
 }
 
@@ -89,7 +89,7 @@ export interface ModulePieces {
  * every piece it did not change with the states before it.
  *
  * Subtrees are recognised by object: store snapshots share every object
- * that did not change, so an unchanged item, thread, stage or module costs a
+ * that did not change, so an unchanged item, thread, register or module costs a
  * lookup, never a new hash.
  */
 /** The module contents a piece store keeps by address at most, for the states put together one after another. */
@@ -201,7 +201,7 @@ export class PieceStore {
         name: node.name as string,
         archivedAt: (node.archivedAt as string | null) ?? null,
         address: moduleAddress,
-        stages: content.stages as Record<string, Address>,
+        registers: content.registers as Record<string, Address>,
         threads: textsOf(content.threads),
       };
     });
@@ -226,13 +226,13 @@ export class PieceStore {
     const leaf = (pieceAddress: Address): object => recognised(pieceAddress, this.read(pieceAddress));
     const piece = this.read(address);
     const node = piece.content as Record<string, unknown>;
-    const stages = Object.fromEntries(
-      Object.entries(node.stages as Record<string, Address>).map(([stage, stageAddress]) => {
-        const stored = this.read(stageAddress);
-        return [stage, recognised(stageAddress, { ...stored, items: textsOf(stored.items).map(leaf) })];
+    const registers = Object.fromEntries(
+      Object.entries(node.registers as Record<string, Address>).map(([register, registerAddress]) => {
+        const stored = this.read(registerAddress);
+        return [register, recognised(registerAddress, { ...stored, items: textsOf(stored.items).map(leaf) })];
       }),
     );
-    return { ...piece, content: { ...node, stages, threads: textsOf(node.threads).map(leaf) } };
+    return { ...piece, content: { ...node, registers, threads: textsOf(node.threads).map(leaf) } };
   }
 
   /** One module of a held state, put together from its pieces and read by the one project parser. */
@@ -262,10 +262,10 @@ export class PieceStore {
     return this.read(address) as unknown as StoredItem;
   }
 
-  /** A stage's piece, read: its content, with the addresses of its items' pieces, in its order, in place of its items. */
-  stageAt(address: Address): Omit<StageContent, "items"> & { items: Address[] } {
+  /** A register's piece, read: its content, with the addresses of its items' pieces, in its order, in place of its items. */
+  registerAt(address: Address): Omit<RegisterContent, "items"> & { items: Address[] } {
     const node = this.read(address);
-    return { ...(node as unknown as Omit<StageContent, "items">), items: textsOf(node.items) };
+    return { ...(node as unknown as Omit<RegisterContent, "items">), items: textsOf(node.items) };
   }
 
   /**
@@ -313,10 +313,10 @@ export class PieceStore {
     return this.cached(thread, () => this.hold("thread", thread, []));
   }
 
-  private stageAddress(stage: StageContent): Address {
-    return this.cached(stage, () => {
-      const items = stage.items.map((item) => this.itemAddress(item));
-      return this.hold("stage", { ...stage, items }, items.map((address) => [address, "item"] as const));
+  private registerAddress(register: RegisterContent): Address {
+    return this.cached(register, () => {
+      const items = register.items.map((item) => this.itemAddress(item));
+      return this.hold("register", { ...register, items }, items.map((address) => [address, "item"] as const));
     });
   }
 
@@ -333,11 +333,11 @@ export class PieceStore {
     return address;
   }
 
-  /** A content with the addresses of its stages' and threads' pieces in place of them, holding those pieces. */
-  private contentPieces(content: ModuleContent): { stages: Record<string, Address>; threads: Address[] } {
+  /** A content with the addresses of its registers' and threads' pieces in place of them, holding those pieces. */
+  private contentPieces(content: ModuleContent): { registers: Record<string, Address>; threads: Address[] } {
     return {
       ...content,
-      stages: Object.fromEntries(Object.entries(content.stages).map(([stage, stored]) => [stage, this.stageAddress(stored)])),
+      registers: Object.fromEntries(Object.entries(content.registers).map(([register, stored]) => [register, this.registerAddress(stored)])),
       threads: content.threads.map((thread) => this.threadAddress(thread)),
     };
   }

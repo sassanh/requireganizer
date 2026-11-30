@@ -27,7 +27,7 @@ const STORE_ACTION_NAMES: Partial<Record<string, string>> = {
   resolveThread: "resolve the thread",
   replyAsSpecOwner: "send the message",
   messageUnit: "send the message",
-  openStageThread: "send the message",
+  openRegisterThread: "send the message",
 };
 
 /** A store action as a confirmation names it. */
@@ -86,11 +86,11 @@ export class DelegationClient {
 
   withdrawThread = (key: string): Promise<void> => this.request("withdrawThread", key);
 
-  askToUpdate = (moduleId: string, stages: string[], target: AssignTarget | null): Promise<void> =>
-    this.confirmed("ask for the update", (confirmed) => this.request("askToUpdate", moduleId, stages, target, confirmed));
+  askToUpdate = (moduleId: string, registers: string[], target: AssignTarget | null): Promise<void> =>
+    this.confirmed("ask for the update", (confirmed) => this.request("askToUpdate", moduleId, registers, target, confirmed));
 
-  askToReview = (moduleId: string, stage: string, target: AssignTarget | null): Promise<void> =>
-    this.confirmed("ask for the review", (confirmed) => this.request("askToReview", moduleId, stage, target, confirmed));
+  askToReview = (moduleId: string, register: string, target: AssignTarget | null): Promise<void> =>
+    this.confirmed("ask for the review", (confirmed) => this.request("askToReview", moduleId, register, target, confirmed));
 
   setModuleAgent = (moduleId: string, agentId: string | null): Promise<void> => this.request("setModuleAgent", moduleId, agentId);
 

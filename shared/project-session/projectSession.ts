@@ -955,11 +955,12 @@ export class ProjectSession {
   }
 
   /**
-   * Move items of what is shown, a module or the product level, to a stage
+   * Move items of what is shown, a module or the product level, to a register
    * of another, all or none, as the workflow's `takeOut` and `putIn` say;
    * refused when an item that depends on a moved item could no longer
-   * depend on it where it goes. Runs within a change, which records it as
-   * one step.
+   * depend on it where it goes. Every item resting on a moved item, wherever
+   * it is, counts the move as a change of it. Runs within a change, which
+   * records it as one step.
    */
   private moveItems(ids: readonly string[], to: MoveTarget): void {
     const state = this.readyState();
@@ -971,38 +972,42 @@ export class ProjectSession {
     const live = (id: string): Store | null => (id === from ? state.store : this.siblingStores.storeOf(id));
     const targetContent = contentWithId(registry, to.owner);
     if (targetContent == null || live(to.owner) == null) throw new UserFacingError("That module could not be read.");
-    const copies = new Map<string, Store>([
-      [from, createStoreOf(from, moduleContentOf(state.store))],
-      [to.owner, createStoreOf(to.owner, targetContent)],
-    ]);
+    const owners = [{ id: PRODUCT_LEVEL_ID, name: null as string | null }, ...listedModules(registry).map(({ id, name }) => ({ id, name }))];
+    // The shown store, the target and every other holding an item that rests on a moved item change, each in a copy until the move stands.
+    const resting = owners.filter(({ id }) => ids.some((moved) => (live(id)?.linkingItems().get(moved) ?? []).length > 0)).map(({ id }) => id);
+    const copies = new Map<string, Store>();
+    for (const owner of new Set([from, to.owner, ...resting])) {
+      const content = owner === from ? moduleContentOf(state.store) : contentWithId(registry, owner);
+      if (content == null) throw new UserFacingError("That module could not be read.");
+      copies.set(owner, createStoreOf(owner, content));
+    }
     for (const [id, copy] of copies) {
       copy.setLinkedModules(live(id)!.linkedModules.map((linked) => (copies.has(linked.id) ? { ...linked, lookup: copies.get(linked.id)!.lookup } : linked)));
     }
     const target = copies.get(to.owner)!;
-    target.putIn(to.stage, copies.get(from)!.takeOut([...ids]));
-    // Every item that depends on a moved item, wherever it is, must still be allowed to once the item moved.
-    const owners = [{ id: PRODUCT_LEVEL_ID, name: null as string | null }, ...listedModules(registry).map(({ id, name }) => ({ id, name }))];
+    target.putIn(to.register, copies.get(from)!.takeOut([...ids]));
+    // Every item that depends on a moved item, wherever it is, must still be let depend on it where it goes, by the kind of its register.
+    const isStage = target.workflow.isStage(to.register);
     const problems = owners.flatMap(({ id: owner, name }) => {
       const store = copies.get(owner) ?? live(owner);
-      if (store == null || owner === to.owner) return [];
-      const linked = store.linkedModules.find(({ id }) => id === to.owner) ?? null;
-      return ids.flatMap((moved) =>
-        (store.linkingItems().get(moved) ?? [])
-          .filter((dependent) => !ids.includes(dependent))
-          .filter((dependent) => linked == null || !store.mayDependOn(store.locate(dependent)!.stage, { stage: to.stage, module: linked }))
-          .map((dependent) => `${name == null ? "The product level's" : `${name}'s`} ${store.shownNameOf(dependent) ?? store.codeOf(dependent)} depends on ${target.shownNameOf(moved) ?? moved}, which it could no longer depend on there.`),
-      );
+      if (store == null) return [];
+      const relation = owner === to.owner ? "own" : to.owner === PRODUCT_LEVEL_ID ? "product level" : "another module";
+      return store
+        .dependentsRefusing(ids, { register: to.register, owner: relation, isStage })
+        .map(({ dependent, on }) => `${name == null ? "The product level's" : `${name}'s`} ${store.shownNameOf(dependent) ?? store.codeOf(dependent)} depends on ${target.shownNameOf(on) ?? on}, which it could no longer depend on there.`);
     });
     if (problems.length > 0) throw new UserFacingError(problems.join("\n"));
-    for (const [id, copy] of copies) {
-      if (id === from) applySnapshot(state.store, getSnapshot(copy));
-    }
-    const content = moduleContentOf(target);
-    this.commitRegistry(
-      to.owner === PRODUCT_LEVEL_ID
-        ? { ...registry, productLevel: content }
-        : { ...registry, modules: registry.modules.map((module) => (module.id === to.owner ? { ...module, content } : module)) },
-    );
+    for (const copy of copies.values()) copy.countMoves(ids);
+    applySnapshot(state.store, getSnapshot(copies.get(from)!));
+    const contentOf = (id: string) => (copies.has(id) && id !== from ? moduleContentOf(copies.get(id)!) : null);
+    this.commitRegistry({
+      ...registry,
+      productLevel: contentOf(PRODUCT_LEVEL_ID) ?? registry.productLevel,
+      modules: registry.modules.map((module) => {
+        const content = contentOf(module.id);
+        return content == null ? module : { ...module, content };
+      }),
+    });
   }
 
   /**

@@ -16,12 +16,12 @@ const FILL_BATCH = 2;
 const FILL_WAIT_MS = 200;
 
 /**
- * When each frame of a stage shows its content. Showing the content of
+ * When each frame of a register shows its content. Showing the content of
  * hundreds of units at once keeps the page busy for long, so only the frames
  * a window can show do so from the start. A frame that comes near the part
- * of the stage on screen shows its content then, and the others show theirs
+ * of the register on screen shows its content then, and the others show theirs
  * a few at a time while the page is idle, until every frame shows it. Until
- * then a frame keeps a placeholder's height, so the stage scrolls as a whole
+ * then a frame keeps a placeholder's height, so the register scrolls as a whole
  * from the start.
  */
 export class FrameSchedule {
@@ -33,7 +33,7 @@ export class FrameSchedule {
   private filled = false;
 
   /**
-   * `units` are the stage's units in the order it shows them, and `revealed`
+   * `units` are the register's units in the order it shows them, and `revealed`
    * the unit the page is about to reveal, if any.
    */
   constructor(units: readonly string[], revealed: string | null) {
@@ -49,7 +49,7 @@ export class FrameSchedule {
 
   /**
    * Start showing frames as they come near the part of `root`, the element
-   * the stage scrolls in, that is on screen, and the others while the page
+   * the register scrolls in, that is on screen, and the others while the page
    * is idle. Frames are watched from their first render, before `root` is
    * there, so the schedule starts once it is.
    */
@@ -84,7 +84,7 @@ export class FrameSchedule {
     return true;
   }
 
-  /** Stop showing frames, such as once the stage is left. */
+  /** Stop showing frames, such as once the register is left. */
   stop(): void {
     this.observer?.disconnect();
     this.observer = null;

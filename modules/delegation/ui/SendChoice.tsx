@@ -18,7 +18,7 @@ export function openSendChoice(place: string): boolean {
 }
 
 /**
- * Sends a message, or asks for a stage, and assigns its thread in the same
+ * Sends a message, or asks for a register, and assigns its thread in the same
  * act, to the agent the spec owner chooses: the button opens the choice,
  * with the offered agents first, no agent, and every other agent and a new
  * internal agent from each template once they ask for more. Each agent that

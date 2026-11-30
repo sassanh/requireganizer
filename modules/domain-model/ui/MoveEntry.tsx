@@ -12,7 +12,7 @@ import { perform, useWorkflowView } from "workflow/ui";
 import { MODEL } from "../identifiers";
 import { ModelReading } from "../model";
 import { movable, movingWith } from "../moves";
-import { modelLevelOf } from "../stages";
+import { modelLevelOf } from "../registers";
 
 /**
  * Beside a thing's or a set of words' actions: moving it from its module to
@@ -31,7 +31,7 @@ const MoveEntry = observer(function MoveEntry({ unitId }: { unitId: string }) {
   const move = (owner: string) => {
     setAnchor(null);
     const ids = movingWith(new ModelReading(module.reader, level), unitId);
-    void perform(() => module.moveItems(ids, { owner, stage: MODEL }), "It could not be moved.");
+    void perform(() => module.moveItems(ids, { owner, register: MODEL }), "It could not be moved.");
   };
   return (
     <>

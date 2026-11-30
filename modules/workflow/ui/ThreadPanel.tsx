@@ -47,35 +47,35 @@ function Messages({ thread, preview }: { thread: Thread; preview: boolean }) {
 const drafts = new Map<string, MessageDraft | null>();
 
 /**
- * The threads on one unit, or one thread on a stage itself: the resolved
+ * The threads on one unit, or one thread on a register itself: the resolved
  * ones to read, the open one to reply in and resolve, and the box that
- * opens a thread with a message, on the unit, or with `opensOnStage` on the
- * stage itself in a thread of its own.
+ * opens a thread with a message, on the unit, or with `opensOnRegister` on the
+ * register itself in a thread of its own.
  */
 const ThreadPanel = observer(function ThreadPanel({
-  stage,
+  register,
   unitId,
-  opensOnStage = false,
+  opensOnRegister = false,
   threads,
-  stageOpen,
+  editable,
   autoFocus = false,
   focusMessage = null,
   onMessageFocused,
   onThreadStarted,
   onClose,
 }: {
-  stage: string;
-  /** The unit, or null for a thread on the stage itself, or when the unit is gone and only its threads remain. */
+  register: string;
+  /** The unit, or null for a thread on the register itself, or when the unit is gone and only its threads remain. */
   unitId: string | null;
-  /** With no thread open, the box opens a thread on the stage itself. */
-  opensOnStage?: boolean;
+  /** With no thread open, the box opens a thread on the register itself. */
+  opensOnRegister?: boolean;
   threads: readonly Thread[];
-  stageOpen: boolean;
+  editable: boolean;
   autoFocus?: boolean;
   /** A message to show and focus, if it is in these threads, such as the one an item was opened from. */
   focusMessage?: MessagePlace | null;
   onMessageFocused?: () => void;
-  /** A thread on the stage was opened with the message sent. */
+  /** A thread on the register was opened with the message sent. */
   onThreadStarted?: (threadId: string) => void;
   onClose?: () => void;
 }) {
@@ -85,7 +85,7 @@ const ThreadPanel = observer(function ThreadPanel({
   const resolved = threads.filter(({ resolution }) => resolution != null);
   const slots = useWorkflowSlots();
   const waitsForSpecOwner = useWaitsForSpecOwner();
-  const draftKey = unitId ?? open?.id ?? (opensOnStage ? `stage:${stage}` : "");
+  const draftKey = unitId ?? open?.id ?? (opensOnRegister ? `register:${register}` : "");
   const [draft, setDraftState] = useState(() => drafts.get(draftKey) ?? null);
   const setDraft = (value: MessageDraft | null) => {
     drafts.set(draftKey, value);
@@ -106,7 +106,7 @@ const ThreadPanel = observer(function ThreadPanel({
         await module.replyAsSpecOwner(open.id, message);
         threadId = open.id;
       } else {
-        const started = (await module.openStageThread(stage, message)) as string;
+        const started = (await module.openRegisterThread(register, message)) as string;
         threadId = started;
         onThreadStarted?.(started);
       }
@@ -153,7 +153,7 @@ const ThreadPanel = observer(function ThreadPanel({
         if (event.key !== SEND_SHORTCUT_SPEC.key || (!event.metaKey && !event.ctrlKey)) return;
         event.preventDefault();
         if (event.shiftKey) void resolve();
-        else if (slots.send != null) void slots.send.submit({ stage, unitId, threadId: open?.id ?? null, send });
+        else if (slots.send != null) void slots.send.submit({ register, unitId, threadId: open?.id ?? null, send });
         else void send();
       }}
     >
@@ -176,7 +176,7 @@ const ThreadPanel = observer(function ThreadPanel({
         {resolvedShown && resolved.map((thread) => <Messages key={thread.id} thread={thread} preview={preview != null} />)}
         {open != null && <Messages thread={open} preview={preview != null} />}
       </Stack>
-      {stageOpen && (unitId != null || open != null || opensOnStage) && (
+      {editable && (unitId != null || open != null || opensOnRegister) && (
         <Stack spacing={1} sx={{ flexShrink: 0, pt: 1 }}>
           <MentionField
             autoFocus={autoFocus}
@@ -199,7 +199,7 @@ const ThreadPanel = observer(function ThreadPanel({
               </ActionTooltip>
             )}
             {slots.send != null ? (
-              slots.send.render({ label: sendLabel, disabled: messageText(draft, nameOf).trim().length === 0, stage, unitId, threadId: open?.id ?? null, send })
+              slots.send.render({ label: sendLabel, disabled: messageText(draft, nameOf).trim().length === 0, register, unitId, threadId: open?.id ?? null, send })
             ) : (
               <ActionTooltip name={sendLabel} shortcut={SEND_SHORTCUT_SPEC}>
                 <span>
@@ -212,7 +212,7 @@ const ThreadPanel = observer(function ThreadPanel({
           </Stack>
         </Stack>
       )}
-      {!stageOpen && preview == null && open != null && (
+      {!editable && preview == null && open != null && (
         <Typography variant="caption" color="text.secondary">
           The stage is closed: the thread takes replies again once the stages it builds on are complete.
         </Typography>

@@ -25,16 +25,16 @@ export interface RemovedUnit {
 }
 
 /**
- * Messages on a stage or on one unit, from the spec owner's first message
- * until they resolve it; only the spec owner resolves it. It keeps its stage, and once
- * its unit is gone the unit's last name, so it stays readable from the stage.
+ * Messages on a register or on one unit, from the spec owner's first message
+ * until they resolve it; only the spec owner resolves it. It keeps its register, and once
+ * its unit is gone the unit's last name, so it stays readable from the register.
  */
 export interface Thread {
   id: string;
-  /** The unit it is on; null for a thread on the stage itself. */
+  /** The unit it is on; null for a thread on the register itself. */
   unitId: string | null;
-  stage: string;
-  /** The unit as it was when it was removed; null while the unit exists, and always for a thread on the stage itself. */
+  register: string;
+  /** The unit as it was when it was removed; null while the unit exists, and always for a thread on the register itself. */
   removedUnit: RemovedUnit | null;
   messages: ThreadMessage[];
   /** Set once the spec owner resolved it; its time is null in an export made without thread times. */
@@ -189,8 +189,8 @@ export function parseThreads(value: unknown): Thread[] {
   if (!Array.isArray(value)) throw new InvalidJsonError("Threads must be an array.");
   return value.map((entry, index) => {
     const label = `Thread ${index + 1}`;
-    if (!isRecord(entry) || typeof entry.id !== "string" || (entry.unitId !== null && typeof entry.unitId !== "string") || typeof entry.stage !== "string") {
-      throw new InvalidJsonError(`${label} must have an id, a unit id or null, and a stage.`);
+    if (!isRecord(entry) || typeof entry.id !== "string" || (entry.unitId !== null && typeof entry.unitId !== "string") || typeof entry.register !== "string") {
+      throw new InvalidJsonError(`${label} must have an id, a unit id or null, and a register.`);
     }
     if (!Array.isArray(entry.messages) || entry.messages.length === 0) {
       throw new InvalidJsonError(`${label} must have at least one message.`);
@@ -203,11 +203,11 @@ export function parseThreads(value: unknown): Thread[] {
     if (removedUnit != null && (!isRecord(removedUnit) || typeof removedUnit.name !== "string" || typeof removedUnit.text !== "string")) {
       throw new InvalidJsonError(`${label} removed unit must have a name and a text.`);
     }
-    if (removedUnit != null && entry.unitId === null) throw new InvalidJsonError(`${label} is on its stage, so it has no removed unit.`);
+    if (removedUnit != null && entry.unitId === null) throw new InvalidJsonError(`${label} is on its register, so it has no removed unit.`);
     return {
       id: entry.id,
       unitId: entry.unitId as string | null,
-      stage: entry.stage,
+      register: entry.register,
       removedUnit: removedUnit == null ? null : { name: removedUnit.name as string, text: removedUnit.text as string },
       resolution: resolution == null ? null : { at: resolution.at as string | null },
       messages: entry.messages.map((message, messageIndex) => {

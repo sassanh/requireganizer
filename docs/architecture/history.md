@@ -8,7 +8,7 @@ Undo goes back one step at a time along the steps that led to the project as it 
 
 ## Focus after undo and redo
 
-Each step records where your focus was when it was made, where the change moved it, and, for a change of the coding agent, what it named for your attention. Undo puts the focus on the first item, coverage or impact the change was made on that still exists, else where it was when the change was made. Redo puts it where the change moved it, else on the first unit the change was made on; for the coding agent's change, on what it named, else it leaves the focus where it is. A unit that no longer exists gives way to the next of its stage, else the previous, else the stage. Its module and stage show, with it in view.
+Each step records where your focus was when it was made, where the change moved it, and, for a change of the coding agent, what it named for your attention. Undo puts the focus on the first item, coverage or impact the change was made on that still exists, else where it was when the change was made. Redo puts it where the change moved it, else on the first unit the change was made on; for the coding agent's change, on what it named, else it leaves the focus where it is. A unit that no longer exists gives way to the next of its register, else the previous, else the register. Its module and register show, with it in view.
 
 ## Restore points
 
@@ -16,7 +16,7 @@ A restore point is made when you ask, under the name you give, and automatically
 
 ## Preview
 
-The list of steps shows what each step added, changed or removed, item by item, coverage by coverage and impact by impact, and each thread on a removed item it changed, by what that item said. Pointing at or focusing "Go to" on a step, or "Restore" on a restore point, shows what bringing that state back would add, change or remove. Both comparisons count a change to a signature, to a thread or to an item's place in its stage as a change to its unit. A preview shows an earlier state read only, with the same stages, modules and threads, and marks each unit that bringing it back would add, change or remove, showing what differs and showing a unit it would remove where the project holds it now. Keys move from one mark to the next or the previous across stages and modules. Each preview has an address of its own, which survives a reload and which back and forward reach; an address of a state no longer kept shows the project as it is now, with a message.
+The list of steps shows what each step added, changed or removed, item by item, coverage by coverage and impact by impact, and each thread on a removed item it changed, by what that item said. Pointing at or focusing "Go to" on a step, or "Restore" on a restore point, shows what bringing that state back would add, change or remove. Both comparisons count a change to a signature, to a thread or to an item's place in its register as a change to its unit. A preview shows an earlier state read only, with the same registers, modules and threads, and marks each unit that bringing it back would add, change or remove, showing what differs and showing a unit it would remove where the project holds it now. Keys move from one mark to the next or the previous across registers and modules. Each preview has an address of its own, which survives a reload and which back and forward reach; an address of a state no longer kept shows the project as it is now, with a message.
 
 ## Code
 

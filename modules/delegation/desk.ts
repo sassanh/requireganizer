@@ -25,8 +25,8 @@ import { type HeldThread, isHeld, makesReadOnly, type ProjectModule, readOnlyThr
 export interface WaitingThreadState extends WaitingThread {
   /** What it asks, in one line. */
   summary: string;
-  /** Its stage is open; a thread in a closed stage can be assigned once the stage opens. */
-  stageOpen: boolean;
+  /** Its register is a closed stage; a thread in it can be assigned once the stage opens. */
+  registerClosed: boolean;
 }
 
 /** Something besides threads agents have that the spec owner confirms before an action, such as an agent reviewing its own work. */
@@ -62,11 +62,11 @@ export type SpecOwnerAction =
   | { kind: "resolve thread"; moduleId: string; threadId: string }
   /**
    * A message in a thread, or one opening a thread, on a unit or on the
-   * stage itself; it sets the thread waiting anew, assigned to `to`, or to
-   * none. `asksReview` for a message asking for the stage's review.
+   * register itself; it sets the thread waiting anew, assigned to `to`, or to
+   * none. `asksReview` for a message asking for the register's review.
    */
-  | { kind: "send message"; moduleId: string; stage: string; unitId: string | null; threadId: string | null; to: AgentId | null; asksReview: boolean }
-  | { kind: "change items"; moduleId: string; stages: readonly string[] }
+  | { kind: "send message"; moduleId: string; register: string; unitId: string | null; threadId: string | null; to: AgentId | null; asksReview: boolean }
+  | { kind: "change items"; moduleId: string; registers: readonly string[] }
   | { kind: "assign"; key: string; agentId: AgentId }
   /** Undo, redo, going to a step or another state shown in place of the project: its modules as the move would leave them. */
   | { kind: "move in history"; after: readonly ProjectModule[] }
@@ -76,9 +76,9 @@ export type SpecOwnerAction =
 /** An agent's write of items, as the threads other agents have may refuse it. */
 export interface AgentWrite {
   moduleId: string;
-  /** The stages its changes change. */
-  stages: readonly string[];
-  /** The stages it would close. */
+  /** The registers its changes change. */
+  registers: readonly string[];
+  /** The registers it would close. */
   closes: readonly string[];
   /** The threads it answers with its changes. */
   answers: readonly string[];
@@ -87,9 +87,9 @@ export interface AgentWrite {
 /** The key of the note on an agent reviewing its own work. */
 const OWN_WORK = "review of own work";
 
-/** A stage's items as a change to them is told apart, signatures left out: signing changes no item. */
-function itemsOf(store: Store, stage: string): string {
-  const node = store.stages.get(stage);
+/** A register's items as a change to them is told apart, signatures left out: signing changes no item. */
+function itemsOf(store: Store, register: string): string {
+  const node = store.registers.get(register);
   return node == null ? "[]" : JSON.stringify(getSnapshot(node).items.map(({ id, kind, content, references, dependencies }) => [id, kind, content, references, dependencies]));
 }
 
@@ -182,12 +182,12 @@ export class Desk {
   }
 
   state(waiting: WaitingThread): WaitingThreadState {
-    return { ...waiting, summary: this.summary(waiting), stageOpen: this.module(waiting.moduleId).store.stageOpen(waiting.stage) };
+    return { ...waiting, summary: this.summary(waiting), registerClosed: this.module(waiting.moduleId).store.isClosed(waiting.register) };
   }
 
-  /** The thread on a stage itself that makes a stage read-only to all but the agent that has it: one on that stage or on a stage it builds on. */
-  readOnlyBy(moduleId: string, stage: string, held: readonly HeldThread[] = this.held()): HeldThread | null {
-    return readOnlyThread(held, this.module(moduleId).store, moduleId, stage);
+  /** The thread on a register itself that makes a register read-only to all but the agent that has it: one on that register or on a stage it builds on. */
+  readOnlyBy(moduleId: string, register: string, held: readonly HeldThread[] = this.held()): HeldThread | null {
+    return readOnlyThread(held, this.module(moduleId).store, moduleId, register);
   }
 
   // What the record says of agents and threads.
@@ -220,9 +220,9 @@ export class Desk {
     return wrote(state.itemId);
   }
 
-  /** Whether an agent took part in any item, coverage or impact of a stage. */
-  tookPartInAnyOf(agentId: AgentId, store: Store, stage: string): boolean {
-    return store.stageUnits(stage).some(({ unitId }) => this.tookPartIn(agentId, store, unitId));
+  /** Whether an agent took part in any item, coverage or impact of a register. */
+  tookPartInAnyOf(agentId: AgentId, store: Store, register: string): boolean {
+    return store.registerUnits(register).some(({ unitId }) => this.tookPartIn(agentId, store, unitId));
   }
 
   // Changes of state.
@@ -346,18 +346,18 @@ export class Desk {
   /** Why the threads other agents have refuse an agent's write; empty when they do not. */
   writeProblems(agentId: AgentId, write: AgentWrite, labelOf: (agentId: AgentId) => string): string[] {
     const { store } = this.module(write.moduleId);
-    const label = (stage: string) => store.workflow.stage(stage).label;
+    const label = (register: string) => store.workflow.register(register).label;
     const held = this.held();
     const problems: string[] = [];
-    for (const stage of write.stages) {
-      const readOnly = this.readOnlyBy(write.moduleId, stage, held);
+    for (const register of write.registers) {
+      const readOnly = this.readOnlyBy(write.moduleId, register, held);
       if (readOnly != null && readOnly.holder.agentId !== agentId) {
-        problems.push(`${label(stage)} takes changes only from ${labelOf(readOnly.holder.agentId)} while it has “${this.summary(readOnly)}”.`);
+        problems.push(`${label(register)} takes changes only from ${labelOf(readOnly.holder.agentId)} while it has “${this.summary(readOnly)}”.`);
       }
     }
     for (const waiting of held) {
-      if (waiting.moduleId !== write.moduleId || waiting.holder.agentId === agentId || !write.closes.includes(waiting.stage)) continue;
-      problems.push(`This write closes ${label(waiting.stage)}, where ${labelOf(waiting.holder.agentId)} has “${this.summary(waiting)}”.`);
+      if (waiting.moduleId !== write.moduleId || waiting.holder.agentId === agentId || !write.closes.includes(waiting.register)) continue;
+      problems.push(`This write closes ${label(waiting.register)}, where ${labelOf(waiting.holder.agentId)} has “${this.summary(waiting)}”.`);
     }
     for (const threadId of write.answers) {
       const waiting = this.waitingIn(write.moduleId, threadId);
@@ -366,23 +366,23 @@ export class Desk {
     return problems;
   }
 
-  /** The threads other agents have in a stage or in a stage building on it, which a thread on that stage itself, assigned to `agentId`, would make read-only. */
-  private madeReadOnly(held: readonly HeldThread[], moduleId: string, stage: string, agentId: AgentId): HeldThread[] {
+  /** The threads other agents have in a register or in a stage building on it, which a thread on that register itself, assigned to `agentId`, would make read-only. */
+  private madeReadOnly(held: readonly HeldThread[], moduleId: string, register: string, agentId: AgentId): HeldThread[] {
     const { workflow } = this.module(moduleId).store;
-    return held.filter((waiting) => waiting.moduleId === moduleId && waiting.holder.agentId !== agentId && (waiting.stage === stage || workflow.buildsOn(waiting.stage, stage)));
+    return held.filter((waiting) => waiting.moduleId === moduleId && waiting.holder.agentId !== agentId && (waiting.register === register || workflow.buildsOn(waiting.register, register)));
   }
 
-  /** The note on an agent reviewing a stage it took part in a unit of; none otherwise. */
-  private ownWorkNotes(moduleId: string, stage: string, agentId: AgentId | null, labelOf: (agentId: AgentId) => string): ConfirmationNote[] {
-    if (agentId == null || !this.tookPartInAnyOf(agentId, this.module(moduleId).store, stage)) return [];
-    return [{ key: OWN_WORK, text: `${labelOf(agentId)} took part in items, coverages or impacts of this stage, so it would review its own work.` }];
+  /** The note on an agent reviewing a register it took part in a unit of; none otherwise. */
+  private ownWorkNotes(moduleId: string, register: string, agentId: AgentId | null, labelOf: (agentId: AgentId) => string): ConfirmationNote[] {
+    if (agentId == null || !this.tookPartInAnyOf(agentId, this.module(moduleId).store, register)) return [];
+    return [{ key: OWN_WORK, text: `${labelOf(agentId)} took part in items, coverages or impacts of this register, so it would review its own work.` }];
   }
 
   /**
    * What an action of the spec owner's concerns: the threads agents have
-   * whose wait it would end or set waiting for another, whose stage it
-   * would close, whose read-only stage it would change, that would be in a
-   * stage it makes read-only to another agent, or whose agent it archives;
+   * whose wait it would end or set waiting for another, whose register it
+   * would close, whose read-only register it would change, that would be in a
+   * register it makes read-only to another agent, or whose agent it archives;
    * and an agent it assigns a review of its own work.
    */
   concernedBy(action: SpecOwnerAction, labelOf: (agentId: AgentId) => string): { threads: HeldThread[]; notes: ConfirmationNote[] } {
@@ -395,10 +395,10 @@ export class Desk {
         const readOnly =
           action.to == null || action.unitId != null
             ? []
-            : this.madeReadOnly(held, action.moduleId, action.stage, action.to).filter((waiting) => !ended.includes(waiting) && waiting.thread.id !== action.threadId);
+            : this.madeReadOnly(held, action.moduleId, action.register, action.to).filter((waiting) => !ended.includes(waiting) && waiting.thread.id !== action.threadId);
         const thread = action.threadId == null ? null : this.module(action.moduleId).store.threads.find(({ id }) => id === action.threadId);
         const review = action.asksReview || (thread != null && thread.unitId == null && threadAsks(thread) === "review");
-        return { threads: [...ended, ...readOnly], notes: review ? this.ownWorkNotes(action.moduleId, action.stage, action.to, labelOf) : [] };
+        return { threads: [...ended, ...readOnly], notes: review ? this.ownWorkNotes(action.moduleId, action.register, action.to, labelOf) : [] };
       }
       case "change items": {
         const { store } = this.module(action.moduleId);
@@ -406,8 +406,8 @@ export class Desk {
         return {
           threads: held.filter((waiting) => {
             if (waiting.moduleId !== action.moduleId) return false;
-            const readOnlyHere = makesReadOnly(waiting) && action.stages.some((stage) => stage === waiting.stage || workflow.buildsOn(stage, waiting.stage));
-            const closes = action.stages.some((stage) => store.stageComplete(stage) && workflow.buildsOn(waiting.stage, stage));
+            const readOnlyHere = makesReadOnly(waiting) && action.registers.some((register) => register === waiting.register || workflow.buildsOn(register, waiting.register));
+            const closes = action.registers.some((register) => store.registerComplete(register) && workflow.buildsOn(waiting.register, register));
             return readOnlyHere || closes;
           }),
           notes: [],
@@ -416,8 +416,8 @@ export class Desk {
       case "assign": {
         const assigned = this.waitingThread(action.key);
         return {
-          threads: makesReadOnly(assigned) ? this.madeReadOnly(held, assigned.moduleId, assigned.stage, action.agentId) : [],
-          notes: assigned.kind === "review" ? this.ownWorkNotes(assigned.moduleId, assigned.stage, action.agentId, labelOf) : [],
+          threads: makesReadOnly(assigned) ? this.madeReadOnly(held, assigned.moduleId, assigned.register, action.agentId) : [],
+          notes: assigned.kind === "review" ? this.ownWorkNotes(assigned.moduleId, assigned.register, action.agentId, labelOf) : [],
         };
       }
       case "move in history":
@@ -428,11 +428,11 @@ export class Desk {
             // The step that set the thread waiting would be taken back.
             const thread = after?.threads.find(({ id }) => id === waiting.thread.id);
             if (after == null || thread == null || !thread.messages.some(({ id }) => id === waiting.thread.messageId)) return true;
-            if (before.stageOpen(waiting.stage) && !after.stageOpen(waiting.stage)) return true;
+            if (!before.isClosed(waiting.register) && after.isClosed(waiting.register)) return true;
             if (!makesReadOnly(waiting)) return false;
-            return before.workflow.stageIds.some((stage) => {
-              if (stage !== waiting.stage && !before.workflow.buildsOn(stage, waiting.stage)) return false;
-              return itemsOf(before, stage) !== itemsOf(after, stage);
+            return before.workflow.registerIds.some((register) => {
+              if (register !== waiting.register && !before.workflow.buildsOn(register, waiting.register)) return false;
+              return itemsOf(before, register) !== itemsOf(after, register);
             });
           }),
           notes: [],

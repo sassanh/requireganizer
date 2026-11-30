@@ -242,7 +242,7 @@ export default function Providers({ children }: { children: React.ReactNode }) {
   const agentsValue = useMemo((): AgentsPageValue => ({ client: client.agents, view: agents }), [client, agents]);
 
   const delegationValue = useMemo((): DelegationPageValue => {
-    const stageLabel = (stage: string) => (WORKFLOW.isStage(stage) ? WORKFLOW.stage(stage).label : stage);
+    const registerLabel = (register: string) => (WORKFLOW.isRegister(register) ? WORKFLOW.register(register).label : register);
     return {
       activeModuleId: registry?.shownId ?? "",
       modules: moduleSummaries(registry).map(({ id, name }) => ({ id, name: registry?.modulesEnabled ? name : null })),
@@ -252,11 +252,11 @@ export default function Providers({ children }: { children: React.ReactNode }) {
       view: delegation,
       offers,
       dismissOffer: client.dismissOffer,
-      stageLabel,
+      registerLabel,
       placeLabel: (place: PointedPlace) => {
         const label = client.moduleStore(place.moduleId)?.unitLabel(place.unitId) ?? "a removed item";
         const moduleName = registry?.modulesEnabled ? registry.modules.find(({ id }) => id === place.moduleId)?.name : undefined;
-        return [label, moduleName, WORKFLOW.isStage(place.stage) ? stageLabel(place.stage) : null].filter((part) => part != null).join(", ");
+        return [label, moduleName, WORKFLOW.isRegister(place.register) ? registerLabel(place.register) : null].filter((part) => part != null).join(", ");
       },
     };
   }, [client, delegation, offers, registry]);

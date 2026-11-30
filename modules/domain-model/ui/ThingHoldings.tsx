@@ -8,7 +8,7 @@ import { ItemChip, useWorkflowView } from "workflow/ui";
 
 import { THING } from "../identifiers";
 import { type Held, ModelReading } from "../model";
-import { modelLevelOf } from "../stages";
+import { modelLevelOf } from "../registers";
 
 /** Held entries on one line after their label: each as its chip, those from a thing it is a kind of marked with that thing. */
 function HeldLine({ label, held, thing }: { label: string; held: readonly Held[]; thing: string }) {

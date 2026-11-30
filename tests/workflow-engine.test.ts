@@ -4,15 +4,15 @@ import { describe, it } from "node:test";
 import { callAgentTool } from "../modules/delegation/interface/tools";
 import { Store } from "../shared/store";
 
-function itemOf(store: Store, stage: string, code: string): string {
-  const id = store.itemsOf(stage).find(({ id: candidate }) => store.codeOf(candidate) === code)?.id;
+function itemOf(store: Store, register: string, code: string): string {
+  const id = store.itemsOf(register).find(({ id: candidate }) => store.codeOf(candidate) === code)?.id;
   assert.ok(id != null, `${code} exists`);
   return id;
 }
 
-function signAll(store: Store, stage: string): void {
+function signAll(store: Store, register: string): void {
   for (let round = 0; round < 5; round += 1) {
-    for (const unit of store.stageUnits(stage)) {
+    for (const unit of store.registerUnits(register)) {
       if (store.signable(unit.unitId)) store.sign(unit.unitId, store.signingCovers(unit.unitId)!);
     }
   }
@@ -20,20 +20,20 @@ function signAll(store: Store, stage: string): void {
 
 function overview(store: Store): void {
   store.writeItems([
-    { type: "add", stage: "module-overview", kind: "purpose", content: { text: "Owners get a trusted spec." }, references: [], dependencies: [] },
+    { type: "add", register: "module-overview", kind: "purpose", content: { text: "Owners get a trusted spec." }, references: [], dependencies: [] },
   ]);
 }
 
 /** Writes a capability, then a feature under it and one target user, and signs every stage. */
 function scope(store: Store): void {
   store.writeItems([
-    { type: "add", stage: "capabilities", kind: "capability", content: { name: "Staging", description: "Staged workflow." }, references: [], dependencies: [] },
+    { type: "add", register: "capabilities", kind: "capability", content: { name: "Staging", description: "Staged workflow." }, references: [], dependencies: [] },
   ]);
   signAll(store, "capabilities");
   const capability = itemOf(store, "capabilities", "CAP-01");
   store.writeItems([
-    { type: "add", stage: "features-and-target-users", kind: "feature", content: { name: "Order", description: "Stages in order.", capability: [capability] }, references: [], dependencies: [] },
-    { type: "add", stage: "features-and-target-users", kind: "target-user", content: { name: "spec owner", description: "Decides." }, references: [], dependencies: [] },
+    { type: "add", register: "features-and-target-users", kind: "feature", content: { name: "Order", description: "Stages in order.", capability: [capability] }, references: [], dependencies: [] },
+    { type: "add", register: "features-and-target-users", kind: "target-user", content: { name: "spec owner", description: "Decides." }, references: [], dependencies: [] },
   ]);
   signAll(store, "features-and-target-users");
 }
@@ -79,7 +79,7 @@ describe("workflow engine", () => {
     const store = Store.create({});
     specified(store);
     store.writeItems(["Linking", "Tracing", "Naming"].map((name) => (
-      { type: "add", stage: "capabilities", kind: "capability", content: { name, description: `${name} items.` }, references: [], dependencies: [] } as const
+      { type: "add", register: "capabilities", kind: "capability", content: { name, description: `${name} items.` }, references: [], dependencies: [] } as const
     )));
     const { codesVersion } = JSON.parse(await callAgentTool(store, "get_workflow_state", {})) as { codesVersion: string };
     const report = await callAgentTool(store, "write_items", {
@@ -88,7 +88,7 @@ describe("workflow engine", () => {
         { action: "remove", item: "CAP-02" },
         { action: "remove", item: "CAP-03" },
         { action: "change", item: "CAP-04", fields: { description: "Names items." } },
-        { action: "add", stage: "capabilities", fields: { name: "Ordering", description: "Orders items." } },
+        { action: "add", register: "capabilities", fields: { name: "Ordering", description: "Orders items." } },
       ],
     });
     assert.match(report, /^Removed at once, never signed: CAP-02, CAP-03\.$/m);
@@ -102,7 +102,7 @@ describe("workflow engine", () => {
     const capability = itemOf(store, "capabilities", "CAP-01");
     const user = itemOf(store, "features-and-target-users", "USR-01");
     const feature = (content: Record<string, unknown>) => () =>
-      store.writeItems([{ type: "add", stage: "features-and-target-users", kind: "feature", content: content as never, references: [], dependencies: [] }]);
+      store.writeItems([{ type: "add", register: "features-and-target-users", kind: "feature", content: content as never, references: [], dependencies: [] }]);
 
     assert.throws(feature({ name: "Show", description: "Shows the stages." }), /missing Capability/);
     assert.throws(feature({ description: "Shows the stages.", capability: [capability] }), /missing Name/);
@@ -125,15 +125,15 @@ describe("workflow engine", () => {
     const feature = itemOf(store, "features-and-target-users", "FEA-01");
     const targetUser = itemOf(store, "features-and-target-users", "USR-01");
     store.writeItems([
-      { type: "add", stage: "needs", kind: "user-story", content: { targetUsers: [targetUser], outcome: "to sign stages in order", reason: "work rests on settled work", priority: "P1" }, references: [feature], dependencies: [] },
-      { type: "add", stage: "needs", kind: "constraint", content: { limit: "Runs in a browser", source: "the product's distribution" }, references: [], dependencies: [] },
+      { type: "add", register: "needs", kind: "user-story", content: { targetUsers: [targetUser], outcome: "to sign stages in order", reason: "work rests on settled work", priority: "P1" }, references: [feature], dependencies: [] },
+      { type: "add", register: "needs", kind: "constraint", content: { limit: "Runs in a browser", source: "the product's distribution" }, references: [], dependencies: [] },
     ]);
     signAll(store, "needs");
     const story = itemOf(store, "needs", "US-01");
     const constraint = itemOf(store, "needs", "CON-01");
     const requirement = (type: string, references: string[]) => ({
       type: "add" as const,
-      stage: "requirements",
+      register: "requirements",
       kind: "requirement",
       content: { obligation: "run in a browser.", type, priority: "P1" },
       references,
@@ -168,13 +168,13 @@ describe("workflow engine", () => {
     const feature = itemOf(store, "features-and-target-users", "FEA-01");
     const targetUser = itemOf(store, "features-and-target-users", "USR-01");
     store.writeItems([
-      { type: "add", stage: "features-and-target-users", kind: "feature", content: { name: "Review", description: "Signing one by one.", capability: [capability] }, references: [], dependencies: [] },
+      { type: "add", register: "features-and-target-users", kind: "feature", content: { name: "Review", description: "Signing one by one.", capability: [capability] }, references: [], dependencies: [] },
     ]);
     signAll(store, "features-and-target-users");
     const unreferenced = itemOf(store, "features-and-target-users", "FEA-02");
     const story = (outcome: string) => ({
       type: "add" as const,
-      stage: "needs",
+      register: "needs",
       kind: "user-story",
       content: { targetUsers: [targetUser], outcome, reason: "work rests on settled work", priority: "P1" },
       references: [feature],
@@ -182,7 +182,7 @@ describe("workflow engine", () => {
     });
     store.writeItems([story("to sign stages in order")]);
     signAll(store, "needs");
-    const impactsOf = (stage: string) => store.impactStates(stage).map(({ itemId }) => itemId);
+    const impactsOf = (register: string) => store.impactStates(register).map(({ itemId }) => itemId);
 
     // A removal signed while Needs holds an item waits for Needs' impact on it.
     store.writeItems([{ type: "remove", item: unreferenced }]);
@@ -209,14 +209,14 @@ describe("workflow engine", () => {
     signAll(store, "module-overview");
     const purpose = itemOf(store, "module-overview", "PUR");
     assert.throws(
-      () => store.writeItems([{ type: "add", stage: "capabilities", kind: "capability", content: { name: "Staging" }, references: [], dependencies: [] }]),
+      () => store.writeItems([{ type: "add", register: "capabilities", kind: "capability", content: { name: "Staging" }, references: [], dependencies: [] }]),
       /missing Description/,
     );
     assert.throws(
-      () => store.writeItems([{ type: "add", stage: "capabilities", kind: "capability", content: { name: "Staging", description: "Staged workflow." }, references: [purpose], dependencies: [] }]),
+      () => store.writeItems([{ type: "add", register: "capabilities", kind: "capability", content: { name: "Staging", description: "Staged workflow." }, references: [purpose], dependencies: [] }]),
       /counts as referencing it already/,
     );
-    store.writeItems([{ type: "add", stage: "capabilities", kind: "capability", content: { name: "Staging", description: "Staged workflow." }, references: [], dependencies: [] }]);
+    store.writeItems([{ type: "add", register: "capabilities", kind: "capability", content: { name: "Staging", description: "Staged workflow." }, references: [], dependencies: [] }]);
     const capability = itemOf(store, "capabilities", "CAP-01");
     assert.equal(store.textOf(capability), "Staging: Staged workflow.");
     assert.deepEqual(store.referencesOf(store.locate(capability)!.item), [purpose]);
@@ -224,7 +224,7 @@ describe("workflow engine", () => {
     assert.equal(coverage!.itemId, purpose);
     assert.deepEqual(coverage!.referencing, [capability]);
     signAll(store, "capabilities");
-    assert.equal(store.stageComplete("capabilities"), true);
+    assert.equal(store.registerComplete("capabilities"), true);
 
     store.writeItems([{ type: "change", item: purpose, content: { text: "Owners get a spec they trust." } }]);
     assert.deepEqual(store.itemState(capability)!.outOfDateCauses[0]!.reasons, ["changed", "not-approved"]);
