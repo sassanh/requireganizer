@@ -1,6 +1,6 @@
 "use client";
 
-import { Divider, Stack } from "@mui/material";
+import { Divider, Stack, Typography } from "@mui/material";
 import { observer } from "mobx-react-lite";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -23,10 +23,24 @@ function revealRequestOf(search: URLSearchParams): RevealRequest | null {
   return { unitId, message: threadId == null || !Number.isInteger(index) ? null : { threadId, index } };
 }
 
-/** The open module: its stages beside the one the page shows. */
+/** What is open, a module or the product level: its stages beside the one the page shows. */
 const Factory = observer(function Factory() {
   const store = useStore();
-  const { activeProject, modulesEnabled, activeModuleId, preview, reportFocus, withFocusMove } = useProject();
+  // The product level has no stage until a module gives it one.
+  if (store.workflow.stageIds.length === 0) {
+    return (
+      <Typography color="text.secondary" sx={{ p: 3 }}>
+        No module gives the product level a stage yet.
+      </Typography>
+    );
+  }
+  return <Stages />;
+});
+
+/** The stages of what is open beside the one the page shows. */
+const Stages = observer(function Stages() {
+  const store = useStore();
+  const { activeProject, modulesEnabled, shownId, preview, reportFocus, withFocusMove } = useProject();
   const projectId = activeProject?.id ?? "";
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -34,7 +48,7 @@ const Factory = observer(function Factory() {
   const workflow = store.workflow;
 
   const requested = searchParams.get("step");
-  const remembered = modulesEnabled ? rememberedStage(projectId, activeModuleId) : null;
+  const remembered = modulesEnabled ? rememberedStage(projectId, shownId) : null;
   const stage = workflow.isStage(requested)
     ? requested
     : workflow.isStage(remembered)
@@ -47,9 +61,9 @@ const Factory = observer(function Factory() {
   // names another module: that render belongs to a switch in flight.
   const moduleParam = searchParams.get("module");
   useEffect(() => {
-    if (!modulesEnabled || moduleParam !== activeModuleId) return;
-    rememberStage(projectId, activeModuleId, stage);
-  }, [stage, modulesEnabled, moduleParam, activeModuleId, projectId]);
+    if (!modulesEnabled || moduleParam !== shownId) return;
+    rememberStage(projectId, shownId, stage);
+  }, [stage, modulesEnabled, moduleParam, shownId, projectId]);
 
   // The address focuses a unit when the page opens on it, when an item is
   // opened where it is named, and when the browser goes back or forward.
@@ -64,12 +78,12 @@ const Factory = observer(function Factory() {
   // unless the address names one. Once per module shown.
   const revealedModule = useRef<string | null>(null);
   useEffect(() => {
-    if (!modulesEnabled || moduleParam !== activeModuleId || revealedModule.current === activeModuleId) return;
-    revealedModule.current = activeModuleId;
+    if (!modulesEnabled || moduleParam !== shownId || revealedModule.current === shownId) return;
+    revealedModule.current = shownId;
     if (searchParams.get("unit") != null) return;
-    const unitId = rememberedUnit(projectId, activeModuleId);
+    const unitId = rememberedUnit(projectId, shownId);
     if (unitId != null) setRevealRequest({ unitId, message: null });
-  }, [modulesEnabled, moduleParam, activeModuleId, projectId, searchParams]);
+  }, [modulesEnabled, moduleParam, shownId, projectId, searchParams]);
 
   // A place asked for from elsewhere on the page, such as after undo, shows in its module and stage, focused.
   const [stageFocusRequest, setStageFocusRequest] = useState<object | null>(null);
@@ -95,15 +109,15 @@ const Factory = observer(function Factory() {
   const reported = useRef<string | null>(null);
   const focused = useMemo(
     () => (unitId: string | null) => {
-      const place = { moduleId: activeModuleId, stage, unitId };
+      const place = { moduleId: shownId, stage, unitId };
       noteShownFocus(place);
-      if (modulesEnabled && moduleParam === activeModuleId) rememberUnit(projectId, activeModuleId, unitId);
+      if (modulesEnabled && moduleParam === shownId) rememberUnit(projectId, shownId, unitId);
       const key = JSON.stringify(place);
       if (key === reported.current) return;
       reported.current = key;
       reportFocus(place);
     },
-    [activeModuleId, stage, reportFocus, modulesEnabled, moduleParam, projectId],
+    [shownId, stage, reportFocus, modulesEnabled, moduleParam, projectId],
   );
 
   // The entry shown, so the way back to where it was opened from follows the browser's history.
@@ -143,7 +157,7 @@ const Factory = observer(function Factory() {
     [revealRequest, opener, stageFocusRequest, focused, withFocusMove],
   );
 
-  const previewMarks = useMemo(() => (preview == null ? null : previewMarksOf(preview.difference, activeModuleId)), [preview, activeModuleId]);
+  const previewMarks = useMemo(() => (preview == null ? null : previewMarksOf(preview.difference, shownId)), [preview, shownId]);
   const view = useMemo(() => ({ module: store, workflow, preview: previewMarks }), [store, workflow, previewMarks]);
   return (
     <workflowViewContext.Provider value={view}>
@@ -160,7 +174,7 @@ const Factory = observer(function Factory() {
           />
           <Divider orientation="vertical" flexItem />
           {/* A stage mounts afresh for each module and earlier state it shows, so it shows as a stage opens: the cards near the screen first. */}
-          <StageView key={`${stage} ${activeModuleId} ${preview == null ? "now" : `${preview.target.kind} ${preview.target.id}`}`} stage={stage} />
+          <StageView key={`${stage} ${shownId} ${preview == null ? "now" : `${preview.target.kind} ${preview.target.id}`}`} stage={stage} />
         </Stack>
         </ItemPreviewProvider>
         </unitOpenerContext.Provider>

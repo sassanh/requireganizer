@@ -1,9 +1,9 @@
-import { createModuleStore } from "store";
+import { createStoreOf, PRODUCT_LEVEL_ID } from "modules";
 import type { SignatureRecord, Thread } from "workflow";
 
 import { type ModuleContent, moduleContentOf, type ProjectState, serializeProject, type StageContent } from "./projectState";
 
-/** What an export holds besides every module and its items. */
+/** What an export holds besides the product level, every module and their items. */
 export interface ExportOptions {
   /**
    * The threads it holds, all or only the open ones, each with or without
@@ -85,14 +85,15 @@ function exportedStage(stage: StageContent, option: ExportOptions["signatures"])
  * one, so items whose removal is signed leave the export the way they leave
  * the project once their removal settles.
  */
-function withoutRemovedItems(content: ModuleContent): ModuleContent {
-  const store = createModuleStore(content);
+function withoutRemovedItems(id: string, content: ModuleContent): ModuleContent {
+  const store = createStoreOf(id, content);
   store.deleteRemovedItems();
   return moduleContentOf(store);
 }
 
-function exportedContent(stored: ModuleContent, options: ExportOptions): ModuleContent {
-  const content = options.signatures === "none" ? withoutRemovedItems(stored) : stored;
+/** The content of a module or of the product level, by its id, as the export holds it. */
+function exportedContent(id: string, stored: ModuleContent, options: ExportOptions): ModuleContent {
+  const content = options.signatures === "none" ? withoutRemovedItems(id, stored) : stored;
   return {
     ...content,
     stages: Object.fromEntries(
@@ -111,6 +112,7 @@ function exportedContent(stored: ModuleContent, options: ExportOptions): ModuleC
 export function buildExport(state: ProjectState, options: ExportOptions): string {
   return serializeProject({
     ...state,
-    modules: state.modules.map((module) => ({ ...module, content: exportedContent(module.content, options) })),
+    productLevel: exportedContent(PRODUCT_LEVEL_ID, state.productLevel, options),
+    modules: state.modules.map((module) => ({ ...module, content: exportedContent(module.id, module.content, options) })),
   });
 }

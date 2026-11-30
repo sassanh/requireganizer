@@ -5,7 +5,7 @@ import { isRecord, parseJson } from "lib/json";
 import type { Thread } from "workflow";
 
 import { serializeCanonical } from "./canonicalJson";
-import { parseProject } from "./parseProject";
+import { parseModuleEntry, parseProject } from "./parseProject";
 import {
   PROJECT_SCHEMA_VERSION,
   type ModuleContent,
@@ -19,11 +19,11 @@ import {
 export type Address = string;
 
 /**
- * Where a piece sits in a state: the project without its modules, a module
- * without its stages and threads, a stage without its items, an item, or a
- * thread.
+ * Where a piece sits in a state: the project without the product level and
+ * its modules, the product level or a module without its stages and
+ * threads, a stage without its items, an item, or a thread.
  */
-export type PieceLevel = "project" | "module" | "stage" | "item" | "thread";
+export type PieceLevel = "project" | "product level" | "module" | "stage" | "item" | "thread";
 
 export interface Piece {
   bytes: string;
@@ -51,18 +51,26 @@ export function childrenOf(level: PieceLevel, bytes: string): (readonly [Address
   if (!isRecord(node)) return [];
   switch (level) {
     case "project":
-      return textsOf(node.modules).map((address) => [address, "module"] as const);
+      return [
+        ...(typeof node.productLevel === "string" ? [[node.productLevel, "product level"] as const] : []),
+        ...textsOf(node.modules).map((address) => [address, "module"] as const),
+      ];
     case "stage":
       return textsOf(node.items).map((address) => [address, "item"] as const);
-    case "module": {
-      const content = isRecord(node.content) ? node.content : {};
-      const stages = isRecord(content.stages) ? textsOf(Object.values(content.stages)) : [];
-      return [
-        ...stages.map((address) => [address, "stage"] as const),
-        ...textsOf(content.threads).map((address) => [address, "thread"] as const),
-      ];
-    }
+    case "product level":
+    case "module":
+      return contentChildren(node.content);
   }
+}
+
+/** The pieces a content's piece names: its stages and its threads. */
+function contentChildren(value: unknown): (readonly [Address, PieceLevel])[] {
+  const content = isRecord(value) ? value : {};
+  const stages = isRecord(content.stages) ? textsOf(Object.values(content.stages)) : [];
+  return [
+    ...stages.map((address) => [address, "stage"] as const),
+    ...textsOf(content.threads).map((address) => [address, "thread"] as const),
+  ];
 }
 
 /** A module of a state as its pieces name it: its identity, and the addresses of its piece, its stages and its threads. */
@@ -97,6 +105,10 @@ export class PieceStore {
    * the oldest give way.
    */
   private readonly moduleContents = new Map<Address, ModuleContent>();
+  /** The product level's piece by its content, as `modules` keeps each module's. */
+  private readonly productLevels = new WeakMap<ModuleContent, Address>();
+  /** The product level's contents last read or held, by their address, as `moduleContents` keeps modules'. */
+  private readonly productLevelContents = new Map<Address, ModuleContent>();
 
   get(address: Address): Piece | undefined {
     return this.pieces.get(address);
@@ -108,11 +120,12 @@ export class PieceStore {
 
   /** Hold every piece of a state, and return its address. */
   addressOf(state: ProjectState): Address {
+    const productLevel = this.productLevelAddress(state.productLevel);
     const modules = state.modules.map((module) => this.moduleAddress(module));
     return this.hold(
       "project",
-      { schemaVersion: PROJECT_SCHEMA_VERSION, modulesEnabled: state.modulesEnabled, modules },
-      modules.map((address) => [address, "module"] as const),
+      { schemaVersion: PROJECT_SCHEMA_VERSION, modulesEnabled: state.modulesEnabled, productLevel, modules },
+      [[productLevel, "product level"] as const, ...modules.map((address) => [address, "module"] as const)],
     );
   }
 
@@ -204,31 +217,29 @@ export class PieceStore {
     return this.moduleAddress(module);
   }
 
-  /** A module's piece put together, unchecked: only for a module of a state the parser read. */
-  private moduleNode(moduleAddress: Address): Record<string, unknown> {
+  /** The piece of a module or of the product level put together, its content whole, unchecked: only for a piece of a state the parser read. */
+  private contentNode(address: Address): Record<string, unknown> {
     const recognised = (pieceAddress: Address, value: object): object => {
       this.addresses.set(value, pieceAddress);
       return value;
     };
     const leaf = (pieceAddress: Address): object => recognised(pieceAddress, this.read(pieceAddress));
-    const moduleNode = this.read(moduleAddress);
-    const node = moduleNode.content as Record<string, unknown>;
+    const piece = this.read(address);
+    const node = piece.content as Record<string, unknown>;
     const stages = Object.fromEntries(
       Object.entries(node.stages as Record<string, Address>).map(([stage, stageAddress]) => {
         const stored = this.read(stageAddress);
         return [stage, recognised(stageAddress, { ...stored, items: textsOf(stored.items).map(leaf) })];
       }),
     );
-    return { ...moduleNode, content: { ...node, stages, threads: textsOf(node.threads).map(leaf) } };
+    return { ...piece, content: { ...node, stages, threads: textsOf(node.threads).map(leaf) } };
   }
 
   /** One module of a held state, put together from its pieces and read by the one project parser. */
   moduleAt(moduleAddress: Address): ModuleState {
     const known = this.moduleContents.get(moduleAddress) ?? null;
-    const node = known == null ? this.moduleNode(moduleAddress) : this.read(moduleAddress);
-    // A project holds a module that is not archived, so the module is read as one.
-    const [parsed] = parseProject({ schemaVersion: PROJECT_SCHEMA_VERSION, modulesEnabled: true, modules: [{ ...node, archivedAt: null }] }, [known]).modules;
-    const read = { ...parsed!, archivedAt: node.archivedAt as string | null };
+    const node = known == null ? this.contentNode(moduleAddress) : this.read(moduleAddress);
+    const read = parseModuleEntry(node, known);
     this.recognise(read, moduleAddress);
     return read;
   }
@@ -266,10 +277,14 @@ export class PieceStore {
    */
   stateAt(address: Address): ProjectState {
     const project = this.read(address);
+    const productLevelAddress = project.productLevel as Address;
+    const knownProductLevel = this.productLevelContents.get(productLevelAddress) ?? null;
+    const productLevel = knownProductLevel == null ? this.contentNode(productLevelAddress).content : knownProductLevel;
     const moduleAddresses = textsOf(project.modules);
     const known = moduleAddresses.map((moduleAddress) => this.moduleContents.get(moduleAddress) ?? null);
-    const modules = moduleAddresses.map((moduleAddress, index) => (known[index] == null ? this.moduleNode(moduleAddress) : this.read(moduleAddress)));
-    const state = parseProject({ ...project, modules }, known);
+    const modules = moduleAddresses.map((moduleAddress, index) => (known[index] == null ? this.contentNode(moduleAddress) : this.read(moduleAddress)));
+    const state = parseProject({ ...project, productLevel, modules }, { productLevel: knownProductLevel, modules: known });
+    this.recogniseProductLevel(state.productLevel, productLevelAddress);
     state.modules.forEach((module, index) => this.recognise(module, moduleAddresses[index]!));
     return state;
   }
@@ -305,6 +320,36 @@ export class PieceStore {
     });
   }
 
+  /** The address of the product level's piece, holding its pieces. */
+  private productLevelAddress(content: ModuleContent): Address {
+    const known = this.productLevels.get(content);
+    if (known != null && this.pieces.has(known)) {
+      this.recogniseProductLevel(content, known);
+      return known;
+    }
+    const pieces = this.contentPieces(content);
+    const address = this.hold("product level", { content: pieces }, contentChildren(pieces));
+    this.recogniseProductLevel(content, address);
+    return address;
+  }
+
+  /** A content with the addresses of its stages' and threads' pieces in place of them, holding those pieces. */
+  private contentPieces(content: ModuleContent): { stages: Record<string, Address>; threads: Address[] } {
+    return {
+      ...content,
+      stages: Object.fromEntries(Object.entries(content.stages).map(([stage, stored]) => [stage, this.stageAddress(stored)])),
+      threads: content.threads.map((thread) => this.threadAddress(thread)),
+    };
+  }
+
+  /** The product level's content as kept by its address from now on, the newest last. */
+  private recogniseProductLevel(content: ModuleContent, address: Address): void {
+    this.productLevels.set(content, address);
+    this.productLevelContents.delete(address);
+    this.productLevelContents.set(address, content);
+    if (this.productLevelContents.size > KEPT_MODULE_CONTENTS) this.productLevelContents.delete(this.productLevelContents.keys().next().value!);
+  }
+
   private moduleAddress(module: ModuleState): Address {
     const known = this.modules.get(module.content);
     if (
@@ -317,18 +362,8 @@ export class PieceStore {
       this.recognise(module, known.address);
       return known.address;
     }
-    const stages = Object.fromEntries(
-      Object.entries(module.content.stages).map(([stage, content]) => [stage, this.stageAddress(content)]),
-    );
-    const threads = module.content.threads.map((thread) => this.threadAddress(thread));
-    const address = this.hold(
-      "module",
-      { id: module.id, name: module.name, archivedAt: module.archivedAt, content: { ...module.content, stages, threads } },
-      [
-        ...Object.values(stages).map((child) => [child, "stage"] as const),
-        ...threads.map((child) => [child, "thread"] as const),
-      ],
-    );
+    const content = this.contentPieces(module.content);
+    const address = this.hold("module", { id: module.id, name: module.name, archivedAt: module.archivedAt, content }, contentChildren(content));
     this.recognise(module, address);
     return address;
   }

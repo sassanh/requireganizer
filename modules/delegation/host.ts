@@ -1,6 +1,6 @@
 import type { AgentId, AgentsHost, AgentView, CallingAgent } from "agents";
 import { UserFacingError } from "lib/errors";
-import { activeModule, listedModules, SiblingModuleStores, visibleModuleNamed, visibleModules } from "modules";
+import { listedModules, shownModule, SiblingModuleStores, visibleModuleNamed, visibleModules } from "modules";
 import type { ProjectSession } from "project-session";
 import type { ModuleRegistry, ProjectState } from "storage";
 import type { Store } from "store";
@@ -121,7 +121,7 @@ export type ReplacingAction = Parameters<ProjectSession["stateAfter"]>[0];
 export function projectModules(registry: ModuleRegistry | null, shown: Store | null, storeOf: (moduleId: string) => Store | null): ProjectModule[] {
   if (registry == null || shown == null) return [];
   return listedModules(registry).flatMap((entry): ProjectModule[] => {
-    const store = entry.id === registry.activeModuleId ? shown : storeOf(entry.id);
+    const store = entry.id === registry.shownId ? shown : storeOf(entry.id);
     return store == null ? [] : [{ id: entry.id, name: registry.modulesEnabled ? entry.name : null, store }];
   });
 }
@@ -453,7 +453,7 @@ export class DelegationHost {
       throw new ConfirmationNeededError([...threads.values()].map((held) => this.desk.state(held)), [...notes.values()]);
     }
     this.stop([...threads.values()]);
-    const active = this.session.getSnapshot().registry?.activeModuleId;
+    const active = this.session.getSnapshot().registry?.shownId;
     const labels = stages.map((stage) => store.workflow.stage(stage).label);
     this.session.change(
       "thread message",
@@ -476,7 +476,7 @@ export class DelegationHost {
    * thread to an agent that cannot take it; stop the agents it concerns.
    */
   clearStoreAction(store: Store, name: string, args: readonly unknown[], confirmed: readonly string[], target: AssignTarget | null): void {
-    const moduleId = this.session.getSnapshot().registry?.activeModuleId;
+    const moduleId = this.session.getSnapshot().registry?.shownId;
     if (moduleId == null) return;
     const action = storeAction(store, moduleId, name, args, targetAgent(target));
     if (action == null) return;
@@ -492,7 +492,7 @@ export class DelegationHost {
 
   /** A store action of the spec owner's was carried out: a message of theirs set its thread waiting, assigned to the target, if any; a resolution ended its wait. */
   storeActionDone(store: Store, name: string, args: readonly unknown[], result: unknown, target: AssignTarget | null): void {
-    const moduleId = this.session.getSnapshot().registry?.activeModuleId;
+    const moduleId = this.session.getSnapshot().registry?.shownId;
     if (moduleId == null) return;
     if (name === "resolveThread" && typeof args[0] === "string") {
       this.desk.resolved(moduleId, args[0]);
@@ -633,16 +633,16 @@ export class DelegationHost {
     if (registry == null) return {};
     const pointOut: WorkScope["pointOut"] = (units, text) => {
       const places = units.map((unit) => {
-        const moduleId = unit.module == null ? registry.activeModuleId : visibleModuleNamed(registry, unit.module)?.id;
+        const moduleId = unit.module == null ? registry.shownId : visibleModuleNamed(registry, unit.module)?.id;
         if (moduleId == null) throw new UserFacingError(`There is no module named “${unit.module}”.`);
         return { moduleId, stage: unit.stage, unitId: unit.unitId };
       });
       this.session.pointOut(places, text, agent?.label ?? "An agent");
     };
-    const base: WorkScope = { desk: this.desk, moduleId: registry.activeModuleId, labelOf: this.labelOf, pointOut };
+    const base: WorkScope = { desk: this.desk, moduleId: registry.shownId, labelOf: this.labelOf, pointOut };
     if (!registry.modulesEnabled) return base;
-    const moduleName = activeModule(registry)?.name;
-    if (moduleName == null) return base;
+    // While the product level is shown, a call naming no module works on it, and every module is another.
+    const moduleName = shownModule(registry)?.name;
     const modules = listedModules(registry);
     const moduleNamed = (name: string) => {
       const target = visibleModuleNamed(registry, name);
@@ -651,12 +651,12 @@ export class DelegationHost {
     };
     return {
       ...base,
-      moduleName,
-      ...(modules.length > 1
+      ...(moduleName == null ? {} : { moduleName }),
+      ...(modules.some((entry) => entry.id !== registry.shownId)
         ? {
             otherModule: (name: string) => {
               const target = moduleNamed(name);
-              const store = target.id === registry.activeModuleId ? snapshot.store : this.session.otherModuleStore(target.id);
+              const store = target.id === registry.shownId ? snapshot.store : this.session.otherModuleStore(target.id);
               if (store == null) throw new UserFacingError(`“${target.name}” could not be read.`);
               return { id: target.id, name: target.name, store, change: <Result>(run: (changed: Store) => Result): Result => this.session.changeOtherModule(target.id, run) };
             },

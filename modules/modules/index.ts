@@ -1,5 +1,11 @@
 export {
-  activeModule,
+  PRODUCT_LEVEL_ID,
+  PRODUCT_LEVEL_LINKED_NAME,
+  PRODUCT_LEVEL_NAME,
+  contentWithId,
+  createStoreOf,
+} from "./productLevel";
+export {
   archivedModuleSummaries,
   assertModuleNameAvailable,
   LEGACY_MODULE_ID,
@@ -9,6 +15,7 @@ export {
   newModule,
   normalizeModuleName,
   parseModuleArrangement,
+  shownModule,
   visibleModuleNamed,
   visibleModules,
   visibleModuleWithId,

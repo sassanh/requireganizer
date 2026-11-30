@@ -58,7 +58,7 @@ export interface ProjectContextValue {
   reportFocus: (place: FocusPlace | null) => void;
   /** Make a change that sends `move` with it; resolves to the unit the change moved the spec owner's focus to, null for none. */
   withFocusMove: (move: SignatureFocusMove, run: () => unknown) => Promise<string | null>;
-  /** The model of a module of what the page shows; null for one it holds none of. */
+  /** The model of a module, or of the product level by `PRODUCT_LEVEL_ID`, of what the page shows; null for one it holds none of. */
   moduleStore: (moduleId: string) => Store | null;
   /** Rejects when the name is empty. */
   makeRestorePoint: (name: string) => Promise<void>;
@@ -82,12 +82,13 @@ export interface ProjectContextValue {
   /** Visible modules of the open project, in creation order. */
   modules: ModuleSummary[];
   modulesEnabled: boolean;
-  activeModuleId: string;
+  /** The id of what is shown: a module's, or `PRODUCT_LEVEL_ID` for the product level. */
+  shownId: string;
   /** Rejects when the name is empty or taken. */
   enableModules: (name: string) => Promise<void>;
   /** Rejects when the name is empty or taken. */
   addModule: (name: string) => Promise<void>;
-  /** False when the id names no openable module (unknown or archived). */
+  /** Show a module, or the product level by `PRODUCT_LEVEL_ID`; false when the id names nothing openable, such as an unknown or archived module. */
   switchModule: (id: string) => Promise<boolean>;
   /** Archive a module other than the open one. */
   archiveModule: (id: string) => Promise<void>;

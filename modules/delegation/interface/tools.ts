@@ -925,7 +925,7 @@ const workflowStateTool: AgentTool = {
     });
     return JSON.stringify({
       ...(scope.moduleName == null ? {} : { module: scope.moduleName }),
-      otherModules: store.linkedModules.map(({ name }) => name),
+      otherModules: store.linkedModules.filter(({ level }) => level !== "product").map(({ name }) => name),
       codesVersion: store.codesVersion,
       complete: store.isComplete,
       stages,

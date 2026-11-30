@@ -209,7 +209,9 @@ export type SentModuleEntry = Omit<ModuleState, "content"> & {
   content?: ModuleContent;
 };
 
-export interface SentRegistry extends Omit<ModuleRegistry, "modules"> {
+/** A registry as sent: the product level's content, like a module's, is left out when every client already holds it. */
+export interface SentRegistry extends Omit<ModuleRegistry, "modules" | "productLevel"> {
+  productLevel?: ModuleContent;
   modules: SentModuleEntry[];
 }
 

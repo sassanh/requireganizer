@@ -31,6 +31,7 @@ import {
 import { getUserFacingErrorMessage } from "lib/errors";
 import { previewHref, previewOf } from "lib/routes";
 import { rememberedModule, rememberModule } from "lib/viewState";
+import { PRODUCT_LEVEL_ID, PRODUCT_LEVEL_NAME } from "modules";
 import { EnableModulesDialog, ModulesPage } from "modules/ui";
 import { usePersistence, useProject } from "projectContext";
 import { Factory } from "screens";
@@ -49,14 +50,14 @@ function Home() {
     clearPersistenceError,
     modulesEnabled,
     modules,
-    activeModuleId,
+    shownId,
     switchModule,
     storage,
     preview,
     openPreview,
     closePreview,
   } = useProject();
-  const activeModuleName = modules.find(({ id }) => id === activeModuleId)?.name ?? null;
+  const shownName = shownId === PRODUCT_LEVEL_ID ? PRODUCT_LEVEL_NAME : (modules.find(({ id }) => id === shownId)?.name ?? null);
   const persistence = usePersistence();
   const router = useRouter();
   const pathname = usePathname();
@@ -101,7 +102,7 @@ function Home() {
     (id: string, stage?: string) => {
       const next = new URLSearchParams(window.location.search);
       next.delete("view");
-      if (id !== activeModuleId) {
+      if (id !== shownId) {
         next.set("module", id);
         next.delete("step");
         next.delete("unit");
@@ -112,13 +113,13 @@ function Home() {
       }
       router.push(`${pathname}?${next.toString()}`);
     },
-    [activeModuleId, pathname, router],
+    [shownId, pathname, router],
   );
 
   // The shortcut and the module's name in the header go to the list of modules, and from it back to the open module.
   const toggleModules = useCallback(
-    () => (showingModules ? openModule(activeModuleId) : openModules()),
-    [showingModules, openModule, activeModuleId, openModules],
+    () => (showingModules ? openModule(shownId) : openModules()),
+    [showingModules, openModule, shownId, openModules],
   );
 
   const modulesBinding = useMemo<ShortcutBinding>(
@@ -155,8 +156,8 @@ function Home() {
     const wanted =
       searchParams.get("module") == null &&
       remembered != null &&
-      remembered !== activeModuleId &&
-      modules.some(({ id }) => id === remembered)
+      remembered !== shownId &&
+      (remembered === PRODUCT_LEVEL_ID || modules.some(({ id }) => id === remembered))
         ? remembered
         : null;
     restoringRef.current = { projectId, moduleId: wanted };
@@ -165,19 +166,19 @@ function Home() {
       if (restoringRef.current?.moduleId === wanted) restoringRef.current = { projectId, moduleId: null };
       noteRefusedUrlModule();
     });
-  }, [activeProject, projectId, modulesEnabled, searchParams, activeModuleId, modules, switchModule]);
+  }, [activeProject, projectId, modulesEnabled, searchParams, shownId, modules, switchModule]);
   const restoring = () => restoringRef.current?.moduleId != null;
   useEffect(() => {
     if (activeProject?.id !== projectId || !modulesEnabled || restoring()) return;
-    rememberModule(projectId, activeModuleId);
-  }, [activeProject, projectId, modulesEnabled, activeModuleId, refusedUrlModules]);
+    rememberModule(projectId, shownId);
+  }, [activeProject, projectId, modulesEnabled, shownId, refusedUrlModules]);
   useEffect(() => {
     if (activeProject?.id !== projectId || !modulesEnabled || restoring()) return;
     const inUrl = searchParams.get("module");
     const seen = seenModuleParamRef.current;
     seenModuleParamRef.current = inUrl;
     if (inUrl === seen) return;
-    if (inUrl == null || inUrl === activeModuleId) return;
+    if (inUrl == null || inUrl === shownId) return;
     pendingUrlModuleRef.current = inUrl;
     void switchModule(inUrl).then((switched) => {
       if (switched || pendingUrlModuleRef.current !== inUrl) return;
@@ -185,12 +186,12 @@ function Home() {
       pendingUrlModuleRef.current = null;
       noteRefusedUrlModule();
     });
-  }, [activeProject, projectId, modulesEnabled, searchParams, activeModuleId, switchModule]);
+  }, [activeProject, projectId, modulesEnabled, searchParams, shownId, switchModule]);
 
   useEffect(() => {
     if (activeProject?.id !== projectId || !modulesEnabled || restoring()) return;
     const inUrl = searchParams.get("module");
-    if (inUrl === activeModuleId) {
+    if (inUrl === shownId) {
       pendingUrlModuleRef.current = null;
       return;
     }
@@ -199,7 +200,7 @@ function Home() {
       return;
     }
     const next = new URLSearchParams(searchParams.toString());
-    next.set("module", activeModuleId);
+    next.set("module", shownId);
     // Arriving from another module lands on the stage this page remembers
     // for it, with no unit of the other module focused.
     if (inUrl != null) {
@@ -207,7 +208,7 @@ function Home() {
       next.delete("unit");
     }
     router.replace(`${pathname}?${next.toString()}`);
-  }, [activeProject, projectId, modulesEnabled, searchParams, activeModuleId, router, pathname, refusedUrlModules]);
+  }, [activeProject, projectId, modulesEnabled, searchParams, shownId, router, pathname, refusedUrlModules]);
 
   // `?preview=` names the earlier state the page shows in place of the
   // project now, so a preview survives a reload and the browser's back and
@@ -325,16 +326,16 @@ function Home() {
           <Typography variant="h6" noWrap>
             {activeProject.name}
           </Typography>
-          {modulesEnabled && activeModuleName != null ? (
-            <ActionTooltip name={showingModules ? `Back to ${activeModuleName}` : "Modules"} shortcut={switchModuleShortcut}>
+          {modulesEnabled && shownName != null ? (
+            <ActionTooltip name={showingModules ? `Back to ${shownName}` : "Modules"} shortcut={switchModuleShortcut}>
               <Button variant="text" color="inherit" onClick={toggleModules} sx={{ textTransform: "none", minWidth: 0 }}>
                 <Typography variant="h6" component="span" color="text.secondary" noWrap>
-                  / {activeModuleName}
+                  / {shownName}
                 </Typography>
               </Button>
             </ActionTooltip>
           ) : null}
-          <ModuleWorkingSign moduleId={activeModuleId} />
+          <ModuleWorkingSign moduleId={shownId} />
         </Stack>
         <PreviewControls />
         <ThreadsControls />

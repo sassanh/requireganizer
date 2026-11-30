@@ -28,7 +28,7 @@ import {
 import { ConfirmationNeededError, DelegationHost } from "delegation";
 import type { ChangeKind, FocusPlace } from "history";
 import { UserFacingError } from "lib/errors";
-import { activeModule, visibleModuleNamed, visibleModules } from "modules";
+import { PRODUCT_LEVEL_ID, visibleModuleNamed, visibleModules } from "modules";
 import type { ProjectSession, ProjectSessionSnapshot } from "project-session";
 import type { ModuleContent, ModuleRegistry } from "storage";
 import type { StorageTraits } from "storage/persistence";
@@ -46,8 +46,10 @@ function hostInfo(storage: StorageTraits): HostInfo {
   return { storage };
 }
 
+/** The contents a registry holds, the product level's by `PRODUCT_LEVEL_ID` and each module's by its id. */
 function contentsOf(registry: ModuleRegistry | null): Map<string, ModuleContent> {
-  return new Map((registry?.modules ?? []).map((entry) => [entry.id, entry.content]));
+  if (registry == null) return new Map();
+  return new Map([[PRODUCT_LEVEL_ID, registry.productLevel], ...registry.modules.map((entry) => [entry.id, entry.content] as const)]);
 }
 
 /**
@@ -93,7 +95,7 @@ export class ProjectHost implements HostEndpoint {
     null;
   private sentHostInfo: HostInfo;
   private sentRegistry: ModuleRegistry | null = null;
-  /** The module contents every client holds, by module id. */
+  /** The contents every client holds, by module id or `PRODUCT_LEVEL_ID`. */
   private sentContents = new Map<string, ModuleContent>();
   private pendingPatches: IJsonPatch[] = [];
   private flushScheduled = false;
@@ -338,7 +340,7 @@ export class ProjectHost implements HostEndpoint {
     const { registry } = this.session.getSnapshot();
     if (focusMove == null || shown == null || registry == null) return null;
     const unitId = shown.store.unitAfterSigning(focusMove);
-    return stage == null || unitId == null ? null : { moduleId: registry.activeModuleId, stage, unitId };
+    return stage == null || unitId == null ? null : { moduleId: registry.shownId, stage, unitId };
   }
 
   private runPersistence(call: PersistenceCall): unknown {
@@ -377,13 +379,15 @@ export class ProjectHost implements HostEndpoint {
     this.broadcast(event);
   }
 
-  /** The registry with every module's content left out that all clients already hold. */
+  /** The registry with every content left out that all clients already hold. */
   private registryToSend(registry: ModuleRegistry | null): SentRegistry | null {
     const held = this.sentContents;
     this.sentContents = contentsOf(registry);
     if (registry == null) return null;
+    const { productLevel, ...rest } = registry;
     return {
-      ...registry,
+      ...rest,
+      ...(held.get(PRODUCT_LEVEL_ID) === productLevel ? {} : { productLevel }),
       modules: registry.modules.map((entry) => {
         if (held.get(entry.id) !== entry.content) return entry;
         const { content: _held, ...rest } = entry;

@@ -13,22 +13,44 @@ import { KIND_EXAMPLES } from "./examples";
 /** The workflow every module of a project follows. */
 export const WORKFLOW = new Workflow({ stages: [...REQUIREMENTS_ENGINEERING_STAGES, ...TEST_DESIGN_STAGES], examples: KIND_EXAMPLES });
 
-export const Store = workflowModuleModel(WORKFLOW)
-  .named("Store")
-  .views(() => ({
-    get workflow(): Workflow {
-      return WORKFLOW;
-    },
-    stageLabel(stage: string): string {
-      return WORKFLOW.stage(stage).label;
-    },
-  }));
+/**
+ * The workflow of the product level: the stages modules give for the whole
+ * product, each module's after those of the modules listed before it, with
+ * the examples of their kinds. No module gives one yet, so the product
+ * level has no stage.
+ */
+export const PRODUCT_LEVEL_WORKFLOW = new Workflow({ stages: [], examples: {} });
+
+/** The model of what follows `workflow`: a module, or the product level. */
+function storeModel(workflow: Workflow) {
+  return workflowModuleModel(workflow)
+    .named("Store")
+    .views(() => ({
+      get workflow(): Workflow {
+        return workflow;
+      },
+      stageLabel(stage: string): string {
+        return workflow.stage(stage).label;
+      },
+    }));
+}
+
+export const Store = storeModel(WORKFLOW);
 
 export type Store = Instance<typeof Store>;
+
+const ProductLevelStore = storeModel(PRODUCT_LEVEL_WORKFLOW);
 
 /** The one way a module's content, read by `parseProject`, becomes a live store; with `inPreview`, a store of an earlier state shown in a preview. */
 export function createModuleStore(content: ModuleContent, { inPreview = false }: { inPreview?: boolean } = {}): Store {
   const store = Store.create(content as unknown as SnapshotIn<typeof Store>);
+  if (inPreview) store.markInPreview();
+  return store;
+}
+
+/** The one way the product level's content becomes a live store, following the product level's workflow; with `inPreview`, a store of an earlier state shown in a preview. */
+export function createProductLevelStore(content: ModuleContent, { inPreview = false }: { inPreview?: boolean } = {}): Store {
+  const store: Store = ProductLevelStore.create(content as unknown as SnapshotIn<typeof ProductLevelStore>);
   if (inPreview) store.markInPreview();
   return store;
 }

@@ -1,5 +1,6 @@
 import { getSnapshot } from "mobx-state-tree";
 
+import { PRODUCT_LEVEL_ID } from "modules";
 import type { Store } from "store";
 import type {
   CoverageSignature,
@@ -14,12 +15,12 @@ import type {
 import { serializeCanonical } from "./canonicalJson";
 
 /**
- * Version of a stored or exported project. 7 holds each module's content
- * whole, with no view state and no description, thread resolutions and
- * times that may be null, each thread message with its id, and threads on
- * stages themselves.
+ * Version of a stored or exported project. 8 holds the product level's
+ * content beside each module's content whole, with no view state and no
+ * description, thread resolutions and times that may be null, each thread
+ * message with its id, and threads on stages themselves.
  */
-export const PROJECT_SCHEMA_VERSION = 7 as const;
+export const PROJECT_SCHEMA_VERSION = 8 as const;
 
 /** One item as a module stores it. */
 export interface StoredItem {
@@ -43,7 +44,7 @@ export interface StageContent {
   completedAt: string | null;
 }
 
-/** Everything one module holds: its stages and its threads. */
+/** Everything one module, or the product level, holds: its stages and its threads. */
 export interface ModuleContent {
   stages: Record<string, StageContent>;
   threads: Thread[];
@@ -59,11 +60,14 @@ export interface ModuleState {
 
 /**
  * The project: what is stored, exported, compared and brought back. It
- * holds every module and nothing about where the spec owner is looking, and
- * not the project's name, which belongs to its identity.
+ * holds the product level and every module and nothing about where the
+ * spec owner is looking, and not the project's name, which belongs to its
+ * identity.
  */
 export interface ProjectState {
   modulesEnabled: boolean;
+  /** What the product level holds, apart from every module, following the product level's workflow. */
+  productLevel: ModuleContent;
   modules: ModuleState[];
 }
 
@@ -73,35 +77,40 @@ export interface ProjectDocument extends ProjectState {
 }
 
 /**
- * The modules a session holds while a project is open, the one it shows,
- * and the order the spec owner arranged them in. The shown module's content
- * here is the one it had when it was last shown; its store holds the
- * current one. The arrangement is no part of the project's state, so
- * history never records or brings it back.
+ * The product level and the modules a session holds while a project is
+ * open, which of them it shows, and the order the spec owner arranged the
+ * modules in. What is shown keeps here the content it had when it was last
+ * shown; its store holds the current one. The arrangement is no part of
+ * the project's state, so history never records or brings it back.
  */
 export interface ModuleRegistry extends ProjectState {
-  activeModuleId: string;
+  /** The id of what is shown: a visible module's, or `PRODUCT_LEVEL_ID` for the product level. */
+  shownId: string;
   /** Module ids in the order the spec owner arranged them; a module it does not name follows those it names. */
   arrangement: readonly string[];
 }
 
-/** A module's content as its store holds it now. */
+/** A module's or the product level's content as its store holds it now. */
 export function moduleContentOf(store: Store): ModuleContent {
   return getSnapshot(store) as unknown as ModuleContent;
 }
 
-/** The one derivation of the project's state, from the session's modules and the shown store. */
+/** The one derivation of the project's state, from the session's registry and the shown store, whose content goes back to what it shows. */
 export function projectState(registry: ModuleRegistry, shown: Store): ProjectState {
+  if (registry.shownId === PRODUCT_LEVEL_ID) {
+    return { modulesEnabled: registry.modulesEnabled, productLevel: moduleContentOf(shown), modules: registry.modules };
+  }
   return {
     modulesEnabled: registry.modulesEnabled,
+    productLevel: registry.productLevel,
     modules: registry.modules.map((module) =>
-      module.id === registry.activeModuleId ? { ...module, content: moduleContentOf(shown) } : module,
+      module.id === registry.shownId ? { ...module, content: moduleContentOf(shown) } : module,
     ),
   };
 }
 
 export function projectDocument(state: ProjectState): ProjectDocument {
-  return { schemaVersion: PROJECT_SCHEMA_VERSION, modulesEnabled: state.modulesEnabled, modules: state.modules };
+  return { schemaVersion: PROJECT_SCHEMA_VERSION, modulesEnabled: state.modulesEnabled, productLevel: state.productLevel, modules: state.modules };
 }
 
 /** The bytes of a project as storage and exports hold it. */

@@ -222,7 +222,7 @@ export default function Providers({ children }: { children: React.ReactNode }) {
     clearPersistenceError: client.clearPersistenceError,
     modules: moduleSummaries(registry),
     modulesEnabled: registry?.modulesEnabled ?? false,
-    activeModuleId: registry?.activeModuleId ?? "",
+    shownId: registry?.shownId ?? "",
     enableModules: client.enableModules,
     addModule: client.addModule,
     switchModule: client.switchModule,
@@ -243,7 +243,7 @@ export default function Providers({ children }: { children: React.ReactNode }) {
   const delegationValue = useMemo((): DelegationPageValue => {
     const stageLabel = (stage: string) => (WORKFLOW.isStage(stage) ? WORKFLOW.stage(stage).label : stage);
     return {
-      activeModuleId: registry?.activeModuleId ?? "",
+      activeModuleId: registry?.shownId ?? "",
       modules: moduleSummaries(registry).map(({ id, name }) => ({ id, name: registry?.modulesEnabled ? name : null })),
       moduleStore: client.moduleStore,
       withAssignment: client.withAssignment,

@@ -52,9 +52,9 @@ export function assertModuleNameAvailable(
   }
 }
 
-/** The module the registry shows. */
-export function activeModule(registry: ModuleRegistry): ModuleState | null {
-  return registry.modules.find((module) => module.id === registry.activeModuleId) ?? null;
+/** The module the registry shows; null while it shows the product level. */
+export function shownModule(registry: ModuleRegistry): ModuleState | null {
+  return registry.modules.find((module) => module.id === registry.shownId) ?? null;
 }
 
 /**
@@ -113,7 +113,7 @@ export function withModulesEnabled(registry: ModuleRegistry, name: string): Modu
   return {
     ...registry,
     modulesEnabled: true,
-    modules: registry.modules.map((module) => (module.id === registry.activeModuleId ? { ...module, name: trimmed } : module)),
+    modules: registry.modules.map((module) => (module.id === registry.shownId ? { ...module, name: trimmed } : module)),
   };
 }
 
@@ -135,7 +135,7 @@ export function withModuleRenamed(registry: ModuleRegistry, id: string, name: st
 
 /** The registry with a module archived at `at`; null for the shown module, the last visible one, or one not visible. */
 export function withModuleArchived(registry: ModuleRegistry, id: string, at: string): ModuleRegistry | null {
-  if (id === registry.activeModuleId) return null;
+  if (id === registry.shownId) return null;
   if (visibleModuleWithId(registry, id) == null) return null;
   if (visibleModules(registry).length <= 1) return null;
   return { ...registry, modules: registry.modules.map((module) => (module.id === id ? { ...module, archivedAt: at } : module)) };
@@ -179,7 +179,7 @@ export interface ModuleSummary {
 /** The visible modules of a registry as the interface lists them. */
 export function moduleSummaries(registry: ModuleRegistry | null): ModuleSummary[] {
   if (registry == null) return [];
-  return listedModules(registry).map((module) => ({ id: module.id, name: module.name, active: module.id === registry.activeModuleId }));
+  return listedModules(registry).map((module) => ({ id: module.id, name: module.name, active: module.id === registry.shownId }));
 }
 
 /** The archived modules of a registry, most recently archived first. */

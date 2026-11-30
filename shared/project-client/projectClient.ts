@@ -3,7 +3,6 @@ import {
   addMiddleware,
   applyPatch,
   type IAnyStateTreeNode,
-  type SnapshotIn,
 } from "mobx-state-tree";
 
 import { AgentsClient, type AgentsHostApi, type AgentsRequest } from "agents";
@@ -32,11 +31,11 @@ import { type AssignTarget, ConfirmationNeededError, DelegationClient, type Dele
 import type { FocusPlace, ListedRestorePoint, ListedSteps, PreviewTarget, StateDifference, StepListTarget } from "history";
 import { UserFacingError } from "lib/errors";
 import type { ProjectIdentity } from "lib/projectStorage";
-import { listedModules, SiblingModuleStores } from "modules";
+import { contentWithId, createStoreOf, listedModules, SiblingModuleStores } from "modules";
 import type { ProjectSessionSnapshot } from "project-session";
 import { type ExportOptions, type ModuleContent, moduleContentOf, type ModuleRegistry, type ModuleState, type ProjectState, sharedWith } from "storage";
 import type { ClientPersistence } from "storage/persistence";
-import { createModuleStore, Store } from "store";
+import type { Store } from "store";
 import type { SignatureFocusMove } from "workflow";
 
 type Result<Name extends RequestName> = Awaited<ReturnType<HostApi[Name]>>;
@@ -90,8 +89,11 @@ function receivedRegistry(
   held: ModuleRegistry | null,
 ): ModuleRegistry | null {
   if (sent == null) return null;
+  const productLevel = sent.productLevel ?? held?.productLevel;
+  if (productLevel == null) throw new Error("The project host left out the product level, which this client never received.");
   return {
     ...sent,
+    productLevel,
     modules: receivedModules(sent.modules, (moduleId) => held?.modules.find((module) => module.id === moduleId)?.content ?? null),
   };
 }
@@ -485,7 +487,7 @@ export class ProjectClient {
       const { state, difference } = await this.request("preview", target);
       // A later open or close wins over this one.
       if (request !== this.previewRequest) return;
-      this.showPreview(target, this.receivedPreviewState(state), difference, (this.preview?.registry ?? this.registry)?.activeModuleId);
+      this.showPreview(target, this.receivedPreviewState(state), difference, (this.preview?.registry ?? this.registry)?.shownId);
     } catch (error) {
       if (request !== this.previewRequest) return;
       this.closePreview();
@@ -502,10 +504,10 @@ export class ProjectClient {
     this.publishSnapshot();
   };
 
-  /** The model of a module of what the client shows, the shown one included; null for one it holds none of. */
+  /** The model of a module, or of the product level by `PRODUCT_LEVEL_ID`, of what the client shows, the shown one included; null for one it holds none of. */
   moduleStore = (moduleId: string): Store | null => {
     const registry = this.preview?.registry ?? this.registry;
-    if (registry?.activeModuleId === moduleId) return this.preview?.store ?? this.replica;
+    if (registry?.shownId === moduleId) return this.preview?.store ?? this.replica;
     return (this.preview?.siblingStores ?? this.siblingStores).storeOf(moduleId);
   };
 
@@ -668,18 +670,23 @@ export class ProjectClient {
     return {
       ...sent,
       modules: receivedModules(sent.modules, (moduleId) =>
-        moduleId === registry?.activeModuleId ? moduleContentOf(this.replica) : (registry?.modules.find((module) => module.id === moduleId)?.content ?? null),
+        moduleId === registry?.shownId ? moduleContentOf(this.replica) : (registry?.modules.find((module) => module.id === moduleId)?.content ?? null),
       ),
     };
   }
 
-  /** Show an earlier state, its modules arranged as they are now, with one of them looked at: the one asked for, or the first listed. */
-  private showPreview(target: PreviewTarget, state: ProjectState, difference: StateDifference, moduleId: string | undefined): void {
+  /**
+   * Show an earlier state, its modules arranged as they are now, with the
+   * product level or one of its modules looked at: the one asked for, or the
+   * first module listed.
+   */
+  private showPreview(target: PreviewTarget, state: ProjectState, difference: StateDifference, shownId: string | undefined): void {
     const arrangement = this.registry?.arrangement ?? [];
     const openable = listedModules({ modules: state.modules, arrangement });
-    const shown = openable.find((module) => module.id === moduleId) ?? openable[0]!;
-    const registry: ModuleRegistry = { ...state, activeModuleId: shown.id, arrangement };
-    const store = createModuleStore(shown.content, { inPreview: true });
+    const asked = shownId == null ? null : contentWithId(state, shownId);
+    const shown = asked != null && shownId != null ? { id: shownId, content: asked } : openable[0]!;
+    const registry: ModuleRegistry = { ...state, shownId: shown.id, arrangement };
+    const store = createStoreOf(shown.id, shown.content, { inPreview: true });
     addMiddleware(
       store,
       (call, next, abort) => {
@@ -705,8 +712,9 @@ export class ProjectClient {
     for (const listener of this.listeners) listener();
   }
 
+  /** A replica of the store image `id`, of the product level or a module as the registry shows; the blank one before any image is a module's. */
   private createReplica(id: string, snapshot: unknown): Store {
-    const replica = Store.create(snapshot as SnapshotIn<typeof Store>);
+    const replica = createStoreOf(this.registry?.shownId ?? "", snapshot as ModuleContent);
     addMiddleware(
       replica,
       (call, next, abort) => {
@@ -785,7 +793,7 @@ export class ProjectClient {
       // The project now moved, or the restore points changed: what the preview marks is read again, and a state no longer kept ends it.
       this.request("preview", preview.target).then(
         ({ state, difference }) => {
-          if (this.preview?.target === preview.target) this.showPreview(preview.target, this.receivedPreviewState(state), difference, this.preview.registry.activeModuleId);
+          if (this.preview?.target === preview.target) this.showPreview(preview.target, this.receivedPreviewState(state), difference, this.preview.registry.shownId);
         },
         () => {
           if (this.preview?.target === preview.target) this.closePreview();

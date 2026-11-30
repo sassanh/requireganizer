@@ -1,7 +1,7 @@
 import { exactRecord, InvalidJsonError, isRecord, readText, readTexts } from "lib/json";
-import { assertModuleNameAvailable, normalizeModuleName } from "modules";
-import { Store, WORKFLOW } from "store";
-import { isFieldValue, type ItemVersion } from "workflow";
+import { assertModuleNameAvailable, normalizeModuleName, PRODUCT_LEVEL_ID } from "modules";
+import { PRODUCT_LEVEL_WORKFLOW, Store, WORKFLOW } from "store";
+import { isFieldValue, type ItemVersion, type Workflow } from "workflow";
 
 import { PROJECT_SCHEMA_VERSION, type ModuleContent, type ModuleState, type ProjectState } from "./projectState";
 
@@ -105,13 +105,13 @@ function checkImpact(value: unknown, label: string): void {
   if (impact.after !== null) checkVersion(impact.after, `${label} after`);
 }
 
-function checkItem(stage: string, value: unknown, label: string, ids: Set<string>): void {
+function checkItem(workflow: Workflow, stage: string, value: unknown, label: string, ids: Set<string>): void {
   const item = exactRecord(value, label, ["id", "kind", "content", "references", "dependencies", "basis", "signature", "removal"]);
   if (typeof item.id !== "string" || item.id.length === 0) throw new InvalidJsonError(`${label} has no id.`);
   if (ids.has(item.id)) throw new InvalidJsonError(`${label} has the id ${item.id}, which another item has.`);
   ids.add(item.id);
-  if (!WORKFLOW.isKind(item.kind) || WORKFLOW.stageOfKind(item.kind) !== stage) {
-    throw new InvalidJsonError(`${label} has kind ${JSON.stringify(item.kind)}, which ${WORKFLOW.stage(stage).label} does not hold.`);
+  if (!workflow.isKind(item.kind) || workflow.stageOfKind(item.kind) !== stage) {
+    throw new InvalidJsonError(`${label} has kind ${JSON.stringify(item.kind)}, which ${workflow.stage(stage).label} does not hold.`);
   }
   checkContent(item.content, `${label} content`);
   readTexts(item.references, `${label} references`);
@@ -135,11 +135,11 @@ function checkMessage(value: unknown, label: string): void {
   }
 }
 
-function checkThread(value: unknown, label: string): void {
+function checkThread(workflow: Workflow, value: unknown, label: string): void {
   const thread = exactRecord(value, label, ["id", "unitId", "stage", "removedUnit", "messages", "resolution"]);
   readText(thread.id, `${label} id`);
   if (thread.unitId !== null) readText(thread.unitId, `${label} unit id`);
-  if (!WORKFLOW.isStage(thread.stage)) throw new InvalidJsonError(`${label} is in ${JSON.stringify(thread.stage)}, which is no stage.`);
+  if (!workflow.isStage(thread.stage)) throw new InvalidJsonError(`${label} is in ${JSON.stringify(thread.stage)}, which is no stage.`);
   if (thread.removedUnit !== null && thread.unitId === null) throw new InvalidJsonError(`${label} is on its stage, so it has no removed unit.`);
   if (thread.removedUnit !== null) {
     const removed = exactRecord(thread.removedUnit, `${label} removed unit`, ["name", "text"]);
@@ -154,25 +154,27 @@ function checkThread(value: unknown, label: string): void {
 }
 
 /**
- * A module's content, checked: every stage is one the workflow defines,
- * every item is of a kind its stage holds, and every record has exactly the
- * keys Requireganizer stores. It is returned as given.
+ * A module's or the product level's content, checked: every stage is one
+ * its workflow defines, every item is of a kind its stage holds, and every
+ * record has exactly the keys Requireganizer stores. It is returned as
+ * given.
  */
-function parseModuleContent(value: unknown, label: string): ModuleContent {
+function parseContent(workflow: Workflow, value: unknown, label: string): ModuleContent {
   const content = exactRecord(value, label, ["stages", "threads"]);
   if (!isRecord(content.stages)) throw new InvalidJsonError(`${label} stages must be an object.`);
   const ids = new Set<string>();
   for (const [stage, entry] of Object.entries(content.stages)) {
-    if (!WORKFLOW.isStage(stage)) throw new InvalidJsonError(`${label} has a stage ${JSON.stringify(stage)}, which is no stage.`);
-    const stageLabel = `${label}, ${WORKFLOW.stage(stage).label}`;
+    if (!workflow.isStage(stage)) throw new InvalidJsonError(`${label} has a stage ${JSON.stringify(stage)}, which is no stage.`);
+    const stageLabel = `${label}, ${workflow.stage(stage).label}`;
     const stored = exactRecord(entry, stageLabel, ["items", "intake", "coverages", "impacts", "completedAt"]);
     checkTime(stored.completedAt, `${stageLabel} completion time`);
-    checkList(stored.items, `${stageLabel} item`, (item, itemLabel) => checkItem(stage, item, itemLabel, ids));
+    checkList(stored.items, `${stageLabel} item`, (item, itemLabel) => checkItem(workflow, stage, item, itemLabel, ids));
     checkEntries(stored.intake, `${stageLabel} intake of`, checkVersion);
     checkEntries(stored.coverages, `${stageLabel} coverage of`, checkCoverage);
     checkEntries(stored.impacts, `${stageLabel} impact on`, checkImpact);
   }
-  checkList(content.threads, `${label} thread`, checkThread);
+  checkList(content.threads, `${label} thread`, (thread, threadLabel) => checkThread(workflow, thread, threadLabel));
+  // The shape is the same whatever the workflow.
   if (!Store.is(content)) throw new InvalidJsonError(`${label} does not have the shape Requireganizer stores.`);
   return content as unknown as ModuleContent;
 }
@@ -187,33 +189,45 @@ function parseModule(
   const stored = exactRecord(value, label, ["id", "name", "archivedAt", "content"]);
   if (typeof stored.id !== "string" || stored.id.length === 0) throw new InvalidJsonError(`${label} has no id.`);
   if (modules.some(({ id }) => id === stored.id)) throw new InvalidJsonError(`${label} has the id ${stored.id}, which another module has.`);
+  if (stored.id === PRODUCT_LEVEL_ID) throw new InvalidJsonError(`${label} has the id ${stored.id}, which names the product level.`);
   const name = normalizeModuleName(stored.name);
   if (name !== stored.name) throw new InvalidJsonError(`${label} name “${String(stored.name)}” has spaces Requireganizer would not store.`);
   // The one name-uniqueness rule, so imports and the interface refuse the same names.
   assertModuleNameAvailable(name, modules);
   checkTime(stored.archivedAt, `Module “${name}” archive time`);
-  const content = known ?? parseModuleContent(stored.content, `Module “${name}”`);
+  const content = known ?? parseContent(WORKFLOW, stored.content, `Module “${name}”`);
   return { id: stored.id, name, archivedAt: stored.archivedAt as string | null, content };
+}
+
+/** Contents this reader already read, taken as they are: the product level's, and each module's by its place. */
+export interface KnownContents {
+  productLevel?: ModuleContent | null;
+  modules?: readonly (ModuleContent | null)[];
+}
+
+/** One module as a state holds it, read on its own, such as from its piece; `known` is its content already read. */
+export function parseModuleEntry(value: unknown, known: ModuleContent | null): ModuleState {
+  return parseModule(value, 0, [], known);
 }
 
 /**
  * The one reader of a stored or exported project. It refuses anything an
  * export could not have written, such as a key Requireganizer does not
  * store or one it stores that is missing, and keeps everything it accepts
- * exactly as given. `knownContents` gives, by a module's place, a content
- * this reader already read, which is taken as it is.
+ * exactly as given.
  */
-export function parseProject(value: unknown, knownContents: readonly (ModuleContent | null)[] = []): ProjectState {
+export function parseProject(value: unknown, known: KnownContents = {}): ProjectState {
   if (isRecord(value) && value.schemaVersion !== PROJECT_SCHEMA_VERSION) {
     throw new InvalidJsonError(
       `This project uses schema ${JSON.stringify(value.schemaVersion)}. Requireganizer reads schema ${PROJECT_SCHEMA_VERSION} only.`,
     );
   }
-  const document = exactRecord(value, "The project", ["schemaVersion", "modulesEnabled", "modules"]);
+  const document = exactRecord(value, "The project", ["schemaVersion", "modulesEnabled", "productLevel", "modules"]);
   if (typeof document.modulesEnabled !== "boolean") throw new InvalidJsonError("The project must say whether modules are enabled.");
+  const productLevel = known.productLevel ?? parseContent(PRODUCT_LEVEL_WORKFLOW, document.productLevel, "The product level");
   if (!Array.isArray(document.modules) || document.modules.length === 0) throw new InvalidJsonError("The project must hold at least one module.");
   const modules: ModuleState[] = [];
-  document.modules.forEach((entry, index) => modules.push(parseModule(entry, index, modules, knownContents[index] ?? null)));
+  document.modules.forEach((entry, index) => modules.push(parseModule(entry, index, modules, known.modules?.[index] ?? null)));
   if (modules.every(({ archivedAt }) => archivedAt != null)) throw new InvalidJsonError("Every module of the project is archived.");
-  return { modulesEnabled: document.modulesEnabled, modules };
+  return { modulesEnabled: document.modulesEnabled, productLevel, modules };
 }

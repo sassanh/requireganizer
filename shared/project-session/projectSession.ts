@@ -24,10 +24,13 @@ import { getUserFacingErrorMessage, UserFacingError } from "lib/errors";
 import { InvalidJsonError, parseJson } from "lib/json";
 import { hasProjectName, type ProjectIdentity } from "lib/projectStorage";
 import {
+  contentWithId,
+  createStoreOf,
   LEGACY_MODULE_ID,
   listedModules,
   newModule,
   parseModuleArrangement,
+  PRODUCT_LEVEL_ID,
   SiblingModuleStores,
   visibleModuleWithId,
   withModuleArchived,
@@ -64,7 +67,7 @@ import {
   storedProjectChange,
 } from "storage";
 import type { OutsideChanges, PersistenceAdapter } from "storage/persistence";
-import { createModuleStore, Store } from "store";
+import { Store } from "store";
 import { uuid } from "utilities";
 
 
@@ -126,16 +129,18 @@ type ReadStoredProject =
   | Exclude<StoredProject, { kind: "readable" }>
   | { kind: "readable"; address: Address; state: ProjectState };
 
-/** The store of work not started yet. */
+/** The store of a module not started yet. */
 function blankStore(): Store {
   return Store.create({});
 }
 
-/** A project nobody has worked on yet: one hidden module, empty. */
+/** A project nobody has worked on yet: an empty product level and one hidden module, empty. */
 function blankProjectState(): ProjectState {
+  const blank = moduleContentOf(blankStore());
   return {
     modulesEnabled: false,
-    modules: [{ id: LEGACY_MODULE_ID, name: LEGACY_MODULE_ID, archivedAt: null, content: moduleContentOf(blankStore()) }],
+    productLevel: blank,
+    modules: [{ id: LEGACY_MODULE_ID, name: LEGACY_MODULE_ID, archivedAt: null, content: blank }],
   };
 }
 
@@ -664,7 +669,7 @@ export class ProjectSession {
     return (module) => {
       const entry = registry.modules.find(({ id }) => id === module.id);
       if (entry == null) return null;
-      if (entry.id === registry.activeModuleId) {
+      if (entry.id === registry.shownId) {
         return this.pieces.moduleAddressOf({ ...entry, content: moduleContentOf(store) }) === module.address ? store : null;
       }
       const sibling = this.siblingStores.storeOf(entry.id);
@@ -677,7 +682,7 @@ export class ProjectSession {
     const state = this.readyState();
     if (state == null) return () => null;
     const { registry, store } = state;
-    return (moduleId) => (moduleId === registry.activeModuleId ? store : this.siblingStores.storeOf(moduleId));
+    return (moduleId) => (moduleId === registry.shownId ? store : this.siblingStores.storeOf(moduleId));
   }
 
   /**
@@ -1017,42 +1022,45 @@ export class ProjectSession {
     this.publish();
   }
 
-  /** The registry with the shown store's content written into its entry. */
-  private stashActiveModule(state: ReadySessionState): ModuleRegistry {
-    return { ...projectState(state.registry, state.store), activeModuleId: state.registry.activeModuleId, arrangement: state.registry.arrangement };
+  /** The registry with the shown store's content written back to what it shows. */
+  private stashShown(state: ReadySessionState): ModuleRegistry {
+    return { ...projectState(state.registry, state.store), shownId: state.registry.shownId, arrangement: state.registry.arrangement };
   }
 
   /**
-   * Show a state of a project and write it like any other change. The shown
-   * module stays shown while the state still has it visible; otherwise, and
-   * when the project was not shown yet, its first visible module shows.
-   * Opening, importing, undo, redo and going to a step all show a state
-   * this way. The modules keep the arrangement they have, or take
-   * `arrangement` where one is given.
+   * Show a state of a project and write it like any other change. What is
+   * shown, the product level or a module, stays shown while the state still
+   * has it to show; otherwise, and when the project was not shown yet, its
+   * first visible module shows. Opening, importing, undo, redo and going to
+   * a step all show a state this way. The modules keep the arrangement they
+   * have, or take `arrangement` where one is given.
    */
   private showState(project: ProjectIdentity, shown: ProjectState, arrangement?: readonly string[]): void {
     const previous = this.readyState();
     const same = previous?.project.id === project.id ? previous : null;
-    const kept = same?.registry.activeModuleId ?? null;
+    const kept = same?.registry.shownId ?? null;
     const arranged = arrangement ?? same?.registry.arrangement ?? [];
     const listed = listedModules({ modules: shown.modules, arrangement: arranged });
-    const opened = listed.find(({ id }) => id === kept) ?? listed[0]!;
+    const keptShown = kept === PRODUCT_LEVEL_ID ? shown.modulesEnabled : listed.some(({ id }) => id === kept);
+    const openedId = keptShown && kept != null ? kept : listed[0]!.id;
+    const openedContent = contentWithId(shown, openedId)!;
     this.beginOperation();
-    if (same == null || opened.id !== kept) {
-      this.showStore(project, createModuleStore(opened.content), { ...shown, activeModuleId: opened.id, arrangement: arranged });
+    if (same == null || openedId !== kept) {
+      this.showStore(project, createStoreOf(openedId, openedContent), { ...shown, shownId: openedId, arrangement: arranged });
       return;
     }
-    // The shown module stays in its store, which takes only what differs and
-    // so sends the page only that; a module left as it was keeps its entry,
+    // What is shown stays in its store, which takes only what differs and
+    // so sends the page only that; what was left as it was keeps its entry,
     // whose content the page already holds.
     const held = moduleContentOf(same.store);
-    const content = sharedWith(held, opened.content);
+    const content = sharedWith(held, openedContent);
     if (content !== held) applySnapshot(same.store, content);
+    // The shown one's content lives in its store; its entry keeps the content it had when it was last shown.
+    const productLevel = openedId === PRODUCT_LEVEL_ID ? same.registry.productLevel : sharedWith(same.registry.productLevel, shown.productLevel);
     const modules = shown.modules.map((module): ModuleState => {
       const entry = same.registry.modules.find(({ id }) => id === module.id);
       if (entry == null) return module;
-      // The shown module's content lives in its store; its entry keeps the content it had when it was last shown.
-      const entryContent = module.id === opened.id ? entry.content : sharedWith(entry.content, module.content);
+      const entryContent = module.id === openedId ? entry.content : sharedWith(entry.content, module.content);
       return entryContent === entry.content && entry.name === module.name && entry.archivedAt === module.archivedAt
         ? entry
         : { ...module, content: entryContent };
@@ -1060,11 +1068,12 @@ export class ProjectSession {
     const registryKept =
       shown.modulesEnabled === same.registry.modulesEnabled &&
       arranged === same.registry.arrangement &&
+      productLevel === same.registry.productLevel &&
       modules.length === same.registry.modules.length &&
       modules.every((entry, index) => entry === same.registry.modules[index]);
     this.state = registryKept
       ? same
-      : { ...same, registry: { modulesEnabled: shown.modulesEnabled, activeModuleId: opened.id, modules, arrangement: arranged } };
+      : { ...same, registry: { modulesEnabled: shown.modulesEnabled, productLevel, shownId: openedId, modules, arrangement: arranged } };
     this.scheduleWrite();
     this.syncModuleContext();
     this.publish();
@@ -1260,13 +1269,12 @@ export class ProjectSession {
   /** Rebuild the store from its own snapshot, e.g. after a code reload. */
   reloadStore = (): void => {
     const state = this.state;
-    const created = Store.create(getSnapshot(state.store));
     if (state.status !== "ready") {
-      this.state = { ...state, store: created };
+      this.state = { ...state, store: Store.create(getSnapshot(state.store)) };
       this.publish();
       return;
     }
-    this.showModule(state, created, state.registry);
+    this.showModule(state, createStoreOf(state.registry.shownId, moduleContentOf(state.store)), state.registry);
   };
 
   consumeOverviewSeed = (projectId: string): string | null => {
@@ -1634,17 +1642,20 @@ export class ProjectSession {
     this.commitRegistry(withModulesEnabled(current, name));
   };
 
-  /** Another module of the open project, read-only, as dependencies on its items resolve it; null for one not shown in the registry. */
+  /** Another module of the open project, or the product level, read-only, as dependencies on its items resolve it; null for one not shown in the registry. */
   otherModuleStore = (id: string): Store | null => this.siblingStores.storeOf(id);
 
+  /** Show a visible module, or the product level by `PRODUCT_LEVEL_ID` while modules are enabled, in place of what is shown; false for an id that names neither. */
   switchModule = (id: string): boolean => {
     const state = this.readyState();
     if (state == null) return false;
     const current = state.registry;
-    if (id === current.activeModuleId) return true;
-    const target = visibleModuleWithId(current, id);
-    if (target == null) return false;
-    this.showModule(state, createModuleStore(target.content), { ...this.stashActiveModule(state), activeModuleId: id });
+    if (id === current.shownId) return true;
+    if (id === PRODUCT_LEVEL_ID && !current.modulesEnabled) return false;
+    const stashed = this.stashShown(state);
+    const content = contentWithId(stashed, id);
+    if (content == null) return false;
+    this.showModule(state, createStoreOf(id, content), { ...stashed, shownId: id });
     return true;
   };
 
@@ -1658,8 +1669,8 @@ export class ProjectSession {
       this.commitRegistry({ ...state.registry, modules: [...state.registry.modules, entry] });
       return;
     }
-    const stashed = this.stashActiveModule(state);
-    this.showModule(state, created, { ...stashed, activeModuleId: entry.id, modules: [...stashed.modules, entry] });
+    const stashed = this.stashShown(state);
+    this.showModule(state, created, { ...stashed, shownId: entry.id, modules: [...stashed.modules, entry] });
   };
 
   /**
@@ -1671,11 +1682,11 @@ export class ProjectSession {
   changeOtherModule = <Result>(id: string, run: (store: Store) => Result): Result => {
     const state = this.readyState();
     if (state == null) throw new UserFacingError("The project is not open yet. Try again in a moment.");
-    if (id === state.registry.activeModuleId) return run(state.store);
-    const entry = state.registry.modules.find((module) => module.id === id && module.archivedAt == null);
+    if (id === state.registry.shownId) return run(state.store);
+    const entry = visibleModuleWithId(state.registry, id);
     const sibling = this.siblingStores.storeOf(id);
     if (entry == null || sibling == null) throw new UserFacingError("That module could not be read.");
-    const copy = createModuleStore(entry.content);
+    const copy = createStoreOf(id, entry.content);
     copy.setLinkedModules(sibling.linkedModules);
     const result = run(copy);
     const content = moduleContentOf(copy);

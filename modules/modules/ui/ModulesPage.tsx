@@ -24,7 +24,7 @@ import { ActionTooltip } from "actions/ActionHint";
 import { NameField, RenameButton } from "components/RenameableName";
 import { ModuleWorkingSign } from "delegation/ui";
 import { isEditableTarget, isOverlayTarget, type ShortcutBinding, useShortcut } from "hooks/shortcuts";
-import type { ModuleSummary } from "modules";
+import { type ModuleSummary, PRODUCT_LEVEL_ID, PRODUCT_LEVEL_NAME } from "modules";
 import { useProject } from "projectContext";
 import type { Store } from "store";
 import { unitInPlaceOf } from "workflow";
@@ -37,7 +37,7 @@ import { arrangeShortcut } from "./shortcuts";
  * `data-module-cell` set to its list and `data-module-id` to its module,
  * and its element to focus with `data-cell-focus`.
  */
-type CellList = "modules" | "new" | "archived";
+type CellList = "product" | "modules" | "new" | "archived";
 
 /** The element to focus in a cell of a list, or null while the cell is not shown. */
 function cellFocus(root: HTMLElement, list: CellList, id: string): HTMLElement | null {
@@ -225,6 +225,53 @@ function ModuleCard({ module, onOpen, onError }: { module: ModuleSummary; onOpen
     </Paper>
   );
 }
+
+/**
+ * The product level, at the head of the list and apart from the modules:
+ * how far its spec has come and what waits, as a module card shows them;
+ * it opens the product level, framed while it is open. It has no actions
+ * and is never arranged.
+ */
+const ProductLevelCard = observer(function ProductLevelCard({ onOpen }: { onOpen: (id: string, stage?: string) => void }) {
+  const { moduleStore, shownId } = useProject();
+  const store = moduleStore(PRODUCT_LEVEL_ID);
+  const open = shownId === PRODUCT_LEVEL_ID;
+  return (
+    <Paper
+      elevation={0}
+      role="button"
+      tabIndex={0}
+      data-module-cell="product"
+      data-module-id={PRODUCT_LEVEL_ID}
+      data-cell-focus
+      aria-label={open ? `${PRODUCT_LEVEL_NAME}, open` : `Open ${PRODUCT_LEVEL_NAME}`}
+      aria-current={open ? "true" : undefined}
+      onClick={() => onOpen(PRODUCT_LEVEL_ID)}
+      onKeyDown={(event) => {
+        if (event.target !== event.currentTarget || (event.key !== "Enter" && event.key !== " ")) return;
+        event.preventDefault();
+        onOpen(PRODUCT_LEVEL_ID);
+      }}
+      sx={{
+        ...MODULE_SURFACE,
+        p: 2,
+        display: "flex",
+        flexDirection: "column",
+        gap: 1.5,
+        cursor: "pointer",
+        outline: "none",
+        border: 2,
+        borderColor: open ? "primary.main" : "transparent",
+        "&:hover": { bgcolor: (theme) => `rgba(${theme.vars.palette.primary.mainChannel} / 0.14)` },
+        "&:focus-visible": { boxShadow: (theme) => `0 0 0 2px ${theme.vars.palette.primary.main}` },
+      }}
+    >
+      <Typography variant="h6">{PRODUCT_LEVEL_NAME}</Typography>
+      {store != null && <StageStrip store={store} onOpenStage={(stage) => onOpen(PRODUCT_LEVEL_ID, stage)} />}
+      {store != null && <WaitingBadges store={store} />}
+    </Paper>
+  );
+});
 
 /** The field that adds a module; Enter adds, Escape cancels. */
 function NewModuleCard({ onError }: { onError: (message: string | null) => void }) {
@@ -623,7 +670,7 @@ function ArchivedModules({ onError }: { onError: (message: string) => void }) {
  * turns the cards into tiles to drag into another order.
  */
 export default function ModulesPage({ onOpen }: { onOpen: (id: string, stage?: string) => void }) {
-  const { activeProject, modules } = useProject();
+  const { activeProject, modules, shownId } = useProject();
   const [error, setError] = useState<string | null>(null);
   const [arranging, setArranging] = useState(false);
   const arrangeable = modules.length > 1;
@@ -631,9 +678,9 @@ export default function ModulesPage({ onOpen }: { onOpen: (id: string, stage?: s
   const grid = useRef<HTMLDivElement>(null);
   const activeId = modules.find((module) => module.active)?.id ?? null;
 
-  // The list opens with the focus on the open module, the one it was opened from.
+  // The list opens with the focus on what is open, the product level or the module it was opened from.
   useEffect(() => {
-    if (activeId != null && page.current != null) cellFocus(page.current, "modules", activeId)?.focus();
+    if (page.current != null) cellFocus(page.current, shownId === PRODUCT_LEVEL_ID ? "product" : "modules", shownId)?.focus();
     // Only as the page opens: later the focus is the spec owner's.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -686,8 +733,9 @@ export default function ModulesPage({ onOpen }: { onOpen: (id: string, stage?: s
   // The page hears each key before the rest of the app, so its own keys
   // act here and nowhere else: a held tile's keys first; then the arrows,
   // h, j, k, l, g and G, which move the focus between the cards or the
-  // tiles; and Escape, which ends arranging, and else goes back to the open
-  // module.
+  // tiles, and from the product level down to the first card and from the
+  // first row up to the product level; and Escape, which ends arranging,
+  // and else goes back to what is open.
   const tileKeysRef = useRef<((event: KeyboardEvent) => boolean) | null>(null);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -704,16 +752,27 @@ export default function ModulesPage({ onOpen }: { onOpen: (id: string, stage?: s
       if (event.key === "Escape" && !event.shiftKey) {
         handled();
         if (arranging) toggleArranging();
-        else if (activeId != null) onOpen(activeId);
+        else onOpen(shownId);
         return;
       }
-      const key = event.key;
+      const key = LETTER_ARROWS[event.key] ?? event.key;
       const cells = Array.from(grid.current.children).filter((child): child is HTMLElement => child instanceof HTMLElement);
       const current = cells.findIndex((cell) => cell.contains(document.activeElement));
+      const productLevel = page.current == null || arranging ? null : cellFocus(page.current, "product", PRODUCT_LEVEL_ID);
+      if (productLevel != null && productLevel === document.activeElement && (key === "ArrowDown" || key === "ArrowRight")) {
+        handled();
+        (cells[0]?.matches("[data-cell-focus]") ? cells[0] : cells[0]?.querySelector<HTMLElement>("[data-cell-focus]"))?.focus();
+        return;
+      }
+      if (productLevel != null && current !== -1 && current < columnsOf(grid.current) && key === "ArrowUp") {
+        handled();
+        productLevel.focus();
+        return;
+      }
       // With the focus on no card, Home and End scroll the page, g and G go to the first and last card, and the other keys to the open module.
       const fromNowhere = current === -1;
       if (fromNowhere && (key === "Home" || key === "End")) return;
-      const place = placeAfterKey(key, fromNowhere ? 0 : current, cells.length, columnsOf(grid.current));
+      const place = placeAfterKey(event.key, fromNowhere ? 0 : current, cells.length, columnsOf(grid.current));
       if (place == null) return;
       handled();
       const toOpenModule = fromNowhere && key !== "g" && key !== "G";
@@ -722,7 +781,7 @@ export default function ModulesPage({ onOpen }: { onOpen: (id: string, stage?: s
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [activeId, arranging, toggleArranging, onOpen]);
+  }, [activeId, shownId, arranging, toggleArranging, onOpen]);
 
   const arrangeBinding = useMemo<ShortcutBinding>(
     () => ({
@@ -753,6 +812,11 @@ export default function ModulesPage({ onOpen }: { onOpen: (id: string, stage?: s
         <Typography variant="body2" color="error">
           {error}
         </Typography>
+      )}
+      {!arranging && (
+        <Box sx={{ ...MODULE_GRID, pb: 3, borderBottom: 1, borderColor: "divider" }}>
+          <ProductLevelCard onOpen={onOpen} />
+        </Box>
       )}
       {arranging && arrangeable ? (
         <ArrangedModules modules={modules} grid={grid} tileKeysRef={tileKeysRef} startFocus={arrangeFocus} onError={setError} />
