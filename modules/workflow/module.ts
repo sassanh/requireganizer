@@ -1720,7 +1720,8 @@ export function workflowModuleModel(workflow: Workflow) {
             problems.push(`${name} lists ${code} in its references; it counts as referencing it already, so leave it out.`);
           }
           if (before.has(reference)) return;
-          const allowed = expectedKind != null && workflow.registerOfKind(expectedKind) === register ? [register] : basis;
+          const chosenRegister = expectedKind == null ? null : workflow.registerOfKind(expectedKind);
+          const allowed = chosenRegister != null && workflow.dependableRegisters(register).includes(chosenRegister) ? [chosenRegister] : basis;
           if (!allowed.includes(located.register)) {
             problems.push(
               allowed.length === 0

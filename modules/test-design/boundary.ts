@@ -1,10 +1,7 @@
-import { flagValue, type ItemContent, type ModuleReader, recordsValue, recordValue, type ShownParts, textsValue, textValue } from "workflow";
+import { flagValue, type ItemContent, type ModuleReader, recordsValue, recordValue, type ShownParts, textValue } from "workflow";
 
-import { ACTION, DIRECT_SETUP, ENTITY_TYPE, OBSERVATION, OPERATION, type OperationKind, WORD_SET } from "./identifiers";
+import { ACTION, DIRECT_SETUP, OBSERVATION, OPERATION, type OperationKind } from "./identifiers";
 import { describeWrittenType, parseType, typeOf, type ValueType } from "./valueTypes";
-
-/** The kinds whose names are unique within a module's boundary. */
-const NAMED_KINDS = [ENTITY_TYPE, WORD_SET, OPERATION];
 
 /** An operation as abstract tests use it. */
 export interface Operation {
@@ -54,22 +51,11 @@ function duplicates(names: readonly string[]): string[] {
   return [...new Set(names.filter((name, index) => names.indexOf(name) !== index))];
 }
 
-/** The problem of a name another entity type, set of words or operation of the boundary already has, ignoring case. */
+/** The problem of a name another operation of the boundary already has, ignoring case. */
 function nameProblems(content: ItemContent, module: ModuleReader, itemId: string): string[] {
   const name = textValue(content.name).toLowerCase();
-  const clash = NAMED_KINDS.flatMap((kind) => module.itemsOf(kind)).find(
-    (item) => item.id !== itemId && textValue(item.content.name).toLowerCase() === name,
-  );
-  return clash == null ? [] : [`its name "${textValue(content.name)}" is already ${clash.code}'s; names of entity types, sets of words and operations are unique in the boundary.`];
-}
-
-export function checkEntityType(content: ItemContent, module: ModuleReader, itemId: string): string[] {
-  return nameProblems(content, module, itemId);
-}
-
-export function checkWordSet(content: ItemContent, module: ModuleReader, itemId: string): string[] {
-  const repeated = duplicates(textsValue(content.words));
-  return [...nameProblems(content, module, itemId), ...(repeated.length === 0 ? [] : [`it holds ${repeated.join(", ")} more than once.`])];
+  const clash = module.itemsOf(OPERATION).find((item) => item.id !== itemId && textValue(item.content.name).toLowerCase() === name);
+  return clash == null ? [] : [`its name "${textValue(content.name)}" is already ${clash.code}'s; names of operations are unique in the boundary.`];
 }
 
 export function checkOperation(content: ItemContent, module: ModuleReader, itemId: string): string[] {

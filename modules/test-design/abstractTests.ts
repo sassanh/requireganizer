@@ -140,7 +140,7 @@ function offerSteps(place: FieldPlace, role: ValueRole): Offer {
 const LITERAL_FIELD: FieldDefinition = {
   name: "literal",
   label: "Value",
-  description: `The value written out: a text in double quotes such as "Dune", a whole number such as 3, a number with decimals written with a point such as 2.5, yes or no, a duration as a number followed by ${DURATION_UNITS.join(", ")} such as 200 ms, a word of its set as written, or a list as its values in square brackets, separated by commas, such as [1, 2]; "" is the empty text and [] the empty list. An entity is never written out.`,
+  description: `The value written out: a text in double quotes such as "Dune", a whole number such as 3, a decimal number written with a point such as 2.5, a date as year-month-day such as 2026-11-29, a time of day as hours and minutes such as 14:05, a date and time such as 2026-11-29 14:05, yes or no, a duration as a number followed by ${DURATION_UNITS.join(", ")} such as 200 ms, a word of its set of words as written, or a list as its values in square brackets, separated by commas, such as [1, 2]. An empty value is chosen as empty, and an entity is never written out.`,
   type: "text",
   required: false,
 };
@@ -411,7 +411,6 @@ export function checkAbstractTest(content: ItemContent, module: ModuleReader): s
   recordsValue(content.columns).forEach((column, index) => {
     const parsed = parseType(recordValue(column.type));
     if ("problem" in parsed) problems.push(`column ${textValue(column.name) || index + 1}'s type ${parsed.problem}`);
-    else if (holdsEntities(parsed.type)) problems.push(`column ${textValue(column.name)} holds entities; a column holds values written out, never entities.`);
   });
   const usedColumns = new Set(values.flatMap((value) => uses(value, "column")));
   for (const name of columnNames) {
@@ -427,8 +426,7 @@ export function checkAbstractTest(content: ItemContent, module: ModuleReader): s
       return;
     }
     columns.forEach((column, position) => {
-      const type = column.type == null || holdsEntities(column.type) ? null : column.type;
-      problems.push(...valueProblems(cells[position]!, `row ${index + 1}, column ${column.name}`, type, CELL_SOURCES, module));
+      problems.push(...valueProblems(cells[position]!, `row ${index + 1}, column ${column.name}`, column.type, CELL_SOURCES, module));
     });
   });
   return problems;

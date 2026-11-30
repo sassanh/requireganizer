@@ -70,14 +70,12 @@ tool signs.
   functional, quality or constraint, and may have a rationale. An acceptance
   criterion is a Given, a When, left empty for a state that holds with no
   event, and a Then.
-- The Boundary holds one boundary statement, entity types, sets of words and
-  operations. An operation names an entity type or a set of words the same
-  write adds as `"change:N"`, N being the place of its add change.
-  An operation is a direct setup, an action or an observation, with a phrase
-  holding each input's place as `{name}`, typed inputs, a result type or
-  none, and the acceptance criteria that need it as references. A type is an
-  object such as `{"simple": "whole number"}` or `{"entity": "ENT-01",
-  "list": true}`.
+- The Boundary holds one boundary statement and operations. An operation is
+  a direct setup, an action or an observation, with a phrase holding each
+  input's place as `{name}`, typed inputs, a result type or none, and the
+  acceptance criteria that need it as references. A type is a kind of value,
+  a set of words or a thing of the domain model the module sees, such as
+  `{"value": "whole number"}` or `{"thing": "THG-01", "list": true}`.
 - An abstract test chooses one acceptance criterion and holds Given, When and
   Then steps, and optionally a table of values. A step calls an operation by
   code and gives each input one value: written out (text in double quotes),

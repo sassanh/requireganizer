@@ -19,7 +19,7 @@ Abstract tests build on both Acceptance Criteria and Boundary.
 | Needs | user story, quality goal, constraint | each feature, by its user stories |
 | Requirements | requirement (functional, quality or constraint) | each user story, quality goal and constraint |
 | Acceptance Criteria | acceptance criterion | each requirement |
-| Boundary | boundary statement, entity type, set of words, operation | nothing |
+| Boundary | boundary statement, operation | nothing |
 | Abstract tests | abstract test | each acceptance criterion and each operation |
 
 ## Published rules

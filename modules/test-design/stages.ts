@@ -2,9 +2,9 @@ import { ACCEPTANCE_CRITERIA, ACCEPTANCE_CRITERION } from "requirements-engineer
 import type { StageDefinition, TextFieldDefinition } from "workflow";
 
 import { checkAbstractTest, displayAbstractTest, marksOfAbstractTest, ROW_FIELDS, STEP_FIELDS, THEN_FIELDS } from "./abstractTests";
-import { checkEntityType, checkOperation, checkWordSet, displayBoundaryStatement, displayOperation } from "./boundary";
-import { ABSTRACT_TEST, ABSTRACT_TESTS, BOUNDARY, BOUNDARY_STATEMENT, ENTITY_TYPE, OPERATION, OPERATION_KINDS, WORD_SET } from "./identifiers";
-import { TYPE_FIELDS } from "./valueTypes";
+import { checkOperation, displayBoundaryStatement, displayOperation } from "./boundary";
+import { ABSTRACT_TEST, ABSTRACT_TESTS, BOUNDARY, BOUNDARY_STATEMENT, OPERATION, OPERATION_KINDS } from "./identifiers";
+import { COLUMN_TYPE_FIELDS, TYPE_FIELDS } from "./valueTypes";
 
 const text = (name: string, label: string, description: string, required = true): TextFieldDefinition => ({
   name,
@@ -13,12 +13,6 @@ const text = (name: string, label: string, description: string, required = true)
   type: "text",
   required,
 });
-
-/** A rule of operations and of entity types. */
-const CRITERIA_WORDS = "An operation's phrase, and an entity type's name and what it is, use the words of the acceptance criteria.";
-
-/** A rule of entity types and of sets of words. */
-const NAMED_BY_AN_OPERATION = "Every entity type and every set of words the boundary holds is named by some operation.";
 
 /** The stages of Test design, as the workflow engine takes them. */
 export const TEST_DESIGN_STAGES: readonly StageDefinition[] = [
@@ -36,41 +30,13 @@ export const TEST_DESIGN_STAGES: readonly StageDefinition[] = [
         code: "BND",
         single: true,
         question: "What do the module's tests act on and observe, what do they leave out, and which state does every test of the module start from?",
-        rules: ["The starting state holds no entity."],
+        rules: ["The starting state holds no entity, that is, no instance of a thing of the model."],
         fields: [
           text("actsOn", "Acts on and observes", "What the module's tests act on and observe."),
           text("leavesOut", "Leaves out", "What the module's tests leave out.", false),
           text("startingState", "Starting state", "The state every abstract test of the module starts from."),
         ],
         display: displayBoundaryStatement,
-      },
-      {
-        kind: ENTITY_TYPE,
-        label: "Entity type",
-        plural: "Entity types",
-        code: "ENT",
-        question: "Which thing does a test get as one step's result and refer to by name in later steps?",
-        rules: [CRITERIA_WORDS, NAMED_BY_AN_OPERATION],
-        fields: [
-          text("name", "Name", "The name of the entities, unique in the boundary."),
-          text("meaning", "What it is", "What such an entity is, as seen at the boundary."),
-        ],
-        check: checkEntityType,
-        display: (parts) => `${parts.text("name")}: ${parts.text("meaning")}`,
-      },
-      {
-        kind: WORD_SET,
-        label: "Set of words",
-        plural: "Sets of words",
-        code: "SET",
-        question: "Which words can an input or a result be, when it can be only one of them?",
-        rules: [NAMED_BY_AN_OPERATION],
-        fields: [
-          text("name", "Name", "The name of the set, unique in the boundary."),
-          { name: "words", label: "Words", description: "The words a value of the set can be, at least one, each once.", type: "texts", required: true },
-        ],
-        check: checkWordSet,
-        display: (parts) => `${parts.text("name")}: ${(parts.content.words as readonly string[] | null ?? []).join(", ")}`,
       },
       {
         kind: OPERATION,
@@ -81,7 +47,7 @@ export const TEST_DESIGN_STAGES: readonly StageDefinition[] = [
           "What can a test do or see at the boundary that an acceptance criterion needs: as an action, the product's own behaviour under test; as an observation, a value the product holds or shows, reported without computing or comparing anything; or as a direct setup, a state put in place that the product's own actions cannot build?",
         rules: [
           "An operation acts on and observes only what the boundary statement says the module's tests act on and observe.",
-          CRITERIA_WORDS,
+          "An operation's phrase uses the words of the acceptance criteria.",
           "Operations are written for the acceptance criteria as best understood, and an operation found missing while writing abstract tests is added then.",
         ],
         fields: [
@@ -99,7 +65,7 @@ export const TEST_DESIGN_STAGES: readonly StageDefinition[] = [
             name: "inputs",
             label: "Inputs",
             entry: "input",
-            description: "Its inputs, each with a name unique in the operation and a type.",
+            description: "Its inputs, each with a name unique in the operation and a type: a kind of value, a set of words or a thing of the model, or a list of one of them.",
             type: "records",
             fields: [
               text("name", "Name", "The input's name, as its place in the phrase writes it."),
@@ -129,10 +95,10 @@ export const TEST_DESIGN_STAGES: readonly StageDefinition[] = [
           kind: "action",
           phrase: "lend {book} to {member}",
           inputs: [
-            { name: "book", type: { entity: "ENT-01" } },
-            { name: "member", type: { entity: "ENT-02" } },
+            { name: "book", type: { thing: "THG-01" } },
+            { name: "member", type: { thing: "THG-02" } },
           ],
-          result: { entity: "ENT-03" },
+          result: { thing: "THG-03" },
           refusals: [{ name: "already lent", meaning: "another member holds the book" }],
           completesLater: false,
         },
@@ -184,11 +150,11 @@ export const TEST_DESIGN_STAGES: readonly StageDefinition[] = [
             name: "columns",
             label: "Table columns",
             entry: "column",
-            description: "For a test written once for several sets of values: the table's columns, each with a name and a type other than an entity type or a list of entities, each used by some step.",
+            description: "For a test written once for several sets of values: the table's columns, each with a name and a type other than a thing or a list of things, each used by some step.",
             type: "records",
             fields: [
               text("name", "Name", "The column's name, which steps use in place of a value."),
-              { name: "type", label: "Type", description: "The column's type.", type: "record", fields: TYPE_FIELDS, required: true },
+              { name: "type", label: "Type", description: "The column's type: a kind of value or a set of words of the model, or a list of one of them.", type: "record", fields: COLUMN_TYPE_FIELDS, required: true },
             ],
             required: false,
           },
@@ -216,7 +182,7 @@ export const TEST_DESIGN_STAGES: readonly StageDefinition[] = [
           ],
           when: [{ operation: "OP-05", inputs: [{ input: "loan", step: "loan" }] }],
           then: [{ expects: "observation", operation: "OP-06", inputs: [{ input: "loan", step: "loan" }], comparison: "equals", expected: { literal: "21" } }],
-          columns: [{ name: "days", type: { simple: "whole number" } }],
+          columns: [{ name: "days", type: { value: "whole number" } }],
           rows: [{ cells: [{ literal: "0" }] }, { cells: [{ literal: "21" }] }],
         },
       },

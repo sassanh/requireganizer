@@ -2,8 +2,6 @@ export const BOUNDARY = "boundary";
 export const ABSTRACT_TESTS = "abstract-tests";
 
 export const BOUNDARY_STATEMENT = "boundary-statement";
-export const ENTITY_TYPE = "entity-type";
-export const WORD_SET = "word-set";
 export const OPERATION = "operation";
 export const ABSTRACT_TEST = "abstract-test";
 

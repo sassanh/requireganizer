@@ -9,7 +9,7 @@ import {
   TARGET_USER,
   USER_STORY,
 } from "requirements-engineering";
-import { ABSTRACT_TEST, BOUNDARY_STATEMENT, ENTITY_TYPE, OPERATION, WORD_SET } from "test-design";
+import { ABSTRACT_TEST, BOUNDARY_STATEMENT, OPERATION } from "test-design";
 import type { KindExamples } from "workflow";
 
 // Every example is an item of one invented module, a library's book loans,
@@ -251,16 +251,6 @@ export const KIND_EXAMPLES: Readonly<Record<string, KindExamples>> = {
         why: "This answers what the module's tests act on and start from: it holds for all criteria at once and decides no case of any requirement.",
       },
       {
-        kind: ENTITY_TYPE,
-        text: "Reservation: A member's claim on a book that is on loan, honoured when the book comes back.",
-        why: "This answers which thing a test gets as a step's result and refers to by name: it says what a reservation is, and states no situation, event or outcome.",
-      },
-      {
-        kind: WORD_SET,
-        text: "Renewal outcome: granted, refused as overdue, refused as reserved",
-        why: "This answers which words a value can be: it lists the outcomes a renewal can have, without the situation and event that lead to one of them.",
-      },
-      {
         kind: OPERATION,
         text: 'Action "member renews": the member renews {loan}\nInputs: loan, Loan\nResult: none\nRefusals: overdue, meaning the loan\'s due date has passed',
         why: "This answers what a test can do at the boundary: a phrase with a place {loan}, a typed input and declared refusals describe a step, not the outcome that shows a requirement is met.",
@@ -292,18 +282,8 @@ export const KIND_EXAMPLES: Readonly<Record<string, KindExamples>> = {
     },
     traps: [
       {
-        kind: ENTITY_TYPE,
-        text: "Library: A collection of books, members and loans under one set of lending rules.",
-        why: "This answers which thing a test gets as a step's result and refers to by name: it says what one library is, and nothing of what tests act on, leave out or start from.",
-      },
-      {
-        kind: WORD_SET,
-        text: "Area under test: lending, renewing, returning",
-        why: "This answers which words a value can be: it is a list of words an input or a result takes, not a statement of what tests act on, leave out and start from.",
-      },
-      {
         kind: OPERATION,
-        text: 'Direct setup "start on date": start the library\'s calendar on {date}\nInputs: date, text\nResult: none\nPut in place directly because no action of the product sets the library\'s date',
+        text: 'Direct setup "start on date": start the library\'s calendar on {date}\nInputs: date, date\nResult: none\nPut in place directly because no action of the product sets the library\'s date',
         why: "This answers what a test can do at the boundary: it is one step with a typed input that puts a state in place, while the starting state holds before any step, for every test.",
       },
       {
@@ -323,89 +303,6 @@ export const KIND_EXAMPLES: Readonly<Record<string, KindExamples>> = {
       },
     ],
   },
-  [ENTITY_TYPE]: {
-    good: { text: "Loan: One book lent to one member until a due date." },
-    traps: [
-      {
-        kind: BOUNDARY_STATEMENT,
-        text: "Tests act on and observe: loans, as members borrow, renew and return books\nEvery test starts from: a library holding no loan",
-        why: "This answers what all the module's tests act on and start from: \"Tests act on and observe\" bounds every test, and names no single thing a step returns.",
-      },
-      {
-        kind: WORD_SET,
-        text: "Loan status: on time, due today, overdue",
-        why: "This answers which words a value can be: a status is one of a fixed list of words a result takes, never a thing a test gets and refers to by name later.",
-      },
-      {
-        kind: OPERATION,
-        text: 'Observation "member\'s loans": the loans {member} holds\nInputs: member, Member\nResult: list of Loan',
-        why: "This answers what a test can see at the boundary: a phrase with a place {member} and a result type report a value, and the loans it reports are of the entity type Loan.",
-      },
-      {
-        kind: ACCEPTANCE_CRITERION,
-        text: "Given a book lent to a member\nThen the member holds a loan of the book",
-        why: "This answers which situation and outcome show that a requirement is met: its Given and Then decide a case, and mentioning a loan does not say what a loan is.",
-      },
-      {
-        kind: ABSTRACT_TEST,
-        text: test(
-          "Verifies AC-03: Given a book lent to a member Then the member holds a loan of the book",
-          "",
-          'Given (action) add a book titled "Emma", as emma',
-          '  and (action) register a member named "Ben", as ben',
-          "  and (action) lend emma to ben, as loan",
-          "Then (observation) the loans ben holds contains loan",
-        ),
-        why: "This answers which steps check one criterion: \"as loan\" names a step's result to use it later, which is how a test uses an entity, not a statement of what a loan is.",
-      },
-    ],
-  },
-  [WORD_SET]: {
-    good: { text: "Loan state: current, overdue, returned" },
-    traps: [
-      {
-        kind: BOUNDARY_STATEMENT,
-        text: [
-          "Tests act on and observe: loans in each of their states, current, overdue and returned, through what members do and see",
-          "Every test starts from: a library holding no member, book or loan",
-        ].join("\n"),
-        why: "This answers what all the module's tests act on and start from: the states it lists say what tests cover, not the words a value can be.",
-      },
-      {
-        kind: ENTITY_TYPE,
-        text: "Genre: A category the library sorts books into, such as poetry or history, which librarians add and rename.",
-        why: "This answers which thing a test gets as a step's result: \"which librarians add and rename\" means a test creates a genre and refers to it by name, so it is not one of a fixed list of words.",
-      },
-      {
-        kind: OPERATION,
-        text: 'Observation "state of loan": the state of {loan}\nInputs: loan, Loan\nResult: Loan state',
-        why: "This answers what a test can see at the boundary: its phrase with a place {loan} reports one loan's state at a step, while the words that state can be are what the set lists.",
-      },
-      {
-        kind: ACCEPTANCE_CRITERION,
-        text: "Given a member's loan whose due date has passed\nThen the loan is shown as overdue",
-        why: "This answers which situation and outcome show that a requirement is met: its Given and Then decide when one word applies, not which words a value can be.",
-      },
-      {
-        kind: ABSTRACT_TEST,
-        text: test(
-          "Verifies AC-05: Given a member's loan that is not returned Then the loan is overdue exactly when its due date has passed",
-          "",
-          'Given (action) add a book titled "Emma", as emma',
-          '  and (action) register a member named "Ben", as ben',
-          "  and (action) lend emma to ben, as loan",
-          "  and (direct setup) let <days> days pass",
-          "Then (observation) the state of loan equals <state>",
-          "",
-          "One test for each row:",
-          "days | state",
-          "21 | current",
-          "22 | overdue",
-        ),
-        why: "This answers which steps with which values check one criterion: its rows pair concrete inputs with expected words, using the words of a set rather than defining them.",
-      },
-    ],
-  },
   [OPERATION]: {
     good: { text: 'Action "renew loan": renew {loan}\nInputs: loan, Loan\nResult: none\nRefusals: overdue, meaning the loan\'s due date has passed', details: "References AC-01 and AC-02." },
     traps: [
@@ -417,16 +314,6 @@ export const KIND_EXAMPLES: Readonly<Record<string, KindExamples>> = {
           "Every test starts from: a library holding no member, book or loan",
         ].join("\n"),
         why: "This answers what all the module's tests act on, leave out and start from: it bounds every test and gives no phrase, inputs or result a step could call.",
-      },
-      {
-        kind: ENTITY_TYPE,
-        text: "Renewal: One extension of a loan's due date, asked for by a member and granted or refused.",
-        why: "This answers which thing a test gets as a step's result: it names a renewal and says what it is, and gives nothing a test does.",
-      },
-      {
-        kind: WORD_SET,
-        text: "Member action: borrow, renew, return",
-        why: "This answers which words a value can be: \"renew\" here is a word a value takes, with no phrase, inputs or result a step could call.",
       },
       {
         kind: ACCEPTANCE_CRITERION,
@@ -485,16 +372,6 @@ export const KIND_EXAMPLES: Readonly<Record<string, KindExamples>> = {
           "Every test starts from: a library holding no member, book or loan, on its first day",
         ].join("\n"),
         why: "This answers what all the module's tests act on and start from: \"Every test starts from\" holds for all tests at once, while a test builds what it needs in its own Given steps.",
-      },
-      {
-        kind: ENTITY_TYPE,
-        text: "Member: A person registered with the library who can borrow its books.",
-        why: "This answers which thing a test gets as a step's result: it says what a member, such as the result named ana, is, and calls no operation and checks no criterion.",
-      },
-      {
-        kind: WORD_SET,
-        text: "Days to test: 0, 21",
-        why: "This answers which words a value can be: its name and list declare the only values an input may take, while the values a test tries are its own concrete values, one row each.",
       },
       {
         kind: OPERATION,

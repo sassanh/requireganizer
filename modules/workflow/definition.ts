@@ -93,8 +93,9 @@ export interface TextsFieldDefinition extends FieldBase {
 
 /**
  * A choice of items of one kind, by id: of a basis stage, which the item
- * counts as referencing, or of its own register, which it counts as
- * depending on, so its links never list them again.
+ * counts as referencing, or of a register whose items an item of its own
+ * register may depend on, its own included, which it counts as depending
+ * on, so its links never list them again.
  */
 export interface ItemsFieldDefinition extends FieldBase {
   type: "items";
@@ -467,12 +468,20 @@ export function defineWorkflow(definition: WorkflowDefinition): WorkflowDefiniti
     }
     const basisKinds = new Map(basisOf(register).flatMap((basis) => seenRegisters.get(basis)!.kinds.map((kind) => [kind.kind, kind] as const)));
     const ownKinds = new Map<string, ItemKindDefinition>(register.kinds.map((kind) => [kind.kind, kind] as const));
+    // An item of a stage may depend on the items of a register of a kind other than stage of its own module.
+    const dependableKinds = new Map<string, ItemKindDefinition>(
+      register.kind === "stage"
+        ? [...seenRegisters.values()].filter(({ kind }) => kind !== "stage").flatMap(({ kinds }) => kinds.map((kind) => [kind.kind, kind] as const))
+        : [],
+    );
     const coveredBy = new Map<string, string>();
     for (const kind of register.kinds) {
       if (seenKinds.has(kind.kind)) throw new Error(`Item kind ${kind.kind} is defined twice.`);
       for (const field of itemsFields(kind.fields)) {
-        const chosen = basisKinds.get(field.of) ?? ownKinds.get(field.of);
-        if (chosen == null) throw new Error(`${kind.kind}.${field.name} chooses ${field.of}, which neither register ${register.id} nor a stage it builds on holds.`);
+        const chosen = basisKinds.get(field.of) ?? ownKinds.get(field.of) ?? dependableKinds.get(field.of);
+        if (chosen == null) {
+          throw new Error(`${kind.kind}.${field.name} chooses ${field.of}, which neither register ${register.id}, a stage it builds on, nor a register its items may depend on holds.`);
+        }
         if (!chosen.fields.some(({ name, type }) => name === field.shows && type === "text")) {
           throw new Error(`${kind.kind}.${field.name} shows ${field.shows}, which is not a text field of ${field.of}.`);
         }
@@ -762,9 +771,14 @@ export class Workflow {
     return [...new Set(this.chosenIn(kind, content, this.basisOfKind(kind)))];
   }
 
-  /** The items of its own register an item's items fields choose, which it counts as depending on. */
+  /** The items of a register its items may depend on, its own included, an item's items fields choose, which it counts as depending on. */
   chosenDependencies(kind: string, content: ItemContent): string[] {
-    return [...new Set(this.chosenIn(kind, content, [this.registerOfKind(kind)]))];
+    return [...new Set(this.chosenIn(kind, content, this.dependableRegisters(this.registerOfKind(kind))))];
+  }
+
+  /** The registers of its own module whose items an item of `register` may depend on, `register` included, as the kind of `register` says. */
+  dependableRegisters(register: string): string[] {
+    return this.registerIds.filter((id) => this.mayDependOn(register, { register: id, owner: "own", isStage: this.isStage(id) }));
   }
 
   /** How the page names a register where it shows an item of it, held by the module `moduleName` names, or by the product level or the only module for null. */
