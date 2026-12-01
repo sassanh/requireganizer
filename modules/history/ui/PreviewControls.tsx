@@ -8,15 +8,16 @@ import { useCallback, useMemo } from "react";
 import { ActionTooltip } from "actions/ActionHint";
 import { closePreviewShortcut, nextMarkShortcut, previousMarkShortcut } from "actions/actions";
 import { notify } from "components/notices";
-import type { FocusPlace, PreviewTarget } from "history";
+import { ownerRankOf, type PreviewTarget, type UnitPlace } from "history";
 import { isEditableTarget, isOverlayTarget, type ShortcutBinding, useShortcut } from "hooks/shortcuts";
 import { getUserFacingErrorMessage } from "lib/errors";
 import { requestPlace, shownFocus } from "lib/placeRequests";
 import { previewHref } from "lib/routes";
+import { ownerIdsInPageOrder } from "modules";
 import { useProject } from "projectContext";
 
 import { DifferenceFromNowOverlay } from "./DifferenceList";
-import { adjacentMark, previewMarksOf, shownWithRemoved, threadMarkPosition } from "./previewMarks";
+import { adjacentMark, previewMarksOf, shownWithRemoved } from "./previewMarks";
 
 
 const PREVIEW_LABELS: Record<PreviewTarget["kind"], string> = {
@@ -43,31 +44,21 @@ export default function PreviewControls() {
   const moveToMark = useCallback(
     (direction: 1 | -1) => {
       if (preview == null) return;
-      const rankOf = (moduleId: string) => {
-        const index = modules.findIndex(({ id }) => id === moduleId);
-        return index === -1 ? modules.length : index;
-      };
+      const rankOf = ownerRankOf(ownerIdsInPageOrder(modules.map(({ id }) => id)));
       // Each mark and the focus by where the preview shows it: one register's units, with those it would remove, then its threads on removed units.
-      const registerOrders = new Map<string, { units: string[]; threads: string[] }>();
+      const registerOrders = new Map<string, string[]>();
       const registerOrder = (moduleId: string, register: string) => {
         const key = `${moduleId} ${register}`;
         let order = registerOrders.get(key);
         if (order == null) {
           const marks = previewMarksOf(preview.difference, moduleId);
           const shown = moduleStore(moduleId)?.unitsInShownOrder(register).map(({ unitId }) => unitId) ?? [];
-          order = { units: shownWithRemoved(shown, marks.removed(register)), threads: marks.threads(register).map(({ unitId }) => unitId) };
+          order = [...shownWithRemoved(shown, marks.removed(register)), ...marks.threads(register).map(({ unitId }) => unitId)];
           registerOrders.set(key, order);
         }
         return order;
       };
-      const positionOf = (place: FocusPlace) => {
-        if (place.unitId == null) return -1;
-        const { units, threads } = registerOrder(place.moduleId, place.register);
-        const position = units.indexOf(place.unitId);
-        if (position !== -1) return position;
-        const thread = threads.indexOf(place.unitId);
-        return thread === -1 ? -1 : threadMarkPosition(thread);
-      };
+      const positionOf = (place: UnitPlace) => registerOrder(place.moduleId, place.register).indexOf(place.unitId);
       const mark = adjacentMark(preview.difference, shownFocus(), direction, rankOf, positionOf);
       if (mark != null) requestPlace({ moduleId: mark.moduleId, register: mark.register, unitId: mark.unitId });
     },

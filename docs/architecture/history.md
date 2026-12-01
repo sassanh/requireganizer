@@ -8,7 +8,7 @@ Undo goes back one step at a time along the steps that led to the project as it 
 
 ## Focus after undo and redo
 
-Each step records where your focus was when it was made, where the change moved it, and, for a change of the coding agent, what it named for your attention. Undo puts the focus on the first item, coverage or impact the change was made on that still exists, else where it was when the change was made. Redo puts it where the change moved it, else on the first unit the change was made on; for the coding agent's change, on what it named, else it leaves the focus where it is. A unit that no longer exists gives way to the next of its register, else the previous, else the register. Its module and register show, with it in view.
+Each step records where your focus was when it was made, where the change moved it, and, for a change of the coding agent, every unit it pointed you to. Undo puts the focus on the first item, coverage or impact the change was made on that still exists, else where it was when the change was made. Redo puts it where the change moved it, else on the first unit the change was made on; for the coding agent's change, on the first unit it pointed you to in the order the page shows them, else it leaves the focus where it is. A unit that no longer exists gives way to the next of its register, else the previous, else the register. Its module and register show, with it in view.
 
 ## Restore points
 

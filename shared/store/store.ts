@@ -1,6 +1,6 @@
 "use client";
 
-import type { Instance, SnapshotIn } from "mobx-state-tree";
+import type { Instance } from "mobx-state-tree";
 import { createContext, useContext } from "react";
 
 import { MODEL_EXAMPLES, MODULE_MODEL_REGISTER, PRODUCT_MODEL_REGISTER } from "domain-model";
@@ -25,8 +25,10 @@ export const WORKFLOW = new Workflow({
  */
 export const PRODUCT_LEVEL_WORKFLOW = new Workflow({ registers: [PRODUCT_MODEL_REGISTER], examples: MODEL_EXAMPLES });
 
-/** The model of what follows `workflow`: a module, or the product level. */
-function storeModel(workflow: Workflow) {
+/** The models built so far, one per workflow. */
+const storeModels = new WeakMap<Workflow, ReturnType<typeof buildStoreModel>>();
+
+function buildStoreModel(workflow: Workflow) {
   return workflowModuleModel(workflow)
     .named("Store")
     .views(() => ({
@@ -39,22 +41,20 @@ function storeModel(workflow: Workflow) {
     }));
 }
 
-export const Store = storeModel(WORKFLOW);
+/** The model of what follows `workflow`, such as a module or the product level, built once per workflow. */
+export function storeModelOf(workflow: Workflow): ReturnType<typeof buildStoreModel> {
+  const built = storeModels.get(workflow) ?? buildStoreModel(workflow);
+  storeModels.set(workflow, built);
+  return built;
+}
+
+export const Store = storeModelOf(WORKFLOW);
 
 export type Store = Instance<typeof Store>;
 
-const ProductLevelStore = storeModel(PRODUCT_LEVEL_WORKFLOW);
-
-/** The one way a module's content, read by `parseProject`, becomes a live store; with `inPreview`, a store of an earlier state shown in a preview. */
-export function createModuleStore(content: ModuleContent, { inPreview = false }: { inPreview?: boolean } = {}): Store {
-  const store = Store.create(content as unknown as SnapshotIn<typeof Store>);
-  if (inPreview) store.markInPreview();
-  return store;
-}
-
-/** The one way the product level's content becomes a live store, following the product level's workflow; with `inPreview`, a store of an earlier state shown in a preview. */
-export function createProductLevelStore(content: ModuleContent, { inPreview = false }: { inPreview?: boolean } = {}): Store {
-  const store: Store = ProductLevelStore.create(content as unknown as SnapshotIn<typeof ProductLevelStore>);
+/** The one way content, read by `parseProject`, becomes a live store following `workflow`; with `inPreview`, a store of an earlier state shown in a preview. */
+export function createStore(workflow: Workflow, content: ModuleContent, { inPreview = false }: { inPreview?: boolean } = {}): Store {
+  const store = storeModelOf(workflow).create(content);
   if (inPreview) store.markInPreview();
   return store;
 }

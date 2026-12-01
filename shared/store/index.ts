@@ -1,8 +1,8 @@
 export {
-  createModuleStore,
-  createProductLevelStore,
+  createStore,
   PRODUCT_LEVEL_WORKFLOW,
   Store,
+  storeModelOf,
   storeContext,
   useStore,
   WORKFLOW,

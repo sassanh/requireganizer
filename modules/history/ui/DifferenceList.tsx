@@ -6,8 +6,8 @@ import { Fragment, type ReactElement, useEffect, useState } from "react";
 import InModule from "components/InModule";
 import type { ModuleChange, ModuleDifference, PreviewTarget, StateDifference, ThreadDifference, UnitDifference } from "history";
 import { getUserFacingErrorMessage } from "lib/errors";
+import { workflowOf } from "modules";
 import { useProject } from "projectContext";
-import { WORKFLOW } from "store";
 import { ItemPreviewProvider, ThreadOwner } from "workflow/ui";
 
 
@@ -53,13 +53,14 @@ function ChangedThread({ thread, reading }: { thread: ThreadDifference; reading:
   const store = moduleStore(thread.moduleId);
   // A thread on the register itself keeps no text of a unit.
   const onRegister = thread.text === "";
-  const changed = `${onRegister ? `The thread on ${WORKFLOW.register(thread.register).label}` : `The thread on the removed item “${thread.text}”`} ${CHANGE_SIGNS.change.name[reading]}`;
+  const registerLabel = workflowOf(thread.moduleId).register(thread.register).label;
+  const changed = `${onRegister ? `The thread on ${registerLabel}` : `The thread on the removed item “${thread.text}”`} ${CHANGE_SIGNS.change.name[reading]}`;
   return (
     <Box component="span" aria-label={changed} sx={{ display: "inline-flex", alignItems: "center", gap: 0.5, minWidth: 0, maxWidth: "100%", color: "warning.main" }}>
       <Typography variant="caption">~ thread on</Typography>
       {store == null ? (
         <Typography variant="caption" noWrap>
-          {onRegister ? WORKFLOW.register(thread.register).label : `“${thread.text}”`}
+          {onRegister ? registerLabel : `“${thread.text}”`}
         </Typography>
       ) : (
         <InModule store={store} moduleId={thread.moduleId}>
@@ -77,9 +78,10 @@ function ChangedThread({ thread, reading }: { thread: ThreadDifference; reading:
 
 /**
  * What a step added, changed or removed, or what bringing an earlier state
- * back would, each by its module, its register and its code, and each thread
- * on a removed item by what that item said, grouped by register under its
- * module where the project has several.
+ * back would, each by its module or the product level, its register and its
+ * label, and each thread on a removed item by what that item said, grouped
+ * by register under its module or the product level where the project has
+ * modules.
  */
 export default function DifferenceList({
   difference,
@@ -144,7 +146,7 @@ export default function DifferenceList({
             </Typography>
           )}
           <Typography variant="caption" sx={{ color: "text.secondary" }}>
-            {WORKFLOW.register(group.register).label}
+            {workflowOf(group.module).register(group.register).label}
           </Typography>
           <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", columnGap: 1, rowGap: 0.25, minWidth: 0 }}>
             {group.units.map((unit) => {

@@ -73,14 +73,18 @@ function contentChildren(value: unknown): (readonly [Address, PieceLevel])[] {
   ];
 }
 
-/** A module of a state as its pieces name it: its identity, and the addresses of its piece, its registers and its threads. */
-export interface ModulePieces {
-  id: string;
-  name: string;
-  archivedAt: string | null;
+/** The product level or a module of a state as its pieces name it: the addresses of its piece, its registers and its threads. */
+export interface ContentPieces {
   address: Address;
   registers: Record<string, Address>;
   threads: Address[];
+}
+
+/** A module of a state as its pieces name it: its identity, and the addresses of its pieces. */
+export interface ModulePieces extends ContentPieces {
+  id: string;
+  name: string;
+  archivedAt: string | null;
 }
 
 /**
@@ -195,16 +199,25 @@ export class PieceStore {
   modulesAt(address: Address): ModulePieces[] {
     return textsOf(this.read(address).modules).map((moduleAddress) => {
       const node = this.read(moduleAddress);
-      const content = node.content as Record<string, unknown>;
       return {
         id: node.id as string,
         name: node.name as string,
         archivedAt: (node.archivedAt as string | null) ?? null,
-        address: moduleAddress,
-        registers: content.registers as Record<string, Address>,
-        threads: textsOf(content.threads),
+        ...this.contentPiecesAt(moduleAddress, node),
       };
     });
+  }
+
+  /** The product level of the state at an address, with the addresses of its pieces, read without putting it together. */
+  productLevelAt(address: Address): ContentPieces {
+    const productLevelAddress = this.read(address).productLevel as Address;
+    return this.contentPiecesAt(productLevelAddress, this.read(productLevelAddress));
+  }
+
+  /** The addresses of the pieces of the product level's or a module's piece, read. */
+  private contentPiecesAt(address: Address, node: Record<string, unknown>): ContentPieces {
+    const content = node.content as Record<string, unknown>;
+    return { address, registers: content.registers as Record<string, Address>, threads: textsOf(content.threads) };
   }
 
   /** Whether the state at an address has its modules turned on. */
@@ -215,6 +228,12 @@ export class PieceStore {
   /** The address of a module's piece, holding its pieces. */
   moduleAddressOf(module: ModuleState): Address {
     return this.moduleAddress(module);
+  }
+
+  /** Whether a content of the product level or of a module is the one `pieces` names: the same registers and threads, held from then on. */
+  namesContent(pieces: ContentPieces, content: ModuleContent): boolean {
+    const held = this.contentPieces(content);
+    return serializeCanonical(held.registers) === serializeCanonical(pieces.registers) && held.threads.join(" ") === pieces.threads.join(" ");
   }
 
   /** The piece of a module or of the product level put together, its content whole, unchecked: only for a piece of a state the parser read. */

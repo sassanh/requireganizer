@@ -1,6 +1,6 @@
 import { exactRecord, InvalidJsonError, isRecord, readText, readTexts } from "lib/json";
-import { assertModuleNameAvailable, normalizeModuleName, PRODUCT_LEVEL_ID } from "modules";
-import { PRODUCT_LEVEL_WORKFLOW, Store, WORKFLOW } from "store";
+import { assertModuleNameAvailable, normalizeModuleName, PRODUCT_LEVEL_ID, workflowOf } from "modules";
+import { storeModelOf } from "store";
 import { isFieldValue, type ItemVersion, type Workflow } from "workflow";
 
 import { PROJECT_SCHEMA_VERSION, type ModuleContent, type ModuleState, type ProjectState } from "./projectState";
@@ -177,8 +177,7 @@ function parseContent(workflow: Workflow, value: unknown, label: string): Module
     }
   }
   checkList(content.threads, `${label} thread`, (thread, threadLabel) => checkThread(workflow, thread, threadLabel));
-  // The shape is the same whatever the workflow.
-  if (!Store.is(content)) throw new InvalidJsonError(`${label} does not have the shape Requireganizer stores.`);
+  if (!storeModelOf(workflow).is(content)) throw new InvalidJsonError(`${label} does not have the shape Requireganizer stores.`);
   return content as unknown as ModuleContent;
 }
 
@@ -198,7 +197,7 @@ function parseModule(
   // The one name-uniqueness rule, so imports and the interface refuse the same names.
   assertModuleNameAvailable(name, modules);
   checkTime(stored.archivedAt, `Module “${name}” archive time`);
-  const content = known ?? parseContent(WORKFLOW, stored.content, `Module “${name}”`);
+  const content = known ?? parseContent(workflowOf(stored.id), stored.content, `Module “${name}”`);
   return { id: stored.id, name, archivedAt: stored.archivedAt as string | null, content };
 }
 
@@ -227,7 +226,7 @@ export function parseProject(value: unknown, known: KnownContents = {}): Project
   }
   const document = exactRecord(value, "The project", ["schemaVersion", "modulesEnabled", "productLevel", "modules"]);
   if (typeof document.modulesEnabled !== "boolean") throw new InvalidJsonError("The project must say whether modules are enabled.");
-  const productLevel = known.productLevel ?? parseContent(PRODUCT_LEVEL_WORKFLOW, document.productLevel, "The product level");
+  const productLevel = known.productLevel ?? parseContent(workflowOf(PRODUCT_LEVEL_ID), document.productLevel, "The product level");
   if (!Array.isArray(document.modules) || document.modules.length === 0) throw new InvalidJsonError("The project must hold at least one module.");
   const modules: ModuleState[] = [];
   document.modules.forEach((entry, index) => modules.push(parseModule(entry, index, modules, known.modules?.[index] ?? null)));

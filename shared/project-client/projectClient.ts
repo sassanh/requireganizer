@@ -31,7 +31,7 @@ import { type AssignTarget, ConfirmationNeededError, DelegationClient, type Dele
 import type { FocusPlace, ListedRestorePoint, ListedSteps, PreviewTarget, StateDifference, StepListTarget } from "history";
 import { UserFacingError } from "lib/errors";
 import type { ProjectIdentity } from "lib/projectStorage";
-import { contentWithId, createStoreOf, listedModules, SiblingModuleStores } from "modules";
+import { contentWithId, createStoreOf, listedModules, openableContentWithId, SiblingModuleStores } from "modules";
 import type { ProjectSessionSnapshot } from "project-session";
 import { type ExportOptions, type ModuleContent, moduleContentOf, type ModuleRegistry, type ModuleState, type ProjectState, sharedWith } from "storage";
 import type { ClientPersistence } from "storage/persistence";
@@ -374,11 +374,11 @@ export class ProjectClient {
 
   addModule = (name: string): Promise<void> => this.request("addModule", name);
 
-  /** While a preview is shown, the module looked at changes in the preview alone. */
+  /** While a preview is shown, the module or the product level looked at changes in the preview alone. */
   switchModule = (id: string): Promise<boolean> => {
     const preview = this.preview;
     if (preview == null) return this.request("switchModule", id);
-    const openable = preview.state.modules.some((module) => module.id === id && module.archivedAt == null);
+    const openable = openableContentWithId(preview.state, id) != null;
     if (openable) this.showPreview(preview.target, preview.state, preview.difference, id);
     return Promise.resolve(openable);
   };

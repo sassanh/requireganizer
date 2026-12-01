@@ -85,34 +85,33 @@ export class SiblingModuleStores {
       store.nameModule(null);
       return;
     }
-    this.link({ id: registry.shownId, store }, registry.productLevel, listedModules(registry));
+    this.link(this.hold({ id: registry.shownId, store }, registry.productLevel, listedModules(registry)));
   }
 
   /**
    * Hold a store of the product level and of every module of a state of the
    * project, none of them shown, such as a state its history keeps, each
-   * linked to the others as `applyModuleContext` links the project's;
-   * `storeOf` then gives each.
+   * linked to the others as `applyModuleContext` links the project's, or to
+   * none while the state has modules turned off; `storeOf` then gives each.
    */
   linkState(state: ProjectState): void {
+    const held = this.hold(null, state.productLevel, visibleModules(state));
     if (state.modulesEnabled) {
-      this.link(null, state.productLevel, visibleModules(state));
+      this.link(held);
       return;
     }
-    for (const entry of visibleModules(state)) {
-      const store = this.storeFor(entry);
-      store?.setLinkedModules([]);
-      store?.nameModule(null);
+    for (const { store } of held) {
+      store.setLinkedModules([]);
+      store.nameModule(null);
     }
   }
 
   /**
-   * Link the product level and the modules `entries` names, in their order,
-   * the shown one's store for its own, forgetting every other store. Each
-   * module is linked to the product level and to every other module, and
-   * named; the product level to none, as no item of it builds on a module.
+   * Hold a store of the product level and of each module `entries` names,
+   * in their order, the shown one's store for its own, forgetting every
+   * other store.
    */
-  private link(shown: { id: string; store: Store } | null, productLevel: ModuleContent, entries: readonly ModuleState[]): void {
+  private hold(shown: { id: string; store: Store } | null, productLevel: ModuleContent, entries: readonly ModuleState[]): LinkedStore[] {
     const owners: (Owner & { level?: "product" })[] = [
       { id: PRODUCT_LEVEL_ID, name: PRODUCT_LEVEL_LINKED_NAME, content: productLevel, level: "product" },
       ...entries,
@@ -121,16 +120,25 @@ export class SiblingModuleStores {
     for (const id of [...this.cache.keys()]) {
       if (!kept.has(id)) this.cache.delete(id);
     }
-    const all: LinkedStore[] = [];
+    const held: LinkedStore[] = [];
     for (const owner of owners) {
       const store = shown?.id === owner.id ? shown.store : this.storeFor(owner);
-      if (store != null) all.push({ id: owner.id, name: owner.name, ...(owner.level == null ? {} : { level: owner.level }), store });
+      if (store != null) held.push({ id: owner.id, name: owner.name, ...(owner.level == null ? {} : { level: owner.level }), store });
     }
-    for (const entry of all) {
+    return held;
+  }
+
+  /**
+   * Link each held store to the others: each module to the product level
+   * and to every other module, and named; the product level to none, as no
+   * item of it builds on a module.
+   */
+  private link(held: readonly LinkedStore[]): void {
+    for (const entry of held) {
       const linked: LinkedModule[] =
         entry.level === "product"
           ? []
-          : all
+          : held
               .filter((other) => other !== entry)
               .map((other) => ({ id: other.id, name: other.name, ...(other.level == null ? {} : { level: other.level }), lookup: other.store.lookup }));
       entry.store.setLinkedModules(linked);

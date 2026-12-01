@@ -35,7 +35,7 @@ export interface StoredItem {
   removal: Removal | null;
 }
 
-/** One register of a module: its items and, for a stage, what it took in and the signatures on its coverages and impacts. */
+/** One register of a module or of the product level: its items and, for a stage, what it took in and the signatures on its coverages and impacts. */
 export interface RegisterContent {
   items: StoredItem[];
   intake: Record<string, ItemVersion>;

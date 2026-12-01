@@ -1,11 +1,15 @@
 import { isRecord } from "lib/json";
+import { workflowOf } from "modules";
 
-/** Where the spec owner's focus is: a unit of a module's register, or, with no unit, the register itself. */
+/** Where the spec owner's focus is: a unit of a register of a module or of the product level, by `PRODUCT_LEVEL_ID`, or, with no unit, the register itself. */
 export interface FocusPlace {
   moduleId: string;
   register: string;
   unitId: string | null;
 }
+
+/** A place that is a unit, not a register itself. */
+export type UnitPlace = FocusPlace & { unitId: string };
 
 export function isFocusPlace(value: unknown): value is FocusPlace {
   return (
@@ -16,6 +20,44 @@ export function isFocusPlace(value: unknown): value is FocusPlace {
   );
 }
 
+export function isUnitPlace(value: unknown): value is UnitPlace {
+  return isFocusPlace(value) && value.unitId !== null;
+}
+
 export function sameFocusPlace(left: FocusPlace | null, right: FocusPlace | null): boolean {
   return left === right || (left != null && right != null && left.moduleId === right.moduleId && left.register === right.register && left.unitId === right.unitId);
+}
+
+/** The place of the product level or of a module, by its id, in the order the page shows them; lower comes first. */
+export type OwnerRank = (ownerId: string) => number;
+
+/** The rank of each owner `owners` names, in the order the page shows them, and of any other after them, such as a module only an earlier state holds. */
+export function ownerRankOf(owners: readonly string[]): OwnerRank {
+  const places = new Map(owners.map((id, index) => [id, index]));
+  return (ownerId) => places.get(ownerId) ?? owners.length;
+}
+
+/**
+ * A place's key in the order the page shows places: its owner's rank, its
+ * register's place in its owner's workflow, then, for a unit, its position
+ * among its register's units, which `positionOf` gives. A register itself
+ * comes before its units.
+ */
+export function placeKey<Place extends FocusPlace>(place: Place, rankOf: OwnerRank, positionOf: (place: Place & { unitId: string }) => number): number[] {
+  const key = [rankOf(place.moduleId), workflowOf(place.moduleId).registerIds.indexOf(place.register)];
+  return place.unitId == null ? key : [...key, positionOf({ ...place, unitId: place.unitId })];
+}
+
+/** Orders two place keys: part by part, the first part first, and a key before every longer key it begins. */
+export function comparePlaceKeys(left: readonly number[], right: readonly number[]): number {
+  const differs = left.findIndex((part, index) => index < right.length && part !== right[index]);
+  return differs === -1 ? left.length - right.length : left[differs]! - right[differs]!;
+}
+
+/** Places in the order the page shows them, by `placeKey`; places of one key keep their order. */
+export function inPageOrder<Place extends FocusPlace>(places: readonly Place[], rankOf: OwnerRank, positionOf: (place: Place & { unitId: string }) => number): Place[] {
+  return places
+    .map((place) => ({ place, key: placeKey(place, rankOf, positionOf) }))
+    .sort((left, right) => comparePlaceKeys(left.key, right.key))
+    .map(({ place }) => place);
 }

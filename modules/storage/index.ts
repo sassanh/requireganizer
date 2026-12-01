@@ -5,7 +5,7 @@ export { parseItemVersion, parseProject } from "./parseProject";
 export { type BesideProject, type BesideProjectKey, NOTHING_BESIDE, parseProjectRecord, type ProjectRecord } from "./record";
 export { sharedWith } from "./shared";
 export { type Opening, openingOf, type OutsideChange, type StoredProject, storedProjectChange } from "./storedProject";
-export { type Address, addressOfBytes, childrenOf, isAddress, type ModulePieces, type Piece, type PieceLevel, PieceStore } from "./pieces";
+export { type Address, addressOfBytes, childrenOf, type ContentPieces, isAddress, type ModulePieces, type Piece, type PieceLevel, PieceStore } from "./pieces";
 export {
   type ModuleContent,
   moduleContentOf,

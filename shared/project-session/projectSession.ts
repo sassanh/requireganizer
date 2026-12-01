@@ -14,6 +14,8 @@ import {
   type ListedSteps,
   type LiveStoreOf,
   type ModelNowOf,
+  type OwnerRank,
+  ownerRankOf,
   parseHistory,
   type PreviewTarget,
   type ProjectHistory,
@@ -29,6 +31,8 @@ import {
   LEGACY_MODULE_ID,
   listedModules,
   newModule,
+  openableContentWithId,
+  ownerIdsInPageOrder,
   parseModuleArrangement,
   PRODUCT_LEVEL_ID,
   SiblingModuleStores,
@@ -589,7 +593,7 @@ export class ProjectSession {
           this.keeper.record({
             kind,
             description: description ?? this.innerDescription,
-            by: author === "spec owner" ? { kind: "spec owner", movedFocusTo } : { kind: "agent", name: author.agent, named: made ? (pointed?.places[0] ?? null) : null },
+            by: author === "spec owner" ? { kind: "spec owner", movedFocusTo } : { kind: "agent", name: author.agent, pointed: made ? (pointed?.places ?? []) : [] },
             focus,
             before,
             after: address,
@@ -662,19 +666,18 @@ export class ProjectSession {
     this.focus = place;
   };
 
-  /** The models the session shows of the open project, for the module versions they hold. */
+  /** The order the page shows the product level and the open project's modules in. */
+  private ownerRank(): OwnerRank {
+    const registry = this.readyState()?.registry;
+    return ownerRankOf(ownerIdsInPageOrder(registry == null ? [] : listedModules(registry).map(({ id }) => id)));
+  }
+
+  /** The models the session shows of the open project, for the versions of the product level and the modules they hold. */
   private liveStores(): LiveStoreOf {
-    const state = this.readyState();
-    if (state == null) return () => null;
-    const { registry, store } = state;
-    return (module) => {
-      const entry = registry.modules.find(({ id }) => id === module.id);
-      if (entry == null) return null;
-      if (entry.id === registry.shownId) {
-        return this.pieces.moduleAddressOf({ ...entry, content: moduleContentOf(store) }) === module.address ? store : null;
-      }
-      const sibling = this.siblingStores.storeOf(entry.id);
-      return sibling != null && this.pieces.moduleAddressOf(entry) === module.address ? sibling : null;
+    const now = this.modelsNow();
+    return (owner) => {
+      const live = now(owner.id);
+      return live != null && this.pieces.namesContent(owner, moduleContentOf(live)) ? live : null;
     };
   }
 
@@ -1501,7 +1504,7 @@ export class ProjectSession {
     this.dropPendingWrite();
     this.keeper.prepareMove(move, this.liveStores());
     this.showState(state.project, shown);
-    const focus = this.keeper.commitMove(move, this.liveStores());
+    const focus = this.keeper.commitMove(move, this.liveStores(), this.ownerRank());
     this.focus = focus ?? this.focus;
     this.scheduleWrite();
     this.publish();
@@ -1709,9 +1712,8 @@ export class ProjectSession {
     if (state == null) return false;
     const current = state.registry;
     if (id === current.shownId) return true;
-    if (id === PRODUCT_LEVEL_ID && !current.modulesEnabled) return false;
     const stashed = this.stashShown(state);
-    const content = contentWithId(stashed, id);
+    const content = openableContentWithId(stashed, id);
     if (content == null) return false;
     this.showModule(state, createStoreOf(id, content), { ...stashed, shownId: id });
     return true;

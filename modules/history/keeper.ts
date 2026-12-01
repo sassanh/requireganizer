@@ -4,8 +4,8 @@ import { uuid } from "utilities";
 import { unitInPlaceOf } from "workflow";
 
 import { ownTimeZone } from "./calendar";
-import { type ChangedUnit, type LiveStoreOf, type ModelNowOf, StateComparer, type StateDifference } from "./difference";
-import type { FocusPlace } from "./focus";
+import { type LiveStoreOf, type ModelNowOf, StateComparer, type StateDifference } from "./difference";
+import { type FocusPlace, inPageOrder, type OwnerRank, type UnitPlace } from "./focus";
 import {
   automaticRestorePointDue,
   changesWholeProject,
@@ -197,26 +197,29 @@ export class HistoryKeeper {
    *   else where the focus was when the change was made;
    * - redo of the spec owner's change: where it moved the focus, else the
    *   first unit it was made on, else the focus stays;
-   * - redo of an agent's: what it pointed to first, else the focus stays.
+   * - redo of an agent's: the first unit it pointed to, else the focus stays.
    * A unit that does not exist after the move gives way to the one in its
-   * place, else to its register. Null leaves the focus where it is.
+   * place, else to its register. Null leaves the focus where it is. "First"
+   * is in the order the page shows units once the move is made, the product
+   * level and the modules as `rankOf` orders them.
    */
-  commitMove(move: HistoryMove, live: LiveStoreOf): FocusPlace | null {
+  commitMove(move: HistoryMove, live: LiveStoreOf, rankOf: OwnerRank): FocusPlace | null {
     const left = this.current.currentState;
     this.current = move.history;
     if (move.direction === "go to") return null;
     const { step } = move;
-    const madeOn = () => (changesWholeProject(step.kind) ? [] : this.comparer.unitsChanged(step.before, step.after));
+    const madeOn = () => (changesWholeProject(step.kind) ? [] : this.comparer.unitsChanged(step.before, step.after, rankOf));
     const exists = (place: FocusPlace) =>
       place.unitId == null || this.comparer.shownUnits(move.state, place.moduleId, place.register, live)?.includes(place.unitId) === true;
-    const asPlace = (unit: ChangedUnit | undefined): FocusPlace | null => (unit == null ? null : { ...unit });
     let target: FocusPlace | null;
     if (move.direction === "undo") {
-      target = asPlace(madeOn().find((unit) => exists({ ...unit }))) ?? step.focus;
+      target = madeOn().find(exists) ?? step.focus;
     } else if (step.by.kind === "spec owner") {
-      target = step.by.movedFocusTo ?? asPlace(madeOn()[0]);
+      target = step.by.movedFocusTo ?? madeOn()[0] ?? null;
     } else {
-      target = step.by.named;
+      // The units an agent pointed to are those its change left, so the state it brings back shows each.
+      const positionOf = (place: UnitPlace) => this.comparer.shownUnits(move.state, place.moduleId, place.register, live)!.indexOf(place.unitId);
+      target = inPageOrder(step.by.pointed, rankOf, positionOf)[0] ?? null;
     }
     if (target == null || target.unitId == null || exists(target)) return target;
     const shownBefore = left == null ? null : this.comparer.shownUnits(left, target.moduleId, target.register, live);

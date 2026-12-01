@@ -4,7 +4,7 @@ import { type Address, isAddress } from "storage";
 
 import { isTimeZone } from "./calendar";
 import { parseStoredDifference, type StateDifference, type StoredDifference } from "./difference";
-import { type FocusPlace, isFocusPlace } from "./focus";
+import { type FocusPlace, isFocusPlace, isUnitPlace, type UnitPlace } from "./focus";
 import { AUTOMATIC_RESTORE_POINT_INTERVAL_MS, parseRestorePoint, type RestorePoint } from "./restorePoints";
 
 /**
@@ -51,12 +51,12 @@ export function changesWholeProject(kind: ChangeKind): boolean {
 /**
  * Who made a change, with where it sent the spec owner: the spec owner,
  * with where the change moved their focus, or null when it did not move
- * it; or an agent, by its name, with what it pointed the spec owner to
- * first, or null when it pointed to nothing.
+ * it; or an agent, by its name, with every unit it pointed the spec owner
+ * to, none when it pointed to nothing.
  */
 export type StepAuthor =
   | { kind: "spec owner"; movedFocusTo: FocusPlace | null }
-  | { kind: "agent"; name: string; named: FocusPlace | null };
+  | { kind: "agent"; name: string; pointed: readonly UnitPlace[] };
 
 /**
  * One change to the project: the states before and after it, who made it,
@@ -384,7 +384,9 @@ function parseStepAuthor(value: unknown): StepAuthor | null {
     case "spec owner":
       return Object.keys(value).length === 2 && isFocusPlaceOrNull(value.movedFocusTo) ? { kind: "spec owner", movedFocusTo: value.movedFocusTo } : null;
     case "agent":
-      return Object.keys(value).length === 3 && typeof value.name === "string" && isFocusPlaceOrNull(value.named) ? { kind: "agent", name: value.name, named: value.named } : null;
+      return Object.keys(value).length === 3 && typeof value.name === "string" && Array.isArray(value.pointed) && value.pointed.every(isUnitPlace)
+        ? { kind: "agent", name: value.name, pointed: value.pointed }
+        : null;
     default:
       return null;
   }

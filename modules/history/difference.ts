@@ -1,8 +1,24 @@
 import { exactRecord, InvalidJsonError, isRecord, readFlag, readText } from "lib/json";
-import { SiblingModuleStores } from "modules";
-import { type Address, isAddress, type ModulePieces, type PieceStore, serializeCanonical, type StoredItem } from "storage";
-import { type Store, WORKFLOW } from "store";
-import { coverageUnitId, impactUnitId, type ItemVersion, parseUnitId, phaseOf, shownItemOrder, type Thread, threadPlace, type UnitState, versionOf } from "workflow";
+import { PRODUCT_LEVEL_ID, PRODUCT_LEVEL_NAME, SiblingModuleStores, workflowOf } from "modules";
+import { type Address, type ContentPieces, isAddress, type PieceStore, serializeCanonical, type StoredItem } from "storage";
+import type { Store } from "store";
+import {
+  coverageUnitId,
+  impactUnitId,
+  type ItemVersion,
+  parseUnitId,
+  phaseOf,
+  shownItemOrder,
+  type Thread,
+  threadPlace,
+  type UnitState,
+  versionOf,
+} from "workflow";
+
+import { inPageOrder, type OwnerRank, type UnitPlace } from "./focus";
+
+/** The product level, by `PRODUCT_LEVEL_ID`, or a module of a state as its pieces name it: its id, its name and the addresses of its pieces. */
+export type OwnerPieces = ContentPieces & { id: string; name: string };
 
 /** What bringing an earlier state back would do to one item, coverage or impact. */
 export type UnitChange =
@@ -30,12 +46,15 @@ export type UnitChange =
  * One item that bringing an earlier state back would add or remove, or one
  * item, coverage or impact it would change, by what each state stores of it:
  * a coverage's or impact's signature and threads, never its coming or going
- * with the items it is on. Named by its module, its register and its label, as
- * the project names it now: "a removed item" for one it no longer holds.
+ * with the items it is on. Named by its module or the product level, its
+ * register and its label, as the project shows it now: an item by its name
+ * where its kind gives its items names, else by its code, after its kind's
+ * mark where it has one; "a removed item" for one it no longer holds.
  */
 export type UnitDifference = UnitChange & {
+  /** The module's id, or `PRODUCT_LEVEL_ID` for the product level. */
   moduleId: string;
-  /** The module's name. */
+  /** The module's name, or the product level's. */
   module: string;
   register: string;
   unitId: string;
@@ -88,8 +107,8 @@ export interface ModuleDifference {
 /**
  * How an earlier state differs from the project now: its modules, whether
  * it has modules turned on, then unit by unit and thread by thread on
- * removed units and on registers themselves, in the order the modules
- * and registers show them. `modulesEnabled` is the earlier state's, when it
+ * removed units and on registers themselves, in the order the product
+ * level, the modules and their registers show them. `modulesEnabled` is the earlier state's, when it
  * differs.
  */
 export interface StateDifference {
@@ -277,10 +296,10 @@ const KEPT_READS = 2_000;
 /** The states no session shows whose models are kept at most, for the registers of one state read one after another. */
 const KEPT_STATES = 4;
 
-/** The model of a module a session shows, when it holds the module version given; null for one it does not show. */
-export type LiveStoreOf = (module: ModulePieces) => Store | null;
+/** The model of the product level or of a module a session shows, when it holds the version given; null for one it does not show. */
+export type LiveStoreOf = (owner: OwnerPieces) => Store | null;
 
-/** The model of a module of the project now; null for a module it no longer holds. */
+/** The model of the product level, by `PRODUCT_LEVEL_ID`, or of a module of the project now; null for a module it no longer holds. */
 export type ModelNowOf = (moduleId: string) => Store | null;
 
 /** One item of a register's piece, read, with its piece's address. */
@@ -307,8 +326,8 @@ interface ThreadRead {
 }
 
 /**
- * A module version's threads, read: those on units by unit, in the order
- * the module holds them, and those on removed units or on a register itself
+ * The threads of a version of the product level or of a module, read: those
+ * on units by unit, in the order it holds them, and those on removed units or on a register itself
  * by thread.
  */
 interface ThreadsRead {
@@ -363,7 +382,7 @@ function placed(then: readonly string[], now: readonly string[]): { id: string; 
  */
 export class StateComparer {
   private readonly states = new Map<Address, SiblingModuleStores>();
-  private readonly modules = new Map<Address, ModulePieces[]>();
+  private readonly owners = new Map<Address, OwnerPieces[]>();
   private readonly registers = new Map<string, RegisterRead>();
   private readonly threads = new Map<Address, ThreadsRead>();
   private readonly places = new Map<Address, Map<string, number>>();
@@ -371,43 +390,47 @@ export class StateComparer {
 
   constructor(private readonly pieces: PieceStore) {}
 
-  /** The modules the page shows of the state at an address, archived ones left out, in order. */
-  private modulesAt(address: Address): ModulePieces[] {
-    return kept(this.modules, address, KEPT_READS, () => this.pieces.modulesAt(address).filter(({ archivedAt }) => archivedAt == null));
+  /** The product level and the modules the page shows of the state at an address, archived ones left out, in the state's order. */
+  private ownersAt(address: Address): OwnerPieces[] {
+    return kept(this.owners, address, KEPT_READS, () => [
+      { ...this.pieces.productLevelAt(address), id: PRODUCT_LEVEL_ID, name: PRODUCT_LEVEL_NAME },
+      ...this.pieces.modulesAt(address).filter(({ archivedAt }) => archivedAt == null),
+    ]);
   }
 
   /**
-   * A module's model in the state at an address: the one a session shows,
-   * or one read from the state's pieces, linked to the state's other
-   * modules as the project links its own.
+   * The model of the product level or of a module in the state at an
+   * address: the one a session shows, or one read from the state's pieces,
+   * linked to the state's other modules as the project links its own.
    */
-  private storeIn(state: Address, module: ModulePieces, live: LiveStoreOf): Store {
-    const shown = live(module);
+  private storeIn(state: Address, owner: OwnerPieces, live: LiveStoreOf): Store {
+    const shown = live(owner);
     if (shown != null) return shown;
     const models = kept(this.states, state, KEPT_STATES, () => {
       const linked = new SiblingModuleStores();
       linked.linkState(this.pieces.stateAt(state));
       return linked;
     });
-    return models.storeOf(module.id)!;
+    return models.storeOf(owner.id)!;
   }
 
-  /** A module version's register, read from its piece; an empty one for a module the state lacks, or a register the module holds none of. */
-  private registerOf(module: ModulePieces | null, register: string): RegisterRead {
-    const address = module?.registers[register];
-    if (address == null) return NO_REGISTER;
-    return kept(this.registers, `${address} ${register}`, KEPT_READS, () => {
+  /** A register of a version of the product level or of a module, read from its piece; an empty one for one the state lacks, or a register it holds none of. */
+  private registerOf(owner: OwnerPieces | null, register: string): RegisterRead {
+    const address = owner?.registers[register];
+    if (owner == null || address == null) return NO_REGISTER;
+    const workflow = workflowOf(owner.id);
+    return kept(this.registers, `${owner.id} ${address} ${register}`, KEPT_READS, () => {
       const read = this.pieces.registerAt(address);
       const held = read.items.map((itemAddress) => {
         const item = this.pieces.itemAt(itemAddress);
         return { id: item.id, address: itemAddress, item };
       });
-      const shown = shownItemOrder(WORKFLOW.register(register).kinds, held.map(({ item }) => item)).map((item) => held.find(({ id }) => id === item.id)!);
+      const shown = shownItemOrder(workflow.register(register).kinds, held.map(({ item }) => item)).map((item) => held.find(({ id }) => id === item.id)!);
       return { held, shown, coverages: read.coverages, impacts: read.impacts };
     });
   }
 
-  private threadsOf(module: ModulePieces | null): ThreadsRead {
+  private threadsOf(module: OwnerPieces | null): ThreadsRead {
     if (module == null) return { byUnit: new Map(), removed: new Map(), registers: new Map() };
     return kept(this.threads, module.address, KEPT_READS, () => {
       const read: ThreadsRead = { byUnit: new Map(), removed: new Map(), registers: new Map() };
@@ -421,31 +444,33 @@ export class StateComparer {
     });
   }
 
-  /** Each item's place among a module version's items: by register, then as its register holds it. */
-  private placesOf(module: ModulePieces): Map<string, number> {
-    return kept(this.places, module.address, KEPT_READS, () => {
-      const ids = WORKFLOW.registerIds.flatMap((register) => this.registerOf(module, register).held.map(({ id }) => id));
+  /** Each item's place among the items of a version of the product level or of a module: by register, then as its register holds it. */
+  private placesOf(owner: OwnerPieces): Map<string, number> {
+    return kept(this.places, owner.address, KEPT_READS, () => {
+      const ids = workflowOf(owner.id).registerIds.flatMap((register) => this.registerOf(owner, register).held.map(({ id }) => id));
       return new Map(ids.map((id, place) => [id, place]));
     });
   }
 
-  /** The registers of two versions of a module whose stored content or threads differ. */
-  private registersToCompare(from: ModulePieces | null, to: ModulePieces | null): string[] {
-    if (from == null || to == null) return WORKFLOW.registerIds;
+  /** The registers of two versions of the product level or of a module whose stored content or threads differ. */
+  private registersToCompare(from: OwnerPieces | null, to: OwnerPieces | null): string[] {
+    const { registerIds } = workflowOf((from ?? to)!.id);
+    if (from == null || to == null) return registerIds;
     const fromThreads = this.threadsOf(from).registers;
     const toThreads = this.threadsOf(to).registers;
-    return WORKFLOW.registerIds.filter((register) => from.registers[register] !== to.registers[register] || fromThreads.get(register) !== toThreads.get(register));
+    return registerIds.filter((register) => from.registers[register] !== to.registers[register] || fromThreads.get(register) !== toThreads.get(register));
   }
 
   /**
    * The registers that may differ between the states at two addresses, each
-   * with its module in both, in the order `to` shows its modules, then
-   * those only `from` holds.
+   * with its module or the product level in both: the product level's
+   * first, then the modules' in the order `to` holds them, then those only
+   * `from` holds.
    */
   private registerPairs(from: Address, to: Address): RegisterPair[] {
     if (from === to) return [];
-    const fromModules = this.modulesAt(from);
-    const toModules = this.modulesAt(to);
+    const fromModules = this.ownersAt(from);
+    const toModules = this.ownersAt(to);
     const fromById = new Map(fromModules.map((module) => [module.id, module]));
     const ordered = [...toModules, ...fromModules.filter(({ id }) => !toModules.some((module) => module.id === id))];
     return ordered.flatMap((shown) => {
@@ -467,7 +492,8 @@ export class StateComparer {
     const thenById = new Map(then.shown.map((read) => [read.id, read]));
     const sharedThen = then.shown.filter(({ id }) => nowById.has(id)).map(({ id }) => id);
     const sharedNow = now.shown.filter(({ id }) => thenById.has(id)).map(({ id }) => id);
-    const codeIn = (registerRead: RegisterRead, read: ItemRead) => WORKFLOW.codeOf(read.item, registerRead.held.map(({ item }) => item));
+    const workflow = workflowOf(moduleId);
+    const codeIn = (registerRead: RegisterRead, read: ItemRead) => workflow.codeOf(read.item, registerRead.held.map(({ item }) => item));
     const items = placed(
       then.shown.map(({ id }) => id),
       now.shown.map(({ id }) => id),
@@ -603,14 +629,22 @@ export class StateComparer {
       return { nameNow: (inNow ?? inThen)!.name, nameThen: (inThen ?? inNow)!.name };
     };
     const modules = stored.modules.map((module): ModuleDifference => ({ ...module, ...named(module.moduleId) }));
-    const modulesThen = this.modulesAt(there);
-    const modulesNow = this.modulesAt(here);
+    const modulesThen = this.ownersAt(there);
+    const modulesNow = this.ownersAt(here);
     // Named as the earlier state names it, or as the project does now for a module only it holds.
     const moduleName = (moduleId: string) => (modulesThen.find(({ id }) => id === moduleId) ?? modulesNow.find(({ id }) => id === moduleId))!.name;
     /** The model that names a module's units: the project's now, or, for a module it no longer holds, the one `here` holds. */
     const namer = (moduleId: string) => now(moduleId) ?? this.storeIn(here, modulesNow.find(({ id }) => id === moduleId)!, () => null);
+    /** A unit as the page shows it now: an item after the mark of its kind, where its kind has one. */
+    const labelOf = (unit: StoredUnitDifference): string => {
+      const store = now(unit.moduleId);
+      if (store == null) return "a removed item";
+      const label = store.unitShownLabel(unit.unitId);
+      const mark = unit.unitKind === "item" ? (store.namedItem(unit.unitId)?.mark ?? null) : null;
+      return mark == null ? label : `${mark} ${label}`;
+    };
     const units = stored.units.map((unit): UnitDifference => {
-      const named = { ...unit, module: moduleName(unit.moduleId), label: now(unit.moduleId)?.unitLabel(unit.unitId) ?? "a removed item" };
+      const named = { ...unit, module: moduleName(unit.moduleId), label: labelOf(unit) };
       switch (named.change) {
         case "add":
           return named;
@@ -647,8 +681,8 @@ export class StateComparer {
     return { same: here === there, modulesEnabled: stored.modulesEnabled, modules, units, threads };
   }
 
-  /** The units a module's register shows in the state at an address, in order, read once. */
-  private shownOf(state: Address, module: ModulePieces, register: string, live: LiveStoreOf): string[] {
+  /** The units a register of the product level or of a module shows in the state at an address, in order, read once. */
+  private shownOf(state: Address, module: OwnerPieces, register: string, live: LiveStoreOf): string[] {
     return kept(this.shown, `${state} ${module.id} ${register}`, KEPT_READS, () =>
       this.storeIn(state, module, live).unitsInShownOrder(register).map(({ unitId }) => unitId),
     );
@@ -665,36 +699,31 @@ export class StateComparer {
     }
   }
 
-  /** The units a module's register shows in the state at an address, in order; null when that state shows no such module or register. */
+  /** The units a register of the product level or of a module shows in the state at an address, in order; null when that state shows no such module or register. */
   shownUnits(address: Address, moduleId: string, register: string, live: LiveStoreOf): string[] | null {
-    const pieces = this.modulesAt(address).find(({ id }) => id === moduleId);
-    if (pieces == null || !WORKFLOW.isRegister(register)) return null;
+    const pieces = this.ownersAt(address).find(({ id }) => id === moduleId);
+    if (pieces == null || !workflowOf(moduleId).isRegister(register)) return null;
     return this.shownOf(address, pieces, register, live);
   }
 
   /**
    * The units a change from the state at `before` to the one at `after` was
-   * made on: those it added, removed or changed, in the order the modules
-   * and registers of `after` show them.
+   * made on: those it added, removed or changed, in the order the product
+   * level, the modules, as `rankOf` orders them, and their registers of
+   * `after` show them.
    */
-  unitsChanged(before: Address, after: Address): ChangedUnit[] {
-    return this.registerPairs(before, after)
-      .flatMap((pair) => this.registerDifference(pair))
-      .map(({ moduleId, register, unitId }) => ({ moduleId, register, unitId }));
+  unitsChanged(before: Address, after: Address, rankOf: OwnerRank): UnitPlace[] {
+    const changed = this.registerPairs(before, after).flatMap((pair) =>
+      this.registerDifference(pair).map(({ moduleId, register, unitId }, position) => ({ moduleId, register, unitId, position })),
+    );
+    return inPageOrder(changed, rankOf, ({ position }) => position).map(({ moduleId, register, unitId }) => ({ moduleId, register, unitId }));
   }
 }
 
-/** A register whose units may differ between two states, with its module in each; null where a state lacks the module. */
+/** A register whose units may differ between two states, with its module or the product level in each; null where a state lacks the module. */
 interface RegisterPair {
   moduleId: string;
   register: string;
-  fromModule: ModulePieces | null;
-  toModule: ModulePieces | null;
-}
-
-/** A unit a change was made on. */
-export interface ChangedUnit {
-  moduleId: string;
-  register: string;
-  unitId: string;
+  fromModule: OwnerPieces | null;
+  toModule: OwnerPieces | null;
 }
