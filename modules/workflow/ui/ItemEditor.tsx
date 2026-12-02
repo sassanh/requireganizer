@@ -39,7 +39,7 @@ const ItemsChoice = observer(function ItemsChoice({
     field.productLevelToo === true
       ? module.otherScopes
           .filter(({ level }) => level === "product")
-          .flatMap((linked) => linked.scope.listedItems().filter(({ kind, register: listedRegister }) => kind === field.of && module.mayDependOn(register, { register: listedRegister, module: linked })))
+          .flatMap((linked) => linked.scope.listedItems().filter(({ kind, register: listedRegister }) => kind === field.of && module.mayDependOn(register, { register: listedRegister, scope: linked.scope })))
           .map(({ id }) => id)
       : [];
   const options = [...own, ...ofProductLevel].filter((id) => offered == null || offered.includes(id) || value.includes(id)).map((id) => ({ id }));

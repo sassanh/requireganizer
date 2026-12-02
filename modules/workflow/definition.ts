@@ -295,17 +295,18 @@ export interface StageItemKindDefinition extends ItemKindDefinition {
 }
 
 /**
- * Whose registers hold an item that a dependency names, from where the
- * depending item is: its own module, or the product level for an item of
- * the product level; the product level; or another module.
+ * Which scope holds an item that a dependency names: the depending item's
+ * own scope; the product level; or another module, a scope that is
+ * neither. For an item of the product level, its own scope is the product
+ * level, so both hold.
  */
-export type DependencyScope = "own" | "product level" | "another module";
+export type DependencyScope = "own scope" | "product level" | "another module";
 
-/** Which registers of those scopes: the one of the depending item's register, or every register of a kind other than stage. */
-export type DependableRegisters = "own" | "not stages";
+/** Which registers of those scopes hold it: the depending item's own register, or any register of a kind other than stage. */
+export type DependableRegisters = "own register" | "not stages";
 
-/** Which registers an item of a stage may depend on: also the stages its stage builds on, directly or through other stages. */
-type StageDependableRegisters = DependableRegisters | "own or built on";
+/** Which registers of those scopes hold an item that an item of a stage depends on: also its own stage or a stage its own stage builds on, directly or through other stages. */
+type StageDependableRegisters = DependableRegisters | "own stage or one it builds on";
 
 /** One place an item of a register may depend on items of: registers of some scopes. */
 export interface DependencyPlace<Registers extends string = DependableRegisters> {
@@ -356,14 +357,14 @@ export type RegisterDefinition = StageDefinition | OtherRegisterDefinition;
 
 /** What an item of a stage may depend on: the stage kind's answer to which items its registers' items may depend on. */
 const STAGE_DEPENDENCIES: readonly DependencyPlace<StageDependableRegisters>[] = [
-  { registers: "not stages", scopes: ["own", "product level"] },
-  { registers: "own", scopes: ["own"] },
-  { registers: "own or built on", scopes: ["another module", "product level"] },
+  { registers: "not stages", scopes: ["own scope", "product level"] },
+  { registers: "own register", scopes: ["own scope"] },
+  { registers: "own stage or one it builds on", scopes: ["another module", "product level"] },
 ];
 
 /** How a published rule names a scope. */
 const SCOPE_WORDS: Record<DependencyScope, string> = {
-  own: "its own module",
+  "own scope": "its own module",
   "product level": "the product level",
   "another module": "another module",
 };
@@ -381,11 +382,11 @@ function listed(words: readonly string[], separator: string, last: string): stri
 function dependencyLimit(name: string, places: readonly DependencyPlace<StageDependableRegisters>[]): string {
   const registersWords = (registers: StageDependableRegisters): string => {
     switch (registers) {
-      case "own":
+      case "own register":
         return `its own ${name}`;
       case "not stages":
         return "a register of a kind other than stage";
-      case "own or built on":
+      case "own stage or one it builds on":
         return `its own ${name} or a stage it builds on, directly or through other stages`;
     }
   };
@@ -537,14 +538,10 @@ export function defineWorkflow(definition: WorkflowDefinition): WorkflowDefiniti
   return definition;
 }
 
-/**
- * Where an item a dependency names is, as the item depending on it sees it:
- * its register, whose module or product level holds it, and whether that
- * register is a stage there.
- */
+/** Where an item that a dependency names is: its register, the scope that holds it, as rules read it, and whether that register is a stage there. */
 export interface DependencyTarget {
   register: string;
-  scope: DependencyScope;
+  scope: ModuleReader;
   isStage: boolean;
 }
 
@@ -589,16 +586,32 @@ export class Workflow {
     return kind === "stage" ? "stage" : kind.name;
   }
 
-  /** Whether an item of `register` may depend on an item at `target`, as the kind of its register says. */
-  mayDependOn(register: string, target: DependencyTarget): boolean {
+  /**
+   * Whether an item of `register` in `scope` may depend on an item at
+   * `target`, as the kind of its register says. Each scope a place names
+   * holds when the target's scope is: `scope` itself for the own scope;
+   * the product level of `scope`'s project for the product level; any
+   * other scope for another module.
+   */
+  mayDependOn(register: string, scope: ModuleReader, target: DependencyTarget): boolean {
+    const holds = (placeScope: DependencyScope): boolean => {
+      switch (placeScope) {
+        case "own scope":
+          return target.scope === scope;
+        case "product level":
+          return target.scope === scope.productLevel;
+        case "another module":
+          return target.scope !== scope && target.scope !== scope.productLevel;
+      }
+    };
     return this.dependencyPlaces(register).some(({ registers, scopes }) => {
-      if (!scopes.includes(target.scope)) return false;
+      if (!scopes.some(holds)) return false;
       switch (registers) {
-        case "own":
+        case "own register":
           return target.register === register;
         case "not stages":
           return !target.isStage;
-        case "own or built on":
+        case "own stage or one it builds on":
           return target.register === register || this.buildsOn(register, target.register);
       }
     });
@@ -770,14 +783,14 @@ export class Workflow {
     return [...new Set(this.chosenIn(kind, content, this.basisOfKind(kind)))];
   }
 
-  /** The items of a register its items may depend on, its own included, an item's items fields choose, which it counts as depending on. */
-  chosenDependencies(kind: string, content: ItemContent): string[] {
-    return [...new Set(this.chosenIn(kind, content, this.dependableRegisters(this.registerOfKind(kind))))];
+  /** The items an item of `kind` in `scope` counts as depending on because its items fields choose them: those of the registers of `scope` it may depend on, its own register included. */
+  chosenDependencies(kind: string, content: ItemContent, scope: ModuleReader): string[] {
+    return [...new Set(this.chosenIn(kind, content, this.dependableRegisters(this.registerOfKind(kind), scope)))];
   }
 
-  /** The registers of its own module whose items an item of `register` may depend on, `register` included, as the kind of `register` says. */
-  dependableRegisters(register: string): string[] {
-    return this.registerIds.filter((id) => this.mayDependOn(register, { register: id, scope: "own", isStage: this.isStage(id) }));
+  /** The registers of `scope` whose items an item of `register` in `scope` may depend on, `register` included, as the kind of `register` says. */
+  dependableRegisters(register: string, scope: ModuleReader): string[] {
+    return this.registerIds.filter((id) => this.mayDependOn(register, scope, { register: id, scope, isStage: this.isStage(id) }));
   }
 
   /** How the page names a register where it shows an item of it, held by the module `moduleName` names, or by the product level or the only module for null. */

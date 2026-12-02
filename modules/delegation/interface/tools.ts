@@ -27,6 +27,7 @@ import {
   removalRevision,
   replaceMentions,
   revisionOf,
+  type Scope,
   signerLabel,
   REGISTER_PROGRESS_LABELS,
   type Thread,
@@ -241,25 +242,24 @@ interface ThreadReading {
   read(thread: Thread): void;
 }
 
-/** The holder of a noted unit: the module whose store holds it, the one a call works on or another; null once it is gone. */
-function holderOf(store: Store, scope: WorkScope, noted: Pick<NotedUnit, "itemId" | "unit">): Store | null {
-  if (noted.unit == null || store.locate(noted.itemId) != null) return store;
-  const linked = store.holderOf(noted.itemId)?.module;
-  return linked == null ? null : (scope.otherModule?.(linked.name).store ?? null);
+/** The scope a noted unit is read in: for a coverage or an impact, the scope that holds its item, the one a call works on or another; for an item, the one a call works on, which finds an item of any scope; null once it is gone. */
+function holderOf(store: Store, noted: Pick<NotedUnit, "itemId" | "unit">): Scope | null {
+  if (noted.unit == null) return store;
+  return store.holderOf(noted.itemId)?.scope ?? null;
 }
 
 /** What a noted unit is now, as its note records it: an item's revision, or what a signature on a coverage or an impact covers; null once it is gone. */
-function revisionNow(store: Store, scope: WorkScope, noted: Pick<NotedUnit, "itemId" | "unit">): string | null {
+function revisionNow(store: Store, noted: Pick<NotedUnit, "itemId" | "unit">): string | null {
   if (noted.unit == null) {
     const version = store.findLinked(noted.itemId)?.version;
     return version == null ? null : revisionOf(version);
   }
-  return holderOf(store, scope, noted)?.signingCovers(notedUnitId(noted)) ?? null;
+  return holderOf(store, noted)?.signingCovers(notedUnitId(noted)) ?? null;
 }
 
 /** How an agent reads the unit a note is on: an item by its code now, or as removed, with the stage of a coverage or an impact, and whether it changed since the note was given. */
-function notedView(store: Store, scope: WorkScope, noted: NotedUnit): Record<string, unknown> {
-  const now = revisionNow(store, scope, noted);
+function notedView(store: Store, noted: NotedUnit): Record<string, unknown> {
+  const now = revisionNow(store, noted);
   return {
     item: store.itemNameOf(noted.itemId) ?? REMOVED_ITEM,
     ...(noted.unit == null ? {} : { unit: noted.unit.kind, stage: noted.unit.stage }),
@@ -268,19 +268,19 @@ function notedView(store: Store, scope: WorkScope, noted: NotedUnit): Record<str
 }
 
 /** A reply's findings as an agent reads them: those that share a rule and how it is broken, as one finding naming each of their units. */
-function findingsView(store: Store, scope: WorkScope, findings: readonly Finding[]): Record<string, unknown>[] {
+function findingsView(store: Store, findings: readonly Finding[]): Record<string, unknown>[] {
   const groups = new Map<string, { rule: string; how: string; units: Record<string, unknown>[] }>();
   for (const finding of findings) {
     const key = JSON.stringify([finding.rule, finding.how]);
     const group = groups.get(key) ?? { rule: finding.rule, how: finding.how, units: [] };
-    group.units.push(notedView(store, scope, finding));
+    group.units.push(notedView(store, finding));
     groups.set(key, group);
   }
   return [...groups.values()];
 }
 
-function choiceView(store: Store, scope: WorkScope, choice: Choice): Record<string, unknown> {
-  return { ...notedView(store, scope, choice), choice: choice.choice };
+function choiceView(store: Store, choice: Choice): Record<string, unknown> {
+  return { ...notedView(store, choice), choice: choice.choice };
 }
 
 /** A unit of a proposal as an agent reads it, by its item's code and, for a coverage or an impact, its stage. */
@@ -289,7 +289,7 @@ function proposedView(store: Store, { unitId }: ProposedUnit): Record<string, un
   return { item: store.itemNameOf(address.itemId) ?? REMOVED_ITEM, ...(address.kind === "item" ? {} : { unit: address.kind, stage: address.stage }) };
 }
 
-function threadView(store: Store, scope: WorkScope, thread: Thread, reading: ThreadReading): Record<string, unknown> {
+function threadView(store: Store, thread: Thread, reading: ThreadReading): Record<string, unknown> {
   reading.read(thread);
   return {
     threadId: thread.id,
@@ -308,8 +308,8 @@ function threadView(store: Store, scope: WorkScope, thread: Thread, reading: Thr
         at: message.at,
         text: messageText(store, message.text),
         ...(message.withChanges ? { withChanges: message.withChanges } : {}),
-        ...(findings.length === 0 ? {} : { findings: findingsView(store, scope, findings) }),
-        ...(choices.length === 0 ? {} : { choices: choices.map((choice) => choiceView(store, scope, choice)) }),
+        ...(findings.length === 0 ? {} : { findings: findingsView(store, findings) }),
+        ...(choices.length === 0 ? {} : { choices: choices.map((choice) => choiceView(store, choice)) }),
         ...(proposal == null ? {} : { proposal: proposal.map((unit) => proposedView(store, unit)) }),
       };
     }),
@@ -317,11 +317,11 @@ function threadView(store: Store, scope: WorkScope, thread: Thread, reading: Thr
 }
 
 /** A thread with the item it is on, as get_items gives it, or that its unit is gone. */
-function threadWithUnit(store: Store, scope: WorkScope, thread: Thread, reading: ThreadReading): Record<string, unknown> {
+function threadWithUnit(store: Store, thread: Thread, reading: ThreadReading): Record<string, unknown> {
   const address = thread.unitId == null ? null : parseUnitId(thread.unitId);
   const isItem = address?.kind === "item" && store.itemState(address.itemId) != null;
   return {
-    ...threadView(store, scope, thread, reading),
+    ...threadView(store, thread, reading),
     ...(isItem ? { item: itemView(store, address.itemId) } : {}),
   };
 }
@@ -453,7 +453,7 @@ interface SentNotes {
 /** An answer as an agent sends it with a write, with what it gives besides its text. */
 type SentAnswer = ThreadAnswer & SentNotes;
 
-function parseAnswers(store: Store, scope: WorkScope, value: unknown, codesVersion: unknown, changes: readonly ItemChange[]): SentAnswer[] {
+function parseAnswers(store: Store, value: unknown, codesVersion: unknown, changes: readonly ItemChange[]): SentAnswer[] {
   if (value == null) return [];
   if (
     !Array.isArray(value) ||
@@ -463,12 +463,12 @@ function parseAnswers(store: Store, scope: WorkScope, value: unknown, codesVersi
   }
   return value.map((entry: { threadId: string; reply: string; findings?: unknown; choices?: unknown; proposal?: unknown }) => {
     const answer = parseReply(store, entry.threadId, entry.reply, codesVersion, changes);
-    return { ...answer, ...parseNotes(store, scope, entry, `The reply to thread ${entry.threadId}`) };
+    return { ...answer, ...parseNotes(store, entry, `The reply to thread ${entry.threadId}`) };
   });
 }
 
 /** A noted unit an agent names: an item by its code, or "Module name/CODE", or its coverage or impact with the stage that holds it. Throws what is wrong. */
-function parseNotedUnit(store: Store, scope: WorkScope, entry: Record<string, unknown>, named: string): { noted: Omit<NotedUnit, "revision">; holder: Store; kind: string | null; register: string } {
+function parseNotedUnit(store: Store, entry: Record<string, unknown>, named: string): { noted: Omit<NotedUnit, "revision">; holder: Scope; kind: string | null; register: string } {
   if (typeof entry.item !== "string" || entry.item.trim().length === 0) throw new UserFacingError(`${named} names no item. Give its code, or "Module name/CODE" for another module's.`);
   const unit = entry.unit ?? "item";
   if (unit !== "item" && unit !== "coverage" && unit !== "impact") throw new UserFacingError(`${named}: unit must be item, coverage or impact.`);
@@ -479,13 +479,13 @@ function parseNotedUnit(store: Store, scope: WorkScope, entry: Record<string, un
   const stage = entry.stage;
   if (typeof stage !== "string" || !store.workflow.isStage(stage)) throw new UserFacingError(`${named}: give the stage that holds the ${unit}.`);
   const noted = { itemId: found.id, unit: { kind: unit, stage } } as const;
-  const holder = holderOf(store, scope, noted);
+  const holder = holderOf(store, noted);
   if (holder?.unitState(notedUnitId(noted)) == null) throw new UserFacingError(`${named}: ${entry.item} has no ${unit} in ${store.workflow.register(stage).label}.`);
   return { noted, holder, kind: null, register: stage };
 }
 
 /** What a noted unit is now, as a note records it. */
-function revisionOfNoted(holder: Store, noted: Omit<NotedUnit, "revision">): string {
+function revisionOfNoted(holder: Scope, noted: Omit<NotedUnit, "revision">): string {
   if (noted.unit == null) return revisionOf(holder.findLinked(noted.itemId)!.version);
   return holder.signingCovers(notedUnitId(noted))!;
 }
@@ -497,7 +497,7 @@ function revisionOfNoted(holder: Store, noted: Omit<NotedUnit, "revision">): str
  * units of the thread's register proposed for signing in one act. Throws every
  * problem at once, so the call changes nothing.
  */
-function parseNotes(store: Store, scope: WorkScope, value: { findings?: unknown; choices?: unknown; proposal?: unknown }, label: string): SentNotes {
+function parseNotes(store: Store, value: { findings?: unknown; choices?: unknown; proposal?: unknown }, label: string): SentNotes {
   const problems: string[] = [];
   const each = <Entry,>(list: unknown, name: string, shape: string, parse: (entry: Record<string, unknown>, named: string) => Entry): Entry[] => {
     if (list == null) return [];
@@ -525,7 +525,7 @@ function parseNotes(store: Store, scope: WorkScope, value: { findings?: unknown;
     return entry.units.map((unitEntry, index): Finding => {
       const unitNamed = `${named}, unit ${index + 1}`;
       if (!isRecord(unitEntry)) throw new UserFacingError(`${unitNamed} must be an object, { item, unit, stage }.`);
-      const { noted, holder, kind, register } = parseNotedUnit(store, scope, unitEntry, unitNamed);
+      const { noted, holder, kind, register } = parseNotedUnit(store, unitEntry, unitNamed);
       const rules =
         kind != null
           ? [store.workflow.publishedRules(kind)]
@@ -538,7 +538,7 @@ function parseNotes(store: Store, scope: WorkScope, value: { findings?: unknown;
     });
   }).flat();
   const choices = each(value.choices, "choices", "{ item, unit, stage, choice }", (entry, named): Choice => {
-    const { noted, holder } = parseNotedUnit(store, scope, entry, named);
+    const { noted, holder } = parseNotedUnit(store, entry, named);
     const choice = typeof entry.choice === "string" ? entry.choice.trim() : "";
     if (choice.length === 0) throw new UserFacingError(`${named}: say what the choice is.`);
     return { ...noted, revision: revisionOfNoted(holder, noted), choice };
@@ -547,7 +547,7 @@ function parseNotes(store: Store, scope: WorkScope, value: { findings?: unknown;
     value.proposal == null
       ? null
       : each(value.proposal, "proposal", "{ item, unit, stage }", (entry, named): ProposedUnit => {
-          const { noted, holder } = parseNotedUnit(store, scope, entry, named);
+          const { noted, holder } = parseNotedUnit(store, entry, named);
           if (holder !== store) throw new UserFacingError(`${named}: a proposal holds only units of the thread's module.`);
           const unitId = notedUnitId(noted);
           return { unitId, covers: store.signingCovers(unitId)! };
@@ -561,7 +561,7 @@ function markOwnWork(store: Store, scope: WorkScope, agentId: AgentId, notes: Se
   const desk = deskOf(scope)?.desk;
   if (desk == null) return notes;
   const own = (noted: Pick<NotedUnit, "itemId" | "unit">) => {
-    const holder = holderOf(store, scope, noted);
+    const holder = holderOf(store, noted);
     return holder != null && desk.tookPartIn(agentId, holder, notedUnitId(noted)) ? { ownWork: true as const } : {};
   };
   return {
@@ -707,7 +707,7 @@ const POINTER_PROPERTY = {
 };
 
 /** One member of a pointer's set, checked against the module as it is before the write and the changes it sends. */
-function parsePointerTarget(store: Store, scope: WorkScope, value: unknown, changes: readonly ItemChange[], label: string): PointerTarget {
+function parsePointerTarget(store: Store, value: unknown, changes: readonly ItemChange[], label: string): PointerTarget {
   if (!isRecord(value)) throw new UserFacingError(`${label} must be an object naming an item, coverage or impact.`);
   const unit = value.unit ?? "item";
   if (unit !== "item" && unit !== "coverage" && unit !== "impact") throw new UserFacingError(`${label}: unit must be item, coverage or impact.`);
@@ -728,13 +728,12 @@ function parsePointerTarget(store: Store, scope: WorkScope, value: unknown, chan
   if ("problem" in named) throw nothing();
   const found = store.holderOf(named.id);
   if (found == null) throw nothing();
-  const moduleName = found.module?.name ?? null;
+  const moduleName = store.otherScopeEntry(found.scope)?.name ?? null;
   if (unit === "item") return { kind: "unit", unit: { module: moduleName, register: found.located.register, unitId: named.id }, name };
   const stage = value.stage;
   if (typeof stage !== "string" || !store.workflow.isStage(stage)) throw nothing();
   const unitId = unit === "coverage" ? coverageUnitId(stage, named.id) : impactUnitId(stage, named.id);
-  const holder = moduleName == null ? store : scope.otherModule?.(moduleName).store;
-  if (holder?.unitState(unitId) == null) throw nothing();
+  if (found.scope.unitState(unitId) == null) throw nothing();
   return { kind: "unit", unit: { module: moduleName, register: stage, unitId }, name };
 }
 
@@ -743,7 +742,7 @@ function parsePointerTarget(store: Store, scope: WorkScope, value: unknown, chan
  * the write and the changes it sends; null when it sent none. Throws what
  * is wrong with it, so the call changes nothing.
  */
-function parsePointer(store: Store, scope: WorkScope, value: unknown, changes: readonly ItemChange[]): Pointer | null {
+function parsePointer(store: Store, value: unknown, changes: readonly ItemChange[]): Pointer | null {
   if (value == null) return null;
   if (!isRecord(value)) throw new UserFacingError("pointTo must be an object with the units to point to and a text.");
   const text = typeof value.text === "string" ? value.text.trim() : "";
@@ -755,7 +754,7 @@ function parsePointer(store: Store, scope: WorkScope, value: unknown, changes: r
   const problems: string[] = [];
   const targets = value.units.flatMap((entry, index): PointerTarget[] => {
     try {
-      return [parsePointerTarget(store, scope, entry, changes, `pointTo unit ${index + 1}`)];
+      return [parsePointerTarget(store, entry, changes, `pointTo unit ${index + 1}`)];
     } catch (error) {
       problems.push(error instanceof Error ? error.message : String(error));
       return [];
@@ -927,7 +926,7 @@ const workflowStateTool: AgentTool = {
         approved: `${summary.approved} of ${summary.total}`,
         signable: summary.signable,
         signedInSet: definition.signedInSet,
-        openThreads: store.threadsOfRegister(register).filter(({ resolution }) => resolution == null).map((thread) => threadView(store, scope, thread, reading)),
+        openThreads: store.threadsOfRegister(register).filter(({ resolution }) => resolution == null).map((thread) => threadView(store, thread, reading)),
       };
     });
     return JSON.stringify({
@@ -1078,7 +1077,7 @@ const threadTool: AgentTool = {
     const threadId = stringArgument(args, "threadId");
     const thread = store.threads.find(({ id }) => id === threadId);
     if (thread == null) throw new UserFacingError(`There is no thread ${threadId}.`);
-    return JSON.stringify(threadWithUnit(store, scope, thread, readingOf(scope, agent)));
+    return JSON.stringify(threadWithUnit(store, thread, readingOf(scope, agent)));
   },
 };
 
@@ -1094,7 +1093,7 @@ const threadsTool: AgentTool = {
   run: (store, args, scope, agent) => {
     const threads = args.register == null ? store.threads : store.threadsOfRegister(registerNamed(store, args.register));
     const reading = readingOf(scope, agent);
-    return JSON.stringify(threads.map((thread) => threadWithUnit(store, scope, thread, reading)));
+    return JSON.stringify(threads.map((thread) => threadWithUnit(store, thread, reading)));
   },
 };
 
@@ -1151,14 +1150,14 @@ const writeTool: AgentTool = {
   run: (store, args, scope, agent) => {
     requireCodesVersion(store, args);
     const changes = parseChanges(store, args.changes);
-    const answers = parseAnswers(store, scope, args.answers, args.codesVersion, changes);
+    const answers = parseAnswers(store, args.answers, args.codesVersion, changes);
     const touched = touchedBy(store, changes);
     const notesProblemsFound = answers.flatMap((answer) => {
       const thread = store.threads.find(({ id }) => id === answer.threadId);
       return thread == null ? [] : notesProblems(store, thread, answer, touched);
     });
     if (notesProblemsFound.length > 0) throw new UserFacingError(notesProblemsFound.join("\n"));
-    const pointer = parsePointer(store, scope, args.pointTo, changes);
+    const pointer = parsePointer(store, args.pointTo, changes);
     const found = deskOf(scope);
     if (found != null && agent != null) {
       const registers = registersChangedBy(store, changes);
@@ -1284,13 +1283,13 @@ const replyTool: AgentTool = {
   },
   run: (store, args, scope, agent) => {
     const reply = parseReply(store, stringArgument(args, "threadId"), stringArgument(args, "text"), args.codesVersion, []);
-    const notes = parseNotes(store, scope, args, "The reply");
+    const notes = parseNotes(store, args, "The reply");
     // What a pointer names by code is named by the codes of the read it comes from.
     if (args.pointTo != null) {
       if (typeof args.codesVersion !== "string") throw new UserFacingError("A reply with pointTo needs the codesVersion of the get_items or get_workflow_state read its codes come from.");
       requireCodesVersion(store, args);
     }
-    const pointer = parsePointer(store, scope, args.pointTo, []);
+    const pointer = parsePointer(store, args.pointTo, []);
     const thread = store.threads.find(({ id }) => id === reply.threadId);
     // Only the agent the thread is assigned to answers it, and only it gives findings; any other agent's message leaves it waiting.
     const answering = thread == null ? null : heldByCaller(scope, agent, thread);

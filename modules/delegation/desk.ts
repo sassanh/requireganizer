@@ -4,7 +4,7 @@ import type { AgentId } from "agents/record";
 import { UserFacingError } from "lib/errors";
 import type { Store } from "store";
 import { uuid } from "utilities";
-import { removalRevision, revisionOf } from "workflow";
+import { removalRevision, revisionOf, type Scope } from "workflow";
 
 import { threadAsks } from "./annotations";
 import {
@@ -208,11 +208,11 @@ export class Desk {
    * counts toward, or made the change an impact is on, which is its item's
    * current version.
    */
-  tookPartIn(agentId: AgentId, store: Store, unitId: string): boolean {
-    const state = store.unitState(unitId);
+  tookPartIn(agentId: AgentId, scope: Scope, unitId: string): boolean {
+    const state = scope.unitState(unitId);
     if (state == null) return false;
     const wrote = (itemId: string) => {
-      const version = store.findLinked(itemId)?.version;
+      const version = scope.findLinked(itemId)?.version;
       return version != null && this.writerOf(itemId, revisionOf(version)) === agentId;
     };
     if (state.kind === "coverage") return state.referencing.some(wrote);

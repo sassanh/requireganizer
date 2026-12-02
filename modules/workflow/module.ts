@@ -5,7 +5,7 @@ import { UserFacingError } from "lib/errors";
 import { uuid } from "utilities";
 
 import { cachedView, keyedView } from "./cachedViews";
-import { type DependencyTarget, type FieldDefinition, itemsFields, type ModuleReader, placedFields, type ReadItem, referenceRuleApplies, referenceRuleCondition, type ShownParts, type Workflow } from "./definition";
+import { type FieldDefinition, itemsFields, type ModuleReader, placedFields, type ReadItem, referenceRuleApplies, referenceRuleCondition, type ShownParts, type Workflow } from "./definition";
 import { codesMatch } from "./fragmentCodes";
 import { fingerprint } from "./hash";
 import {
@@ -137,6 +137,10 @@ export interface Scope {
   locate(id: string): { item: Item; register: string } | null;
   codeOf(id: string): string | null;
   itemStanding(id: string): { approved: boolean; outOfDate: boolean } | null;
+  /** An item of its project: its own, or another scope's; null for none. */
+  findLinked(id: string): LinkedItem | null;
+  unitState(unitId: string): UnitState | null;
+  signingCovers(unitId: string): string | null;
   signable(unitId: string): boolean;
   /** One of its items as every scope names it; null for an item it does not hold. */
   ownItem(id: string): OwnItem | null;
@@ -152,7 +156,7 @@ export interface Scope {
   isClosed(register: string): boolean;
   /** Every register that is complete. */
   readonly completeRegisters: string[];
-  dependentsRefusing(ids: readonly string[], target: DependencyTarget): { dependent: string; on: string }[];
+  dependentsRefusing(ids: readonly string[], place: { register: string; scope: Scope }): { dependent: string; on: string }[];
   /** Items as they would leave it for another scope; throws why they cannot. */
   leaving(ids: readonly string[]): MovedItem[];
   /** A copy of it standing in its place in its project, to try changes on while the project stays as it is. */
@@ -164,6 +168,15 @@ export interface Scope {
   applyChanges(changes: readonly ItemChange[]): { outcome: ChangeOutcome; problems: string[] };
   answerProblem(answers: readonly ThreadAnswer[]): string | null;
   recordCompletions(registers: readonly string[]): void;
+}
+
+/** An item of a project as a scope finds it, with the scope that holds it. */
+export interface LinkedItem {
+  version: ItemVersion;
+  kind: string;
+  register: string;
+  phase: ItemPhase;
+  scope: Scope;
 }
 
 /** What a trial copy of a scope is made with: its project, with the copy in the place of the scope it copies. */
@@ -401,12 +414,6 @@ export interface MoveTarget {
   register: string;
 }
 
-/** How a scope's items stand to the items of `other`: its own for null, the product level's, or another module's. */
-function scopeRelation(other: ProjectScope | null): DependencyTarget["scope"] {
-  if (other == null) return "own";
-  return other.level === "product" ? "product level" : "another module";
-}
-
 /**
  * Record, after each action on the tree of `root` that no other action
  * runs, when each register of `scopes` that it made complete became so:
@@ -612,19 +619,27 @@ export function workflowModuleModel(workflow: Workflow) {
         return located == null ? null : registerCodes(located.register).get(id)!;
       });
 
-      /** Where an item of the project is: its place, and its scope, null for this one; null for none. */
-      function holderOf(id: string): { located: { item: Item; register: string }; module: ProjectScope | null } | null {
+      /** This scope, as the instance its views and actions together make it. */
+      const thisScope = self as unknown as Scope;
+
+      /** Where an item of the project is: its place, and the scope that holds it, this one for its own items; null for none. */
+      function holderOf(id: string): { located: { item: Item; register: string }; scope: Scope } | null {
         const own = locate(id);
-        return own == null ? (project()?.locate(id) ?? null) : { located: own, module: null };
+        if (own != null) return { located: own, scope: thisScope };
+        const place = project()?.locate(id);
+        return place == null ? null : { located: place.located, scope: place.module.scope };
       }
 
       /** An item of the project: this scope's own, or another scope's. */
-      function findLinked(id: string): { version: ItemVersion; kind: string; register: string; phase: ItemPhase; module: ProjectScope | null } | null {
+      function findLinked(id: string): LinkedItem | null {
         const holder = holderOf(id);
         if (holder == null) return null;
         const { item, register } = holder.located;
-        return { version: versionOf(item), kind: item.kind, register, phase: phaseOf(item.removal), module: holder.module };
+        return { version: versionOf(item), kind: item.kind, register, phase: phaseOf(item.removal), scope: holder.scope };
       }
+
+      /** The project's entry for `scope` among its scopes other than this one, by whose name this scope names the items of `scope`, "Name/CODE"; null for this scope, whose items go by their codes alone. */
+      const otherScopeEntry = (scope: Scope): ProjectScope | null => otherScopes().find((entry) => Object.is(entry.scope, scope)) ?? null;
 
       const threadsOfUnit = cachedView(() => {
         const map = new Map<string, Thread[]>();
@@ -680,7 +695,7 @@ export function workflowModuleModel(workflow: Workflow) {
        */
       function derivedDependenciesOf(kind: string, content: ItemContent, register: string, itemId: string | null): string[] {
         const single = singleItemsOf(workflow.kind(kind).dependsOnSingle ?? [], [register]);
-        return [...new Set([...workflow.chosenDependencies(kind, content), ...single, ...workflow.mentionedItems(kind, content)])].filter((id) => id !== itemId);
+        return [...new Set([...workflow.chosenDependencies(kind, content, reader), ...single, ...workflow.mentionedItems(kind, content)])].filter((id) => id !== itemId);
       }
 
       /** Every item an item depends on: those it counts as depending on, then those it lists, each once. */
@@ -754,14 +769,14 @@ export function workflowModuleModel(workflow: Workflow) {
             if (item.basis[linkId] !== revisionOf(linked.version)) {
               reasons.push("changed");
               // The version rested on is still known when it is the one last signed.
-              const signed = linked.module == null ? locate(linkId)?.item.signature?.version : undefined;
+              const signed = linked.scope.locate(linkId)?.item.signature?.version;
               if (signed != null && revisionOf(signed) === item.basis[linkId]) change = { from: signed, to: linked.version };
             }
-            const standing = linked.module == null ? itemStanding(linkId) : linked.module.scope.itemStanding(linkId);
+            const standing = linked.scope.itemStanding(linkId);
             if (standing?.outOfDate === true) reasons.push("out-of-date");
             else if (standing?.approved !== true) reasons.push("not-approved");
           }
-          if (reasons.length > 0) outOfDateCauses.push({ id: linkId, module: linked?.module?.name ?? null, reasons, change });
+          if (reasons.length > 0) outOfDateCauses.push({ id: linkId, module: linked == null ? null : (otherScopeEntry(linked.scope)?.name ?? null), reasons, change });
         }
         const outOfDate = outOfDateCauses.length > 0;
         const openThread = openThreadOf(id);
@@ -1068,7 +1083,7 @@ export function workflowModuleModel(workflow: Workflow) {
         if (linked == null) return "a removed item";
         const shown = field?.type === "items" ? textValue(linked.version.content[field.shows]) : "";
         if (shown !== "") return shown;
-        return linked.module == null ? codeById(id)! : (linked.module.scope.codeOf(id) ?? id);
+        return linked.scope.codeOf(id) ?? id;
       }
 
       function shownParts(kind: string, content: ItemContent): ShownParts {
@@ -1134,6 +1149,7 @@ export function workflowModuleModel(workflow: Workflow) {
         locate,
         holderOf,
         findLinked,
+        otherScopeEntry,
         referencesOf,
         referencesOfVersion,
         dependenciesOf,
@@ -1256,29 +1272,24 @@ export function workflowModuleModel(workflow: Workflow) {
       );
 
       /**
-       * Whether an item of `register` may depend on an item found at `place`,
-       * in a register of this module or of another, or of the product level:
-       * as the kind of its register says, and only as it says.
+       * Whether an item of `register` in this scope may depend on an item in
+       * `place`, a register of this scope, of another module or of the
+       * product level: as the kind of its register says, and only as it says.
        */
-      function mayDependOn(register: string, place: { register: string; module: ProjectScope | null }): boolean {
-        const { module } = place;
-        return workflow.mayDependOn(register, {
-          register: place.register,
-          scope: scopeRelation(module),
-          isStage: (module?.scope.workflow ?? workflow).isStage(place.register),
-        });
+      function mayDependOn(register: string, place: { register: string; scope: Scope }): boolean {
+        return workflow.mayDependOn(register, self.reader, { register: place.register, scope: place.scope.reader, isStage: place.scope.workflow.isStage(place.register) });
       }
 
       /** Every item an item of a register may depend on, of this module, another or the product level, none whose removal is signed or, of this module, proposed. */
       const dependableItems = keyedView(
         (register: string): string[] => [
-          ...workflow.registerIds
-            .filter((candidate) => mayDependOn(register, { register: candidate, module: null }))
+          ...workflow
+            .dependableRegisters(register, self.reader)
             .flatMap((candidate) => self.itemsOf(candidate).filter(({ removal }) => removal == null).map(({ id }) => id)),
           ...self.otherScopes.flatMap((linked) =>
             linked.scope
               .listedItems()
-              .filter((listed) => mayDependOn(register, { register: listed.register, module: linked }))
+              .filter((listed) => mayDependOn(register, { register: listed.register, scope: linked.scope }))
               .map(({ id }) => id),
           ),
         ],
@@ -1419,17 +1430,17 @@ export function workflowModuleModel(workflow: Workflow) {
         mayDependOn,
         dependableItems,
         /**
-         * Each item of this module, other than `ids`, that depends on one of
+         * Each item of this scope, other than `ids`, that depends on one of
          * `ids` and that the kind of its register would not let depend on it
-         * once it is at `target`, with the item it depends on.
+         * once it is in `place`, with the item it depends on.
          */
-        dependentsRefusing(ids: readonly string[], target: DependencyTarget): { dependent: string; on: string }[] {
+        dependentsRefusing(ids: readonly string[], place: { register: string; scope: Scope }): { dependent: string; on: string }[] {
           const moving = new Set(ids);
           return ids.flatMap((id) =>
             (self.linkingItems().get(id) ?? []).flatMap((dependent) => {
               const located = self.locate(dependent);
               if (located == null || moving.has(dependent) || !self.dependenciesOf(located.item).includes(id)) return [];
-              return workflow.mayDependOn(located.register, target) ? [] : [{ dependent, on: id }];
+              return mayDependOn(located.register, place) ? [] : [{ dependent, on: id }];
             }),
           );
         },
@@ -1466,15 +1477,16 @@ export function workflowModuleModel(workflow: Workflow) {
         /** How agents name an item of this module or another, by its code, "Module/CODE" for another's; null once it no longer exists. */
         itemNameOf(id: string): string | null {
           const holder = self.holderOf(id);
-          return holder == null ? null : itemName((holder.module?.scope ?? self).codeOf(id)!, holder.module?.name ?? null);
+          return holder == null ? null : itemName(holder.scope.codeOf(id)!, self.otherScopeEntry(holder.scope)?.name ?? null);
         },
         /** An item that an item, coverage or impact of this module, or a marked mention in its threads or item text, names, of this module or another; null once it no longer exists. */
         namedItem(id: string): NamedItem | null {
           const holder = self.holderOf(id);
           if (holder == null) return null;
-          const { name: givenName, ...item } = (holder.module == null ? ownItem(id) : holder.module.scope.ownItem(id))!;
-          const name = itemName(item.code, holder.module?.name ?? null);
-          return { ...item, id, module: holder.module == null ? null : { id: holder.module.id, name: holder.module.name }, name, shownName: givenName ?? name };
+          const { name: givenName, ...item } = holder.scope.ownItem(id)!;
+          const other = self.otherScopeEntry(holder.scope);
+          const name = itemName(item.code, other?.name ?? null);
+          return { ...item, id, module: other == null ? null : { id: other.id, name: other.name }, name, shownName: givenName ?? name };
         },
       };
     })
@@ -1543,7 +1555,7 @@ export function workflowModuleModel(workflow: Workflow) {
         const dependenciesOf = (id: string): readonly string[] => {
           const holder = self.holderOf(id);
           if (holder == null) return [];
-          return holder.module == null ? self.dependenciesOf(holder.located.item) : holder.module.scope.dependenciesOf(holder.located.item);
+          return holder.scope.dependenciesOf(holder.located.item);
         };
         for (const id of ids) {
           const located = self.locate(id);
@@ -1853,7 +1865,7 @@ export function workflowModuleModel(workflow: Workflow) {
           }
           if (before.has(reference)) return;
           const chosenRegister = expectedKind == null ? null : workflow.registerOfKind(expectedKind);
-          const allowed = chosenRegister != null && workflow.dependableRegisters(register).includes(chosenRegister) ? [chosenRegister] : basis;
+          const allowed = chosenRegister != null && workflow.dependableRegisters(register, self.reader).includes(chosenRegister) ? [chosenRegister] : basis;
           if (!allowed.includes(located.register)) {
             problems.push(
               allowed.length === 0
@@ -1877,7 +1889,7 @@ export function workflowModuleModel(workflow: Workflow) {
             problems.push(`${label} chooses ${code}, but it is not a ${workflow.kind(expectedKind).label.toLowerCase()}.`);
           } else if (before.has(reference)) {
             return;
-          } else if (!self.mayDependOn(register, { register: located.register, module: productLevel })) {
+          } else if (!self.mayDependOn(register, { register: located.register, scope: productLevel.scope })) {
             problems.push(`${label} names ${code}, which no item of this module may depend on.`);
           } else if (phaseOf(located.item.removal) !== "active") {
             problems.push(`${label} names ${code}, which is removed.`);
@@ -2125,10 +2137,9 @@ export function workflowModuleModel(workflow: Workflow) {
           if (target === from) throw new UserFacingError("The items are there already.");
           if (target == null) throw new UserFacingError("That module could not be read.");
           target.scope.trialCopy().putIn(to.register, from.scope.leaving(ids));
-          const isStage = target.scope.workflow.isStage(to.register);
           const problems = scopes.flatMap((holder) =>
             holder.scope
-              .dependentsRefusing(ids, { register: to.register, scope: scopeRelation(holder === target ? null : target), isStage })
+              .dependentsRefusing(ids, { register: to.register, scope: target.scope })
               .map(({ dependent, on }) => `${holder.level === "product" ? "The product level's" : `${holder.name}'s`} ${holder.scope.shownNameOf(dependent) ?? holder.scope.codeOf(dependent)} depends on ${target.scope.shownNameOf(on) ?? on}, which it could no longer depend on there.`),
           );
           if (problems.length > 0) throw new UserFacingError(problems.join("\n"));
