@@ -21,8 +21,7 @@ export interface ModuleReader {
   /** The items of a kind that are neither proposed for removal nor removed. */
   itemsOf(kind: string): ReadItem[];
   /**
-   * The product level, read the same way, for a module of a project that
-   * has one; null for the product level itself, and for a module of a
+   * The product level of the project, read the same way; null for a
    * project without modules.
    */
   readonly productLevel: ModuleReader | null;

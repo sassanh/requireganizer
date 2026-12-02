@@ -2,7 +2,7 @@ import { applySnapshot, getEnv, getParent, getSnapshot, type Instance, types } f
 
 import { type ModuleContent, type ProjectState, sharedWith } from "storage";
 import { PRODUCT_LEVEL_WORKFLOW, type Store, storeModelOf, WORKFLOW } from "store";
-import type { ScopeProject, ProjectScope } from "workflow";
+import { type ProjectScope, type ScopeProject, scopeProject } from "workflow";
 
 import { isOpenable, PRODUCT_LEVEL_ID, PRODUCT_LEVEL_LINKED_NAME } from "./productLevel";
 import { assertModuleNameAvailable, LEGACY_MODULE_ID, listedModules, normalizeModuleName, visibleModules, visibleModuleWithId } from "./registry";
@@ -39,18 +39,17 @@ const ProjectModel = types
     arrangement: types.array(types.string),
   })
   .views(
-    (self): ScopeProject => ({
-      get scopes(): ProjectScope[] {
-        if (!self.modulesEnabled) return [];
-        return [
-          { id: PRODUCT_LEVEL_ID, name: PRODUCT_LEVEL_LINKED_NAME, level: "product", scope: self.productLevel },
-          ...listedModules(self).map((module): ProjectScope => ({ id: module.id, name: module.name, level: "module", scope: module.content })),
-        ];
-      },
-      get inPreview(): boolean {
-        return getEnv<ProjectEnvironment>(self).inPreview;
-      },
-    }),
+    (self): ScopeProject =>
+      scopeProject(
+        () =>
+          self.modulesEnabled
+            ? [
+                { id: PRODUCT_LEVEL_ID, name: PRODUCT_LEVEL_LINKED_NAME, level: "product", scope: self.productLevel },
+                ...listedModules(self).map((module): ProjectScope => ({ id: module.id, name: module.name, level: "module", scope: module.content })),
+              ]
+            : [],
+        () => getEnv<ProjectEnvironment>(self).inPreview,
+      ),
   )
   .views((self) => {
     /** The product level by `PRODUCT_LEVEL_ID`, or a visible module by its id; null for an id that names neither. */

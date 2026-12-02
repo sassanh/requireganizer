@@ -132,6 +132,8 @@ export interface Scope {
   readonly workflow: Workflow;
   /** Its items, as a kind's rules read them. */
   readonly reader: ModuleReader;
+  /** Each of its items by id, with its register. */
+  readonly itemIndex: ReadonlyMap<string, { item: Item; register: string }>;
   locate(id: string): { item: Item; register: string } | null;
   codeOf(id: string): string | null;
   itemStanding(id: string): { approved: boolean; outOfDate: boolean } | null;
@@ -175,9 +177,15 @@ export interface ProjectScope {
   id: string;
   /** What another scope names it by, before the code of one of its items: "Name/CODE". */
   name: string;
-  /** "product" for the product level, whose registers follow a workflow of their own and whose items build on no module's. */
+  /** "product" for the product level, whose registers follow a workflow of their own. */
   level: "product" | "module";
   scope: Scope;
+}
+
+/** Where an item of a project is: the scope holding it, as the project holds it, and its register there. */
+export interface ProjectItemPlace {
+  located: { item: Item; register: string };
+  module: ProjectScope;
 }
 
 /**
@@ -187,8 +195,24 @@ export interface ProjectScope {
 export interface ScopeProject {
   /** Every scope taking part in the project, in the order the page lists them: none while the project has no modules. */
   readonly scopes: readonly ProjectScope[];
+  /** Where an item of any of its scopes is, by its id; null for an id none of them holds. */
+  locate(id: string): ProjectItemPlace | null;
   /** Whether this is an earlier state of the project, shown in a preview, in which nothing is signable. */
   readonly inPreview: boolean;
+}
+
+/** The project holding `scopes`, every item of them found by one index of the whole project. */
+export function scopeProject(scopes: () => readonly ProjectScope[], inPreview: () => boolean): ScopeProject {
+  const index = cachedView(() => new Map(scopes().flatMap((module) => [...module.scope.itemIndex].map(([id, located]): [string, ProjectItemPlace] => [id, { located, module }]))));
+  return {
+    get scopes() {
+      return scopes();
+    },
+    locate: (id) => index().get(id) ?? null,
+    get inPreview() {
+      return inPreview();
+    },
+  };
 }
 
 /** An item a text may mark as mentioned, as the list of items for marked mentions offers and finds it. */
@@ -541,28 +565,18 @@ export function workflowModuleModel(workflow: Workflow) {
       /** A copy of this scope standing in its place in its project, to try changes on while the project stays as it is. */
       function trialCopy(): Scope {
         const live = project();
-        const copy: Scope = model.create(getSnapshot(self), {
-          get project(): ScopeProject | null {
-            return live == null ? null : { scopes: live.scopes.map((entry) => (Object.is(entry.scope, self) ? { ...entry, scope: copy } : entry)), inPreview: live.inPreview };
-          },
-        });
+        const environment: TrialEnvironment = {
+          project: live == null ? null : scopeProject(() => live.scopes.map((entry) => (Object.is(entry.scope, self) ? { ...entry, scope: copy } : entry)), () => live.inPreview),
+        };
+        const copy: Scope = model.create(getSnapshot(self), environment);
         return copy;
       }
 
       /** This scope as its project holds it; null while it takes part in none, such as while the project has no modules. */
       const ownEntry = cachedView((): ProjectScope | null => project()?.scopes.find(({ scope }) => Object.is(scope, self)) ?? null);
 
-      /**
-       * The other scopes whose items this scope's items may depend on and
-       * mention: for a module, the product level and every other module, in
-       * page order; none for the product level, as no item of it builds on a
-       * module.
-       */
-      const linkedScopes = cachedView((): ProjectScope[] => {
-        const scopes = project()?.scopes ?? [];
-        const own = ownEntry();
-        return own == null || own.level === "product" ? [] : scopes.filter((other) => other !== own);
-      });
+      /** The project's scopes other than this one, in page order. */
+      const otherScopes = (): ProjectScope[] => project()?.scopes.filter(({ scope }) => !Object.is(scope, self)) ?? [];
 
       /** The name of the module this is, as the project names it; null for the product level, and while the project has no modules. */
       const ownName = (): string | null => {
@@ -598,18 +612,13 @@ export function workflowModuleModel(workflow: Workflow) {
         return located == null ? null : registerCodes(located.register).get(id)!;
       });
 
-      /** Where an item this scope's items may link to is: its place, and its scope, null for this one or a linked one for a dependency; null for none. */
+      /** Where an item of the project is: its place, and its scope, null for this one; null for none. */
       function holderOf(id: string): { located: { item: Item; register: string }; module: ProjectScope | null } | null {
         const own = locate(id);
-        if (own != null) return { located: own, module: null };
-        for (const linked of linkedScopes()) {
-          const located = linked.scope.locate(id);
-          if (located != null) return { located, module: linked };
-        }
-        return null;
+        return own == null ? (project()?.locate(id) ?? null) : { located: own, module: null };
       }
 
-      /** An item this scope's items may link to: its own, or another scope's for a dependency. */
+      /** An item of the project: this scope's own, or another scope's. */
       function findLinked(id: string): { version: ItemVersion; kind: string; register: string; phase: ItemPhase; module: ProjectScope | null } | null {
         const holder = holderOf(id);
         if (holder == null) return null;
@@ -1036,7 +1045,7 @@ export function workflowModuleModel(workflow: Workflow) {
           return itemsOf(workflow.registerOfKind(kind)).filter((item) => item.kind === kind && item.removal == null).map(readItem);
         },
         get productLevel() {
-          return linkedScopes().find(({ level }) => level === "product")?.scope.reader ?? null;
+          return project()?.scopes.find(({ level }) => level === "product")?.scope.reader ?? null;
         },
       };
 
@@ -1112,12 +1121,16 @@ export function workflowModuleModel(workflow: Workflow) {
           return project();
         },
         trialCopy,
-        /** The other scopes whose items this scope's items may depend on and mention, in page order. */
-        get linkedScopes(): ProjectScope[] {
-          return linkedScopes();
+        /** The project's scopes other than this one, in page order. */
+        get otherScopes(): ProjectScope[] {
+          return otherScopes();
         },
         ownName,
         itemsOf,
+        /** Each of its items by id, with its register. */
+        get itemIndex(): ReadonlyMap<string, { item: Item; register: string }> {
+          return index();
+        },
         locate,
         holderOf,
         findLinked,
@@ -1262,7 +1275,7 @@ export function workflowModuleModel(workflow: Workflow) {
           ...workflow.registerIds
             .filter((candidate) => mayDependOn(register, { register: candidate, module: null }))
             .flatMap((candidate) => self.itemsOf(candidate).filter(({ removal }) => removal == null).map(({ id }) => id)),
-          ...self.linkedScopes.flatMap((linked) =>
+          ...self.otherScopes.flatMap((linked) =>
             linked.scope
               .listedItems()
               .filter((listed) => mayDependOn(register, { register: listed.register, module: linked }))
@@ -1280,7 +1293,7 @@ export function workflowModuleModel(workflow: Workflow) {
        */
       const mentionCandidates = cachedView((): (MentionCandidate & { mentionableInItemText: boolean })[] => [
         ...listedItems().map(({ id, code, name, foundBy, mark, mentionableInItemText }) => ({ id, code, name, foundBy, mark, ownModule: true, mentionableInItemText })),
-        ...self.linkedScopes.flatMap((linked) =>
+        ...self.otherScopes.flatMap((linked) =>
           linked.scope.listedItems().map(({ id, code, name, foundBy, mark, mentionableInItemText }) => ({
             id,
             code: itemName(code, linked.name),
@@ -1331,7 +1344,7 @@ export function workflowModuleModel(workflow: Workflow) {
         dependentsOutOfDate(id: string): { id: string; module: string | null; code: string }[] {
           return [
             ...outOfDateBecauseOf(id).map((dependent) => ({ id: dependent, module: null, code: self.codeOf(dependent)! })),
-            ...self.linkedScopes.flatMap((module) =>
+            ...self.otherScopes.flatMap((module) =>
               module.scope.outOfDateBecauseOf(id).map((dependent) => ({
                 id: dependent,
                 module: module.name,
@@ -1443,7 +1456,7 @@ export function workflowModuleModel(workflow: Workflow) {
           const separator = name.lastIndexOf("/");
           if (otherModules && separator > 0) {
             const [moduleName, code] = [name.slice(0, separator), name.slice(separator + 1)];
-            const linked = self.linkedScopes.find((candidate) => candidate.name === moduleName);
+            const linked = self.otherScopes.find((candidate) => candidate.name === moduleName);
             if (linked == null) return { problem: `there is no other module named ${moduleName}.` };
             const id = linked.scope.itemNamed(code);
             return id == null ? { problem: `${moduleName} has no item ${code}.` } : { id };
@@ -1853,7 +1866,7 @@ export function workflowModuleModel(workflow: Workflow) {
         };
         /** An item an items field that chooses the product level's items too chooses there: of its kind, one the item may depend on, and not removed. */
         const checkOfProductLevel = (reference: string, expectedKind: string, label: string) => {
-          const productLevel = self.linkedScopes.find(({ level }) => level === "product");
+          const productLevel = self.project?.scopes.find(({ level }) => level === "product");
           const located = productLevel?.scope.locate(reference) ?? null;
           if (productLevel == null || located == null) {
             if (!before.has(reference)) problems.push(`${label} names ${self.itemNameOf(reference) ?? reference}, which is not an item of this module or of the product level.`);
