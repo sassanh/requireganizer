@@ -1,5 +1,5 @@
 import { ACCEPTANCE_CRITERIA, ACCEPTANCE_CRITERION } from "requirements-engineering";
-import type { StageDefinition, TextFieldDefinition } from "workflow";
+import { STAGE_REGISTER_KIND, type StageDefinition, type TextFieldDefinition } from "workflow";
 
 import { checkAbstractTest, displayAbstractTest, marksOfAbstractTest, ROW_FIELDS, STEP_FIELDS, THEN_FIELDS } from "./abstractTests";
 import { checkOperation, displayBoundaryStatement, displayOperation } from "./boundary";
@@ -19,7 +19,7 @@ export const TEST_DESIGN_STAGES: readonly StageDefinition[] = [
   {
     id: BOUNDARY,
     label: "Boundary",
-    kind: "stage",
+    registerKind: STAGE_REGISTER_KIND,
     buildsOn: [ACCEPTANCE_CRITERIA],
     signedInSet: { items: true, coveragesAndImpacts: true },
     kinds: [
@@ -108,7 +108,7 @@ export const TEST_DESIGN_STAGES: readonly StageDefinition[] = [
   {
     id: ABSTRACT_TESTS,
     label: "Abstract tests",
-    kind: "stage",
+    registerKind: STAGE_REGISTER_KIND,
     buildsOn: [ACCEPTANCE_CRITERIA, BOUNDARY],
     signedInSet: { items: true, coveragesAndImpacts: true },
     kinds: [

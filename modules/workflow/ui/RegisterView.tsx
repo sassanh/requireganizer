@@ -456,6 +456,7 @@ function RulesDialog({ register, initialKind, onClose }: { register: string; ini
   const definition = workflow.kind(kind);
   const stageKind = workflow.stageKind(kind);
   const published = workflow.publishedRules(kind);
+  const bases = workflow.asStage(register)?.buildsOn ?? [];
   const label = (name: string) => workflow.kind(name).label.toLowerCase();
   const plural = (name: string) => workflow.kind(name).plural.toLowerCase();
   const links = new Set([
@@ -485,9 +486,9 @@ function RulesDialog({ register, initialKind, onClose }: { register: string; ini
         <Typography variant="subtitle1">The question {definition.single ? "it answers" : "each answers"}</Typography>
         <Typography variant="body1" sx={{ fontWeight: 600, mb: 2 }}>{published.question}</Typography>
         <Typography variant="body2" sx={{ mb: 1 }}>
-          {registerDefinition.kind !== "stage" || registerDefinition.buildsOn.length === 0
+          {bases.length === 0
             ? `${registerDefinition.label} builds on no stage.`
-            : `${registerDefinition.label} builds on ${wordList(registerDefinition.buildsOn.map((basis) => workflow.register(basis).label), "and")}.`}
+            : `${registerDefinition.label} builds on ${wordList(bases.map((stage) => workflow.register(stage).label), "and")}.`}
           {` Code ${definition.code}${definition.single ? ", one item only" : ""}.`}
         </Typography>
         {[...links].map((line) => (
@@ -590,7 +591,7 @@ const RegisterView = observer(function RegisterView({ register }: { register: st
   const editable = summary.open !== false && preview == null;
   const stage = workflow.asStage(register);
   /** The stages a closed stage waits for to be complete. */
-  const waitingFor = stage == null || summary.open !== false ? [] : workflow.upstreamStages(stage).filter((upstream) => !module.registerComplete(upstream));
+  const waitingFor = module.waitingFor(register);
   /** The units a preview would remove, which its state lacks, each with the tab it shows in. */
   const removedMarks = (preview?.removed(register) ?? []).map((mark) => ({ mark, tab: tabOf({ kind: mark.unitKind, itemKind: mark.itemKind }) }));
   const firstKind = definition.kinds[0]!.kind;
@@ -621,8 +622,8 @@ const RegisterView = observer(function RegisterView({ register }: { register: st
    * it builds on a stage; and resolved threads.
    */
   const wholeTabs = [
-    ...(definition.kind === "stage" && definition.kinds.some(({ covers }) => (covers ?? []).length > 0) ? [COVERAGES_TAB] : []),
-    ...(definition.kind === "stage" && definition.buildsOn.length > 0 ? [IMPACTS_TAB] : []),
+    ...(stage != null && stage.kinds.some(({ covers }) => (covers ?? []).length > 0) ? [COVERAGES_TAB] : []),
+    ...(stage != null && stage.buildsOn.length > 0 ? [IMPACTS_TAB] : []),
     RESOLVED_TAB,
   ];
   const activeTab = shownTab;

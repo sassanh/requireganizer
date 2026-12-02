@@ -352,7 +352,7 @@ export type UnitState = ItemState | CoverageState | ImpactState;
 
 export interface RegisterSummary {
   register: string;
-  /** For a stage, whether it is open; null for a register of another kind, which is never closed. */
+  /** For a stage, whether it is open; null for a register of another register kind, which is never closed. */
   open: boolean | null;
   progress: RegisterProgress;
   approved: number;
@@ -849,7 +849,7 @@ export function workflowModuleModel(workflow: Workflow) {
         return keyedView((register: string): State[] => derived(register).map(({ unitId }) => one(unitId)!), comparer.shallow);
       }
 
-      /** A stage's coverages, derived together: each rests on which of the stage's items reference what; none for a register of another kind. */
+      /** A stage's coverages, derived together: each rests on which of the stage's items reference what; none for a register of another register kind. */
       const derivedCoverages = keyedView((register: string): CoverageState[] => {
         const referencingIndex = new Map<string, Item[]>();
         for (const item of activeItems(register)) {
@@ -899,7 +899,7 @@ export function workflowModuleModel(workflow: Workflow) {
        * A stage's impacts, derived together from what it took in and the
        * threads on it. A stage holding no item that is not removed asks for
        * none: nothing in it can rely on a change; nor does a register of
-       * another kind.
+       * another register kind.
        */
       const derivedImpacts = keyedView((register: string): ImpactState[] => {
         if (!workflow.isStage(register) || countedItems(register).length === 0) return [];
@@ -973,14 +973,17 @@ export function workflowModuleModel(workflow: Workflow) {
       );
 
       /**
-       * Whether a register is closed: a stage while a stage it builds on,
-       * directly or through other stages, is not complete. A register of
-       * another kind is never closed.
+       * The stages a register waits for to be complete: for a stage, those it
+       * builds on, directly or through other stages, that are not complete.
+       * A register of another register kind waits for none.
        */
-      const isClosed = keyedView((register: string): boolean => {
+      const waitingFor = keyedView((register: string): readonly string[] => {
         const stage = workflow.asStage(register);
-        return stage != null && !workflow.upstreamStages(stage).every((upstream) => registerComplete(upstream));
-      });
+        return stage == null ? [] : workflow.upstreamStages(stage).filter((upstream) => !registerComplete(upstream));
+      }, comparer.shallow);
+
+      /** Whether a register is closed: while it waits for a stage. */
+      const isClosed = keyedView((register: string): boolean => waitingFor(register).length > 0);
 
       function unitState(unitId: string): UnitState | null {
         const address = parseUnitId(unitId);
@@ -1183,6 +1186,7 @@ export function workflowModuleModel(workflow: Workflow) {
         /** Whether a register holds an item that is not removed: only then does what a stage took in count. */
         holdsItems: (register: string) => countedItems(register).length > 0,
         registerComplete,
+        waitingFor,
         isClosed,
         unitState,
         signable,
@@ -1274,10 +1278,10 @@ export function workflowModuleModel(workflow: Workflow) {
       /**
        * Whether an item of `register` in this scope may depend on an item in
        * `place`, a register of this scope, of another module or of the
-       * product level: as the kind of its register says, and only as it says.
+       * product level: as the register kind of its register says, and only as it says.
        */
       function mayDependOn(register: string, place: { register: string; scope: Scope }): boolean {
-        return workflow.mayDependOn(register, self.reader, { register: place.register, scope: place.scope.reader, isStage: place.scope.workflow.isStage(place.register) });
+        return workflow.mayDependOn(register, self.reader, { register: place.scope.workflow.register(place.register), scope: place.scope.reader });
       }
 
       /** Every item an item of a register may depend on, of this module, another or the product level, none whose removal is signed or, of this module, proposed. */
@@ -1431,7 +1435,7 @@ export function workflowModuleModel(workflow: Workflow) {
         dependableItems,
         /**
          * Each item of this scope, other than `ids`, that depends on one of
-         * `ids` and that the kind of its register would not let depend on it
+         * `ids` and that the register kind of its register would not let depend on it
          * once it is in `place`, with the item it depends on.
          */
         dependentsRefusing(ids: readonly string[], place: { register: string; scope: Scope }): { dependent: string; on: string }[] {
@@ -1674,12 +1678,8 @@ export function workflowModuleModel(workflow: Workflow) {
       }
 
       function requireOpen(register: string, doing: string): void {
-        const stage = workflow.asStage(register);
-        if (stage != null && self.isClosed(register)) {
-          const waitingFor = workflow
-            .upstreamStages(stage)
-            .filter((upstream) => !self.registerComplete(upstream))
-            .map((upstream) => workflow.register(upstream).label);
+        const waitingFor = self.waitingFor(register).map((upstream) => workflow.register(upstream).label);
+        if (waitingFor.length > 0) {
           throw new UserFacingError(
             `${workflow.register(register).label} is closed to ${doing} until ${waitingFor.join(" and ")} ${waitingFor.length === 1 ? "is" : "are"} complete.`,
           );
@@ -1689,8 +1689,8 @@ export function workflowModuleModel(workflow: Workflow) {
       /**
        * A write to a stage takes in every item of the stages it builds on that
        * the stage has not taken in yet; a write to a stage that held no item
-       * takes each in afresh, as it is now. A register of another kind takes
-       * in nothing.
+       * takes each in afresh, as it is now. A register of another register
+       * kind takes in nothing.
        */
       function takeIn(register: string, afresh: boolean): void {
         const stage = workflow.asStage(register);

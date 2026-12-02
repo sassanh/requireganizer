@@ -1,4 +1,4 @@
-import { type FieldDefinition, type StageDefinition, type TextFieldDefinition } from "workflow";
+import { type FieldDefinition, STAGE_REGISTER_KIND, type StageDefinition, type TextFieldDefinition } from "workflow";
 
 export const MODULE_OVERVIEW = "module-overview";
 export const CAPABILITIES = "capabilities";
@@ -60,7 +60,7 @@ export const REQUIREMENTS_ENGINEERING_STAGES: readonly StageDefinition[] = [
   {
     id: MODULE_OVERVIEW,
     label: "Module Overview",
-    kind: "stage",
+    registerKind: STAGE_REGISTER_KIND,
     buildsOn: [],
     signedInSet: { items: false, coveragesAndImpacts: false },
     kinds: [
@@ -80,7 +80,7 @@ export const REQUIREMENTS_ENGINEERING_STAGES: readonly StageDefinition[] = [
   {
     id: CAPABILITIES,
     label: "Capabilities",
-    kind: "stage",
+    registerKind: STAGE_REGISTER_KIND,
     buildsOn: [MODULE_OVERVIEW],
     signedInSet: { items: false, coveragesAndImpacts: false },
     kinds: [
@@ -104,7 +104,7 @@ export const REQUIREMENTS_ENGINEERING_STAGES: readonly StageDefinition[] = [
   {
     id: FEATURES_AND_TARGET_USERS,
     label: "Features and Target Users",
-    kind: "stage",
+    registerKind: STAGE_REGISTER_KIND,
     buildsOn: [CAPABILITIES],
     signedInSet: { items: false, coveragesAndImpacts: false },
     kinds: [
@@ -150,7 +150,7 @@ export const REQUIREMENTS_ENGINEERING_STAGES: readonly StageDefinition[] = [
   {
     id: NEEDS,
     label: "Needs",
-    kind: "stage",
+    registerKind: STAGE_REGISTER_KIND,
     buildsOn: [FEATURES_AND_TARGET_USERS],
     signedInSet: { items: false, coveragesAndImpacts: true },
     kinds: [
@@ -216,7 +216,7 @@ export const REQUIREMENTS_ENGINEERING_STAGES: readonly StageDefinition[] = [
   {
     id: REQUIREMENTS,
     label: "Requirements",
-    kind: "stage",
+    registerKind: STAGE_REGISTER_KIND,
     buildsOn: [NEEDS],
     signedInSet: { items: true, coveragesAndImpacts: true },
     kinds: [
@@ -258,7 +258,7 @@ export const REQUIREMENTS_ENGINEERING_STAGES: readonly StageDefinition[] = [
   {
     id: ACCEPTANCE_CRITERIA,
     label: "Acceptance Criteria",
-    kind: "stage",
+    registerKind: STAGE_REGISTER_KIND,
     buildsOn: [REQUIREMENTS],
     signedInSet: { items: true, coveragesAndImpacts: true },
     kinds: [

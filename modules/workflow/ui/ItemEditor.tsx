@@ -284,7 +284,7 @@ export interface EditorTarget {
  * and stays readable beside it, or over the whole screen on a narrow one:
  * a new one of `kind`, or a change to `itemId`.
  * Its fields come from its kind, its references from the stages its stage
- * builds on, and its dependencies from the items the kind of its register
+ * builds on, and its dependencies from the items the register kind of its register
  * lets it depend on.
  */
 const ItemEditor = observer(function ItemEditor({
