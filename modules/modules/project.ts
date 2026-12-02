@@ -2,7 +2,7 @@ import { applySnapshot, getEnv, getParent, getSnapshot, type Instance, types } f
 
 import { type ModuleContent, type ProjectState, sharedWith } from "storage";
 import { PRODUCT_LEVEL_WORKFLOW, type Store, storeModelOf, WORKFLOW } from "store";
-import type { OwnerProject, ProjectOwner } from "workflow";
+import type { ScopeProject, ProjectScope } from "workflow";
 
 import { isOpenable, PRODUCT_LEVEL_ID, PRODUCT_LEVEL_LINKED_NAME } from "./productLevel";
 import { assertModuleNameAvailable, LEGACY_MODULE_ID, listedModules, normalizeModuleName, visibleModules, visibleModuleWithId } from "./registry";
@@ -27,7 +27,7 @@ interface ProjectEnvironment {
 /**
  * The open project as one live store: the product level and every module,
  * each following its own workflow, and the order the spec owner arranged
- * the modules in, which is no part of the project's state. Each owner of
+ * the modules in, which is no part of the project's state. Each scope of
  * items reads the others within it.
  */
 const ProjectModel = types
@@ -39,12 +39,12 @@ const ProjectModel = types
     arrangement: types.array(types.string),
   })
   .views(
-    (self): OwnerProject => ({
-      get owners(): ProjectOwner[] {
+    (self): ScopeProject => ({
+      get scopes(): ProjectScope[] {
         if (!self.modulesEnabled) return [];
         return [
-          { id: PRODUCT_LEVEL_ID, name: PRODUCT_LEVEL_LINKED_NAME, level: "product", owner: self.productLevel },
-          ...listedModules(self).map((module): ProjectOwner => ({ id: module.id, name: module.name, level: "module", owner: module.content })),
+          { id: PRODUCT_LEVEL_ID, name: PRODUCT_LEVEL_LINKED_NAME, level: "product", scope: self.productLevel },
+          ...listedModules(self).map((module): ProjectScope => ({ id: module.id, name: module.name, level: "module", scope: module.content })),
         ];
       },
       get inPreview(): boolean {
@@ -54,27 +54,27 @@ const ProjectModel = types
   )
   .views((self) => {
     /** The product level by `PRODUCT_LEVEL_ID`, or a visible module by its id; null for an id that names neither. */
-    const ownerWithId = (id: string): Store | null => (id === PRODUCT_LEVEL_ID ? self.productLevel : (visibleModuleWithId(self, id)?.content ?? null));
+    const scopeWithId = (id: string): Store | null => (id === PRODUCT_LEVEL_ID ? self.productLevel : (visibleModuleWithId(self, id)?.content ?? null));
     /** What the page can show for an id: a visible module, or the product level while the project has modules turned on; null for any other. */
-    const openableOwner = (id: string): Store | null => (isOpenable(self, id) ? ownerWithId(id) : null);
+    const openableScope = (id: string): Store | null => (isOpenable(self, id) ? scopeWithId(id) : null);
     return {
       /** The modules that are not archived, in the order the spec owner arranged them: the one order every list of modules shows. */
       get listedModules(): ModuleNode[] {
         return listedModules(self);
       },
       /** The product level and every module, archived ones included. */
-      get allOwners(): Store[] {
+      get allScopes(): Store[] {
         return [self.productLevel, ...self.modules.map(({ content }) => content)];
       },
-      ownerWithId,
-      openableOwner,
+      scopeWithId,
+      openableScope,
       /** What the page shows for `id`: what it names where the project can show it, else the first listed module. */
-      shownOwner(id: string | null): Store {
-        return (id == null ? null : openableOwner(id)) ?? listedModules(self)[0]!.content;
+      shownScope(id: string | null): Store {
+        return (id == null ? null : openableScope(id)) ?? listedModules(self)[0]!.content;
       },
-      /** The id of an owner of this project: the product level's, or its module's. */
-      idOf(owner: Store): string {
-        return owner === self.productLevel ? PRODUCT_LEVEL_ID : getParent<ModuleNode>(owner).id;
+      /** The id of a scope of this project: the product level's, or its module's. */
+      idOf(scope: Store): string {
+        return scope === self.productLevel ? PRODUCT_LEVEL_ID : getParent<ModuleNode>(scope).id;
       },
       /** The project's state: what is stored, exported, compared and brought back. */
       get state(): ProjectState {

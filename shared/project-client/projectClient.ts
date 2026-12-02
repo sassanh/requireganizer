@@ -83,9 +83,9 @@ function receivedModules(sent: readonly SentModuleEntry[], heldContent: (moduleI
   });
 }
 
-/** The session as a client shows it: the view the host sent, with the project store the client holds and the owner of it the view names as shown. */
+/** The session as a client shows it: the view the host sent, with the project store the client holds and the scope of it the view names as shown. */
 function snapshotFrom(view: SessionView, store: ProjectStore): ProjectSessionSnapshot {
-  const shown = store.openableOwner(view.shownId);
+  const shown = store.openableScope(view.shownId);
   if (shown == null) throw new Error(`The project host shows ${view.shownId}, which the project it sent does not hold.`);
   return { ...view, store, shown };
 }
@@ -205,7 +205,7 @@ export class ProjectClient {
     // Until the host's first event arrives, actions on this blank replica
     // name a store the host never holds, so they are refused.
     this.replica = this.createReplica("", { ...blankProjectState(), arrangement: [] });
-    this.view = { status: "idle", activeProject: null, persistenceError: null, outsideChange: null, shownId: this.replica.idOf(this.replica.shownOwner(null)) };
+    this.view = { status: "idle", activeProject: null, persistenceError: null, outsideChange: null, shownId: this.replica.idOf(this.replica.shownScope(null)) };
     this.snapshot = snapshotFrom(this.view, this.replica);
     this.persistence = this.remotePersistence();
   }
@@ -352,7 +352,7 @@ export class ProjectClient {
   switchModule = (id: string): Promise<boolean> => {
     const preview = this.preview;
     if (preview == null) return this.request("switchModule", id);
-    const shown = preview.store.openableOwner(id);
+    const shown = preview.store.openableScope(id);
     if (shown != null) {
       this.preview = { ...preview, shown };
       this.publishSnapshot();
@@ -498,7 +498,7 @@ export class ProjectClient {
   };
 
   /** The model of a module, or of the product level by `PRODUCT_LEVEL_ID`, of what the client shows, the shown one included; null for one it holds none of. */
-  moduleStore = (moduleId: string): Store | null => (this.preview?.store ?? this.replica).ownerWithId(moduleId);
+  moduleStore = (moduleId: string): Store | null => (this.preview?.store ?? this.replica).scopeWithId(moduleId);
 
   makeRestorePoint = (name: string): Promise<void> => this.request("makeRestorePoint", name);
 
@@ -680,7 +680,7 @@ export class ProjectClient {
       false,
     );
     const kept = this.preview;
-    this.preview = { target, difference, store, shown: store.shownOwner(shownId) };
+    this.preview = { target, difference, store, shown: store.shownScope(shownId) };
     if (kept?.target !== target || kept.difference !== difference) this.shownPreview = { target, difference };
     this.publishSnapshot();
   }

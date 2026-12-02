@@ -189,17 +189,17 @@ export class ProjectHost implements HostEndpoint {
         const { name } = call;
         if (!isPageAction(name)) throw new Error(`${name} is not an action the page takes.`);
         const assignTo = call.assignTo ?? null;
-        const { owner, moduleId } = this.ownerOf(call);
-        this.delegation.clearStoreAction(owner, moduleId, name, call.args, call.confirmed ?? [], assignTo);
+        const { scope, moduleId } = this.scopeOf(call);
+        this.delegation.clearStoreAction(scope, moduleId, name, call.args, call.confirmed ?? [], assignTo);
         // The register is read before the action, which may remove the unit it starts from, such as a signed removal.
-        const register = call.focusMove == null ? null : (owner.unitState(call.focusMove.from)?.register ?? null);
+        const register = call.focusMove == null ? null : (scope.unitState(call.focusMove.from)?.register ?? null);
         let focusMovedTo: FocusPlace | null = null;
         // The arguments come as the page sent them; the action refuses what it cannot take.
-        const result: unknown = session.change(PAGE_ACTION_KINDS[name], () => Reflect.apply(owner[name], owner, call.args), "spec owner", () => {
-          focusMovedTo = this.focusAfter(call, owner, moduleId, register);
+        const result: unknown = session.change(PAGE_ACTION_KINDS[name], () => Reflect.apply(scope[name], scope, call.args), "spec owner", () => {
+          focusMovedTo = this.focusAfter(call, scope, moduleId, register);
           return focusMovedTo;
         });
-        this.delegation.storeActionDone(owner, moduleId, name, call.args, result, assignTo);
+        this.delegation.storeActionDone(scope, moduleId, name, call.args, result, assignTo);
         return { result, focusMovedTo };
       },
       runPersistence: (call) => this.runPersistence(call),
@@ -314,24 +314,24 @@ export class ProjectHost implements HostEndpoint {
   }
 
   /** The product level or the module a store action is addressed to, with its id. */
-  private ownerOf(call: StoreActionCall): { owner: Store; moduleId: string } {
+  private scopeOf(call: StoreActionCall): { scope: Store; moduleId: string } {
     const observed = this.observed;
     if (observed == null || observed.id !== call.store) {
       throw new Error("The project changed before the action reached it.");
     }
     const target = resolveAddress(observed.store, call.address);
-    const owner = observed.store.allOwners.find((candidate) => candidate === target);
-    if (owner == null) {
+    const scope = observed.store.allScopes.find((candidate) => candidate === target);
+    if (scope == null) {
       throw new Error("What the action was meant for no longer exists.");
     }
-    return { owner, moduleId: observed.store.idOf(owner) };
+    return { scope, moduleId: observed.store.idOf(scope) };
   }
 
-  /** Where a store action on `owner` that moves the focus within `register` moved it, read once it ran; null for one that does not. */
-  private focusAfter(call: StoreActionCall, owner: Store, moduleId: string, register: string | null): FocusPlace | null {
+  /** Where a store action on `scope` that moves the focus within `register` moved it, read once it ran; null for one that does not. */
+  private focusAfter(call: StoreActionCall, scope: Store, moduleId: string, register: string | null): FocusPlace | null {
     const { focusMove } = call;
     if (focusMove == null) return null;
-    const unitId = owner.unitAfterSigning(focusMove);
+    const unitId = scope.unitAfterSigning(focusMove);
     return register == null || unitId == null ? null : { moduleId, register, unitId };
   }
 

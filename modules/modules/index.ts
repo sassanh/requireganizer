@@ -3,7 +3,7 @@ export {
   PRODUCT_LEVEL_ID,
   PRODUCT_LEVEL_LINKED_NAME,
   PRODUCT_LEVEL_NAME,
-  ownerIdsInPageOrder,
+  scopeIdsInPageOrder,
   workflowOf,
 } from "./productLevel";
 export { blankProjectState, createProjectStore, type ProjectStore, takeState } from "./project";

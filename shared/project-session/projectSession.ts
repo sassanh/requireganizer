@@ -14,8 +14,8 @@ import {
   type ListedSteps,
   type LiveStoreOf,
   type ModelNowOf,
-  type OwnerRank,
-  ownerRankOf,
+  type ScopeRank,
+  scopeRankOf,
   parseHistory,
   type PreviewTarget,
   type ProjectHistory,
@@ -30,7 +30,7 @@ import {
   createProjectStore,
   isOpenable,
   listedModules,
-  ownerIdsInPageOrder,
+  scopeIdsInPageOrder,
   parseModuleArrangement,
   type ProjectStore,
   takeState,
@@ -71,7 +71,7 @@ export const PROJECT_SAVE_DEBOUNCE_MS = 800;
 export type ProjectSessionStatus = "idle" | "loading" | "failed" | "elsewhere" | "ready";
 
 /**
- * The project store a session holds and the owner in it the page shows: a
+ * The project store a session holds and the scope in it the page shows: a
  * visible module, or the product level while the project has modules.
  */
 export interface ShownProject {
@@ -87,7 +87,7 @@ export interface ShownProject {
  * it, and a ready session has the project's store to render, and where the
  * project is in its history. A ready project whose stored project changed
  * outside the session names that change until the spec owner chooses which
- * of the two to keep. Every one has a store and the owner of it shown, which
+ * of the two to keep. Every one has a store and the scope of it shown, which
  * until a project is ready are a blank project's or the last project's.
  */
 export type ProjectSessionSnapshot = ShownProject & { shownId: string } & (
@@ -128,7 +128,7 @@ type ReadStoredProject =
 /** A project store of `state`, its modules in `arrangement`, showing what `shownId` names where the state can show it, else its first listed module. */
 function shownProject(state: ProjectState, arrangement: readonly string[], shownId: string | null): ShownProject {
   const store = createProjectStore(state, arrangement);
-  return { store, shown: store.shownOwner(shownId) };
+  return { store, shown: store.shownScope(shownId) };
 }
 
 interface PendingOverviewSeed {
@@ -181,7 +181,7 @@ type ReadySessionState = ShownProject & {
   persistenceNotices: PersistenceNotices;
 };
 
-/** The store and the owner shown of a state, which a session keeps showing as its status moves on. */
+/** The store and the scope shown of a state, which a session keeps showing as its status moves on. */
 function shownOf({ store, shown }: ShownProject): ShownProject {
   return { store, shown };
 }
@@ -344,7 +344,7 @@ interface RestorePointPieces {
  * it is shown, the history of changes and the pieces of its states, and the
  * pending project write. Framework-free so a later phase can host the same
  * orchestration in a local Node process or a Durable Object. Subscribers
- * observe changes to the session (store, shown owner, project, persistence
+ * observe changes to the session (store, shown scope, project, persistence
  * error), not every store mutation.
  */
 export class ProjectSession {
@@ -626,24 +626,24 @@ export class ProjectSession {
   };
 
   /** The order the page shows the product level and the open project's modules in. */
-  private ownerRank(): OwnerRank {
+  private scopeRank(): ScopeRank {
     const store = this.readyState()?.store;
-    return ownerRankOf(ownerIdsInPageOrder(store == null ? [] : store.listedModules.map(({ id }) => id)));
+    return scopeRankOf(scopeIdsInPageOrder(store == null ? [] : store.listedModules.map(({ id }) => id)));
   }
 
   /** The models the session shows of the open project, for the versions of the product level and the modules they hold. */
   private liveStores(): LiveStoreOf {
     const now = this.modelsNow();
-    return (owner) => {
-      const live = now(owner.id);
-      return live != null && this.pieces.namesContent(owner, moduleContentOf(live)) ? live : null;
+    return (scope) => {
+      const live = now(scope.id);
+      return live != null && this.pieces.namesContent(scope, moduleContentOf(live)) ? live : null;
     };
   }
 
   /** The models of the open project's product level and modules now, by id, which name its units and items. */
   private modelsNow(): ModelNowOf {
     const store = this.readyState()?.store;
-    return (moduleId) => store?.ownerWithId(moduleId) ?? null;
+    return (moduleId) => store?.scopeWithId(moduleId) ?? null;
   }
 
   /**
@@ -759,7 +759,7 @@ export class ProjectSession {
     this.unsubscribeStore?.();
     const { store } = state;
     const stopWriting = onSnapshot(store, () => this.scheduleWrite());
-    const stopRecording = recordCompletions(store, () => store.allOwners);
+    const stopRecording = recordCompletions(store, () => store.allScopes);
     this.unsubscribeStore = () => {
       stopWriting();
       stopRecording();
@@ -1358,7 +1358,7 @@ export class ProjectSession {
     this.dropPendingWrite();
     this.keeper.prepareMove(move, this.liveStores());
     this.showState(state.project, shown);
-    const focus = this.keeper.commitMove(move, this.liveStores(), this.ownerRank());
+    const focus = this.keeper.commitMove(move, this.liveStores(), this.scopeRank());
     this.focus = focus ?? this.focus;
     this.scheduleWrite();
     this.publish();
@@ -1559,7 +1559,7 @@ export class ProjectSession {
   /** Show a visible module, or the product level by `PRODUCT_LEVEL_ID` while modules are enabled, in place of what is shown; false for an id that names neither. */
   switchModule = (id: string): boolean => {
     const state = this.readyState();
-    const shown = state?.store.openableOwner(id) ?? null;
+    const shown = state?.store.openableScope(id) ?? null;
     if (state == null || shown == null) return false;
     if (shown === state.shown) return true;
     this.state = { ...state, shown };

@@ -6,7 +6,7 @@ import { modelKinds } from "./kinds";
 /** The kind of register a model is: an entry depends only on entries of its own model and of the product-wide model. */
 export const MODEL_REGISTER_KIND: RegisterKind = {
   name: "domain model",
-  dependencies: [{ registers: "own", owners: ["own", "product level"] }],
+  dependencies: [{ registers: "own", scopes: ["own", "product level"] }],
 };
 
 /** A model register: a module's own model, or the product-wide model. */

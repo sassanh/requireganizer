@@ -1,4 +1,4 @@
-import { comparePlaceKeys, type FocusPlace, inPageOrder, type OwnerRank, placeKey, type StateDifference, type UnitPlace } from "history";
+import { comparePlaceKeys, type FocusPlace, inPageOrder, type ScopeRank, placeKey, type StateDifference, type UnitPlace } from "history";
 import type { PreviewMarks, RemovedUnitMark, ThreadMark, UnitMark } from "workflow/ui";
 export { shownWithRemoved } from "workflow/ui";
 
@@ -69,7 +69,7 @@ export function adjacentMark(
   difference: StateDifference,
   focus: FocusPlace | null,
   direction: 1 | -1,
-  rankOf: OwnerRank,
+  rankOf: ScopeRank,
   positionOf: (place: UnitPlace) => number,
 ): UnitPlace | null {
   const marks = inPageOrder<UnitPlace>(

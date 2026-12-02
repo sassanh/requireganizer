@@ -29,21 +29,21 @@ export function sameFocusPlace(left: FocusPlace | null, right: FocusPlace | null
 }
 
 /** The place of the product level or of a module, by its id, in the order the page shows them; lower comes first. */
-export type OwnerRank = (ownerId: string) => number;
+export type ScopeRank = (scopeId: string) => number;
 
-/** The rank of each owner `owners` names, in the order the page shows them, and of any other after them, such as a module only an earlier state holds. */
-export function ownerRankOf(owners: readonly string[]): OwnerRank {
-  const places = new Map(owners.map((id, index) => [id, index]));
-  return (ownerId) => places.get(ownerId) ?? owners.length;
+/** The rank of each scope `scopes` names, in the order the page shows them, and of any other after them, such as a module only an earlier state holds. */
+export function scopeRankOf(scopes: readonly string[]): ScopeRank {
+  const places = new Map(scopes.map((id, index) => [id, index]));
+  return (scopeId) => places.get(scopeId) ?? scopes.length;
 }
 
 /**
- * A place's key in the order the page shows places: its owner's rank, its
- * register's place in its owner's workflow, then, for a unit, its position
+ * A place's key in the order the page shows places: its scope's rank, its
+ * register's place in its scope's workflow, then, for a unit, its position
  * among its register's units, which `positionOf` gives. A register itself
  * comes before its units.
  */
-export function placeKey<Place extends FocusPlace>(place: Place, rankOf: OwnerRank, positionOf: (place: Place & { unitId: string }) => number): number[] {
+export function placeKey<Place extends FocusPlace>(place: Place, rankOf: ScopeRank, positionOf: (place: Place & { unitId: string }) => number): number[] {
   const key = [rankOf(place.moduleId), workflowOf(place.moduleId).registerIds.indexOf(place.register)];
   return place.unitId == null ? key : [...key, positionOf({ ...place, unitId: place.unitId })];
 }
@@ -55,7 +55,7 @@ export function comparePlaceKeys(left: readonly number[], right: readonly number
 }
 
 /** Places in the order the page shows them, by `placeKey`; places of one key keep their order. */
-export function inPageOrder<Place extends FocusPlace>(places: readonly Place[], rankOf: OwnerRank, positionOf: (place: Place & { unitId: string }) => number): Place[] {
+export function inPageOrder<Place extends FocusPlace>(places: readonly Place[], rankOf: ScopeRank, positionOf: (place: Place & { unitId: string }) => number): Place[] {
   return places
     .map((place) => ({ place, key: placeKey(place, rankOf, positionOf) }))
     .sort((left, right) => comparePlaceKeys(left.key, right.key))

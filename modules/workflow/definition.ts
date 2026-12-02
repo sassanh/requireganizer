@@ -300,18 +300,18 @@ export interface StageItemKindDefinition extends ItemKindDefinition {
  * depending item is: its own module, or the product level for an item of
  * the product level; the product level; or another module.
  */
-export type DependencyOwner = "own" | "product level" | "another module";
+export type DependencyScope = "own" | "product level" | "another module";
 
-/** Which registers of those owners: the one of the depending item's register, or every register of a kind other than stage. */
+/** Which registers of those scopes: the one of the depending item's register, or every register of a kind other than stage. */
 export type DependableRegisters = "own" | "not stages";
 
 /** Which registers an item of a stage may depend on: also the stages its stage builds on, directly or through other stages. */
 type StageDependableRegisters = DependableRegisters | "own or built on";
 
-/** One place an item of a register may depend on items of: registers of some owners. */
+/** One place an item of a register may depend on items of: registers of some scopes. */
 export interface DependencyPlace<Registers extends string = DependableRegisters> {
   registers: Registers;
-  owners: readonly DependencyOwner[];
+  scopes: readonly DependencyScope[];
 }
 
 /** A kind of register other than stage, as a module defines it: what the items of its registers may depend on. */
@@ -357,13 +357,13 @@ export type RegisterDefinition = StageDefinition | OtherRegisterDefinition;
 
 /** What an item of a stage may depend on: the stage kind's answer to which items its registers' items may depend on. */
 const STAGE_DEPENDENCIES: readonly DependencyPlace<StageDependableRegisters>[] = [
-  { registers: "not stages", owners: ["own", "product level"] },
-  { registers: "own", owners: ["own"] },
-  { registers: "own or built on", owners: ["another module", "product level"] },
+  { registers: "not stages", scopes: ["own", "product level"] },
+  { registers: "own", scopes: ["own"] },
+  { registers: "own or built on", scopes: ["another module", "product level"] },
 ];
 
-/** How a published rule names an owner. */
-const OWNER_WORDS: Record<DependencyOwner, string> = {
+/** How a published rule names a scope. */
+const SCOPE_WORDS: Record<DependencyScope, string> = {
   own: "its own module",
   "product level": "the product level",
   "another module": "another module",
@@ -390,7 +390,7 @@ function dependencyLimit(name: string, places: readonly DependencyPlace<StageDep
         return `its own ${name} or a stage it builds on, directly or through other stages`;
     }
   };
-  const clauses = places.map(({ registers, owners }) => `${registersWords(registers)}, of ${listed(owners.map((owner) => OWNER_WORDS[owner]), ", ", " or ")}`);
+  const clauses = places.map(({ registers, scopes }) => `${registersWords(registers)}, of ${listed(scopes.map((scope) => SCOPE_WORDS[scope]), ", ", " or ")}`);
   return `an item of a ${name} may depend only on an item of ${listed(clauses, "; ", "; or ")}`;
 }
 
@@ -545,7 +545,7 @@ export function defineWorkflow(definition: WorkflowDefinition): WorkflowDefiniti
  */
 export interface DependencyTarget {
   register: string;
-  owner: DependencyOwner;
+  scope: DependencyScope;
   isStage: boolean;
 }
 
@@ -592,8 +592,8 @@ export class Workflow {
 
   /** Whether an item of `register` may depend on an item at `target`, as the kind of its register says. */
   mayDependOn(register: string, target: DependencyTarget): boolean {
-    return this.dependencyPlaces(register).some(({ registers, owners }) => {
-      if (!owners.includes(target.owner)) return false;
+    return this.dependencyPlaces(register).some(({ registers, scopes }) => {
+      if (!scopes.includes(target.scope)) return false;
       switch (registers) {
         case "own":
           return target.register === register;
@@ -778,7 +778,7 @@ export class Workflow {
 
   /** The registers of its own module whose items an item of `register` may depend on, `register` included, as the kind of `register` says. */
   dependableRegisters(register: string): string[] {
-    return this.registerIds.filter((id) => this.mayDependOn(register, { register: id, owner: "own", isStage: this.isStage(id) }));
+    return this.registerIds.filter((id) => this.mayDependOn(register, { register: id, scope: "own", isStage: this.isStage(id) }));
   }
 
   /** How the page names a register where it shows an item of it, held by the module `moduleName` names, or by the product level or the only module for null. */

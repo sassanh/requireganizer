@@ -87,7 +87,7 @@ function exportedRegister(register: RegisterContent, option: ExportOptions["sign
  */
 function withoutRemovedItems(state: ProjectState): ProjectState {
   const store = createProjectStore(state, []);
-  for (const owner of store.allOwners) owner.deleteRemovedItems();
+  for (const scope of store.allScopes) scope.deleteRemovedItems();
   return store.state;
 }
 

@@ -104,7 +104,7 @@ export interface ListedItem {
   mentionableInItemText: boolean;
 }
 
-/** An item of an owner as every owner names it, apart from which owner holds it. */
+/** An item of a scope as every scope names it, apart from which scope holds it. */
 export interface OwnItem {
   code: string;
   /** The name it is shown by, where its kind gives its items names; null otherwise. */
@@ -115,20 +115,20 @@ export interface OwnItem {
   /** Its text as it is now, after its kind's prefix. */
   text: string;
   register: string;
-  /** The labels of its kind and register, as its owner's definition gives them. */
+  /** The labels of its kind and register, as its scope's definition gives them. */
   labels: { kind: string; register: string };
   phase: ItemPhase;
   approved: boolean;
-  /** Whether it is signable, in its own register of its own owner. */
+  /** Whether it is signable, in its own register of its own scope. */
   signable: boolean;
 }
 
 /**
- * An owner of items, a module or the product level, as the other owners of
- * its project read it and as a move between owners changes it. Every owner
+ * A module or the product level, as the other scopes of
+ * its project read it and as a move between scopes changes it. Every scope
  * is one: these are its own views and actions.
  */
-export interface ItemOwner {
+export interface Scope {
   readonly workflow: Workflow;
   /** Its items, as a kind's rules read them. */
   readonly reader: ModuleReader;
@@ -136,7 +136,7 @@ export interface ItemOwner {
   codeOf(id: string): string | null;
   itemStanding(id: string): { approved: boolean; outOfDate: boolean } | null;
   signable(unitId: string): boolean;
-  /** One of its items as every owner names it; null for an item it does not hold. */
+  /** One of its items as every scope names it; null for an item it does not hold. */
   ownItem(id: string): OwnItem | null;
   /** The item a code or id names among its items. */
   itemNamed(name: string): string | null;
@@ -144,17 +144,17 @@ export interface ItemOwner {
   listedItems(): ListedItem[];
   /** Every item one of its items depends on. */
   dependenciesOf(item: Item): string[];
-  /** Its items out of date because of `id`, which may be another owner's. */
+  /** Its items out of date because of `id`, which may be another scope's. */
   outOfDateBecauseOf(id: string): string[];
   shownNameOf(id: string): string | null;
   isClosed(register: string): boolean;
   /** Every register that is complete. */
   readonly completeRegisters: string[];
   dependentsRefusing(ids: readonly string[], target: DependencyTarget): { dependent: string; on: string }[];
-  /** Items as they would leave it for another owner; throws why they cannot. */
+  /** Items as they would leave it for another scope; throws why they cannot. */
   leaving(ids: readonly string[]): MovedItem[];
   /** A copy of it standing in its place in its project, to try changes on while the project stays as it is. */
-  trialCopy(): ItemOwner;
+  trialCopy(): Scope;
   takeOut(ids: string[]): MovedItem[];
   putIn(register: string, moved: readonly MovedItem[]): void;
   countMoves(ids: readonly string[]): void;
@@ -164,29 +164,29 @@ export interface ItemOwner {
   recordCompletions(registers: readonly string[]): void;
 }
 
-/** What a trial copy of an owner is made with: its project, with the copy in the place of the owner it copies. */
+/** What a trial copy of a scope is made with: its project, with the copy in the place of the scope it copies. */
 interface TrialEnvironment {
-  readonly project: OwnerProject | null;
+  readonly project: ScopeProject | null;
 }
 
-/** An owner of items as its project holds it. */
-export interface ProjectOwner {
+/** A scope as its project holds it. */
+export interface ProjectScope {
   /** The id the project gives it: a module's, or the product level's. */
   id: string;
-  /** What another owner names it by, before the code of one of its items: "Name/CODE". */
+  /** What another scope names it by, before the code of one of its items: "Name/CODE". */
   name: string;
   /** "product" for the product level, whose registers follow a workflow of their own and whose items build on no module's. */
   level: "product" | "module";
-  owner: ItemOwner;
+  scope: Scope;
 }
 
 /**
- * The project that holds owners of items, as each of them reads it: whatever
- * holds owners gives this at its root. An owner on its own is of no project.
+ * The project that holds scopes, as each of them reads it: whatever
+ * holds scopes gives this at its root. A scope on its own is of no project.
  */
-export interface OwnerProject {
-  /** Every owner taking part in the project, in the order the page lists them: none while the project has no modules. */
-  readonly owners: readonly ProjectOwner[];
+export interface ScopeProject {
+  /** Every scope taking part in the project, in the order the page lists them: none while the project has no modules. */
+  readonly scopes: readonly ProjectScope[];
   /** Whether this is an earlier state of the project, shown in a preview, in which nothing is signable. */
   readonly inPreview: boolean;
 }
@@ -373,33 +373,33 @@ export interface MovedItem {
 
 /** Where items move: another module of the project or the product level, by the id the project gives it, and a register of it holding their kinds. */
 export interface MoveTarget {
-  owner: string;
+  scope: string;
   register: string;
 }
 
-/** How an owner's items stand to the items of `other`: its own for null, the product level's, or another module's. */
-function ownerRelation(other: ProjectOwner | null): DependencyTarget["owner"] {
+/** How a scope's items stand to the items of `other`: its own for null, the product level's, or another module's. */
+function scopeRelation(other: ProjectScope | null): DependencyTarget["scope"] {
   if (other == null) return "own";
   return other.level === "product" ? "product level" : "another module";
 }
 
 /**
  * Record, after each action on the tree of `root` that no other action
- * runs, when each register of `owners` that it made complete became so:
+ * runs, when each register of `scopes` that it made complete became so:
  * a signature, a resolved thread, a removal settling or a write, made on
- * that owner or on another whose items its own rest on. Reading another
+ * that scope or on another whose items its own rest on. Reading another
  * state in records nothing. Returns the disposer.
  */
-export function recordCompletions(root: IAnyStateTreeNode, owners: () => readonly ItemOwner[]): () => void {
+export function recordCompletions(root: IAnyStateTreeNode, scopes: () => readonly Scope[]): () => void {
   return addMiddleware(
     root,
     (call, next) => {
       if (call.id !== call.rootId || call.name.startsWith("@")) return next(call);
-      const before = owners().map((owner) => ({ owner, complete: new Set(owner.completeRegisters) }));
+      const before = scopes().map((scope) => ({ scope, complete: new Set(scope.completeRegisters) }));
       const result = next(call);
-      for (const { owner, complete } of before) {
-        const reached = owner.completeRegisters.filter((register) => !complete.has(register));
-        if (reached.length > 0) owner.recordCompletions(reached);
+      for (const { scope, complete } of before) {
+        const reached = scope.completeRegisters.filter((register) => !complete.has(register));
+        if (reached.length > 0) scope.recordCompletions(reached);
       }
       return result;
     },
@@ -532,36 +532,36 @@ export function workflowModuleModel(workflow: Workflow) {
       threads: types.optional(types.frozen<Thread[]>(), []),
     })
     .views((self) => {
-      /** The project this owner is part of: the one holding it, or for a trial copy the one its environment gives; null for an owner on its own. */
-      const project = (): OwnerProject | null => {
-        if (hasParent(self)) return getRoot(self) as unknown as OwnerProject;
+      /** The project this scope is part of: the one holding it, or for a trial copy the one its environment gives; null for a scope on its own. */
+      const project = (): ScopeProject | null => {
+        if (hasParent(self)) return getRoot(self) as unknown as ScopeProject;
         return hasEnv(self) ? getEnv<TrialEnvironment>(self).project : null;
       };
 
-      /** A copy of this owner standing in its place in its project, to try changes on while the project stays as it is. */
-      function trialCopy(): ItemOwner {
+      /** A copy of this scope standing in its place in its project, to try changes on while the project stays as it is. */
+      function trialCopy(): Scope {
         const live = project();
-        const copy: ItemOwner = model.create(getSnapshot(self), {
-          get project(): OwnerProject | null {
-            return live == null ? null : { owners: live.owners.map((entry) => (Object.is(entry.owner, self) ? { ...entry, owner: copy } : entry)), inPreview: live.inPreview };
+        const copy: Scope = model.create(getSnapshot(self), {
+          get project(): ScopeProject | null {
+            return live == null ? null : { scopes: live.scopes.map((entry) => (Object.is(entry.scope, self) ? { ...entry, scope: copy } : entry)), inPreview: live.inPreview };
           },
         });
         return copy;
       }
 
-      /** This owner as its project holds it; null while it takes part in none, such as while the project has no modules. */
-      const ownEntry = cachedView((): ProjectOwner | null => project()?.owners.find(({ owner }) => Object.is(owner, self)) ?? null);
+      /** This scope as its project holds it; null while it takes part in none, such as while the project has no modules. */
+      const ownEntry = cachedView((): ProjectScope | null => project()?.scopes.find(({ scope }) => Object.is(scope, self)) ?? null);
 
       /**
-       * The other owners whose items this owner's items may depend on and
+       * The other scopes whose items this scope's items may depend on and
        * mention: for a module, the product level and every other module, in
        * page order; none for the product level, as no item of it builds on a
        * module.
        */
-      const linkedOwners = cachedView((): ProjectOwner[] => {
-        const owners = project()?.owners ?? [];
+      const linkedScopes = cachedView((): ProjectScope[] => {
+        const scopes = project()?.scopes ?? [];
         const own = ownEntry();
-        return own == null || own.level === "product" ? [] : owners.filter((other) => other !== own);
+        return own == null || own.level === "product" ? [] : scopes.filter((other) => other !== own);
       });
 
       /** The name of the module this is, as the project names it; null for the product level, and while the project has no modules. */
@@ -598,19 +598,19 @@ export function workflowModuleModel(workflow: Workflow) {
         return located == null ? null : registerCodes(located.register).get(id)!;
       });
 
-      /** Where an item this owner's items may link to is: its place, and its owner, null for this one or a linked one for a dependency; null for none. */
-      function holderOf(id: string): { located: { item: Item; register: string }; module: ProjectOwner | null } | null {
+      /** Where an item this scope's items may link to is: its place, and its scope, null for this one or a linked one for a dependency; null for none. */
+      function holderOf(id: string): { located: { item: Item; register: string }; module: ProjectScope | null } | null {
         const own = locate(id);
         if (own != null) return { located: own, module: null };
-        for (const linked of linkedOwners()) {
-          const located = linked.owner.locate(id);
+        for (const linked of linkedScopes()) {
+          const located = linked.scope.locate(id);
           if (located != null) return { located, module: linked };
         }
         return null;
       }
 
-      /** An item this owner's items may link to: its own, or another owner's for a dependency. */
-      function findLinked(id: string): { version: ItemVersion; kind: string; register: string; phase: ItemPhase; module: ProjectOwner | null } | null {
+      /** An item this scope's items may link to: its own, or another scope's for a dependency. */
+      function findLinked(id: string): { version: ItemVersion; kind: string; register: string; phase: ItemPhase; module: ProjectScope | null } | null {
         const holder = holderOf(id);
         if (holder == null) return null;
         const { item, register } = holder.located;
@@ -748,7 +748,7 @@ export function workflowModuleModel(workflow: Workflow) {
               const signed = linked.module == null ? locate(linkId)?.item.signature?.version : undefined;
               if (signed != null && revisionOf(signed) === item.basis[linkId]) change = { from: signed, to: linked.version };
             }
-            const standing = linked.module == null ? itemStanding(linkId) : linked.module.owner.itemStanding(linkId);
+            const standing = linked.module == null ? itemStanding(linkId) : linked.module.scope.itemStanding(linkId);
             if (standing?.outOfDate === true) reasons.push("out-of-date");
             else if (standing?.approved !== true) reasons.push("not-approved");
           }
@@ -1036,7 +1036,7 @@ export function workflowModuleModel(workflow: Workflow) {
           return itemsOf(workflow.registerOfKind(kind)).filter((item) => item.kind === kind && item.removal == null).map(readItem);
         },
         get productLevel() {
-          return linkedOwners().find(({ level }) => level === "product")?.owner.reader ?? null;
+          return linkedScopes().find(({ level }) => level === "product")?.scope.reader ?? null;
         },
       };
 
@@ -1059,7 +1059,7 @@ export function workflowModuleModel(workflow: Workflow) {
         if (linked == null) return "a removed item";
         const shown = field?.type === "items" ? textValue(linked.version.content[field.shows]) : "";
         if (shown !== "") return shown;
-        return linked.module == null ? codeById(id)! : (linked.module.owner.codeOf(id) ?? id);
+        return linked.module == null ? codeById(id)! : (linked.module.scope.codeOf(id) ?? id);
       }
 
       function shownParts(kind: string, content: ItemContent): ShownParts {
@@ -1103,18 +1103,18 @@ export function workflowModuleModel(workflow: Workflow) {
       }
 
       return {
-        /** The workflow this owner follows. */
+        /** The workflow this scope follows. */
         get workflow(): Workflow {
           return workflow;
         },
-        /** The project this owner is part of; null for an owner on its own. */
-        get project(): OwnerProject | null {
+        /** The project this scope is part of; null for a scope on its own. */
+        get project(): ScopeProject | null {
           return project();
         },
         trialCopy,
-        /** The other owners whose items this owner's items may depend on and mention, in page order. */
-        get linkedOwners(): ProjectOwner[] {
-          return linkedOwners();
+        /** The other scopes whose items this scope's items may depend on and mention, in page order. */
+        get linkedScopes(): ProjectScope[] {
+          return linkedScopes();
         },
         ownName,
         itemsOf,
@@ -1207,7 +1207,7 @@ export function workflowModuleModel(workflow: Workflow) {
         })?.id ?? null;
       }
 
-      /** One of this owner's items as every owner names it, apart from which owner holds it; null for one it does not hold. */
+      /** One of this scope's items as every scope names it, apart from which scope holds it; null for one it does not hold. */
       function ownItem(id: string): OwnItem | null {
         const located = self.locate(id);
         if (located == null) return null;
@@ -1226,7 +1226,7 @@ export function workflowModuleModel(workflow: Workflow) {
         };
       }
 
-      /** Every item of this owner not yet removed, in page order, as another owner lists it. */
+      /** Every item of this scope not yet removed, in page order, as another scope lists it. */
       const listedItems = cachedView((): ListedItem[] =>
         self.allItems
           .filter(({ removal }) => phaseOf(removal) !== "removed")
@@ -1247,12 +1247,12 @@ export function workflowModuleModel(workflow: Workflow) {
        * in a register of this module or of another, or of the product level:
        * as the kind of its register says, and only as it says.
        */
-      function mayDependOn(register: string, place: { register: string; module: ProjectOwner | null }): boolean {
+      function mayDependOn(register: string, place: { register: string; module: ProjectScope | null }): boolean {
         const { module } = place;
         return workflow.mayDependOn(register, {
           register: place.register,
-          owner: ownerRelation(module),
-          isStage: (module?.owner.workflow ?? workflow).isStage(place.register),
+          scope: scopeRelation(module),
+          isStage: (module?.scope.workflow ?? workflow).isStage(place.register),
         });
       }
 
@@ -1262,8 +1262,8 @@ export function workflowModuleModel(workflow: Workflow) {
           ...workflow.registerIds
             .filter((candidate) => mayDependOn(register, { register: candidate, module: null }))
             .flatMap((candidate) => self.itemsOf(candidate).filter(({ removal }) => removal == null).map(({ id }) => id)),
-          ...self.linkedOwners.flatMap((linked) =>
-            linked.owner
+          ...self.linkedScopes.flatMap((linked) =>
+            linked.scope
               .listedItems()
               .filter((listed) => mayDependOn(register, { register: listed.register, module: linked }))
               .map(({ id }) => id),
@@ -1280,8 +1280,8 @@ export function workflowModuleModel(workflow: Workflow) {
        */
       const mentionCandidates = cachedView((): (MentionCandidate & { mentionableInItemText: boolean })[] => [
         ...listedItems().map(({ id, code, name, foundBy, mark, mentionableInItemText }) => ({ id, code, name, foundBy, mark, ownModule: true, mentionableInItemText })),
-        ...self.linkedOwners.flatMap((linked) =>
-          linked.owner.listedItems().map(({ id, code, name, foundBy, mark, mentionableInItemText }) => ({
+        ...self.linkedScopes.flatMap((linked) =>
+          linked.scope.listedItems().map(({ id, code, name, foundBy, mark, mentionableInItemText }) => ({
             id,
             code: itemName(code, linked.name),
             name,
@@ -1331,11 +1331,11 @@ export function workflowModuleModel(workflow: Workflow) {
         dependentsOutOfDate(id: string): { id: string; module: string | null; code: string }[] {
           return [
             ...outOfDateBecauseOf(id).map((dependent) => ({ id: dependent, module: null, code: self.codeOf(dependent)! })),
-            ...self.linkedOwners.flatMap((module) =>
-              module.owner.outOfDateBecauseOf(id).map((dependent) => ({
+            ...self.linkedScopes.flatMap((module) =>
+              module.scope.outOfDateBecauseOf(id).map((dependent) => ({
                 id: dependent,
                 module: module.name,
-                code: module.owner.codeOf(dependent) ?? dependent,
+                code: module.scope.codeOf(dependent) ?? dependent,
               })),
             ),
           ];
@@ -1367,7 +1367,7 @@ export function workflowModuleModel(workflow: Workflow) {
           return workflow.registerIds.filter((register) => self.registerComplete(register));
         },
         /**
-         * Items as they would leave this owner for another, with the threads
+         * Items as they would leave this scope for another, with the threads
          * on them; throws why they cannot leave, all or none. An item
          * proposed for removal, one that references items, and one another
          * item references stay.
@@ -1401,7 +1401,7 @@ export function workflowModuleModel(workflow: Workflow) {
           return self.registerComplete(register) ? (self.registers.get(register)?.completedAt ?? null) : null;
         },
         ownItem,
-        /** Every item of this owner not yet removed, in page order. */
+        /** Every item of this scope not yet removed, in page order. */
         listedItems: () => listedItems(),
         mayDependOn,
         dependableItems,
@@ -1443,9 +1443,9 @@ export function workflowModuleModel(workflow: Workflow) {
           const separator = name.lastIndexOf("/");
           if (otherModules && separator > 0) {
             const [moduleName, code] = [name.slice(0, separator), name.slice(separator + 1)];
-            const linked = self.linkedOwners.find((candidate) => candidate.name === moduleName);
+            const linked = self.linkedScopes.find((candidate) => candidate.name === moduleName);
             if (linked == null) return { problem: `there is no other module named ${moduleName}.` };
-            const id = linked.owner.itemNamed(code);
+            const id = linked.scope.itemNamed(code);
             return id == null ? { problem: `${moduleName} has no item ${code}.` } : { id };
           }
           return { problem: `this module has no item ${name}.` };
@@ -1453,13 +1453,13 @@ export function workflowModuleModel(workflow: Workflow) {
         /** How agents name an item of this module or another, by its code, "Module/CODE" for another's; null once it no longer exists. */
         itemNameOf(id: string): string | null {
           const holder = self.holderOf(id);
-          return holder == null ? null : itemName((holder.module?.owner ?? self).codeOf(id)!, holder.module?.name ?? null);
+          return holder == null ? null : itemName((holder.module?.scope ?? self).codeOf(id)!, holder.module?.name ?? null);
         },
         /** An item that an item, coverage or impact of this module, or a marked mention in its threads or item text, names, of this module or another; null once it no longer exists. */
         namedItem(id: string): NamedItem | null {
           const holder = self.holderOf(id);
           if (holder == null) return null;
-          const { name: givenName, ...item } = (holder.module == null ? ownItem(id) : holder.module.owner.ownItem(id))!;
+          const { name: givenName, ...item } = (holder.module == null ? ownItem(id) : holder.module.scope.ownItem(id))!;
           const name = itemName(item.code, holder.module?.name ?? null);
           return { ...item, id, module: holder.module == null ? null : { id: holder.module.id, name: holder.module.name }, name, shownName: givenName ?? name };
         },
@@ -1530,7 +1530,7 @@ export function workflowModuleModel(workflow: Workflow) {
         const dependenciesOf = (id: string): readonly string[] => {
           const holder = self.holderOf(id);
           if (holder == null) return [];
-          return holder.module == null ? self.dependenciesOf(holder.located.item) : holder.module.owner.dependenciesOf(holder.located.item);
+          return holder.module == null ? self.dependenciesOf(holder.located.item) : holder.module.scope.dependenciesOf(holder.located.item);
         };
         for (const id of ids) {
           const located = self.locate(id);
@@ -1853,8 +1853,8 @@ export function workflowModuleModel(workflow: Workflow) {
         };
         /** An item an items field that chooses the product level's items too chooses there: of its kind, one the item may depend on, and not removed. */
         const checkOfProductLevel = (reference: string, expectedKind: string, label: string) => {
-          const productLevel = self.linkedOwners.find(({ level }) => level === "product");
-          const located = productLevel?.owner.locate(reference) ?? null;
+          const productLevel = self.linkedScopes.find(({ level }) => level === "product");
+          const located = productLevel?.scope.locate(reference) ?? null;
           if (productLevel == null || located == null) {
             if (!before.has(reference)) problems.push(`${label} names ${self.itemNameOf(reference) ?? reference}, which is not an item of this module or of the product level.`);
             return;
@@ -2097,30 +2097,30 @@ export function workflowModuleModel(workflow: Workflow) {
         /**
          * Move items, all or none, to a register of another module or of the
          * product level that holds their kinds, as a module's definition asks:
-         * they leave this owner as `leaving` says and arrive as `putIn`
-         * says, tried on a copy of the owner they go to; refused when an item
+         * they leave this scope as `leaving` says and arrive as `putIn`
+         * says, tried on a copy of the scope they go to; refused when an item
          * that depends on a moved item, wherever it is, could no longer
          * depend on it where it goes. Every refusal is found before anything
          * changes. Every item resting on a moved item counts the move as a
          * change of it.
          */
         moveItems(ids: string[], to: MoveTarget) {
-          const owners = self.project?.owners ?? [];
-          const from = owners.find(({ owner }) => Object.is(owner, self));
+          const scopes = self.project?.scopes ?? [];
+          const from = scopes.find(({ scope }) => Object.is(scope, self));
           if (from == null) throw new UserFacingError("Items move between the product level and the modules of a project that has modules.");
-          const target = owners.find(({ id }) => id === to.owner);
+          const target = scopes.find(({ id }) => id === to.scope);
           if (target === from) throw new UserFacingError("The items are there already.");
           if (target == null) throw new UserFacingError("That module could not be read.");
-          target.owner.trialCopy().putIn(to.register, from.owner.leaving(ids));
-          const isStage = target.owner.workflow.isStage(to.register);
-          const problems = owners.flatMap((holder) =>
-            holder.owner
-              .dependentsRefusing(ids, { register: to.register, owner: ownerRelation(holder === target ? null : target), isStage })
-              .map(({ dependent, on }) => `${holder.level === "product" ? "The product level's" : `${holder.name}'s`} ${holder.owner.shownNameOf(dependent) ?? holder.owner.codeOf(dependent)} depends on ${target.owner.shownNameOf(on) ?? on}, which it could no longer depend on there.`),
+          target.scope.trialCopy().putIn(to.register, from.scope.leaving(ids));
+          const isStage = target.scope.workflow.isStage(to.register);
+          const problems = scopes.flatMap((holder) =>
+            holder.scope
+              .dependentsRefusing(ids, { register: to.register, scope: scopeRelation(holder === target ? null : target), isStage })
+              .map(({ dependent, on }) => `${holder.level === "product" ? "The product level's" : `${holder.name}'s`} ${holder.scope.shownNameOf(dependent) ?? holder.scope.codeOf(dependent)} depends on ${target.scope.shownNameOf(on) ?? on}, which it could no longer depend on there.`),
           );
           if (problems.length > 0) throw new UserFacingError(problems.join("\n"));
-          target.owner.putIn(to.register, from.owner.takeOut(ids));
-          for (const { owner } of owners) owner.countMoves(ids);
+          target.scope.putIn(to.register, from.scope.takeOut(ids));
+          for (const { scope } of scopes) scope.countMoves(ids);
         },
         /**
          * Take items out of this module for another, all or none, as

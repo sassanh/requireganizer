@@ -20,7 +20,7 @@ export const PRODUCT_LEVEL_NAME = "Product level";
 export const PRODUCT_LEVEL_LINKED_NAME = "";
 
 /** The ids of the product level and of the modules `moduleIds` names, in the order the page shows them: the product level first. */
-export function ownerIdsInPageOrder(moduleIds: readonly string[]): string[] {
+export function scopeIdsInPageOrder(moduleIds: readonly string[]): string[] {
   return [PRODUCT_LEVEL_ID, ...moduleIds];
 }
 

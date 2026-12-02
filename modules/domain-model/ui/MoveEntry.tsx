@@ -27,11 +27,11 @@ const MoveEntry = observer(function MoveEntry({ unitId }: { unitId: string }) {
   const located = module.locate(unitId);
   if (level == null || located == null || located.item.removal != null || !movable(located.item.kind)) return null;
   const targets = level === "module" ? [{ id: PRODUCT_LEVEL_ID, label: "To the whole product" }] : modules.map(({ id, name }) => ({ id, label: `Into ${name}` }));
-  if (targets.length === 0 || (level === "module" && !module.linkedOwners.some(({ level: linked }) => linked === "product"))) return null;
-  const move = (owner: string) => {
+  if (targets.length === 0 || (level === "module" && !module.linkedScopes.some(({ level: linked }) => linked === "product"))) return null;
+  const move = (scope: string) => {
     setAnchor(null);
     const ids = movingWith(new ModelReading(module.reader, level), unitId);
-    void perform(() => module.moveItems(ids, { owner, register: MODEL }), "It could not be moved.");
+    void perform(() => module.moveItems(ids, { scope, register: MODEL }), "It could not be moved.");
   };
   return (
     <>

@@ -15,10 +15,10 @@ import {
   versionOf,
 } from "workflow";
 
-import { inPageOrder, type OwnerRank, type UnitPlace } from "./focus";
+import { inPageOrder, type ScopeRank, type UnitPlace } from "./focus";
 
 /** The product level, by `PRODUCT_LEVEL_ID`, or a module of a state as its pieces name it: its id, its name and the addresses of its pieces. */
-export type OwnerPieces = ContentPieces & { id: string; name: string };
+export type ScopePieces = ContentPieces & { id: string; name: string };
 
 /** What bringing an earlier state back would do to one item, coverage or impact. */
 export type UnitChange =
@@ -297,7 +297,7 @@ const KEPT_READS = 2_000;
 const KEPT_STATES = 4;
 
 /** The model of the product level or of a module a session shows, when it holds the version given; null for one it does not show. */
-export type LiveStoreOf = (owner: OwnerPieces) => Store | null;
+export type LiveStoreOf = (scope: ScopePieces) => Store | null;
 
 /** The model of the product level, by `PRODUCT_LEVEL_ID`, or of a module of the project now; null for a module it no longer holds. */
 export type ModelNowOf = (moduleId: string) => Store | null;
@@ -382,7 +382,7 @@ function placed(then: readonly string[], now: readonly string[]): { id: string; 
  */
 export class StateComparer {
   private readonly states = new Map<Address, ProjectStore>();
-  private readonly owners = new Map<Address, OwnerPieces[]>();
+  private readonly scopes = new Map<Address, ScopePieces[]>();
   private readonly registers = new Map<string, RegisterRead>();
   private readonly threads = new Map<Address, ThreadsRead>();
   private readonly places = new Map<Address, Map<string, number>>();
@@ -391,8 +391,8 @@ export class StateComparer {
   constructor(private readonly pieces: PieceStore) {}
 
   /** The product level and the modules the page shows of the state at an address, archived ones left out, in the state's order. */
-  private ownersAt(address: Address): OwnerPieces[] {
-    return kept(this.owners, address, KEPT_READS, () => [
+  private scopesAt(address: Address): ScopePieces[] {
+    return kept(this.scopes, address, KEPT_READS, () => [
       { ...this.pieces.productLevelAt(address), id: PRODUCT_LEVEL_ID, name: PRODUCT_LEVEL_NAME },
       ...this.pieces.modulesAt(address).filter(({ archivedAt }) => archivedAt == null),
     ]);
@@ -403,18 +403,18 @@ export class StateComparer {
    * address: the one a session shows, or one of a project store read from
    * the state's pieces.
    */
-  private storeIn(state: Address, owner: OwnerPieces, live: LiveStoreOf): Store {
-    const shown = live(owner);
+  private storeIn(state: Address, scope: ScopePieces, live: LiveStoreOf): Store {
+    const shown = live(scope);
     if (shown != null) return shown;
-    return kept(this.states, state, KEPT_STATES, () => createProjectStore(this.pieces.stateAt(state), [])).ownerWithId(owner.id)!;
+    return kept(this.states, state, KEPT_STATES, () => createProjectStore(this.pieces.stateAt(state), [])).scopeWithId(scope.id)!;
   }
 
   /** A register of a version of the product level or of a module, read from its piece; an empty one for one the state lacks, or a register it holds none of. */
-  private registerOf(owner: OwnerPieces | null, register: string): RegisterRead {
-    const address = owner?.registers[register];
-    if (owner == null || address == null) return NO_REGISTER;
-    const workflow = workflowOf(owner.id);
-    return kept(this.registers, `${owner.id} ${address} ${register}`, KEPT_READS, () => {
+  private registerOf(scope: ScopePieces | null, register: string): RegisterRead {
+    const address = scope?.registers[register];
+    if (scope == null || address == null) return NO_REGISTER;
+    const workflow = workflowOf(scope.id);
+    return kept(this.registers, `${scope.id} ${address} ${register}`, KEPT_READS, () => {
       const read = this.pieces.registerAt(address);
       const held = read.items.map((itemAddress) => {
         const item = this.pieces.itemAt(itemAddress);
@@ -425,7 +425,7 @@ export class StateComparer {
     });
   }
 
-  private threadsOf(module: OwnerPieces | null): ThreadsRead {
+  private threadsOf(module: ScopePieces | null): ThreadsRead {
     if (module == null) return { byUnit: new Map(), removed: new Map(), registers: new Map() };
     return kept(this.threads, module.address, KEPT_READS, () => {
       const read: ThreadsRead = { byUnit: new Map(), removed: new Map(), registers: new Map() };
@@ -440,15 +440,15 @@ export class StateComparer {
   }
 
   /** Each item's place among the items of a version of the product level or of a module: by register, then as its register holds it. */
-  private placesOf(owner: OwnerPieces): Map<string, number> {
-    return kept(this.places, owner.address, KEPT_READS, () => {
-      const ids = workflowOf(owner.id).registerIds.flatMap((register) => this.registerOf(owner, register).held.map(({ id }) => id));
+  private placesOf(scope: ScopePieces): Map<string, number> {
+    return kept(this.places, scope.address, KEPT_READS, () => {
+      const ids = workflowOf(scope.id).registerIds.flatMap((register) => this.registerOf(scope, register).held.map(({ id }) => id));
       return new Map(ids.map((id, place) => [id, place]));
     });
   }
 
   /** The registers of two versions of the product level or of a module whose stored content or threads differ. */
-  private registersToCompare(from: OwnerPieces | null, to: OwnerPieces | null): string[] {
+  private registersToCompare(from: ScopePieces | null, to: ScopePieces | null): string[] {
     const { registerIds } = workflowOf((from ?? to)!.id);
     if (from == null || to == null) return registerIds;
     const fromThreads = this.threadsOf(from).registers;
@@ -464,8 +464,8 @@ export class StateComparer {
    */
   private registerPairs(from: Address, to: Address): RegisterPair[] {
     if (from === to) return [];
-    const fromModules = this.ownersAt(from);
-    const toModules = this.ownersAt(to);
+    const fromModules = this.scopesAt(from);
+    const toModules = this.scopesAt(to);
     const fromById = new Map(fromModules.map((module) => [module.id, module]));
     const ordered = [...toModules, ...fromModules.filter(({ id }) => !toModules.some((module) => module.id === id))];
     return ordered.flatMap((shown) => {
@@ -624,8 +624,8 @@ export class StateComparer {
       return { nameNow: (inNow ?? inThen)!.name, nameThen: (inThen ?? inNow)!.name };
     };
     const modules = stored.modules.map((module): ModuleDifference => ({ ...module, ...named(module.moduleId) }));
-    const modulesThen = this.ownersAt(there);
-    const modulesNow = this.ownersAt(here);
+    const modulesThen = this.scopesAt(there);
+    const modulesNow = this.scopesAt(here);
     // Named as the earlier state names it, or as the project does now for a module only it holds.
     const moduleName = (moduleId: string) => (modulesThen.find(({ id }) => id === moduleId) ?? modulesNow.find(({ id }) => id === moduleId))!.name;
     /** The model that names a module's units: the project's now, or, for a module it no longer holds, the one `here` holds. */
@@ -677,7 +677,7 @@ export class StateComparer {
   }
 
   /** The units a register of the product level or of a module shows in the state at an address, in order, read once. */
-  private shownOf(state: Address, module: OwnerPieces, register: string, live: LiveStoreOf): string[] {
+  private shownOf(state: Address, module: ScopePieces, register: string, live: LiveStoreOf): string[] {
     return kept(this.shown, `${state} ${module.id} ${register}`, KEPT_READS, () =>
       this.storeIn(state, module, live).unitsInShownOrder(register).map(({ unitId }) => unitId),
     );
@@ -696,7 +696,7 @@ export class StateComparer {
 
   /** The units a register of the product level or of a module shows in the state at an address, in order; null when that state shows no such module or register. */
   shownUnits(address: Address, moduleId: string, register: string, live: LiveStoreOf): string[] | null {
-    const pieces = this.ownersAt(address).find(({ id }) => id === moduleId);
+    const pieces = this.scopesAt(address).find(({ id }) => id === moduleId);
     if (pieces == null || !workflowOf(moduleId).isRegister(register)) return null;
     return this.shownOf(address, pieces, register, live);
   }
@@ -707,7 +707,7 @@ export class StateComparer {
    * level, the modules, as `rankOf` orders them, and their registers of
    * `after` show them.
    */
-  unitsChanged(before: Address, after: Address, rankOf: OwnerRank): UnitPlace[] {
+  unitsChanged(before: Address, after: Address, rankOf: ScopeRank): UnitPlace[] {
     const changed = this.registerPairs(before, after).flatMap((pair) =>
       this.registerDifference(pair).map(({ moduleId, register, unitId }, position) => ({ moduleId, register, unitId, position })),
     );
@@ -719,6 +719,6 @@ export class StateComparer {
 interface RegisterPair {
   moduleId: string;
   register: string;
-  fromModule: OwnerPieces | null;
-  toModule: OwnerPieces | null;
+  fromModule: ScopePieces | null;
+  toModule: ScopePieces | null;
 }

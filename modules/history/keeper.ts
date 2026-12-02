@@ -5,7 +5,7 @@ import { unitInPlaceOf } from "workflow";
 
 import { ownTimeZone } from "./calendar";
 import { type LiveStoreOf, type ModelNowOf, StateComparer, type StateDifference } from "./difference";
-import { type FocusPlace, inPageOrder, type OwnerRank, type UnitPlace } from "./focus";
+import { type FocusPlace, inPageOrder, type ScopeRank, type UnitPlace } from "./focus";
 import {
   automaticRestorePointDue,
   changesWholeProject,
@@ -203,7 +203,7 @@ export class HistoryKeeper {
    * is in the order the page shows units once the move is made, the product
    * level and the modules as `rankOf` orders them.
    */
-  commitMove(move: HistoryMove, live: LiveStoreOf, rankOf: OwnerRank): FocusPlace | null {
+  commitMove(move: HistoryMove, live: LiveStoreOf, rankOf: ScopeRank): FocusPlace | null {
     const left = this.current.currentState;
     this.current = move.history;
     if (move.direction === "go to") return null;

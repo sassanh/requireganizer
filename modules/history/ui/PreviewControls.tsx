@@ -8,12 +8,12 @@ import { useCallback, useMemo } from "react";
 import { ActionTooltip } from "actions/ActionHint";
 import { closePreviewShortcut, nextMarkShortcut, previousMarkShortcut } from "actions/actions";
 import { notify } from "components/notices";
-import { ownerRankOf, type PreviewTarget, type UnitPlace } from "history";
+import { scopeRankOf, type PreviewTarget, type UnitPlace } from "history";
 import { isEditableTarget, isOverlayTarget, type ShortcutBinding, useShortcut } from "hooks/shortcuts";
 import { getUserFacingErrorMessage } from "lib/errors";
 import { requestPlace, shownFocus } from "lib/placeRequests";
 import { previewHref } from "lib/routes";
-import { ownerIdsInPageOrder } from "modules";
+import { scopeIdsInPageOrder } from "modules";
 import { useProject } from "projectContext";
 
 import { DifferenceFromNowOverlay } from "./DifferenceList";
@@ -44,7 +44,7 @@ export default function PreviewControls() {
   const moveToMark = useCallback(
     (direction: 1 | -1) => {
       if (preview == null) return;
-      const rankOf = ownerRankOf(ownerIdsInPageOrder(modules.map(({ id }) => id)));
+      const rankOf = scopeRankOf(scopeIdsInPageOrder(modules.map(({ id }) => id)));
       // Each mark and the focus by where the preview shows it: one register's units, with those it would remove, then its threads on removed units.
       const registerOrders = new Map<string, string[]>();
       const registerOrder = (moduleId: string, register: string) => {
