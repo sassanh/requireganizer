@@ -1,4 +1,4 @@
-import { applySnapshot, getSnapshot, onSnapshot } from "mobx-state-tree";
+import { getSnapshot, onSnapshot } from "mobx-state-tree";
 
 import { type AttentionOffer, parseOffers, type PointedPlace } from "delegation/pointers";
 import {
@@ -26,22 +26,14 @@ import { getUserFacingErrorMessage, UserFacingError } from "lib/errors";
 import { InvalidJsonError, parseJson } from "lib/json";
 import { hasProjectName, type ProjectIdentity } from "lib/projectStorage";
 import {
-  contentWithId,
-  createStoreOf,
-  LEGACY_MODULE_ID,
+  blankProjectState,
+  createProjectStore,
+  isOpenable,
   listedModules,
-  newModule,
-  openableContentWithId,
   ownerIdsInPageOrder,
   parseModuleArrangement,
-  PRODUCT_LEVEL_ID,
-  SiblingModuleStores,
-  visibleModuleWithId,
-  withModuleArchived,
-  withModuleBroughtBack,
-  withModuleMoved,
-  withModuleRenamed,
-  withModulesEnabled,
+  type ProjectStore,
+  takeState,
 } from "modules";
 import {
   type Address,
@@ -54,9 +46,7 @@ import {
   childrenOf,
   type ExportOptions,
   moduleContentOf,
-  type ModuleRegistry,
   NOTHING_BESIDE,
-  type ModuleState,
   type Opening,
   openingOf,
   type OutsideChange,
@@ -64,16 +54,14 @@ import {
   type PieceLevel,
   PieceStore,
   type ProjectRecord,
-  projectState,
   type ProjectState,
-  sharedWith,
   type StoredProject,
   storedProjectChange,
 } from "storage";
 import type { OutsideChanges, PersistenceAdapter } from "storage/persistence";
-import { Store } from "store";
+import type { Store } from "store";
 import { uuid } from "utilities";
-import type { MoveTarget } from "workflow";
+import { recordCompletions } from "workflow";
 
 
 /** Streaming mutates the store every ~80ms; coalesce writes behind this delay. */
@@ -83,70 +71,64 @@ export const PROJECT_SAVE_DEBOUNCE_MS = 800;
 export type ProjectSessionStatus = "idle" | "loading" | "failed" | "elsewhere" | "ready";
 
 /**
+ * The project store a session holds and the owner in it the page shows: a
+ * visible module, or the product level while the project has modules.
+ */
+export interface ShownProject {
+  store: ProjectStore;
+  shown: Store;
+}
+
+/**
  * The session's observable state. The status and the fields it allows move
  * together: an idle session has no project, a loading session has a named
- * project but no registry yet, a failed session names the project it could
- * not load and why, a session whose project another tab holds names it, and
- * a ready session has both a registry and a store to render, and where the
+ * project but no project store yet, a failed session names the project it
+ * could not load and why, a session whose project another tab holds names
+ * it, and a ready session has the project's store to render, and where the
  * project is in its history. A ready project whose stored project changed
  * outside the session names that change until the spec owner chooses which
- * of the two to keep.
+ * of the two to keep. Every one has a store and the owner of it shown, which
+ * until a project is ready are a blank project's or the last project's.
  */
-export type ProjectSessionSnapshot =
-  | {
-      status: "idle";
-      activeProject: null;
-      persistenceError: null;
-      outsideChange: null;
-      registry: null;
-      store: Store;
-    }
-  | {
-      status: "loading" | "elsewhere";
-      activeProject: ProjectIdentity;
-      persistenceError: null;
-      outsideChange: null;
-      registry: null;
-      store: Store;
-    }
-  | {
-      status: "failed";
-      activeProject: ProjectIdentity;
-      persistenceError: string;
-      outsideChange: null;
-      registry: null;
-      store: Store;
-    }
-  | {
-      status: "ready";
-      activeProject: ProjectIdentity;
-      persistenceError: string | null;
-      outsideChange: OutsideChange | null;
-      history: HistoryPosition;
-      /** Oldest first. */
-      offers: AttentionOffer[];
-      registry: ModuleRegistry;
-      store: Store;
-    };
+export type ProjectSessionSnapshot = ShownProject & { shownId: string } & (
+    | {
+        status: "idle";
+        activeProject: null;
+        persistenceError: null;
+        outsideChange: null;
+      }
+    | {
+        status: "loading" | "elsewhere";
+        activeProject: ProjectIdentity;
+        persistenceError: null;
+        outsideChange: null;
+      }
+    | {
+        status: "failed";
+        activeProject: ProjectIdentity;
+        persistenceError: string;
+        outsideChange: null;
+      }
+    | {
+        status: "ready";
+        activeProject: ProjectIdentity;
+        persistenceError: string | null;
+        outsideChange: OutsideChange | null;
+        history: HistoryPosition;
+        /** Oldest first. */
+        offers: AttentionOffer[];
+      }
+  );
 
 /** The stored project as the session reads it: a readable one comes with its state. */
 type ReadStoredProject =
   | Exclude<StoredProject, { kind: "readable" }>
   | { kind: "readable"; address: Address; state: ProjectState };
 
-/** The store of a module not started yet. */
-function blankStore(): Store {
-  return Store.create({});
-}
-
-/** A project nobody has worked on yet: an empty product level and one hidden module, empty. */
-function blankProjectState(): ProjectState {
-  const blank = moduleContentOf(blankStore());
-  return {
-    modulesEnabled: false,
-    productLevel: blank,
-    modules: [{ id: LEGACY_MODULE_ID, name: LEGACY_MODULE_ID, archivedAt: null, content: blank }],
-  };
+/** A project store of `state`, its modules in `arrangement`, showing what `shownId` names where the state can show it, else its first listed module. */
+function shownProject(state: ProjectState, arrangement: readonly string[], shownId: string | null): ShownProject {
+  const store = createProjectStore(state, arrangement);
+  return { store, shown: store.shownOwner(shownId) };
 }
 
 interface PendingOverviewSeed {
@@ -171,39 +153,38 @@ function shownNotice(notices: PersistenceNotices): string | null {
   return messages.length === 0 ? null : messages.join(" ");
 }
 
-type IdleSessionState = {
+type IdleSessionState = ShownProject & {
   status: "idle";
-  store: Store;
 };
 
-type LoadingProjectSessionState = {
+type LoadingProjectSessionState = ShownProject & {
   status: "loading-project";
   project: ProjectIdentity;
-  store: Store;
 };
 
 /** The project's load failed; it stays named so the page can offer a retry. */
-type FailedProjectSessionState = {
+type FailedProjectSessionState = ShownProject & {
   status: "load-failed";
   project: ProjectIdentity;
   message: string;
-  store: Store;
 };
 
 /** Another session, such as another browser tab, is the project's authority; this one offers to take it over. */
-type HeldElsewhereSessionState = {
+type HeldElsewhereSessionState = ShownProject & {
   status: "held-elsewhere";
   project: ProjectIdentity;
-  store: Store;
 };
 
-type ReadySessionState = {
+type ReadySessionState = ShownProject & {
   status: "ready";
   project: ProjectIdentity;
-  registry: ModuleRegistry;
-  store: Store;
   persistenceNotices: PersistenceNotices;
 };
+
+/** The store and the owner shown of a state, which a session keeps showing as its status moves on. */
+function shownOf({ store, shown }: ShownProject): ShownProject {
+  return { store, shown };
+}
 
 type SessionState =
   | IdleSessionState
@@ -250,45 +231,24 @@ function snapshotOf(
   history: HistoryPosition,
   offers: AttentionOffer[],
 ): ProjectSessionSnapshot {
+  const shown = { ...shownOf(state), shownId: state.store.idOf(state.shown) };
   switch (state.status) {
     case "idle":
-      return {
-        status: "idle",
-        activeProject: null,
-        persistenceError: null,
-        outsideChange: null,
-        registry: null,
-        store: state.store,
-      };
+      return { ...shown, status: "idle", activeProject: null, persistenceError: null, outsideChange: null };
     case "loading-project":
     case "held-elsewhere":
-      return {
-        status: state.status === "loading-project" ? "loading" : "elsewhere",
-        activeProject: state.project,
-        persistenceError: null,
-        outsideChange: null,
-        registry: null,
-        store: state.store,
-      };
+      return { ...shown, status: state.status === "loading-project" ? "loading" : "elsewhere", activeProject: state.project, persistenceError: null, outsideChange: null };
     case "load-failed":
-      return {
-        status: "failed",
-        activeProject: state.project,
-        persistenceError: state.message,
-        outsideChange: null,
-        registry: null,
-        store: state.store,
-      };
+      return { ...shown, status: "failed", activeProject: state.project, persistenceError: state.message, outsideChange: null };
     case "ready":
       return {
+        ...shown,
         status: "ready",
         activeProject: state.project,
         persistenceError: shownNotice(state.persistenceNotices),
         outsideChange,
         history,
         offers,
-        registry: state.registry,
-        store: state.store,
       };
   }
 }
@@ -333,8 +293,8 @@ function sameIssuedWrite(left: IssuedWrite | null, right: IssuedWrite): boolean 
 
 /**
  * What modules keep beside the open project through the session, each
- * under its own key. The Modules module's arrangement is the registry's,
- * written beside the project from there.
+ * under its own key. The Modules module's arrangement is the project
+ * store's, written beside the project from there.
  */
 type KeptBeside = Omit<BesideProject, "modules">;
 type KeptBesideKey = Exclude<BesideProjectKey, "modules">;
@@ -380,17 +340,16 @@ interface RestorePointPieces {
 }
 
 /**
- * A project's authority-side session: the live store, the module registry,
- * the history of changes and the pieces of its states, and the pending
- * project write. Framework-free so a later phase can host the same
+ * A project's authority-side session: the live project store and what of
+ * it is shown, the history of changes and the pieces of its states, and the
+ * pending project write. Framework-free so a later phase can host the same
  * orchestration in a local Node process or a Durable Object. Subscribers
- * observe changes to the session (store, registry, project, persistence
+ * observe changes to the session (store, shown owner, project, persistence
  * error), not every store mutation.
  */
 export class ProjectSession {
   readonly persistence: PersistenceAdapter;
   private readonly listeners = new Set<() => void>();
-  private readonly siblingStores = new SiblingModuleStores();
 
   private state: SessionState;
   private snapshot: ProjectSessionSnapshot;
@@ -470,7 +429,7 @@ export class ProjectSession {
     this.persistence = persistence;
     this.outsideChanges = options.outsideChanges ?? null;
     this.authority = options.authority ?? null;
-    this.state = { status: "idle", store: blankStore() };
+    this.state = { status: "idle", ...shownProject(blankProjectState(), [], null) };
     this.snapshot = snapshotOf(this.state, this.outsideChange, this.keeper.position, this.offers);
   }
 
@@ -518,7 +477,7 @@ export class ProjectSession {
 
   /** The address of the open project's state now, its pieces held. */
   private addressOf(state: ReadySessionState): Address {
-    return this.pieces.addressOf(projectState(state.registry, state.store));
+    return this.pieces.addressOf(state.store.state);
   }
 
   /**
@@ -668,8 +627,8 @@ export class ProjectSession {
 
   /** The order the page shows the product level and the open project's modules in. */
   private ownerRank(): OwnerRank {
-    const registry = this.readyState()?.registry;
-    return ownerRankOf(ownerIdsInPageOrder(registry == null ? [] : listedModules(registry).map(({ id }) => id)));
+    const store = this.readyState()?.store;
+    return ownerRankOf(ownerIdsInPageOrder(store == null ? [] : store.listedModules.map(({ id }) => id)));
   }
 
   /** The models the session shows of the open project, for the versions of the product level and the modules they hold. */
@@ -681,12 +640,10 @@ export class ProjectSession {
     };
   }
 
-  /** The models of the open project's modules now, by module, which name its units and items. */
+  /** The models of the open project's product level and modules now, by id, which name its units and items. */
   private modelsNow(): ModelNowOf {
-    const state = this.readyState();
-    if (state == null) return () => null;
-    const { registry, store } = state;
-    return (moduleId) => (moduleId === registry.shownId ? store : this.siblingStores.storeOf(moduleId));
+    const store = this.readyState()?.store;
+    return (moduleId) => store?.ownerWithId(moduleId) ?? null;
   }
 
   /**
@@ -709,12 +666,12 @@ export class ProjectSession {
       this.writeHeldBack = true;
       return;
     }
-    const current = projectState(state.registry, state.store);
+    const current = state.store.state;
     const address = this.pieces.addressOf(current);
     const history = this.keeper.history;
     const offers = this.offers;
     const beside = this.beside;
-    const { arrangement } = state.registry;
+    const { arrangement } = getSnapshot(state.store);
     const issued = issuedWriteOf(address, history, offers, beside, arrangement, state.project);
     if (sameIssuedWrite(this.issued, issued)) return;
     this.issued = issued;
@@ -793,9 +750,20 @@ export class ProjectSession {
     return true;
   }
 
+  /**
+   * Follow the store of the open project: write it as it changes, and, as
+   * its authority, record when each change made a register complete, in
+   * whichever module or the product level.
+   */
   private attachStoreSubscription(state: ReadySessionState): void {
     this.unsubscribeStore?.();
-    this.unsubscribeStore = onSnapshot(state.store, () => this.scheduleWrite());
+    const { store } = state;
+    const stopWriting = onSnapshot(store, () => this.scheduleWrite());
+    const stopRecording = recordCompletions(store, () => store.allOwners);
+    this.unsubscribeStore = () => {
+      stopWriting();
+      stopRecording();
+    };
   }
 
   /** Stop following the store. Unsaved changes are written first, unless the project is no longer this session's to write. */
@@ -945,72 +913,8 @@ export class ProjectSession {
     if (!("project" in state) || state.project.id !== projectId) return;
     this.beginOperation();
     this.detachStoreSubscription({ write: false });
-    this.state = { status: "held-elsewhere", project: state.project, store: state.store };
-    this.syncModuleContext();
+    this.state = { status: "held-elsewhere", project: state.project, ...shownOf(state) };
     this.publish();
-  }
-
-  /** Link the shown store to the open project's other modules, so dependencies on their items resolve, and let it move items to them. */
-  private syncModuleContext(): void {
-    const state = this.state;
-    this.siblingStores.applyModuleContext(state.store, state.status === "ready" ? state.registry : null);
-    state.store.setMover(state.status === "ready" ? (ids, to) => this.moveItems(ids, to) : null);
-  }
-
-  /**
-   * Move items of what is shown, a module or the product level, to a register
-   * of another, all or none, as the workflow's `takeOut` and `putIn` say;
-   * refused when an item that depends on a moved item could no longer
-   * depend on it where it goes. Every item resting on a moved item, wherever
-   * it is, counts the move as a change of it. Runs within a change, which
-   * records it as one step.
-   */
-  private moveItems(ids: readonly string[], to: MoveTarget): void {
-    const state = this.readyState();
-    if (state == null) throw new UserFacingError("The project is not open yet. Try again in a moment.");
-    const { registry } = state;
-    const from = registry.shownId;
-    if (!registry.modulesEnabled) throw new UserFacingError("Items move between the product level and the modules of a project that has modules.");
-    if (to.owner === from) throw new UserFacingError("The items are there already.");
-    const live = (id: string): Store | null => (id === from ? state.store : this.siblingStores.storeOf(id));
-    const targetContent = contentWithId(registry, to.owner);
-    if (targetContent == null || live(to.owner) == null) throw new UserFacingError("That module could not be read.");
-    const owners = [{ id: PRODUCT_LEVEL_ID, name: null as string | null }, ...listedModules(registry).map(({ id, name }) => ({ id, name }))];
-    // The shown store, the target and every other holding an item that rests on a moved item change, each in a copy until the move stands.
-    const resting = owners.filter(({ id }) => ids.some((moved) => (live(id)?.linkingItems().get(moved) ?? []).length > 0)).map(({ id }) => id);
-    const copies = new Map<string, Store>();
-    for (const owner of new Set([from, to.owner, ...resting])) {
-      const content = owner === from ? moduleContentOf(state.store) : contentWithId(registry, owner);
-      if (content == null) throw new UserFacingError("That module could not be read.");
-      copies.set(owner, createStoreOf(owner, content));
-    }
-    for (const [id, copy] of copies) {
-      copy.setLinkedModules(live(id)!.linkedModules.map((linked) => (copies.has(linked.id) ? { ...linked, lookup: copies.get(linked.id)!.lookup } : linked)));
-    }
-    const target = copies.get(to.owner)!;
-    target.putIn(to.register, copies.get(from)!.takeOut([...ids]));
-    // Every item that depends on a moved item, wherever it is, must still be let depend on it where it goes, by the kind of its register.
-    const isStage = target.workflow.isStage(to.register);
-    const problems = owners.flatMap(({ id: owner, name }) => {
-      const store = copies.get(owner) ?? live(owner);
-      if (store == null) return [];
-      const relation = owner === to.owner ? "own" : to.owner === PRODUCT_LEVEL_ID ? "product level" : "another module";
-      return store
-        .dependentsRefusing(ids, { register: to.register, owner: relation, isStage })
-        .map(({ dependent, on }) => `${name == null ? "The product level's" : `${name}'s`} ${store.shownNameOf(dependent) ?? store.codeOf(dependent)} depends on ${target.shownNameOf(on) ?? on}, which it could no longer depend on there.`);
-    });
-    if (problems.length > 0) throw new UserFacingError(problems.join("\n"));
-    for (const copy of copies.values()) copy.countMoves(ids);
-    applySnapshot(state.store, getSnapshot(copies.get(from)!));
-    const contentOf = (id: string) => (copies.has(id) && id !== from ? moduleContentOf(copies.get(id)!) : null);
-    this.commitRegistry({
-      ...registry,
-      productLevel: contentOf(PRODUCT_LEVEL_ID) ?? registry.productLevel,
-      modules: registry.modules.map((module) => {
-        const content = contentOf(module.id);
-        return content == null ? module : { ...module, content };
-      }),
-    });
   }
 
   /**
@@ -1055,37 +959,20 @@ export class ProjectSession {
     this.detachStoreSubscription();
   };
 
-  /** Show a store and registry and persist them. */
-  private showStore(project: ProjectIdentity, store: Store, registry: ModuleRegistry): void {
+  /** Show a project store and persist it. */
+  private showStore(project: ProjectIdentity, shown: ShownProject): void {
     const previous = this.readyState();
     this.detachStoreSubscription();
     const state: ReadySessionState = {
       status: "ready",
       project,
-      registry,
-      store,
+      ...shown,
       persistenceNotices: previous?.project.id === project.id ? previous.persistenceNotices : {},
     };
     this.state = state;
     this.attachStoreSubscription(state);
     this.persistProject();
-    this.syncModuleContext();
     this.publish();
-  }
-
-  /** Registry-only changes persist immediately; store mutations stay debounced. Null, a module operation that changes nothing, commits nothing. */
-  private commitRegistry(nextRegistry: ModuleRegistry | null): void {
-    const state = this.readyState();
-    if (state == null || nextRegistry == null) return;
-    this.state = { ...state, registry: nextRegistry };
-    this.persistProject();
-    this.syncModuleContext();
-    this.publish();
-  }
-
-  /** The registry with the shown store's content written back to what it shows. */
-  private stashShown(state: ReadySessionState): ModuleRegistry {
-    return { ...projectState(state.registry, state.store), shownId: state.registry.shownId, arrangement: state.registry.arrangement };
   }
 
   /**
@@ -1099,44 +986,16 @@ export class ProjectSession {
   private showState(project: ProjectIdentity, shown: ProjectState, arrangement?: readonly string[]): void {
     const previous = this.readyState();
     const same = previous?.project.id === project.id ? previous : null;
-    const kept = same?.registry.shownId ?? null;
-    const arranged = arrangement ?? same?.registry.arrangement ?? [];
-    const listed = listedModules({ modules: shown.modules, arrangement: arranged });
-    const keptShown = kept === PRODUCT_LEVEL_ID ? shown.modulesEnabled : listed.some(({ id }) => id === kept);
-    const openedId = keptShown && kept != null ? kept : listed[0]!.id;
-    const openedContent = contentWithId(shown, openedId)!;
+    const arranged = arrangement ?? (same == null ? [] : getSnapshot(same.store).arrangement);
     this.beginOperation();
-    if (same == null || openedId !== kept) {
-      this.showStore(project, createStoreOf(openedId, openedContent), { ...shown, shownId: openedId, arrangement: arranged });
+    if (same == null || !isOpenable(shown, same.store.idOf(same.shown))) {
+      this.showStore(project, shownProject(shown, arranged, null));
       return;
     }
-    // What is shown stays in its store, which takes only what differs and
-    // so sends the page only that; what was left as it was keeps its entry,
-    // whose content the page already holds.
-    const held = moduleContentOf(same.store);
-    const content = sharedWith(held, openedContent);
-    if (content !== held) applySnapshot(same.store, content);
-    // The shown one's content lives in its store; its entry keeps the content it had when it was last shown.
-    const productLevel = openedId === PRODUCT_LEVEL_ID ? same.registry.productLevel : sharedWith(same.registry.productLevel, shown.productLevel);
-    const modules = shown.modules.map((module): ModuleState => {
-      const entry = same.registry.modules.find(({ id }) => id === module.id);
-      if (entry == null) return module;
-      const entryContent = module.id === openedId ? entry.content : sharedWith(entry.content, module.content);
-      return entryContent === entry.content && entry.name === module.name && entry.archivedAt === module.archivedAt
-        ? entry
-        : { ...module, content: entryContent };
-    });
-    const registryKept =
-      shown.modulesEnabled === same.registry.modulesEnabled &&
-      arranged === same.registry.arrangement &&
-      productLevel === same.registry.productLevel &&
-      modules.length === same.registry.modules.length &&
-      modules.every((entry, index) => entry === same.registry.modules[index]);
-    this.state = registryKept
-      ? same
-      : { ...same, registry: { modulesEnabled: shown.modulesEnabled, productLevel, shownId: openedId, modules, arrangement: arranged } };
+    // What is shown stays shown in the project's store, which takes only
+    // what differs and so sends the page only that.
+    takeState(same.store, shown, arranged);
     this.scheduleWrite();
-    this.syncModuleContext();
     this.publish();
   }
 
@@ -1244,7 +1103,7 @@ export class ProjectSession {
     const generation = this.beginOperation();
     this.detachStoreSubscription();
     if (this.claim != null && this.claim.projectId !== project.id) this.releaseClaim();
-    this.state = { status: "loading-project", project, store: this.state.store };
+    this.state = { status: "loading-project", project, ...shownOf(this.state) };
     this.publish();
     this.projectLoad = this.loadProject(project, generation, options.takeOver);
     return this.projectLoad;
@@ -1268,7 +1127,7 @@ export class ProjectSession {
         return;
       }
       if (!claimed) {
-        this.state = { status: "held-elsewhere", project, store: this.state.store };
+        this.state = { status: "held-elsewhere", project, ...shownOf(this.state) };
         this.publish();
         return;
       }
@@ -1305,17 +1164,10 @@ export class ProjectSession {
         status: "load-failed",
         project,
         message: getUserFacingErrorMessage(error, PROJECT_LOAD_ERROR_MESSAGE),
-        store: this.state.store,
+        ...shownOf(this.state),
       };
-      this.syncModuleContext();
       this.publish();
     }
-  }
-
-  /** Show another module of the open project. */
-  private showModule(state: ReadySessionState, store: Store, registry: ModuleRegistry): void {
-    this.beginOperation();
-    this.showStore(state.project, store, registry);
   }
 
   /**
@@ -1330,12 +1182,14 @@ export class ProjectSession {
   /** Rebuild the store from its own snapshot, e.g. after a code reload. */
   reloadStore = (): void => {
     const state = this.state;
+    const rebuilt = shownProject(state.store.state, getSnapshot(state.store).arrangement, state.store.idOf(state.shown));
     if (state.status !== "ready") {
-      this.state = { ...state, store: Store.create(getSnapshot(state.store)) };
+      this.state = { ...state, ...rebuilt };
       this.publish();
       return;
     }
-    this.showModule(state, createStoreOf(state.registry.shownId, moduleContentOf(state.store)), state.registry);
+    this.beginOperation();
+    this.showStore(state.project, rebuilt);
   };
 
   consumeOverviewSeed = (projectId: string): string | null => {
@@ -1541,7 +1395,7 @@ export class ProjectSession {
   private modulesHeldNow(state: ProjectState): ReadonlySet<string> {
     const ready = this.readyState();
     if (ready == null) return new Set();
-    const now = new Map(projectState(ready.registry, ready.store).modules.map((module) => [module.id, this.pieces.moduleAddressOf(module)]));
+    const now = new Map(ready.store.state.modules.map((module) => [module.id, this.pieces.moduleAddressOf(module)]));
     return new Set(state.modules.filter((module) => now.get(module.id) === this.pieces.moduleAddressOf(module)).map(({ id }) => id));
   }
 
@@ -1685,8 +1539,7 @@ export class ProjectSession {
     this.pendingOverviewSeed = null;
     this.detachStoreSubscription(options);
     this.releaseClaim();
-    this.state = { status: "idle", store: this.state.store };
-    this.syncModuleContext();
+    this.state = { status: "idle", ...shownOf(this.state) };
     this.publish();
   }
 
@@ -1698,24 +1551,19 @@ export class ProjectSession {
   };
 
   enableModules = (name: string): void => {
-    const current = this.readyState()?.registry;
-    if (current == null) return;
-    this.commitRegistry(withModulesEnabled(current, name));
+    const state = this.readyState();
+    if (state == null) return;
+    state.store.enableModules(state.store.idOf(state.shown), name);
   };
-
-  /** Another module of the open project, or the product level, read-only, as dependencies on its items resolve it; null for one not shown in the registry. */
-  otherModuleStore = (id: string): Store | null => this.siblingStores.storeOf(id);
 
   /** Show a visible module, or the product level by `PRODUCT_LEVEL_ID` while modules are enabled, in place of what is shown; false for an id that names neither. */
   switchModule = (id: string): boolean => {
     const state = this.readyState();
-    if (state == null) return false;
-    const current = state.registry;
-    if (id === current.shownId) return true;
-    const stashed = this.stashShown(state);
-    const content = openableContentWithId(stashed, id);
-    if (content == null) return false;
-    this.showModule(state, createStoreOf(id, content), { ...stashed, shownId: id });
+    const shown = state?.store.openableOwner(id) ?? null;
+    if (state == null || shown == null) return false;
+    if (shown === state.shown) return true;
+    this.state = { ...state, shown };
+    this.publish();
     return true;
   };
 
@@ -1723,36 +1571,8 @@ export class ProjectSession {
   addModule = (name: string, options: { show: boolean } = { show: true }): void => {
     const state = this.readyState();
     if (state == null) return;
-    const created = blankStore();
-    const entry = newModule(state.registry, name, moduleContentOf(created));
-    if (!options.show) {
-      this.commitRegistry({ ...state.registry, modules: [...state.registry.modules, entry] });
-      return;
-    }
-    const stashed = this.stashShown(state);
-    this.showModule(state, created, { ...stashed, shownId: entry.id, modules: [...stashed.modules, entry] });
-  };
-
-  /**
-   * Change a module of the open project without showing it, such as an
-   * agent's write to another module than the shown one: `run` changes a
-   * copy linked to the other modules, which then takes the module's place.
-   * Runs within a change, which records it as one step.
-   */
-  changeOtherModule = <Result>(id: string, run: (store: Store) => Result): Result => {
-    const state = this.readyState();
-    if (state == null) throw new UserFacingError("The project is not open yet. Try again in a moment.");
-    if (id === state.registry.shownId) return run(state.store);
-    const entry = visibleModuleWithId(state.registry, id);
-    const sibling = this.siblingStores.storeOf(id);
-    if (entry == null || sibling == null) throw new UserFacingError("That module could not be read.");
-    const copy = createStoreOf(id, entry.content);
-    copy.setLinkedModules(sibling.linkedModules);
-    const result = run(copy);
-    const content = moduleContentOf(copy);
-    const current = this.readyState()!;
-    this.commitRegistry({ ...current.registry, modules: current.registry.modules.map((module) => (module.id === id ? { ...module, content } : module)) });
-    return result;
+    const id = state.store.addModule(name);
+    if (options.show) this.switchModule(id);
   };
 
   /**
@@ -1797,9 +1617,7 @@ export class ProjectSession {
 
   /** Throws when the name is empty, invalid, or another module has it. */
   renameModule = (id: string, name: string): void => {
-    const current = this.readyState()?.registry;
-    if (current == null) return;
-    this.commitRegistry(withModuleRenamed(current, id, name));
+    this.readyState()?.store.renameModule(id, name);
   };
 
   /**
@@ -1825,16 +1643,13 @@ export class ProjectSession {
   };
 
   archiveModule = (id: string): void => {
-    const current = this.readyState()?.registry;
-    if (current == null) return;
-    this.commitRegistry(withModuleArchived(current, id, new Date().toISOString()));
+    const state = this.readyState();
+    state?.store.archiveModule(id, state.store.idOf(state.shown), new Date().toISOString());
   };
 
   /** Bring an archived module back to the end of the list, as it was when it was archived. */
   bringBackModule = (id: string): void => {
-    const current = this.readyState()?.registry;
-    if (current == null) return;
-    this.commitRegistry(withModuleBroughtBack(current, id));
+    this.readyState()?.store.bringBackModule(id);
   };
 
   /**
@@ -1843,9 +1658,7 @@ export class ProjectSession {
    * and makes nothing signable.
    */
   moveModule = (id: string, place: number): void => {
-    const current = this.readyState()?.registry;
-    if (current == null) return;
-    this.commitRegistry(withModuleMoved(current, id, place));
+    this.readyState()?.store.moveModule(id, place);
   };
 
   /**
@@ -1863,10 +1676,11 @@ export class ProjectSession {
   exportProject = async (options: ExportOptions, restorePointId?: string): Promise<string> => {
     const state = this.readyState();
     if (state == null) throw new UserFacingError("Export once the project has finished opening.");
-    if (restorePointId == null) return buildExport(arrangedState(projectState(state.registry, state.store), state.registry.arrangement), options);
+    if (restorePointId == null) return buildExport(arrangedState(state.store.state, getSnapshot(state.store).arrangement), options);
     const address = await this.heldRestorePoint(state.project.id, restorePointId, "exported");
     if (address == null) throw new UserFacingError("The project was closed before the restore point was exported. Open it and export again.");
-    const arrangement = this.readyState()?.registry.arrangement ?? [];
+    const ready = this.readyState();
+    const arrangement = ready == null ? [] : getSnapshot(ready.store).arrangement;
     return buildExport(arrangedState(this.keptState(address), arrangement), options);
   };
 

@@ -1,5 +1,3 @@
-import { getSnapshot, getType } from "mobx-state-tree";
-
 import type { AgentToolDescription } from "agents/interface";
 import type { AgentId } from "agents/record";
 import type { CallingAgent } from "agents/registry";
@@ -56,10 +54,8 @@ export interface PointedUnit {
 export interface OtherModule {
   id: string;
   name: string;
-  /** Its model, to read. */
+  /** Its model, to read and change without showing it to the spec owner. */
   store: Store;
-  /** Change it without showing it to the spec owner; `run` changes a copy that then takes its place. */
-  change<Result>(run: (store: Store) => Result): Result;
 }
 
 /**
@@ -248,7 +244,7 @@ interface ThreadReading {
 /** The holder of a noted unit: the module whose store holds it, the one a call works on or another; null once it is gone. */
 function holderOf(store: Store, scope: WorkScope, noted: Pick<NotedUnit, "itemId" | "unit">): Store | null {
   if (noted.unit == null || store.locate(noted.itemId) != null) return store;
-  const linked = store.linkedModules.find((other) => other.lookup.locateItem(noted.itemId) != null);
+  const linked = store.holderOf(noted.itemId)?.module;
   return linked == null ? null : (scope.otherModule?.(linked.name).store ?? null);
 }
 
@@ -730,12 +726,10 @@ function parsePointerTarget(store: Store, scope: WorkScope, value: unknown, chan
     new UserFacingError(`${label}: ${name}${unit === "item" ? "" : ` ${unit}`} names no item, coverage or impact. Name one as get_items gives it, or "Module name/CODE" for another module's.`);
   const named = store.itemOfName(name, true);
   if ("problem" in named) throw nothing();
-  const own = store.locate(named.id);
-  const linked = own == null ? store.linkedModules.find((other) => other.lookup.locateItem(named.id) != null) : undefined;
-  const moduleName = own == null ? (linked?.name ?? null) : null;
-  const itemRegister = own?.register ?? linked?.lookup.locateItem(named.id)?.register;
-  if (itemRegister == null) throw nothing();
-  if (unit === "item") return { kind: "unit", unit: { module: moduleName, register: itemRegister, unitId: named.id }, name };
+  const found = store.holderOf(named.id);
+  if (found == null) throw nothing();
+  const moduleName = found.module?.name ?? null;
+  if (unit === "item") return { kind: "unit", unit: { module: moduleName, register: found.located.register, unitId: named.id }, name };
   const stage = value.stage;
   if (typeof stage !== "string" || !store.workflow.isStage(stage)) throw nothing();
   const unitId = unit === "coverage" ? coverageUnitId(stage, named.id) : impactUnitId(stage, named.id);
@@ -882,14 +876,6 @@ function assignedNamedBy(tool: AgentTool, args: Arguments, scope: WorkScope, age
   return scope.desk.requireAssigned(agent.id, value);
 }
 
-/** The registers a write would close: open before it and closed after, tried on a copy of the module. */
-function registersClosedBy(store: Store, changes: readonly ItemChange[]): string[] {
-  const trial = getType(store).create(getSnapshot(store)) as Store;
-  trial.setLinkedModules(store.linkedModules);
-  trial.writeItemsUnchecked([...changes]);
-  return store.workflow.registerIds.filter((register) => !store.isClosed(register) && trial.isClosed(register));
-}
-
 /** The register each change changes. */
 function registersChangedBy(store: Store, changes: readonly ItemChange[]): string[] {
   return [...new Set(changes.flatMap((change) => {
@@ -946,7 +932,7 @@ const workflowStateTool: AgentTool = {
     });
     return JSON.stringify({
       ...(scope.moduleName == null ? {} : { module: scope.moduleName }),
-      otherModules: store.linkedModules.filter(({ level }) => level !== "product").map(({ name }) => name),
+      otherModules: store.linkedOwners.filter(({ level }) => level !== "product").map(({ name }) => name),
       codesVersion: store.codesVersion,
       complete: store.isComplete,
       registers,
@@ -1179,7 +1165,7 @@ const writeTool: AgentTool = {
       const othersHold = found.desk.held().some((waiting) => waiting.moduleId === found.moduleId && waiting.holder.agentId !== agent.id);
       const problems = found.desk.writeProblems(
         agent.id,
-        { moduleId: found.moduleId, registers, closes: othersHold && changes.length > 0 ? registersClosedBy(store, changes) : [], answers: answers.map(({ threadId }) => threadId) },
+        { moduleId: found.moduleId, registers, closes: othersHold && changes.length > 0 ? store.registersClosedBy(changes) : [], answers: answers.map(({ threadId }) => threadId) },
         scope.labelOf ?? ((agentId) => agentId),
       );
       if (problems.length > 0) throw new UserFacingError(problems.join("\n"));
@@ -1434,7 +1420,7 @@ function describedTool(tool: AgentTool, scope: WorkScope): AgentToolDescription 
 /**
  * Run a tool on the module of the assigned thread it names, if it names
  * one, else on the module `args.module` names, else on the open one; another
- * module is read as it is, or changed without being shown.
+ * module is read or changed without being shown.
  */
 function runInModule(tool: AgentTool, shown: Store, args: Arguments, scope: WorkScope, agent: CallingAgent | null, assigned: HeldThread | null): string {
   const { module: named, ...rest } = args;
@@ -1449,9 +1435,7 @@ function runInModule(tool: AgentTool, shown: Store, args: Arguments, scope: Work
   if (name == null || name === scope.moduleName) return tool.run(shown, rest, scope, agent, assigned);
   if (scope.otherModule == null) throw new UserFacingError("This project has no other module.");
   const other = scope.otherModule(name);
-  const scoped: WorkScope = { ...scope, moduleName: other.name, moduleId: other.id };
-  const run = (store: Store) => tool.run(store, rest, scoped, agent, assigned);
-  return tool.makes == null ? run(other.store) : other.change(run);
+  return tool.run(other.store, rest, { ...scope, moduleName: other.name, moduleId: other.id }, agent, assigned);
 }
 
 /**

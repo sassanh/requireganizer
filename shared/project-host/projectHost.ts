@@ -1,5 +1,4 @@
 import {
-  getMembers,
   getSnapshot,
   type IJsonPatch,
   onPatch,
@@ -20,7 +19,6 @@ import {
   type RequestMessage,
   resolveAddress,
   type ResponseMessage,
-  type SentRegistry,
   type StoreActionCall,
   type StoreImage,
   type WireError,
@@ -29,9 +27,8 @@ import { ConfirmationNeededError, DelegationHost } from "delegation";
 import { DOMAIN_MODEL_AGENT_ADDITION } from "domain-model";
 import type { ChangeKind, FocusPlace } from "history";
 import { UserFacingError } from "lib/errors";
-import { PRODUCT_LEVEL_ID, visibleModuleNamed, visibleModules } from "modules";
+import type { ProjectStore } from "modules";
 import type { ProjectSession, ProjectSessionSnapshot } from "project-session";
-import type { ModuleContent, ModuleRegistry } from "storage";
 import type { StorageTraits } from "storage/persistence";
 import type { Store } from "store";
 import { uuid } from "utilities";
@@ -45,12 +42,6 @@ function wireError(error: unknown): WireError {
 
 function hostInfo(storage: StorageTraits): HostInfo {
   return { storage };
-}
-
-/** The contents a registry holds, the product level's by `PRODUCT_LEVEL_ID` and each module's by its id. */
-function contentsOf(registry: ModuleRegistry | null): Map<string, ModuleContent> {
-  if (registry == null) return new Map();
-  return new Map([[PRODUCT_LEVEL_ID, registry.productLevel], ...registry.modules.map((entry) => [entry.id, entry.content] as const)]);
 }
 
 /**
@@ -70,22 +61,24 @@ const PAGE_ACTION_KINDS = {
   resolveThread: "thread resolution",
 } as const satisfies { readonly [Name in keyof Store]?: ChangeKind };
 
-function pageActionKind(name: string): ChangeKind {
-  if (!Object.hasOwn(PAGE_ACTION_KINDS, name)) throw new Error(`${name} is not an action the page takes.`);
-  return PAGE_ACTION_KINDS[name as keyof typeof PAGE_ACTION_KINDS];
+/** A store action the page takes. */
+type PageAction = keyof typeof PAGE_ACTION_KINDS;
+
+function isPageAction(name: string): name is PageAction {
+  return Object.hasOwn(PAGE_ACTION_KINDS, name);
 }
 
 function sessionView(snapshot: ProjectSessionSnapshot) {
-  const { store: _store, registry: _registry, ...view } = snapshot;
+  const { store: _store, shown: _shown, ...view } = snapshot;
   return view;
 }
 
 /**
  * The project authority: it owns the session, the only writable store,
  * and the agent tools that act on it. Clients see the session and the
- * shown store through the events it sends and change them only through
- * requests; every connected client receives the same events in the same
- * order.
+ * project's store through the events it sends and change them only
+ * through requests; every connected client receives the same events in the
+ * same order.
  */
 export class ProjectHost implements HostEndpoint {
   readonly session: ProjectSession;
@@ -93,12 +86,10 @@ export class ProjectHost implements HostEndpoint {
   private readonly links = new Set<(message: HostMessage) => void>();
   private readonly disposers: (() => void)[] = [];
 
-  private shown: { id: string; store: Store; stopObserving: () => void } | null =
+  /** The project store clients replicate, with the id of its image. */
+  private observed: { id: string; store: ProjectStore; stopObserving: () => void } | null =
     null;
   private sentHostInfo: HostInfo;
-  private sentRegistry: ModuleRegistry | null = null;
-  /** The contents every client holds, by module id or `PRODUCT_LEVEL_ID`. */
-  private sentContents = new Map<string, ModuleContent>();
   private pendingPatches: IJsonPatch[] = [];
   private flushScheduled = false;
   /** The agents of the project and the agent interface. */
@@ -195,16 +186,20 @@ export class ProjectHost implements HostEndpoint {
       reportTimeZone: (timeZone) => session.reportTimeZone(timeZone),
       deleteProject: (projectId) => session.deleteProject(projectId),
       runStoreAction: (call) => {
+        const { name } = call;
+        if (!isPageAction(name)) throw new Error(`${name} is not an action the page takes.`);
         const assignTo = call.assignTo ?? null;
-        if (this.shown != null) this.delegation.clearStoreAction(this.shown.store, call.name, call.args, call.confirmed ?? [], assignTo);
+        const { owner, moduleId } = this.ownerOf(call);
+        this.delegation.clearStoreAction(owner, moduleId, name, call.args, call.confirmed ?? [], assignTo);
         // The register is read before the action, which may remove the unit it starts from, such as a signed removal.
-        const register = call.focusMove == null ? null : (this.shown?.store.unitState(call.focusMove.from)?.register ?? null);
+        const register = call.focusMove == null ? null : (owner.unitState(call.focusMove.from)?.register ?? null);
         let focusMovedTo: FocusPlace | null = null;
-        const result = session.change(pageActionKind(call.name), () => this.runStoreAction(call), "spec owner", () => {
-          focusMovedTo = this.focusAfter(call, register);
+        // The arguments come as the page sent them; the action refuses what it cannot take.
+        const result: unknown = session.change(PAGE_ACTION_KINDS[name], () => Reflect.apply(owner[name], owner, call.args), "spec owner", () => {
+          focusMovedTo = this.focusAfter(call, owner, moduleId, register);
           return focusMovedTo;
         });
-        if (this.shown != null) this.delegation.storeActionDone(this.shown.store, call.name, call.args, result, assignTo);
+        this.delegation.storeActionDone(owner, moduleId, name, call.args, result, assignTo);
         return { result, focusMovedTo };
       },
       runPersistence: (call) => this.runPersistence(call),
@@ -220,15 +215,13 @@ export class ProjectHost implements HostEndpoint {
   }
 
   /**
-   * Observe the session and the shown store. Only while a
+   * Observe the session and the project's store. Only while a
    * client is connected: a host nobody connected to holds no subscriptions.
    */
   private startObserving(): void {
     const initial = this.session.getSnapshot();
     this.sentHostInfo = hostInfo(this.session.persistence.traits);
-    this.sentRegistry = initial.registry;
-    this.sentContents = contentsOf(initial.registry);
-    this.showStore(initial.store);
+    this.observe(initial.store);
     // The modules learn which project is open now, which may have opened before anyone was connected.
     this.agents.sessionChanged();
     this.delegation.sessionChanged();
@@ -236,8 +229,8 @@ export class ProjectHost implements HostEndpoint {
   }
 
   private stopObserving(): void {
-    this.shown?.stopObserving();
-    this.shown = null;
+    this.observed?.stopObserving();
+    this.observed = null;
     for (const dispose of this.disposers.splice(0)) dispose();
   }
 
@@ -256,8 +249,6 @@ export class ProjectHost implements HostEndpoint {
       event: {
         type: "session",
         session: sessionView(snapshot),
-        // A new client holds nothing yet, so it gets every module's content.
-        registry: snapshot.registry,
         store: this.storeImage(),
       },
     });
@@ -322,32 +313,26 @@ export class ProjectHost implements HostEndpoint {
     return handler(...message.args);
   }
 
-  private runStoreAction(call: StoreActionCall): unknown {
-    const shown = this.shown;
-    if (shown == null || shown.id !== call.store) {
-      throw new Error("The module changed before the action reached it.");
+  /** The product level or the module a store action is addressed to, with its id. */
+  private ownerOf(call: StoreActionCall): { owner: Store; moduleId: string } {
+    const observed = this.observed;
+    if (observed == null || observed.id !== call.store) {
+      throw new Error("The project changed before the action reached it.");
     }
-    const target = resolveAddress(shown.store, call.address);
-    if (target == null) {
-      throw new Error("The item the action was meant for no longer exists.");
+    const target = resolveAddress(observed.store, call.address);
+    const owner = observed.store.allOwners.find((candidate) => candidate === target);
+    if (owner == null) {
+      throw new Error("What the action was meant for no longer exists.");
     }
-    if (!getMembers(target).actions.includes(call.name)) {
-      throw new Error(`${call.name} is not a store action.`);
-    }
-    const action = (target as unknown as Record<string, (...args: unknown[]) => unknown>)[
-      call.name
-    ];
-    return action(...call.args);
+    return { owner, moduleId: observed.store.idOf(owner) };
   }
 
-  /** Where a store action that moves the focus within `register` moved it, read once it ran; null for one that does not. */
-  private focusAfter(call: StoreActionCall, register: string | null): FocusPlace | null {
+  /** Where a store action on `owner` that moves the focus within `register` moved it, read once it ran; null for one that does not. */
+  private focusAfter(call: StoreActionCall, owner: Store, moduleId: string, register: string | null): FocusPlace | null {
     const { focusMove } = call;
-    const shown = this.shown;
-    const { registry } = this.session.getSnapshot();
-    if (focusMove == null || shown == null || registry == null) return null;
-    const unitId = shown.store.unitAfterSigning(focusMove);
-    return register == null || unitId == null ? null : { moduleId: registry.shownId, register, unitId };
+    if (focusMove == null) return null;
+    const unitId = owner.unitAfterSigning(focusMove);
+    return register == null || unitId == null ? null : { moduleId, register, unitId };
   }
 
   private runPersistence(call: PersistenceCall): unknown {
@@ -375,37 +360,16 @@ export class ProjectHost implements HostEndpoint {
       type: "session",
       session: sessionView(snapshot),
     };
-    if (snapshot.registry !== this.sentRegistry) {
-      this.sentRegistry = snapshot.registry;
-      event.registry = this.registryToSend(snapshot.registry);
-    }
-    if (snapshot.store !== this.shown?.store) {
-      this.showStore(snapshot.store);
+    if (snapshot.store !== this.observed?.store) {
+      this.observe(snapshot.store);
       event.store = this.storeImage();
     }
     this.broadcast(event);
   }
 
-  /** The registry with every content left out that all clients already hold. */
-  private registryToSend(registry: ModuleRegistry | null): SentRegistry | null {
-    const held = this.sentContents;
-    this.sentContents = contentsOf(registry);
-    if (registry == null) return null;
-    const { productLevel, ...rest } = registry;
-    return {
-      ...rest,
-      ...(held.get(PRODUCT_LEVEL_ID) === productLevel ? {} : { productLevel }),
-      modules: registry.modules.map((entry) => {
-        if (held.get(entry.id) !== entry.content) return entry;
-        const { content: _held, ...rest } = entry;
-        return rest;
-      }),
-    };
-  }
-
-  /** Observe another store; what the previous one still had pending goes with it. */
-  private showStore(store: Store): void {
-    this.shown?.stopObserving();
+  /** Observe another project store; what the previous one still had pending goes with it. */
+  private observe(store: ProjectStore): void {
+    this.observed?.stopObserving();
     this.pendingPatches = [];
 
     const stopPatches = onPatch(store, (patch) => {
@@ -417,7 +381,7 @@ export class ProjectHost implements HostEndpoint {
       this.delegation.storeChanged();
     });
 
-    this.shown = {
+    this.observed = {
       id: uuid(),
       store,
       stopObserving: () => {
@@ -428,10 +392,10 @@ export class ProjectHost implements HostEndpoint {
   }
 
   private storeImage(): StoreImage {
-    const shown = this.shown!;
+    const observed = this.observed!;
     return {
-      id: shown.id,
-      snapshot: getSnapshot(shown.store),
+      id: observed.id,
+      snapshot: getSnapshot(observed.store),
     };
   }
 
@@ -446,13 +410,11 @@ export class ProjectHost implements HostEndpoint {
   }
 
   /**
-   * Send what the shown store went through since the last
+   * Send what the project's store went through since the last
    * update.
    */
   private flushUpdate(): void {
-    const shown = this.shown;
-    if (shown == null) return;
-    if (this.pendingPatches.length === 0) return;
+    if (this.observed == null || this.pendingPatches.length === 0) return;
     const patches = this.pendingPatches;
     this.pendingPatches = [];
     this.broadcast({ type: "store-update", update: { patches } });

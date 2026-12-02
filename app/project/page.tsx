@@ -6,6 +6,7 @@ import {
   AppBar,
   Box,
   Button,
+  LinearProgress,
   Stack,
   Toolbar,
   Typography,
@@ -38,6 +39,11 @@ import { Factory } from "screens";
 import { OutsideChangeDialog } from "storage/ui";
 import { Store, useStore } from "store";
 
+/** A bar across the top of the page while what it shows is on its way. */
+function LoadingBar({ label }: { label: string }) {
+  return <LinearProgress aria-label={label} sx={{ position: "fixed", top: 0, left: 0, right: 0, zIndex: (theme) => theme.zIndex.appBar + 1 }} />;
+}
+
 function Home() {
   const store = useStore();
   const {
@@ -54,6 +60,7 @@ function Home() {
     switchModule,
     storage,
     preview,
+    bringingState,
     openPreview,
     closePreview,
   } = useProject();
@@ -293,11 +300,12 @@ function Home() {
     !activeProject ||
     activeProject.id !== projectId
   ) {
-    return null; // Return null while loading to avoid flashing the selector or empty state
+    return <LoadingBar label="Opening the project" />;
   }
 
   return (
     <>
+      {bringingState && <LoadingBar label="Loading that state of the project" />}
       {persistenceError && (
         <PersistentAlert severity="warning" onClose={clearPersistenceError}>
           {persistenceError}

@@ -1,5 +1,4 @@
 import { InvalidJsonError } from "lib/json";
-import type { ModuleContent, ModuleRegistry, ModuleState } from "storage";
 
 
 /**
@@ -8,6 +7,14 @@ import type { ModuleContent, ModuleRegistry, ModuleState } from "storage";
  * renames it to the first real module name.
  */
 export const LEGACY_MODULE_ID = "main";
+
+/** What these rules read of a module, whether a stored one or one of a live project. */
+interface ModuleEntry {
+  id: string;
+  name: string;
+  /** Set when archived: kept for round trips, hidden from the interface. */
+  archivedAt: string | null;
+}
 
 /** The stored spelling of a name: whitespace collapsed to single spaces. */
 function collapseWhitespace(name: string): string {
@@ -44,7 +51,7 @@ export function normalizeModuleName(value: unknown): string {
 /** Names are unique across every module, archived ones included. */
 export function assertModuleNameAvailable(
   name: string,
-  modules: readonly ModuleState[],
+  modules: readonly ModuleEntry[],
 ): void {
   const wanted = moduleNameKey(name);
   if (modules.some((module) => moduleNameKey(module.name) === wanted)) {
@@ -52,20 +59,15 @@ export function assertModuleNameAvailable(
   }
 }
 
-/** The module the registry shows; null while it shows the product level. */
-export function shownModule(registry: ModuleRegistry): ModuleState | null {
-  return registry.modules.find((module) => module.id === registry.shownId) ?? null;
-}
-
 /**
  * The modules that are not archived, in the order the project's state holds
  * them, which means nothing to a person: whatever lists modules to the spec
  * owner or an agent takes `listedModules`.
  */
-export function visibleModules(
-  registry: Pick<ModuleRegistry, "modules">,
-): ModuleState[] {
-  return registry.modules.filter((module) => module.archivedAt == null);
+export function visibleModules<State extends { modules: readonly ModuleEntry[] }>(
+  state: State,
+): State["modules"][number][] {
+  return state.modules.filter((module) => module.archivedAt == null);
 }
 
 /** What the project's record keeps of the arrangement; what cannot be read is left out. */
@@ -78,95 +80,31 @@ export function parseModuleArrangement(value: unknown): readonly string[] {
  * them, those the arrangement does not name after those it names: the one
  * order every list of modules shows.
  */
-export function listedModules(
-  registry: Pick<ModuleRegistry, "modules" | "arrangement">,
-): ModuleState[] {
-  const place = new Map(registry.arrangement.map((id, index) => [id, index]));
-  const unnamed = registry.arrangement.length;
-  return visibleModules(registry)
+export function listedModules<State extends { modules: readonly ModuleEntry[]; arrangement: readonly string[] }>(
+  state: State,
+): State["modules"][number][] {
+  const place = new Map(state.arrangement.map((id, index) => [id, index]));
+  const unnamed = state.arrangement.length;
+  return visibleModules(state)
     .map((module, index) => ({ module, index, place: place.get(module.id) ?? unnamed }))
     .sort((first, second) => first.place - second.place || first.index - second.index)
     .map(({ module }) => module);
 }
 
 /** The visible module a name names, compared as names are compared for uniqueness. */
-export function visibleModuleNamed(
-  registry: Pick<ModuleRegistry, "modules">,
+export function visibleModuleNamed<State extends { modules: readonly ModuleEntry[] }>(
+  state: State,
   name: string,
-): ModuleState | null {
+): State["modules"][number] | null {
   const wanted = moduleNameKey(name);
-  return visibleModules(registry).find(
+  return visibleModules(state).find(
     (module) => moduleNameKey(module.name) === wanted,
   ) ?? null;
 }
 
 /** The visible module an id names; null for an unknown or archived one. */
-export function visibleModuleWithId(registry: Pick<ModuleRegistry, "modules">, id: string): ModuleState | null {
-  return visibleModules(registry).find((module) => module.id === id) ?? null;
-}
-
-/** The registry with modules enabled and the shown module named `name`; null when they are enabled already. Throws when the name is refused. */
-export function withModulesEnabled(registry: ModuleRegistry, name: string): ModuleRegistry | null {
-  if (registry.modulesEnabled) return null;
-  const trimmed = normalizeModuleName(name);
-  assertModuleNameAvailable(trimmed, registry.modules);
-  return {
-    ...registry,
-    modulesEnabled: true,
-    modules: registry.modules.map((module) => (module.id === registry.shownId ? { ...module, name: trimmed } : module)),
-  };
-}
-
-/** A new module named `name` holding `content`, to add to the registry's modules. Throws when the name is refused. */
-export function newModule(registry: Pick<ModuleRegistry, "modules">, name: string, content: ModuleContent): ModuleState {
-  const trimmed = normalizeModuleName(name);
-  assertModuleNameAvailable(trimmed, registry.modules);
-  return { id: crypto.randomUUID(), name: trimmed, archivedAt: null, content };
-}
-
-/** The registry with a module renamed; null when modules are not enabled or no module has the id. Throws when the name is refused. */
-export function withModuleRenamed(registry: ModuleRegistry, id: string, name: string): ModuleRegistry | null {
-  if (!registry.modulesEnabled) return null;
-  if (!registry.modules.some((module) => module.id === id)) return null;
-  const trimmed = normalizeModuleName(name);
-  assertModuleNameAvailable(trimmed, registry.modules.filter((module) => module.id !== id));
-  return { ...registry, modules: registry.modules.map((module) => (module.id === id ? { ...module, name: trimmed } : module)) };
-}
-
-/** The registry with a module archived at `at`; null for the shown module, the last visible one, or one not visible. */
-export function withModuleArchived(registry: ModuleRegistry, id: string, at: string): ModuleRegistry | null {
-  if (id === registry.shownId) return null;
-  if (visibleModuleWithId(registry, id) == null) return null;
-  if (visibleModules(registry).length <= 1) return null;
-  return { ...registry, modules: registry.modules.map((module) => (module.id === id ? { ...module, archivedAt: at } : module)) };
-}
-
-/**
- * The registry with an archived module back at the end of the list, as it
- * was when it was archived; null for one not archived.
- */
-export function withModuleBroughtBack(registry: ModuleRegistry, id: string): ModuleRegistry | null {
-  if (!registry.modules.some((module) => module.id === id && module.archivedAt != null)) return null;
-  return {
-    ...registry,
-    modules: registry.modules.map((module) => (module.id === id ? { ...module, archivedAt: null } : module)),
-    arrangement: registry.arrangement.filter((arranged) => arranged !== id),
-  };
-}
-
-/**
- * The registry with a listed module moved to `place` in the list, counting
- * from 0, the others keeping their order; null for a module not listed or
- * one already there.
- */
-export function withModuleMoved(registry: ModuleRegistry, id: string, place: number): ModuleRegistry | null {
-  const listed = listedModules(registry).map((module) => module.id);
-  const from = listed.indexOf(id);
-  if (from < 0) return null;
-  const to = Math.max(0, Math.min(listed.length - 1, Math.trunc(place)));
-  if (to === from) return null;
-  const others = listed.filter((listedId) => listedId !== id);
-  return { ...registry, arrangement: [...others.slice(0, to), id, ...others.slice(to)] };
+export function visibleModuleWithId<State extends { modules: readonly ModuleEntry[] }>(state: State, id: string): State["modules"][number] | null {
+  return visibleModules(state).find((module) => module.id === id) ?? null;
 }
 
 /** One module as the interface lists it. */
@@ -176,16 +114,14 @@ export interface ModuleSummary {
   active: boolean;
 }
 
-/** The visible modules of a registry as the interface lists them. */
-export function moduleSummaries(registry: ModuleRegistry | null): ModuleSummary[] {
-  if (registry == null) return [];
-  return listedModules(registry).map((module) => ({ id: module.id, name: module.name, active: module.id === registry.shownId }));
+/** The listed modules of a project as the interface lists them, `shownId` naming the one shown. */
+export function moduleSummaries(project: { modules: readonly ModuleEntry[]; arrangement: readonly string[] }, shownId: string): ModuleSummary[] {
+  return listedModules(project).map((module) => ({ id: module.id, name: module.name, active: module.id === shownId }));
 }
 
-/** The archived modules of a registry, most recently archived first. */
-export function archivedModuleSummaries(registry: ModuleRegistry | null): ModuleSummary[] {
-  if (registry == null) return [];
-  return registry.modules
+/** The archived modules of a project, most recently archived first. */
+export function archivedModuleSummaries(project: { modules: readonly ModuleEntry[] }): ModuleSummary[] {
+  return project.modules
     .filter((module) => module.archivedAt != null)
     .sort((first, second) => second.archivedAt!.localeCompare(first.archivedAt!))
     .map((module) => ({ id: module.id, name: module.name, active: false }));

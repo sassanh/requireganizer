@@ -51,6 +51,8 @@ export interface ProjectContextValue {
   differenceFromNow: (target: PreviewTarget) => Promise<StateDifference>;
   /** The earlier state the page shows, read only, in place of the project now; null while it shows the project now. */
   preview: ShownPreview | null;
+  /** Whether another state of the project is on its way to the page: a preview opening, a step gone to, a restore point restored. */
+  bringingState: boolean;
   /** Show an earlier state in place of the project now; rejects, showing the project now, when it is no longer kept. */
   openPreview: (target: PreviewTarget) => Promise<void>;
   closePreview: () => void;

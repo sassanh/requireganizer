@@ -9,12 +9,10 @@ export { type Address, addressOfBytes, childrenOf, type ContentPieces, isAddress
 export {
   type ModuleContent,
   moduleContentOf,
-  type ModuleRegistry,
   type ModuleState,
   PROJECT_SCHEMA_VERSION,
   type ProjectDocument,
   projectDocument,
-  projectState,
   type ProjectState,
   serializeProject,
   type RegisterContent,

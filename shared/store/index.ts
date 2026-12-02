@@ -1,5 +1,4 @@
 export {
-  createStore,
   PRODUCT_LEVEL_WORKFLOW,
   Store,
   storeModelOf,

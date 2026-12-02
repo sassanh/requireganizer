@@ -1,5 +1,5 @@
 import { exactRecord, InvalidJsonError, isRecord, readFlag, readText } from "lib/json";
-import { PRODUCT_LEVEL_ID, PRODUCT_LEVEL_NAME, SiblingModuleStores, workflowOf } from "modules";
+import { createProjectStore, PRODUCT_LEVEL_ID, PRODUCT_LEVEL_NAME, type ProjectStore, workflowOf } from "modules";
 import { type Address, type ContentPieces, isAddress, type PieceStore, serializeCanonical, type StoredItem } from "storage";
 import type { Store } from "store";
 import {
@@ -381,7 +381,7 @@ function placed(then: readonly string[], now: readonly string[]): { id: string; 
  * models that derive units, which units a register shows, to place the focus.
  */
 export class StateComparer {
-  private readonly states = new Map<Address, SiblingModuleStores>();
+  private readonly states = new Map<Address, ProjectStore>();
   private readonly owners = new Map<Address, OwnerPieces[]>();
   private readonly registers = new Map<string, RegisterRead>();
   private readonly threads = new Map<Address, ThreadsRead>();
@@ -400,18 +400,13 @@ export class StateComparer {
 
   /**
    * The model of the product level or of a module in the state at an
-   * address: the one a session shows, or one read from the state's pieces,
-   * linked to the state's other modules as the project links its own.
+   * address: the one a session shows, or one of a project store read from
+   * the state's pieces.
    */
   private storeIn(state: Address, owner: OwnerPieces, live: LiveStoreOf): Store {
     const shown = live(owner);
     if (shown != null) return shown;
-    const models = kept(this.states, state, KEPT_STATES, () => {
-      const linked = new SiblingModuleStores();
-      linked.linkState(this.pieces.stateAt(state));
-      return linked;
-    });
-    return models.storeOf(owner.id)!;
+    return kept(this.states, state, KEPT_STATES, () => createProjectStore(this.pieces.stateAt(state), [])).ownerWithId(owner.id)!;
   }
 
   /** A register of a version of the product level or of a module, read from its piece; an empty one for one the state lacks, or a register it holds none of. */

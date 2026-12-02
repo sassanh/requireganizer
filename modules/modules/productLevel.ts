@@ -1,5 +1,4 @@
-import type { ModuleContent, ProjectState } from "storage";
-import { createStore, PRODUCT_LEVEL_WORKFLOW, type Store, WORKFLOW } from "store";
+import { PRODUCT_LEVEL_WORKFLOW, WORKFLOW } from "store";
 import type { Workflow } from "workflow";
 
 import { visibleModuleWithId } from "./registry";
@@ -30,17 +29,7 @@ export function workflowOf(id: string): Workflow {
   return id === PRODUCT_LEVEL_ID ? PRODUCT_LEVEL_WORKFLOW : WORKFLOW;
 }
 
-/** The one way the content of the product level or of a module, by its id, becomes a live store; with `inPreview`, a store of an earlier state shown in a preview. */
-export function createStoreOf(id: string, content: ModuleContent, options: { inPreview?: boolean } = {}): Store {
-  return createStore(workflowOf(id), content, options);
-}
-
-/** The content a state holds for an id: the product level's, or a visible module's; null for an id that names neither. */
-export function contentWithId(state: Pick<ProjectState, "productLevel" | "modules">, id: string): ModuleContent | null {
-  return id === PRODUCT_LEVEL_ID ? state.productLevel : (visibleModuleWithId(state, id)?.content ?? null);
-}
-
-/** The content a state can show for an id: a visible module's, or the product level's while the state has modules turned on; null for any other. */
-export function openableContentWithId(state: Pick<ProjectState, "modulesEnabled" | "productLevel" | "modules">, id: string): ModuleContent | null {
-  return id === PRODUCT_LEVEL_ID && !state.modulesEnabled ? null : contentWithId(state, id);
+/** Whether a project, stored or live, can show what an id names: a visible module, or the product level while the project has modules turned on. */
+export function isOpenable(project: { modulesEnabled: boolean; modules: readonly { id: string; name: string; archivedAt: string | null }[] }, id: string): boolean {
+  return id === PRODUCT_LEVEL_ID ? project.modulesEnabled : visibleModuleWithId(project, id) != null;
 }

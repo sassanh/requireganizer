@@ -5,7 +5,6 @@ import { createContext, useContext } from "react";
 
 import { MODEL_EXAMPLES, MODULE_MODEL_REGISTER, PRODUCT_MODEL_REGISTER } from "domain-model";
 import { REQUIREMENTS_ENGINEERING_STAGES } from "requirements-engineering";
-import type { ModuleContent } from "storage";
 import { TEST_DESIGN_STAGES } from "test-design";
 import { Workflow, workflowModuleModel } from "workflow";
 
@@ -32,9 +31,6 @@ function buildStoreModel(workflow: Workflow) {
   return workflowModuleModel(workflow)
     .named("Store")
     .views(() => ({
-      get workflow(): Workflow {
-        return workflow;
-      },
       registerLabel(register: string): string {
         return workflow.register(register).label;
       },
@@ -51,13 +47,6 @@ export function storeModelOf(workflow: Workflow): ReturnType<typeof buildStoreMo
 export const Store = storeModelOf(WORKFLOW);
 
 export type Store = Instance<typeof Store>;
-
-/** The one way content, read by `parseProject`, becomes a live store following `workflow`; with `inPreview`, a store of an earlier state shown in a preview. */
-export function createStore(workflow: Workflow, content: ModuleContent, { inPreview = false }: { inPreview?: boolean } = {}): Store {
-  const store = storeModelOf(workflow).create(content);
-  if (inPreview) store.markInPreview();
-  return store;
-}
 
 export const storeContext = createContext<Store>(null!);
 export const useStore = () => useContext(storeContext);

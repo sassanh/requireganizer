@@ -5,7 +5,7 @@ import type { AssignTarget, ConfirmationNote, DelegationHostApi, DelegationHostE
 import type { FocusPlace, ListedRestorePoint, ListedSteps, PreviewTarget, StateDifference, StepListTarget } from "history";
 import type { ProjectIdentity } from "lib/projectStorage";
 import type { ProjectSessionSnapshot } from "project-session";
-import type { ExportOptions, ModuleContent, ModuleRegistry, ModuleState, ProjectState } from "storage";
+import type { ExportOptions, ModuleContent, ModuleState, ProjectState } from "storage";
 import type { ClientPersistence, StorageTraits } from "storage/persistence";
 import type { SignatureFocusMove } from "workflow";
 
@@ -20,7 +20,7 @@ import type { SignatureFocusMove } from "workflow";
  * different builds checks it before any message is exchanged; change it
  * whenever a message changes shape.
  */
-export const PROTOCOL_VERSION = 18;
+export const PROTOCOL_VERSION = 19;
 
 /**
  * WebSocket close codes a host server ends a connection with when connecting
@@ -44,9 +44,10 @@ export const LINK_PATH = "/connect";
 export type AddressStep = string | { id: string };
 
 /**
- * A root store action a replica forwards, addressed by the store image it
- * was called on and its node's address. The host refuses it once it shows
- * another store, so an action never lands on a module it was not meant for.
+ * A store action a replica forwards, addressed by the store image it was
+ * called on and the address of the product level or module it was called
+ * on. The host refuses it once it holds another store, so an action never
+ * lands on a project it was not meant for.
  */
 export interface StoreActionCall {
   store: string;
@@ -184,36 +185,27 @@ export type ResponseMessage = { type: "response"; id: number } & (
   | { ok: false; error: WireError }
 );
 
-type WithoutStoreAndRegistry<Snapshot> = Snapshot extends unknown
-  ? Omit<Snapshot, "store" | "registry">
+type WithoutStore<Snapshot> = Snapshot extends unknown
+  ? Omit<Snapshot, "store" | "shown">
   : never;
 
-/** The session as a client sees it; the registry and store travel separately. */
-export type SessionView = WithoutStoreAndRegistry<ProjectSessionSnapshot>;
+/** The session as a client sees it, naming what it shows by `shownId`; the store travels separately. */
+export type SessionView = WithoutStore<ProjectSessionSnapshot>;
 
 /**
- * A store the host started showing: its snapshot, with an id no other image
- * of any host shares, so forwarded actions name the store they meant even
- * across a host restart.
+ * A project store the host started holding: its snapshot, with an id no
+ * other image of any host shares, so forwarded actions name the store they
+ * meant even across a host restart.
  */
 export interface StoreImage {
   id: string;
   snapshot: unknown;
 }
 
-/**
- * A module as sent. Its content is left out when every client already holds
- * that exact content from an earlier event.
- */
+/** A module of an earlier state as sent: its content is left out when it is the content the client holds of that module now. */
 export type SentModuleEntry = Omit<ModuleState, "content"> & {
   content?: ModuleContent;
 };
-
-/** A registry as sent: the product level's content, like a module's, is left out when every client already holds it. */
-export interface SentRegistry extends Omit<ModuleRegistry, "modules" | "productLevel"> {
-  productLevel?: ModuleContent;
-  modules: SentModuleEntry[];
-}
 
 /**
  * An earlier state as sent. A module's content is left out when it is the
@@ -230,13 +222,7 @@ export interface HostInfo {
   storage: StorageTraits;
 }
 
-/**
- * What the shown store and its timeline went through since the previous
- * update, sent as one message so a client applies a host change whole.
- * `turn` is how the timeline turn open when the change was flushed is
- * presented, and `focus` the change focus the timeline emitted with it;
- * presenters read both the way they read the timeline next to a local store.
- */
+/** What the project's store went through since the previous update, sent as one message so a client applies a host change whole. */
 export interface StoreUpdate {
   patches: IJsonPatch[];
 }
@@ -246,9 +232,7 @@ export type HostEvent =
   | {
       type: "session";
       session: SessionView;
-      /** Present when the registry changed. */
-      registry?: SentRegistry | null;
-      /** Present when the host shows another store. */
+      /** Present when the host holds another project store. */
       store?: StoreImage;
     }
   | { type: "store-update"; update: StoreUpdate }

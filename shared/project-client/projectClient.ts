@@ -2,6 +2,7 @@ import { runInAction } from "mobx";
 import {
   addMiddleware,
   applyPatch,
+  getSnapshot,
   type IAnyStateTreeNode,
 } from "mobx-state-tree";
 
@@ -21,7 +22,6 @@ import {
   type ResponseMessage,
   type SentModuleEntry,
   type SentPreviewState,
-  type SentRegistry,
   type SessionView,
   type StoreUpdate,
   type WireError,
@@ -31,9 +31,9 @@ import { type AssignTarget, ConfirmationNeededError, DelegationClient, type Dele
 import type { FocusPlace, ListedRestorePoint, ListedSteps, PreviewTarget, StateDifference, StepListTarget } from "history";
 import { UserFacingError } from "lib/errors";
 import type { ProjectIdentity } from "lib/projectStorage";
-import { contentWithId, createStoreOf, listedModules, openableContentWithId, SiblingModuleStores } from "modules";
+import { blankProjectState, createProjectStore, type ProjectStore } from "modules";
 import type { ProjectSessionSnapshot } from "project-session";
-import { type ExportOptions, type ModuleContent, moduleContentOf, type ModuleRegistry, type ModuleState, type ProjectState, sharedWith } from "storage";
+import { type ExportOptions, type ModuleContent, moduleContentOf, type ModuleState, type ProjectState, sharedWith } from "storage";
 import type { ClientPersistence } from "storage/persistence";
 import type { Store } from "store";
 import type { SignatureFocusMove } from "workflow";
@@ -71,7 +71,6 @@ export type ConnectionStatus =
   | { state: "reconnecting"; message: string }
   | { state: "failed"; message: string };
 
-/** The registry a sent one describes, with left-out contents taken from the one held before. */
 /** Modules as sent, each left out content taken from what the client holds, `heldContent`. */
 function receivedModules(sent: readonly SentModuleEntry[], heldContent: (moduleId: string) => ModuleContent | null): ModuleState[] {
   return sent.map((entry): ModuleState => {
@@ -84,30 +83,11 @@ function receivedModules(sent: readonly SentModuleEntry[], heldContent: (moduleI
   });
 }
 
-function receivedRegistry(
-  sent: SentRegistry | null,
-  held: ModuleRegistry | null,
-): ModuleRegistry | null {
-  if (sent == null) return null;
-  const productLevel = sent.productLevel ?? held?.productLevel;
-  if (productLevel == null) throw new Error("The project host left out the product level, which this client never received.");
-  return {
-    ...sent,
-    productLevel,
-    modules: receivedModules(sent.modules, (moduleId) => held?.modules.find((module) => module.id === moduleId)?.content ?? null),
-  };
-}
-
-function snapshotFrom(
-  view: SessionView,
-  registry: ModuleRegistry | null,
-  store: Store,
-): ProjectSessionSnapshot {
-  if (view.status !== "ready") return { ...view, registry: null, store };
-  if (registry == null) {
-    throw new Error("The project host reported a ready project without its modules.");
-  }
-  return { ...view, registry, store };
+/** The session as a client shows it: the view the host sent, with the project store the client holds and the owner of it the view names as shown. */
+function snapshotFrom(view: SessionView, store: ProjectStore): ProjectSessionSnapshot {
+  const shown = store.openableOwner(view.shownId);
+  if (shown == null) throw new Error(`The project host shows ${view.shownId}, which the project it sent does not hold.`);
+  return { ...view, store, shown };
 }
 
 /** An earlier state of the project a client shows in place of the project now, and how it differs from now. */
@@ -116,12 +96,10 @@ export interface ShownPreview {
   difference: StateDifference;
 }
 
-/** An earlier state as a client shows it, read only, with the module looked at. */
+/** An earlier state as a client shows it, read only, with the module or the product level looked at. */
 interface Preview extends ShownPreview {
-  state: ProjectState;
-  registry: ModuleRegistry;
-  store: Store;
-  siblingStores: SiblingModuleStores;
+  store: ProjectStore;
+  shown: Store;
 }
 
 const PREVIEW_REFUSAL = "This is a preview of an earlier state. Close it to change the project.";
@@ -183,15 +161,9 @@ export class ProjectClient {
   /** The last request made, by its name and arguments, while it waits for its answer. */
   private lastRequest: { key: string; answer: Promise<unknown> } | null = null;
   private readonly listeners = new Set<() => void>();
-  private readonly siblingStores = new SiblingModuleStores();
 
   private nextRequestId = 0;
-  private view: SessionView = {
-    status: "idle",
-    activeProject: null,
-    persistenceError: null,
-    outsideChange: null,
-  };
+  private view: SessionView;
   private hostInfo: HostInfo = {
     storage: { singleProject: false, name: "storage" },
   };
@@ -209,8 +181,7 @@ export class ProjectClient {
       for (const listener of this.listeners) listener();
     },
   );
-  private registry: ModuleRegistry | null = null;
-  private replica: Store;
+  private replica: ProjectStore;
   /** The earlier state shown in place of the project now; null while the project now is shown. */
   private preview: Preview | null = null;
   /** Counts the opens and closes of a preview, so only the latest one's reply shows. */
@@ -221,6 +192,8 @@ export class ProjectClient {
   private assignTo: AssignTarget | null = null;
   /** What `getPreview` hands out, the same object until the preview changes. */
   private shownPreview: ShownPreview | null = null;
+  /** How many requests are bringing another state of the project to the page. */
+  private bringingCount = 0;
   private snapshot: ProjectSessionSnapshot;
   private applyingLocally = false;
 
@@ -230,9 +203,10 @@ export class ProjectClient {
     // Archiving an agent is confirmed as every action concerning threads agents have is.
     this.agents.setGate(this.delegation.confirmed);
     // Until the host's first event arrives, actions on this blank replica
-    // name a store the host never shows, so they are refused.
-    this.replica = this.createReplica("", {});
-    this.snapshot = snapshotFrom(this.view, this.registry, this.replica);
+    // name a store the host never holds, so they are refused.
+    this.replica = this.createReplica("", { ...blankProjectState(), arrangement: [] });
+    this.view = { status: "idle", activeProject: null, persistenceError: null, outsideChange: null, shownId: this.replica.idOf(this.replica.shownOwner(null)) };
+    this.snapshot = snapshotFrom(this.view, this.replica);
     this.persistence = this.remotePersistence();
   }
 
@@ -378,9 +352,12 @@ export class ProjectClient {
   switchModule = (id: string): Promise<boolean> => {
     const preview = this.preview;
     if (preview == null) return this.request("switchModule", id);
-    const openable = openableContentWithId(preview.state, id) != null;
-    if (openable) this.showPreview(preview.target, preview.state, preview.difference, id);
-    return Promise.resolve(openable);
+    const shown = preview.store.openableOwner(id);
+    if (shown != null) {
+      this.preview = { ...preview, shown };
+      this.publishSnapshot();
+    }
+    return Promise.resolve(shown != null);
   };
 
   archiveModule = (id: string): Promise<void> =>
@@ -425,7 +402,8 @@ export class ProjectClient {
 
   listSteps = (): Promise<ListedSteps> => this.request("listSteps");
 
-  goTo = (target: StepListTarget): Promise<void> => this.delegation.confirmed("go to that step", (confirmed) => this.request("goTo", target, confirmed));
+  goTo = (target: StepListTarget): Promise<void> =>
+    this.bringing(this.delegation.confirmed("go to that step", (confirmed) => this.request("goTo", target, confirmed)));
 
   listRestorePoints = (): Promise<ListedRestorePoint[]> => this.request("listRestorePoints");
 
@@ -476,6 +454,21 @@ export class ProjectClient {
   /** The earlier state shown in place of the project now; notified through `subscribe`. */
   getPreview = (): ShownPreview | null => this.shownPreview;
 
+  /** Whether another state of the project is on its way to the page; notified through `subscribe`. */
+  getBringingState = (): boolean => this.bringingCount > 0;
+
+  /** `answer`, counted as bringing another state of the project to the page until it settles. */
+  private bringing<Value>(answer: Promise<Value>): Promise<Value> {
+    const settled = () => {
+      this.bringingCount -= 1;
+      for (const listener of this.listeners) listener();
+    };
+    this.bringingCount += 1;
+    for (const listener of this.listeners) listener();
+    answer.then(settled, settled);
+    return answer;
+  }
+
   /**
    * Show an earlier state in place of the project now, read only, looking at
    * the module looked at now. The project now keeps following its host.
@@ -484,10 +477,10 @@ export class ProjectClient {
   openPreview = async (target: PreviewTarget): Promise<void> => {
     const request = ++this.previewRequest;
     try {
-      const { state, difference } = await this.request("preview", target);
+      const { state, difference } = await this.bringing(this.request("preview", target));
       // A later open or close wins over this one.
       if (request !== this.previewRequest) return;
-      this.showPreview(target, this.receivedPreviewState(state), difference, (this.preview?.registry ?? this.registry)?.shownId);
+      this.showPreview(target, this.receivedPreviewState(state), difference, this.snapshot.shownId);
     } catch (error) {
       if (request !== this.previewRequest) return;
       this.closePreview();
@@ -505,16 +498,12 @@ export class ProjectClient {
   };
 
   /** The model of a module, or of the product level by `PRODUCT_LEVEL_ID`, of what the client shows, the shown one included; null for one it holds none of. */
-  moduleStore = (moduleId: string): Store | null => {
-    const registry = this.preview?.registry ?? this.registry;
-    if (registry?.shownId === moduleId) return this.preview?.store ?? this.replica;
-    return (this.preview?.siblingStores ?? this.siblingStores).storeOf(moduleId);
-  };
+  moduleStore = (moduleId: string): Store | null => (this.preview?.store ?? this.replica).ownerWithId(moduleId);
 
   makeRestorePoint = (name: string): Promise<void> => this.request("makeRestorePoint", name);
 
   restoreToRestorePoint = (restorePointId: string): Promise<void> =>
-    this.delegation.confirmed("restore the restore point", (confirmed) => this.request("restoreToRestorePoint", restorePointId, confirmed));
+    this.bringing(this.delegation.confirmed("restore the restore point", (confirmed) => this.request("restoreToRestorePoint", restorePointId, confirmed)));
 
   pinRestorePoint = (restorePointId: string): Promise<void> => this.request("pinRestorePoint", restorePointId);
 
@@ -664,14 +653,14 @@ export class ProjectClient {
     }
   }
 
-  /** An earlier state as sent, each module left out taken from the project now as the client holds it: the shown module from its replica. */
+  /** An earlier state as sent, each module left out taken from the project now as the client holds it. */
   private receivedPreviewState(sent: SentPreviewState): ProjectState {
-    const registry = this.registry;
     return {
       ...sent,
-      modules: receivedModules(sent.modules, (moduleId) =>
-        moduleId === registry?.shownId ? moduleContentOf(this.replica) : (registry?.modules.find((module) => module.id === moduleId)?.content ?? null),
-      ),
+      modules: receivedModules(sent.modules, (moduleId) => {
+        const held = this.replica.modules.find((module) => module.id === moduleId);
+        return held == null ? null : moduleContentOf(held.content);
+      }),
     };
   }
 
@@ -680,13 +669,8 @@ export class ProjectClient {
    * product level or one of its modules looked at: the one asked for, or the
    * first module listed.
    */
-  private showPreview(target: PreviewTarget, state: ProjectState, difference: StateDifference, shownId: string | undefined): void {
-    const arrangement = this.registry?.arrangement ?? [];
-    const openable = listedModules({ modules: state.modules, arrangement });
-    const asked = shownId == null ? null : contentWithId(state, shownId);
-    const shown = asked != null && shownId != null ? { id: shownId, content: asked } : openable[0]!;
-    const registry: ModuleRegistry = { ...state, shownId: shown.id, arrangement };
-    const store = createStoreOf(shown.id, shown.content, { inPreview: true });
+  private showPreview(target: PreviewTarget, state: ProjectState, difference: StateDifference, shownId: string): void {
+    const store = createProjectStore(state, getSnapshot(this.replica).arrangement, { inPreview: true });
     addMiddleware(
       store,
       (call, next, abort) => {
@@ -695,26 +679,26 @@ export class ProjectClient {
       },
       false,
     );
-    const siblingStores = this.preview?.siblingStores ?? new SiblingModuleStores({ inPreview: true });
-    this.local(() => siblingStores.applyModuleContext(store, registry));
     const kept = this.preview;
-    this.preview = { target, difference, state, registry, store, siblingStores };
+    this.preview = { target, difference, store, shown: store.shownOwner(shownId) };
     if (kept?.target !== target || kept.difference !== difference) this.shownPreview = { target, difference };
     this.publishSnapshot();
   }
 
   /** Work out what the client shows, an earlier state in place of the project now while one is previewed, and tell every listener. */
   private publishSnapshot(): void {
+    const { preview } = this;
     this.snapshot =
-      this.preview != null && this.view.status === "ready"
-        ? { ...this.view, registry: this.preview.registry, store: this.preview.store }
-        : snapshotFrom(this.view, this.registry, this.replica);
+      preview != null && this.view.status === "ready"
+        ? { ...this.view, store: preview.store, shown: preview.shown, shownId: preview.store.idOf(preview.shown) }
+        : snapshotFrom(this.view, this.replica);
     for (const listener of this.listeners) listener();
   }
 
-  /** A replica of the store image `id`, of the product level or a module as the registry shows; the blank one before any image is a module's. */
-  private createReplica(id: string, snapshot: unknown): Store {
-    const replica = createStoreOf(this.registry?.shownId ?? "", snapshot as ModuleContent);
+  /** A replica of the project store image `id`; the blank one before any image arrives. */
+  private createReplica(id: string, snapshot: unknown): ProjectStore {
+    const { arrangement, ...state } = snapshot as ProjectState & { arrangement: readonly string[] };
+    const replica = createProjectStore(state, arrangement);
     addMiddleware(
       replica,
       (call, next, abort) => {
@@ -727,7 +711,6 @@ export class ProjectClient {
       // Lifecycle hooks run on the replica itself and are never forwarded.
       false,
     );
-    this.local(() => this.siblingStores.applyModuleContext(replica, this.registry));
     return replica;
   }
 
@@ -770,13 +753,9 @@ export class ProjectClient {
   }
 
   private applySession(event: Extract<HostEvent, { type: "session" }>): void {
-    const registryChanged = "registry" in event;
-    if (registryChanged) this.registry = receivedRegistry(event.registry ?? null, this.registry);
     if (event.store != null) {
       const { id, snapshot } = event.store;
       this.replica = this.createReplica(id, snapshot);
-    } else if (registryChanged) {
-      this.local(() => this.siblingStores.applyModuleContext(this.replica, this.registry));
     }
     // An event holds copies; a part left as it was stays the one held, so what reads it sees no change.
     const previousHistory = this.view.status === "ready" ? this.view.history : null;
@@ -791,9 +770,9 @@ export class ProjectClient {
       (this.view.history.currentStep !== previousHistory?.currentStep || this.view.history.restorePoints !== previousHistory.restorePoints)
     ) {
       // The project now moved, or the restore points changed: what the preview marks is read again, and a state no longer kept ends it.
-      this.request("preview", preview.target).then(
+      this.bringing(this.request("preview", preview.target)).then(
         ({ state, difference }) => {
-          if (this.preview?.target === preview.target) this.showPreview(preview.target, this.receivedPreviewState(state), difference, this.preview.registry.shownId);
+          if (this.preview?.target === preview.target) this.showPreview(preview.target, this.receivedPreviewState(state), difference, this.preview.store.idOf(this.preview.shown));
         },
         () => {
           if (this.preview?.target === preview.target) this.closePreview();

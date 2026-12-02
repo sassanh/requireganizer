@@ -4,6 +4,8 @@ import DefaultPropsProvider from "@mui/material/DefaultPropsProvider";
 import { ThemeProvider } from "@mui/material/styles";
 import { AppRouterCacheProvider } from "@mui/material-nextjs/v15-appRouter";
 import { saveAs } from "file-saver";
+import { comparer, computed } from "mobx";
+import { observer } from "mobx-react-lite";
 import { memo, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
 import { browserTemplates, memorySessions } from "agents";
@@ -17,7 +19,7 @@ import { delegationContext, type DelegationPageValue, DelegationWorkflowSlots } 
 import { PROJECT_HOST_LOCATION } from "deployment";
 import { DomainModelWorkflowSlots } from "domain-model/ui";
 import type { ListedRestorePoint } from "history";
-import { archivedModuleSummaries, moduleSummaries } from "modules";
+import { archivedModuleSummaries, type ModuleSummary, moduleSummaries } from "modules";
 import { type ConnectionStatus, ProjectClient } from "project-client";
 import { ProjectHost } from "project-host";
 import { ProjectSession } from "project-session";
@@ -75,6 +77,9 @@ let isStoreReloadNeeded = true;
 
 const NO_OFFERS: AttentionOffer[] = [];
 
+/** What the page lists of modules while no project is open. */
+const NO_MODULES = { modules: [] as ModuleSummary[], archivedModules: [] as ModuleSummary[], modulesEnabled: false };
+
 /**
  * Values the providers below hand to every component that reads them, made
  * once: a new object on each render would render every reader again.
@@ -121,7 +126,8 @@ const PageShell = memo(function PageShell({
   );
 });
 
-export default function Providers({ children }: { children: React.ReactNode }) {
+/** The project, its agents and Delegation around the page, following the modules the open project lists as they change. */
+export default observer(function Providers({ children }: { children: React.ReactNode }) {
   const [{ session, client }] = useState(() => {
     isStoreReloadNeeded = false;
     return connectProject();
@@ -131,10 +137,25 @@ export default function Providers({ children }: { children: React.ReactNode }) {
     client.getSnapshot,
     client.getSnapshot,
   );
-  const { status, activeProject, persistenceError, outsideChange, registry, store } =
+  const { status, activeProject, persistenceError, outsideChange, store, shown } =
     sessionState;
+  const shownId = status === "ready" ? sessionState.shownId : "";
+  // What the page lists of the open project's modules, the same object while it stays as it was.
+  const modulesView = useMemo(
+    () =>
+      computed(
+        () =>
+          status === "ready"
+            ? { modules: moduleSummaries(store, shownId), archivedModules: archivedModuleSummaries(store), modulesEnabled: store.modulesEnabled }
+            : NO_MODULES,
+        { equals: comparer.structural },
+      ),
+    [status, store, shownId],
+  );
+  const { modules, archivedModules, modulesEnabled } = modulesView.get();
   const projectName = activeProject?.name ?? null;
   const preview = useSyncExternalStore(client.subscribe, client.getPreview, client.getPreview);
+  const bringingState = useSyncExternalStore(client.subscribe, client.getBringingState, client.getBringingState);
   // A preview is no place in the history, so it has nothing to undo or redo.
   const history = sessionState.status === "ready" && preview == null ? sessionState.history : null;
   const offers = sessionState.status === "ready" ? sessionState.offers : NO_OFFERS;
@@ -204,6 +225,7 @@ export default function Providers({ children }: { children: React.ReactNode }) {
     listRestorePoints: client.listRestorePoints,
     differenceFromNow: client.differenceFromNow,
     preview,
+    bringingState,
     openPreview: client.openPreview,
     closePreview: client.closePreview,
     reportFocus: client.reportFocus,
@@ -221,14 +243,14 @@ export default function Providers({ children }: { children: React.ReactNode }) {
     takeOverProject: client.takeOverProject,
     backToProjects: client.backToProjects,
     clearPersistenceError: client.clearPersistenceError,
-    modules: moduleSummaries(registry),
-    modulesEnabled: registry?.modulesEnabled ?? false,
-    shownId: registry?.shownId ?? "",
+    modules,
+    modulesEnabled,
+    shownId,
     enableModules: client.enableModules,
     addModule: client.addModule,
     switchModule: client.switchModule,
     archiveModule: client.archiveModule,
-    archivedModules: archivedModuleSummaries(registry),
+    archivedModules,
     bringBackModule: client.bringBackModule,
     renameModule: client.renameModule,
     moveModule: client.moveModule,
@@ -237,15 +259,15 @@ export default function Providers({ children }: { children: React.ReactNode }) {
     importNewProject: client.importNewProject,
     importProjectFile: client.importProjectFile,
     exportProject,
-  }), [client, status, activeProject, persistenceError, outsideChange, history, preview, storage, registry, exportProject]);
+  }), [client, status, activeProject, persistenceError, outsideChange, history, preview, bringingState, storage, modules, modulesEnabled, shownId, archivedModules, exportProject]);
 
   const agentsValue = useMemo((): AgentsPageValue => ({ client: client.agents, view: agents }), [client, agents]);
 
   const delegationValue = useMemo((): DelegationPageValue => {
     const registerLabel = (register: string) => (WORKFLOW.isRegister(register) ? WORKFLOW.register(register).label : register);
     return {
-      activeModuleId: registry?.shownId ?? "",
-      modules: moduleSummaries(registry).map(({ id, name }) => ({ id, name: registry?.modulesEnabled ? name : null })),
+      activeModuleId: shownId,
+      modules: modules.map(({ id, name }) => ({ id, name: modulesEnabled ? name : null })),
       moduleStore: client.moduleStore,
       withAssignment: client.withAssignment,
       client: client.delegation,
@@ -255,11 +277,11 @@ export default function Providers({ children }: { children: React.ReactNode }) {
       registerLabel,
       placeLabel: (place: PointedPlace) => {
         const label = client.moduleStore(place.moduleId)?.unitLabel(place.unitId) ?? "a removed item";
-        const moduleName = registry?.modulesEnabled ? registry.modules.find(({ id }) => id === place.moduleId)?.name : undefined;
+        const moduleName = modulesEnabled ? store.modules.find(({ id }) => id === place.moduleId)?.name : undefined;
         return [label, moduleName, WORKFLOW.isRegister(place.register) ? registerLabel(place.register) : null].filter((part) => part != null).join(", ");
       },
     };
-  }, [client, delegation, offers, registry]);
+  }, [client, delegation, offers, store, shownId, modules, modulesEnabled]);
 
   return (
     <projectContext.Provider value={contextValue}>
@@ -267,7 +289,7 @@ export default function Providers({ children }: { children: React.ReactNode }) {
         <delegationContext.Provider value={delegationValue}>
           <DelegationWorkflowSlots>
             <DomainModelWorkflowSlots>
-              <storeContext.Provider value={store}>
+              <storeContext.Provider value={shown}>
                 <PageShell connection={connection}>{children}</PageShell>
               </storeContext.Provider>
             </DomainModelWorkflowSlots>
@@ -276,4 +298,4 @@ export default function Providers({ children }: { children: React.ReactNode }) {
       </agentsContext.Provider>
     </projectContext.Provider>
   );
-}
+});

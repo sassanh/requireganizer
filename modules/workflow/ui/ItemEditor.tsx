@@ -37,9 +37,9 @@ const ItemsChoice = observer(function ItemsChoice({
   const own = module.itemsOf(register).filter(({ kind, removal }) => kind === field.of && removal == null).map(({ id }) => id);
   const ofProductLevel =
     field.productLevelToo === true
-      ? module.linkedModules
+      ? module.linkedOwners
           .filter(({ level }) => level === "product")
-          .flatMap((linked) => linked.lookup.listItems().filter(({ kind, register: listedRegister }) => kind === field.of && module.mayDependOn(register, { register: listedRegister, module: linked })))
+          .flatMap((linked) => linked.owner.listedItems().filter(({ kind, register: listedRegister }) => kind === field.of && module.mayDependOn(register, { register: listedRegister, module: linked })))
           .map(({ id }) => id)
       : [];
   const options = [...own, ...ofProductLevel].filter((id) => offered == null || offered.includes(id) || value.includes(id)).map((id) => ({ id }));

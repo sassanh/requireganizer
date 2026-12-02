@@ -1,6 +1,5 @@
 import { getSnapshot } from "mobx-state-tree";
 
-import { PRODUCT_LEVEL_ID } from "modules";
 import type { Store } from "store";
 import type {
   CoverageSignature,
@@ -77,37 +76,9 @@ export interface ProjectDocument extends ProjectState {
   schemaVersion: typeof PROJECT_SCHEMA_VERSION;
 }
 
-/**
- * The product level and the modules a session holds while a project is
- * open, which of them it shows, and the order the spec owner arranged the
- * modules in. What is shown keeps here the content it had when it was last
- * shown; its store holds the current one. The arrangement is no part of
- * the project's state, so history never records or brings it back.
- */
-export interface ModuleRegistry extends ProjectState {
-  /** The id of what is shown: a visible module's, or `PRODUCT_LEVEL_ID` for the product level. */
-  shownId: string;
-  /** Module ids in the order the spec owner arranged them; a module it does not name follows those it names. */
-  arrangement: readonly string[];
-}
-
 /** A module's or the product level's content as its store holds it now. */
 export function moduleContentOf(store: Store): ModuleContent {
   return getSnapshot(store) as unknown as ModuleContent;
-}
-
-/** The one derivation of the project's state, from the session's registry and the shown store, whose content goes back to what it shows. */
-export function projectState(registry: ModuleRegistry, shown: Store): ProjectState {
-  if (registry.shownId === PRODUCT_LEVEL_ID) {
-    return { modulesEnabled: registry.modulesEnabled, productLevel: moduleContentOf(shown), modules: registry.modules };
-  }
-  return {
-    modulesEnabled: registry.modulesEnabled,
-    productLevel: registry.productLevel,
-    modules: registry.modules.map((module) =>
-      module.id === registry.shownId ? { ...module, content: moduleContentOf(shown) } : module,
-    ),
-  };
 }
 
 export function projectDocument(state: ProjectState): ProjectDocument {

@@ -1,7 +1,7 @@
-import { createStoreOf, PRODUCT_LEVEL_ID } from "modules";
+import { createProjectStore } from "modules";
 import type { SignatureRecord, Thread } from "workflow";
 
-import { type ModuleContent, moduleContentOf, type ProjectState, serializeProject, type RegisterContent } from "./projectState";
+import { type ModuleContent, type ProjectState, serializeProject, type RegisterContent } from "./projectState";
 
 /** What an export holds besides the product level, every module and their items. */
 export interface ExportOptions {
@@ -85,15 +85,14 @@ function exportedRegister(register: RegisterContent, option: ExportOptions["sign
  * one, so items whose removal is signed leave the export the way they leave
  * the project once their removal settles.
  */
-function withoutRemovedItems(id: string, content: ModuleContent): ModuleContent {
-  const store = createStoreOf(id, content);
-  store.deleteRemovedItems();
-  return moduleContentOf(store);
+function withoutRemovedItems(state: ProjectState): ProjectState {
+  const store = createProjectStore(state, []);
+  for (const owner of store.allOwners) owner.deleteRemovedItems();
+  return store.state;
 }
 
-/** The content of a module or of the product level, by its id, as the export holds it. */
-function exportedContent(id: string, stored: ModuleContent, options: ExportOptions): ModuleContent {
-  const content = options.signatures === "none" ? withoutRemovedItems(id, stored) : stored;
+/** The content of a module or of the product level as the export holds it. */
+function exportedContent(content: ModuleContent, options: ExportOptions): ModuleContent {
   return {
     ...content,
     registers: Object.fromEntries(
@@ -109,10 +108,11 @@ function exportedContent(id: string, stored: ModuleContent, options: ExportOptio
  * exports with the same options differ only where the project did. It
  * never holds the history or restore points, which are not part of a state.
  */
-export function buildExport(state: ProjectState, options: ExportOptions): string {
+export function buildExport(stored: ProjectState, options: ExportOptions): string {
+  const state = options.signatures === "none" ? withoutRemovedItems(stored) : stored;
   return serializeProject({
     ...state,
-    productLevel: exportedContent(PRODUCT_LEVEL_ID, state.productLevel, options),
-    modules: state.modules.map((module) => ({ ...module, content: exportedContent(module.id, module.content, options) })),
+    productLevel: exportedContent(state.productLevel, options),
+    modules: state.modules.map((module) => ({ ...module, content: exportedContent(module.content, options) })),
   });
 }

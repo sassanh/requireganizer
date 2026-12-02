@@ -17,7 +17,7 @@ Requireganizer is a Next.js application with a MobX State Tree project model. Th
 | Workflow (`modules/workflow/`) | The engine every module runs on: registers, the stage kind of register, kinds of item, references and dependencies, signatures, coverage, impacts, out of date, threads, and the rules every kind shares. It names no module's register or kind. |
 | Requirements engineering (`modules/requirements-engineering/`) | The stages from Module Overview to Acceptance Criteria, their kinds, questions and rules. |
 | Test design (`modules/test-design/`) | The Boundary and Abstract tests stages, their kinds, questions and rules. |
-| Modules (`modules/modules/`) | The project's modules: naming, adding, renaming, archiving and bringing them back, and the read-only stores of the other modules that dependencies resolve against. |
+| Modules (`modules/modules/`) | The project's modules: naming, adding, renaming, archiving and bringing them back, and the project store, which holds the product level and every module in one tree, each reading the others' items within it. |
 | Store (`shared/store/`) | Composes the workflow from the modules' registers, with the examples published with each kind's rules. |
 | Project server (`server/`) | Serve one project from its file: the host with the file adapter, the WebSocket link its pages connect to, and the static interface. One process serves a project at a time; any other process that needs the project connects to it, and takes over when it stops. |
 | MCP server (`modules/agents/mcp/server.ts`, `modules/delegation/interface/`) | Serve a project to a coding agent through tools; as a Claude Code channel, announce each thread the spec owner assigns the agent. |

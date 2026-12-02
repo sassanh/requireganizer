@@ -1,0 +1,168 @@
+import { applySnapshot, getEnv, getParent, getSnapshot, type Instance, types } from "mobx-state-tree";
+
+import { type ModuleContent, type ProjectState, sharedWith } from "storage";
+import { PRODUCT_LEVEL_WORKFLOW, type Store, storeModelOf, WORKFLOW } from "store";
+import type { OwnerProject, ProjectOwner } from "workflow";
+
+import { isOpenable, PRODUCT_LEVEL_ID, PRODUCT_LEVEL_LINKED_NAME } from "./productLevel";
+import { assertModuleNameAvailable, LEGACY_MODULE_ID, listedModules, normalizeModuleName, visibleModules, visibleModuleWithId } from "./registry";
+
+/** A module of the project, its content following the workflow every module follows. */
+const ModuleModel = types.model("Module", {
+  id: types.identifier,
+  name: types.string,
+  /** Set when archived: kept for round trips, hidden from the interface. */
+  archivedAt: types.maybeNull(types.string),
+  content: storeModelOf(WORKFLOW),
+});
+
+type ModuleNode = Instance<typeof ModuleModel>;
+
+/** What a project store is made with besides its state. */
+interface ProjectEnvironment {
+  /** Whether it is an earlier state of the project, shown in a preview. */
+  inPreview: boolean;
+}
+
+/**
+ * The open project as one live store: the product level and every module,
+ * each following its own workflow, and the order the spec owner arranged
+ * the modules in, which is no part of the project's state. Each owner of
+ * items reads the others within it.
+ */
+const ProjectModel = types
+  .model("Project", {
+    modulesEnabled: types.boolean,
+    productLevel: storeModelOf(PRODUCT_LEVEL_WORKFLOW),
+    modules: types.array(ModuleModel),
+    /** Module ids in the order the spec owner arranged them; a module it does not name follows those it names. History never records or brings it back. */
+    arrangement: types.array(types.string),
+  })
+  .views(
+    (self): OwnerProject => ({
+      get owners(): ProjectOwner[] {
+        if (!self.modulesEnabled) return [];
+        return [
+          { id: PRODUCT_LEVEL_ID, name: PRODUCT_LEVEL_LINKED_NAME, level: "product", owner: self.productLevel },
+          ...listedModules(self).map((module): ProjectOwner => ({ id: module.id, name: module.name, level: "module", owner: module.content })),
+        ];
+      },
+      get inPreview(): boolean {
+        return getEnv<ProjectEnvironment>(self).inPreview;
+      },
+    }),
+  )
+  .views((self) => {
+    /** The product level by `PRODUCT_LEVEL_ID`, or a visible module by its id; null for an id that names neither. */
+    const ownerWithId = (id: string): Store | null => (id === PRODUCT_LEVEL_ID ? self.productLevel : (visibleModuleWithId(self, id)?.content ?? null));
+    /** What the page can show for an id: a visible module, or the product level while the project has modules turned on; null for any other. */
+    const openableOwner = (id: string): Store | null => (isOpenable(self, id) ? ownerWithId(id) : null);
+    return {
+      /** The modules that are not archived, in the order the spec owner arranged them: the one order every list of modules shows. */
+      get listedModules(): ModuleNode[] {
+        return listedModules(self);
+      },
+      /** The product level and every module, archived ones included. */
+      get allOwners(): Store[] {
+        return [self.productLevel, ...self.modules.map(({ content }) => content)];
+      },
+      ownerWithId,
+      openableOwner,
+      /** What the page shows for `id`: what it names where the project can show it, else the first listed module. */
+      shownOwner(id: string | null): Store {
+        return (id == null ? null : openableOwner(id)) ?? listedModules(self)[0]!.content;
+      },
+      /** The id of an owner of this project: the product level's, or its module's. */
+      idOf(owner: Store): string {
+        return owner === self.productLevel ? PRODUCT_LEVEL_ID : getParent<ModuleNode>(owner).id;
+      },
+      /** The project's state: what is stored, exported, compared and brought back. */
+      get state(): ProjectState {
+        const { arrangement: _arrangement, ...state } = getSnapshot(self);
+        return state as unknown as ProjectState;
+      },
+    };
+  })
+  .actions((self) => ({
+    /** Turn modules on, the module `shownId` names, the only one, taking `name`; nothing while they are on already. Throws when the name is refused. */
+    enableModules(shownId: string, name: string) {
+      if (self.modulesEnabled) return;
+      const trimmed = normalizeModuleName(name);
+      assertModuleNameAvailable(trimmed, self.modules);
+      self.modulesEnabled = true;
+      const shown = self.modules.find((module) => module.id === shownId);
+      if (shown != null) shown.name = trimmed;
+    },
+    /** Add an empty module named `name`, returning its id. Throws when the name is refused. */
+    addModule(name: string): string {
+      const trimmed = normalizeModuleName(name);
+      assertModuleNameAvailable(trimmed, self.modules);
+      const id = crypto.randomUUID();
+      self.modules.push({ id, name: trimmed, archivedAt: null, content: {} });
+      return id;
+    },
+    /** Rename a module; nothing while modules are off or for an id no module has. Throws when the name is refused. */
+    renameModule(id: string, name: string) {
+      const renamed = self.modules.find((candidate) => candidate.id === id);
+      if (!self.modulesEnabled || renamed == null) return;
+      const trimmed = normalizeModuleName(name);
+      assertModuleNameAvailable(trimmed, self.modules.filter((other) => other !== renamed));
+      renamed.name = trimmed;
+    },
+    /** Archive a module at `at`; nothing for the shown one, `shownId`, the last visible one, or one not visible. */
+    archiveModule(id: string, shownId: string, at: string) {
+      const archived = visibleModuleWithId(self, id);
+      if (id === shownId || archived == null || visibleModules(self).length <= 1) return;
+      archived.archivedAt = at;
+    },
+    /** Bring an archived module back at the end of the list, as it was when it was archived. */
+    bringBackModule(id: string) {
+      const brought = self.modules.find((candidate) => candidate.id === id && candidate.archivedAt != null);
+      if (brought == null) return;
+      brought.archivedAt = null;
+      self.arrangement.replace(self.arrangement.filter((arranged) => arranged !== id));
+    },
+    /** Move a listed module to `place` in the list, counting from 0, the others keeping their order. */
+    moveModule(id: string, place: number) {
+      const listed = listedModules(self).map((module) => module.id);
+      const from = listed.indexOf(id);
+      if (from < 0) return;
+      const to = Math.max(0, Math.min(listed.length - 1, Math.trunc(place)));
+      if (to === from) return;
+      const others = listed.filter((listedId) => listedId !== id);
+      self.arrangement.replace([...others.slice(0, to), id, ...others.slice(to)]);
+    },
+  }));
+
+export type ProjectStore = Instance<typeof ProjectModel>;
+
+/**
+ * Read another state of the project into `store`, its modules in
+ * `arrangement`, every part that is as it was left as it is. As reading
+ * another state in, it records no completion.
+ */
+export function takeState(store: ProjectStore, state: ProjectState, arrangement: readonly string[]): void {
+  applySnapshot(store, { ...sharedWith(store.state, state), arrangement: sharedWith(getSnapshot(store).arrangement, [...arrangement]) });
+}
+
+/** What the product level or a module holds before anyone has worked on it. */
+const BLANK_CONTENT: ModuleContent = { registers: {}, threads: [] };
+
+/** A project nobody has worked on yet: an empty product level and one hidden module, empty. */
+export function blankProjectState(): ProjectState {
+  return {
+    modulesEnabled: false,
+    productLevel: BLANK_CONTENT,
+    modules: [{ id: LEGACY_MODULE_ID, name: LEGACY_MODULE_ID, archivedAt: null, content: BLANK_CONTENT }],
+  };
+}
+
+/**
+ * The one way a state of a project becomes a live store, its modules in
+ * `arrangement`; with `inPreview`, a store of an earlier state shown in a
+ * preview, in which nothing is signable.
+ */
+export function createProjectStore(state: ProjectState, arrangement: readonly string[], { inPreview = false }: { inPreview?: boolean } = {}): ProjectStore {
+  const environment: ProjectEnvironment = { inPreview };
+  return ProjectModel.create({ ...state, arrangement: [...arrangement] }, environment);
+}

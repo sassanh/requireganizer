@@ -1,8 +1,8 @@
 import type { AgentId, AgentsHost, AgentView, CallingAgent } from "agents";
 import { UserFacingError } from "lib/errors";
-import { listedModules, shownModule, SiblingModuleStores, visibleModuleNamed, visibleModules } from "modules";
+import { createProjectStore, type ProjectStore, visibleModuleNamed } from "modules";
 import type { ProjectSession } from "project-session";
-import type { ModuleRegistry, ProjectState } from "storage";
+import type { ProjectState } from "storage";
 import type { Store } from "store";
 import { type ItemChange, parseUnitId, revisionOf } from "workflow";
 
@@ -117,23 +117,14 @@ export type DelegationHostEvent = { type: "delegation"; view: DelegationView };
 /** An action of the spec owner's that shows another state of the project, as the session tells what it would leave. */
 export type ReplacingAction = Parameters<ProjectSession["stateAfter"]>[0];
 
-/** The open project's visible modules as waiting threads are read from them: the shown one's live store, each other's as the session reads it. */
-export function projectModules(registry: ModuleRegistry | null, shown: Store | null, storeOf: (moduleId: string) => Store | null): ProjectModule[] {
-  if (registry == null || shown == null) return [];
-  return listedModules(registry).flatMap((entry): ProjectModule[] => {
-    const store = entry.id === registry.shownId ? shown : storeOf(entry.id);
-    return store == null ? [] : [{ id: entry.id, name: registry.modulesEnabled ? entry.name : null, store }];
-  });
+/** A project's listed modules as waiting threads are read from them, each named while the project has modules. */
+export function projectModules(project: ProjectStore): ProjectModule[] {
+  return project.listedModules.map((entry) => ({ id: entry.id, name: project.modulesEnabled ? entry.name : null, store: entry.content }));
 }
 
 /** The modules of a state of the project, such as one undo would bring back. */
 function projectModulesOfState(state: ProjectState): ProjectModule[] {
-  const stores = new SiblingModuleStores();
-  stores.linkState(state);
-  return visibleModules(state).flatMap((entry): ProjectModule[] => {
-    const store = stores.storeOf(entry.id);
-    return store == null ? [] : [{ id: entry.id, name: state.modulesEnabled ? entry.name : null, store }];
-  });
+  return projectModules(createProjectStore(state, []));
 }
 
 /** A target that names no agent yet: a new internal agent, which no thread has. */
@@ -209,7 +200,7 @@ export class DelegationHost {
     this.desk = new Desk(
       () => {
         const snapshot = session.getSnapshot();
-        return snapshot.status === "ready" ? projectModules(snapshot.registry, snapshot.store, session.otherModuleStore) : [];
+        return snapshot.status === "ready" ? projectModules(snapshot.store) : [];
       },
       (record) => session.keepBeside("delegation", record),
     );
@@ -455,14 +446,12 @@ export class DelegationHost {
       throw new ConfirmationNeededError([...threads.values()].map((held) => this.desk.state(held)), [...notes.values()]);
     }
     this.stop([...threads.values()]);
-    const active = this.session.getSnapshot().registry?.shownId;
     const labels = registers.map((register) => store.workflow.register(register).label);
     this.session.change(
       "thread message",
       () => {
         for (const register of registers) {
-          const args = [register, askText(kind, store.workflow.register(register).label, reviewProposes(store, register)), asksAnnotation(kind)] as const;
-          const threadId = moduleId === active ? store.openRegisterThread(...args) : this.session.changeOtherModule(moduleId, (other) => other.openRegisterThread(...args));
+          const threadId = store.openRegisterThread(register, askText(kind, store.workflow.register(register).label, reviewProposes(store, register)), asksAnnotation(kind));
           this.setWaiting(moduleId, threadId, target);
         }
       },
@@ -473,13 +462,12 @@ export class DelegationHost {
   }
 
   /**
-   * Refuse a store action of the spec owner's while it concerns threads
-   * agents have that `confirmed` does not name, or while it would assign its
-   * thread to an agent that cannot take it; stop the agents it concerns.
+   * Refuse a store action of the spec owner's on `store`, the module or the
+   * product level `moduleId` names, while it concerns threads agents have
+   * that `confirmed` does not name, or while it would assign its thread to an
+   * agent that cannot take it; stop the agents it concerns.
    */
-  clearStoreAction(store: Store, name: string, args: readonly unknown[], confirmed: readonly string[], target: AssignTarget | null): void {
-    const moduleId = this.session.getSnapshot().registry?.shownId;
-    if (moduleId == null) return;
+  clearStoreAction(store: Store, moduleId: string, name: string, args: readonly unknown[], confirmed: readonly string[], target: AssignTarget | null): void {
     const action = storeAction(store, moduleId, name, args, targetAgent(target));
     if (action == null) return;
     if (action.kind === "send message" && target != null) {
@@ -493,9 +481,7 @@ export class DelegationHost {
   }
 
   /** A store action of the spec owner's was carried out: a message of theirs set its thread waiting, assigned to the target, if any; a resolution ended its wait. */
-  storeActionDone(store: Store, name: string, args: readonly unknown[], result: unknown, target: AssignTarget | null): void {
-    const moduleId = this.session.getSnapshot().registry?.shownId;
-    if (moduleId == null) return;
+  storeActionDone(store: Store, moduleId: string, name: string, args: readonly unknown[], result: unknown, target: AssignTarget | null): void {
     if (name === "resolveThread" && typeof args[0] === "string") {
       this.desk.resolved(moduleId, args[0]);
       return;
@@ -631,36 +617,34 @@ export class DelegationHost {
    */
   private scope(agent: CallingAgent | null): WorkScope {
     const snapshot = this.session.getSnapshot();
-    const { registry } = snapshot;
-    if (registry == null) return {};
+    if (snapshot.status !== "ready") return {};
+    const { store: project, shownId } = snapshot;
     const pointOut: WorkScope["pointOut"] = (units, text) => {
       const places = units.map((unit) => {
-        const moduleId = unit.module == null ? registry.shownId : visibleModuleNamed(registry, unit.module)?.id;
+        const moduleId = unit.module == null ? shownId : visibleModuleNamed(project, unit.module)?.id;
         if (moduleId == null) throw new UserFacingError(`There is no module named “${unit.module}”.`);
         return { moduleId, register: unit.register, unitId: unit.unitId };
       });
       this.session.pointOut(places, text, agent?.label ?? "An agent");
     };
-    const base: WorkScope = { desk: this.desk, moduleId: registry.shownId, labelOf: this.labelOf, pointOut, additions: this.additions };
-    if (!registry.modulesEnabled) return base;
+    const base: WorkScope = { desk: this.desk, moduleId: shownId, labelOf: this.labelOf, pointOut, additions: this.additions };
+    if (!project.modulesEnabled) return base;
     // While the product level is shown, a call naming no module works on it, and every module is another.
-    const moduleName = shownModule(registry)?.name;
-    const modules = listedModules(registry);
+    const moduleName = snapshot.shown.ownName();
+    const modules = project.listedModules;
     const moduleNamed = (name: string) => {
-      const target = visibleModuleNamed(registry, name);
+      const target = visibleModuleNamed(project, name);
       if (target != null) return target;
       throw new UserFacingError(`There is no module named “${name}”. The modules are ${modules.map((entry) => `“${entry.name}”`).join(", ")}.`);
     };
     return {
       ...base,
       ...(moduleName == null ? {} : { moduleName }),
-      ...(modules.some((entry) => entry.id !== registry.shownId)
+      ...(modules.some((entry) => entry.id !== shownId)
         ? {
             otherModule: (name: string) => {
               const target = moduleNamed(name);
-              const store = target.id === registry.shownId ? snapshot.store : this.session.otherModuleStore(target.id);
-              if (store == null) throw new UserFacingError(`“${target.name}” could not be read.`);
-              return { id: target.id, name: target.name, store, change: <Result>(run: (changed: Store) => Result): Result => this.session.changeOtherModule(target.id, run) };
+              return { id: target.id, name: target.name, store: target.content };
             },
           }
         : {}),
@@ -668,13 +652,13 @@ export class DelegationHost {
     };
   }
 
-  /** The open project's shown store, opening the only project a single-project storage holds. */
+  /** What the open project shows, the product level or a module, opening the only project a single-project storage holds. */
   private async openStore(): Promise<Store> {
     await this.session.openOnlyProject();
     const snapshot = this.session.getSnapshot();
     switch (snapshot.status) {
       case "ready":
-        return snapshot.store;
+        return snapshot.shown;
       case "failed":
         throw new UserFacingError(snapshot.persistenceError);
       case "loading":
