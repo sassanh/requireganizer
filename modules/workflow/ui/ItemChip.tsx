@@ -1,8 +1,8 @@
 "use client";
 
-import { Box, Chip, Stack, Tooltip, Typography } from "@mui/material";
+import { Box, Chip, Link, Stack, Tooltip, Typography } from "@mui/material";
 import { observer } from "mobx-react-lite";
-import { createContext, type FocusEvent, type MouseEvent, type ReactNode, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
+import { createContext, type FocusEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent, type ReactNode, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 
 import type { NamedItem, OutOfDateCause } from "../module";
 import { LINK_REASON_LABELS, type LinkReason, REMOVED_ITEM } from "../units";
@@ -33,9 +33,9 @@ export function markedName(named: Pick<NamedItem, "mark" | "shownName">): string
 }
 
 /**
- * An item as a chip reads: its marked name, then `detail`, such as the name an
- * items field shows, then each reason it makes an out-of-date item out of
- * date, such as "REQ-40 · not approved".
+ * An item as a chip or a mention reads: its marked name, then `detail`, such
+ * as the name an items field shows, then each reason it makes an out-of-date
+ * item out of date, such as "REQ-40 · not approved".
  */
 export function useItemLabel(): (id: string, options?: { detail?: string; reasons?: readonly LinkReason[] }) => string {
   const { module } = useWorkflowView();
@@ -65,11 +65,11 @@ function ItemPreview({ item, change }: { item: NamedItem; change: OutOfDateCause
   );
 }
 
-/** How long the pointer rests on a chip before its preview shows, as MUI's tooltip waits. */
+/** How long the pointer rests on a chip or mention before its preview shows, as MUI's tooltip waits. */
 const PREVIEW_DELAY_MS = 100;
 
 interface ItemPreviews {
-  /** Show `content` beside the chip `anchor` once the pointer rests on it, or at once on keyboard focus. */
+  /** Show `content` beside `anchor`, a chip or mention, once the pointer rests on it, or at once on keyboard focus. */
   show(anchor: HTMLElement, content: ReactNode, at: "pointer" | "focus"): void;
   /** Take the preview of `anchor` away, if it shows or is about to. */
   hide(anchor: HTMLElement): void;
@@ -78,15 +78,15 @@ interface ItemPreviews {
 const itemPreviewContext = createContext<ItemPreviews | null>(null);
 
 /**
- * The one preview every item chip of the page shows its item in: MUI's
- * tooltip, beside whichever chip the pointer rests on or the keyboard
- * focuses. A register shows hundreds of chips, and a tooltip of each chip's own
+ * The one preview every item chip and mention of the page shows its item in:
+ * MUI's tooltip, beside whichever one the pointer rests on or the keyboard
+ * focuses. A register shows hundreds of them, and a tooltip of each one's own
  * would cost more to render than all the rest of its card.
  */
 export function ItemPreviewProvider({ children }: { children: ReactNode }) {
   const id = useId();
   const [shown, setShown] = useState<{ anchor: HTMLElement; content: ReactNode } | null>(null);
-  /** The chip whose preview shows once the pointer has rested on it long enough. */
+  /** The chip or mention whose preview shows once the pointer has rested on it long enough. */
   const pending = useRef<{ anchor: HTMLElement; timer: ReturnType<typeof setTimeout> } | null>(null);
   const cancel = () => {
     if (pending.current != null) clearTimeout(pending.current.timer);
@@ -112,7 +112,7 @@ export function ItemPreviewProvider({ children }: { children: ReactNode }) {
   );
   useEffect(() => cancel, []);
 
-  // The chip is described by its preview while it shows, and Escape takes the preview away, as for MUI's tooltip.
+  // The chip or mention is described by its preview while it shows, and Escape takes the preview away, as for MUI's tooltip.
   useEffect(() => {
     if (shown == null) return;
     const { anchor } = shown;
@@ -139,39 +139,78 @@ export function ItemPreviewProvider({ children }: { children: ReactNode }) {
   );
 }
 
-/** Hovering or focusing the chip `content` belongs to previews it; returns the chip's handlers, with the ref that takes it away should the chip go. */
+/** Hovering or focusing the element naming an item previews `content`; returns the element's handlers. The preview goes should the element go. */
 function usePreview(content: () => ReactNode) {
   const previews = useContext(itemPreviewContext);
-  if (previews == null) throw new Error("An item chip must be inside an item preview provider.");
-  const chip = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const element = chip.current;
-    return () => {
-      if (element != null) previews.hide(element);
-    };
-  }, [previews]);
+  if (previews == null) throw new Error("An item chip or mention must be inside an item preview provider.");
+  const anchor = useRef<HTMLElement | null>(null);
+  useEffect(
+    () => () => {
+      if (anchor.current != null) previews.hide(anchor.current);
+    },
+    [previews],
+  );
+  const show = (element: HTMLElement, at: "pointer" | "focus") => {
+    anchor.current = element;
+    previews.show(element, content(), at);
+  };
   return {
-    ref: chip,
-    onMouseEnter: (event: MouseEvent<HTMLElement>) => previews.show(event.currentTarget, content(), "pointer"),
+    onMouseEnter: (event: MouseEvent<HTMLElement>) => show(event.currentTarget, "pointer"),
     onMouseLeave: (event: MouseEvent<HTMLElement>) => previews.hide(event.currentTarget),
-    // Only focus the keyboard gave, as MUI's tooltip opens: a click focuses the chip too.
+    // Only focus the keyboard gave, as MUI's tooltip opens: a click focuses the element too.
     onFocus: (event: FocusEvent<HTMLElement>) => {
-      if (event.currentTarget.matches(":focus-visible")) previews.show(event.currentTarget, content(), "focus");
+      if (event.currentTarget.matches(":focus-visible")) show(event.currentTarget, "focus");
     },
     onBlur: (event: FocusEvent<HTMLElement>) => previews.hide(event.currentTarget),
   };
 }
 
 /**
- * Every place the page names an item shows it as this chip: hovering or
- * focusing it previews the item, in the page's one item preview, which lets
- * the pointer through to the chips beneath it, and clicking it or pressing
- * Enter on it opens the item in its register and module. Its colour shows the
- * item's own state: green once it is approved, orange while it is signable,
- * and the normal grey otherwise. With `reasons`, the label says why the item
- * makes the item naming it out of date; with `change`, the preview shows how
- * the item changed. With `as`, it stands for the item's coverage or an
- * impact on it, which it names and opens instead; with `thread`, opening
+ * What naming an item does, as a chip or a mention: the item, or null once
+ * it is removed; the handlers that preview it, none for a removed item whose
+ * text is not kept; and opening it in its register and module, null where it
+ * does not open. With `change`, the preview shows how the item changed. With
+ * `as`, it opens the item's coverage or an impact on it instead; with
+ * `thread`, opening it opens that thread there.
+ */
+function useItemNaming(
+  itemId: string,
+  { change = null, opens = true, as = null, thread = null }: { change?: OutOfDateCause["change"]; opens?: boolean; as?: ItemChipTarget | null; thread?: MessagePlace | null },
+) {
+  const { module } = useWorkflowView();
+  const openUnit = useOpenUnit();
+  const named = module.namedItem(itemId);
+  const removedText = named == null ? module.removedItemText(itemId) : null;
+  const preview = usePreview(() => (named == null ? <WrittenText text={removedText ?? ""} /> : <ItemPreview item={named} change={change} />));
+  const target = as ?? (named == null ? null : { unitId: named.id, register: named.register });
+  return {
+    named,
+    preview: named == null && removedText == null ? {} : preview,
+    open:
+      !opens || target == null
+        ? null
+        : (event: { currentTarget: Element }) =>
+            openUnit({ module: named?.module?.id ?? null, register: target.register, unitId: target.unitId, message: thread }, placeOf(event.currentTarget)),
+  };
+}
+
+/** The coverage of an item or an impact on it, which an item chip can stand for. */
+interface ItemChipTarget {
+  kind: "coverage" | "impact";
+  unitId: string;
+  register: string;
+}
+
+/**
+ * Every place the page lists an item on its own shows it as this chip:
+ * hovering or focusing it previews the item, in the page's one item preview,
+ * which lets the pointer through to the chips beneath it, and clicking it or
+ * pressing Enter on it opens the item in its register and module. Its colour
+ * shows the item's own state: green once it is approved, orange while it is
+ * signable, and the normal grey otherwise. With `reasons`, the label says why
+ * the item makes the item naming it out of date; with `change`, the preview
+ * shows how the item changed. With `as`, it stands for the item's coverage or
+ * an impact on it, which it names and opens instead; with `thread`, opening
  * it opens that thread there.
  */
 const ItemChip = observer(function ItemChip({
@@ -190,32 +229,76 @@ const ItemChip = observer(function ItemChip({
   change?: OutOfDateCause["change"];
   /** False where opening the item would leave work behind, such as in an editor. */
   opens?: boolean;
-  as?: { kind: "coverage" | "impact"; unitId: string; register: string } | null;
+  as?: ItemChipTarget | null;
   /** The thread opening it opens, with the focus on that message. */
   thread?: MessagePlace | null;
   onDelete?: (event: unknown) => void;
 }) {
-  const { module } = useWorkflowView();
-  const openUnit = useOpenUnit();
   const label = useItemLabel();
-  const named = module.namedItem(itemId);
+  const { named, preview, open } = useItemNaming(itemId, { change, opens, as, thread });
   const state = signatureStateOf(named?.approved === true, named?.signable === true);
-  const look = { size: "small", variant: SIGNATURE_STATE_CHIP_VARIANT[state], color: SIGNATURE_STATE_PALETTE[state] } as const;
-  const removedText = named == null ? module.removedItemText(itemId) : null;
-  const preview = usePreview(() => (named == null ? <WrittenText text={removedText ?? ""} /> : <ItemPreview item={named} change={change} />));
   const shownLabel = `${as == null ? "" : as.kind === "coverage" ? "Coverage of " : "Impact of "}${label(itemId, { detail, reasons })}`;
-  const target = as ?? (named == null ? null : { unitId: named.id, register: named.register });
-  const open = (event: MouseEvent<HTMLElement>) => {
-    if (target != null) openUnit({ module: named?.module?.id ?? null, register: target.register, unitId: target.unitId, message: thread }, placeOf(event.currentTarget));
-  };
   return (
     <Chip
-      {...look}
-      {...(named == null && removedText == null ? {} : preview)}
+      size="small"
+      variant={SIGNATURE_STATE_CHIP_VARIANT[state]}
+      color={SIGNATURE_STATE_PALETTE[state]}
+      {...preview}
       label={shownLabel}
-      onClick={opens && target != null ? open : undefined}
+      onClick={open ?? undefined}
       onDelete={onDelete}
     />
+  );
+});
+
+/**
+ * A marked mention inside running text, such as an item's text or a thread
+ * message: the item's marked name as a link in the sentence, in its font,
+ * size and line height, or "removed item" in grey once the item is removed.
+ * Hovering or focusing it previews the item, as a chip does, and clicking it
+ * or pressing Enter on it opens the item in its register and module.
+ */
+export const ItemMention = observer(function ItemMention({
+  itemId,
+  opens = true,
+}: {
+  itemId: string;
+  /** False where opening the item would leave work behind, such as in an editor. */
+  opens?: boolean;
+}) {
+  const label = useItemLabel();
+  const { named, preview, open } = useItemNaming(itemId, { opens });
+  const opening =
+    open == null || named == null
+      ? { component: "span" as const }
+      : {
+          component: "a" as const,
+          // Opening an item has no address to link to, so the anchor is a link by its role, and takes the focus and Enter itself.
+          role: "link",
+          tabIndex: 0,
+          "aria-label": `${named.labels.kind} ${named.shownName}`,
+          onClick: open,
+          onKeyDown: (event: ReactKeyboardEvent<HTMLElement>) => {
+            if (event.key !== "Enter") return;
+            event.preventDefault();
+            open(event);
+          },
+        };
+  return (
+    <Link
+      {...opening}
+      {...preview}
+      variant="inherit"
+      color={named == null ? "text.secondary" : "primary"}
+      underline={named == null ? "none" : "always"}
+      sx={{
+        cursor: open == null ? "default" : "pointer",
+        borderRadius: 0.5,
+        "&:focus-visible": { outline: (theme) => `2px solid ${theme.vars.palette.primary.main}`, outlineOffset: 1 },
+      }}
+    >
+      {label(itemId)}
+    </Link>
   );
 });
 

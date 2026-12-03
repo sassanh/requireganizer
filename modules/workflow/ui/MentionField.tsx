@@ -25,7 +25,7 @@ import {
 import type { MentionCandidate } from "../module";
 import { mentionMarkup, mentionsIn } from "../threads";
 import { useWorkflowView } from "./context";
-import ItemChip, { ItemOption, useMentionName } from "./ItemChip";
+import { ItemMention, ItemOption, useMentionName } from "./ItemChip";
 
 /** A message or an item's text being written, as its editor holds it: paragraphs of plain text and marked mentions. */
 export type MessageDraft = JSONContent;
@@ -186,11 +186,11 @@ function suggestion(
   };
 }
 
-/** A marked mention in the editor: the chip a posted message shows for its item. */
-function MentionChip({ node }: ReactNodeViewProps) {
+/** A marked mention in the editor, shown as a posted message shows it. */
+function MentionView({ node }: ReactNodeViewProps) {
   return (
     <NodeViewWrapper as="span">
-      <ItemChip itemId={String(node.attrs.id)} opens={false} />
+      <ItemMention itemId={String(node.attrs.id)} opens={false} />
     </NodeViewWrapper>
   );
 }
@@ -235,7 +235,7 @@ const EditorInput = forwardRef<
 
 /**
  * A thread message, or with `itemText` an item's text, being written: plain
- * text, and marked mentions shown as the chips of their items. Typing "#"
+ * text, and marked mentions shown as their items' names. Typing "#"
  * opens the list of items for marked mentions: in a thread message items of
  * any module, in an item's text only those it may mention. What follows the
  * "#" narrows it to the items whose code or name holds it. Typing in full
@@ -285,7 +285,7 @@ const MentionField = observer(function MentionField({
     Paragraph.extend({ addKeyboardShortcuts: () => ({ "Shift-Enter": ({ editor }) => editor.commands.splitBlock() }) }),
     Text,
     UndoRedo,
-    Mention.extend({ addNodeView: () => ReactNodeViewRenderer(MentionChip) }).configure({
+    Mention.extend({ addNodeView: () => ReactNodeViewRenderer(MentionView) }).configure({
       deleteTriggerWithBackspace: true,
       renderText: ({ node }) => controls.current?.nameOf(String(node.attrs.id)) ?? "",
       renderHTML: ({ options, node }) => ["span", options.HTMLAttributes, controls.current?.nameOf(String(node.attrs.id)) ?? ""],

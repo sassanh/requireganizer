@@ -7,7 +7,7 @@ import remarkGfm from "remark-gfm";
 
 import { mentionedItem } from "../threads";
 import { rehypeChangeMarks } from "./changeMarks";
-import ItemChip from "./ItemChip";
+import { ItemMention } from "./ItemChip";
 
 const listSx = { my: 0.5, pl: 3, ml: 0, listStylePosition: "outside", minWidth: 0 } as const;
 
@@ -26,8 +26,8 @@ function urlTransform(url: string): string {
  */
 export default function WrittenText({ text, variant = "body2", lead, marksChanges = false }: { text: string; variant?: "body1" | "body2"; lead?: string; marksChanges?: boolean }) {
   return (
-    // A paragraph renders as a div, so the one after the lead flows on from it.
-    <Box sx={{ "& > :first-of-type": { mt: 0 }, "& > :last-child": { mb: 0 }, "& > span + div": { display: "inline" } }}>
+    // The paragraph after the lead flows on from it.
+    <Box sx={{ "& > :first-of-type": { mt: 0 }, "& > :last-child": { mb: 0 }, "& > span + p": { display: "inline" } }}>
       {lead != null && (
         <Typography component="span" variant={variant} sx={{ color: "text.secondary", fontWeight: 600 }}>
           {`${lead} `}
@@ -40,11 +40,10 @@ export default function WrittenText({ text, variant = "body2", lead, marksChange
         components={{
           ins: ({ children }) => <Box component="ins" sx={{ bgcolor: "success.light", color: "success.contrastText", textDecoration: "none" }}>{children}</Box>,
           del: ({ children }) => <Box component="del" sx={{ bgcolor: "error.light", color: "error.contrastText" }}>{children}</Box>,
-          // A paragraph is a block, so the chip of a marked mention may sit in it.
-          p: ({ children }) => <Typography component="div" variant={variant} sx={{ my: 1 }}>{children}</Typography>,
+          p: ({ children }) => <Typography component="p" variant={variant} sx={{ my: 1 }}>{children}</Typography>,
           a: ({ node: _node, href, children, ...props }) => {
             const itemId = href == null ? null : mentionedItem(href);
-            return itemId == null ? <a href={href} {...props}>{children}</a> : <ItemChip itemId={itemId} />;
+            return itemId == null ? <a href={href} {...props}>{children}</a> : <ItemMention itemId={itemId} />;
           },
           // The app-wide CSS reset removes list indentation; without these
           // the outside-positioned markers overflow or misalign.
