@@ -124,7 +124,7 @@ export function modelKinds(level: Level): ItemKindDefinition[] {
           offered: offeredOf(SET_OF_WORDS, level, "set of words"),
         },
       ],
-      example: { thing: "THG-01", name: "due date", description: "The last day the member may keep the book.", value: "date", words: null },
+      example: { thing: "<THG-01's fingerprint>", name: "due date", description: "The last day the member may keep the book.", value: "date", words: null },
       check: (content, reader, itemId) => {
         const reading = modelAt(reader, level);
         const words = chosenOne(content, "words");
@@ -186,7 +186,7 @@ export function modelKinds(level: Level): ItemKindDefinition[] {
         { name: "second", label: "Other thing", description: "The thing at the other side; the same thing for a thing related to itself.", type: "items", of: THING, shows: "name", single: true, required: true, productLevelToo: true, offered: offeredOf(THING, level, "thing") },
         { name: "secondCount", label: "How many of the other thing", description: "How many of the other side's thing each thing of this side is related to.", type: "choice", options: COUNTS, required: true },
       ],
-      example: { name: "borrows", first: "THG-01", firstCount: "exactly one", second: "THG-02", secondCount: "any number" },
+      example: { name: "borrows", first: "<THG-01's fingerprint>", firstCount: "exactly one", second: "<THG-02's fingerprint>", secondCount: "any number" },
       check: (content, reader, itemId) => {
         const reading = modelAt(reader, level);
         const sides = [...new Set(sidesOf({ content }).filter((side): side is string => side != null))];
@@ -214,7 +214,7 @@ export function modelKinds(level: Level): ItemKindDefinition[] {
         { name: "kind", label: "Thing", description: `The thing of ${placeOf(level)} that is a kind of the other.`, type: "items", of: THING, shows: "name", single: true, required: true },
         { name: "of", label: "Kind of", description: "The thing it is a kind of.", type: "items", of: THING, shows: "name", single: true, required: true, productLevelToo: true, offered: offeredOf(THING, level, "thing") },
       ],
-      example: { kind: "THG-03", of: "THG-02" },
+      example: { kind: "<THG-03's fingerprint>", of: "<THG-02's fingerprint>" },
       check: (content, reader, itemId) => {
         const reading = modelAt(reader, level);
         const [kind, of] = [chosenOne(content, "kind"), chosenOne(content, "of")];

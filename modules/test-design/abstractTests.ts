@@ -213,14 +213,14 @@ function offerOperations(place: FieldPlace): Offer {
     .filter((operation) => kinds.includes(textValue(operation.content.kind)) && criterion != null && operation.references.includes(criterion));
   return {
     values: operations.map(({ id }) => id),
-    rule: `a ${SECTION_LABELS[section]} step calls ${kinds.map((kind) => `${kind}s`).join(", ")} of the boundary that reference the test's acceptance criterion${operations.length === 0 ? "; there is none" : `: ${operations.map(({ code }) => code).join(", ")}`}.`,
+    rule: `a ${SECTION_LABELS[section]} step calls ${kinds.map((kind) => `${kind}s`).join(", ")} of the boundary that reference the test's acceptance criterion${operations.length === 0 ? "; there is none" : `; read them in Boundary: ${operations.map(({ code }) => code).join(", ")}`}.`,
   };
 }
 
 const OPERATION_FIELD: FieldDefinition = {
   name: "operation",
   label: "Operation",
-  description: "The operation the step calls, by code.",
+  description: "The operation the step calls.",
   type: "items",
   of: OPERATION,
   shows: "name",
@@ -253,7 +253,7 @@ export const THEN_FIELDS: readonly FieldDefinition[] = [
     options: ["observation", "result", "duration", "refusal"],
     required: true,
   },
-  { ...OPERATION_FIELD, description: "For observation: the observation it calls, by code.", required: false },
+  { ...OPERATION_FIELD, description: "For observation: the observation it calls.", required: false },
   {
     name: "inputs",
     label: "Inputs",

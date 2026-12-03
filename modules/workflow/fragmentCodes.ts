@@ -7,15 +7,3 @@ export function formatCode(prefix: string, number: number, listLength: number): 
   const width = Math.max(2, String(listLength).length);
   return `${prefix}-${String(number).padStart(width, "0")}`;
 }
-
-/** Whether `written` names the item `code` names, however its number is padded. */
-export function codesMatch(written: string, code: string): boolean {
-  const [writtenPrefix, writtenNumber] = codeParts(written) ?? [];
-  const [prefix, number] = codeParts(code) ?? [];
-  return writtenPrefix != null && writtenPrefix === prefix && writtenNumber === number;
-}
-
-function codeParts(code: string): [string, number] | null {
-  const match = /^([A-Z]+)-(\d+)$/.exec(code);
-  return match == null ? null : [match[1]!, Number(match[2])];
-}

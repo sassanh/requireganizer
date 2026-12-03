@@ -45,12 +45,19 @@ tool signs.
 - Before writing a register, read the rules of each kind of item it holds with
   `get_register_rules`, and follow them: the person signs against the same
   rules.
-- To work on a module other than the one the person has open, pass `module`
-  to a tool that takes one, named by `get_workflow_state` under
-  `otherModules` or by a thread assigned to you. Codes and `codesVersion` are
-  then that module's.
-- Read items with `get_items` again before changing or citing them, rather
-  than relying on an earlier read: codes are positions and move.
+- To work on a module other than the one the person has open, or on the
+  product level, pass `module` to a tool that takes one, named by
+  `get_workflow_state` under `otherModules` or by a thread assigned to you.
+- Name every item by its fingerprint, which tools give with its code; the
+  code is only shown. A fingerprint names the item exactly as you read it:
+  once the item changes or moves, a call naming it by that fingerprint is
+  refused, and you read the item again. Removal changes no fingerprint;
+  where a removed item may not be named, the call refuses it as removed. A
+  link to an item that is gone, a mention, a reference, a dependency or an
+  items field's choice, reads by what the item said; its fingerprint names
+  it only in a change of the item that holds the link already, so sending
+  the link back keeps it. A write's reply gives the new fingerprint of each
+  item it added, changed or moved.
 
 ## When implementing code
 
@@ -63,9 +70,9 @@ tool signs.
 
 - Write each item in the fields `get_register_rules` lists. A capability and a
   target user are each a name and a one-sentence description; a feature adds
-  the code of the one capability it belongs to. A user story is its target
-  users, as codes, an outcome and a reason. A quality goal is a quality and a
-  reason; a constraint is a limit and its source. A requirement's obligation
+  the one capability it belongs to. A user story is its target users, an
+  outcome and a reason. A quality goal is a quality and a reason; a
+  constraint is a limit and its source. A requirement's obligation
   holds only what follows "The system must"; a requirement also has a type,
   functional, quality or constraint, and may have a rationale. An acceptance
   criterion is a Given, a When, left empty for a state that holds with no
@@ -75,10 +82,10 @@ tool signs.
   input's place as `{name}`, typed inputs, a result type or none, and the
   acceptance criteria that need it as references. A type is a kind of value,
   a set of words or a thing of the domain model the module sees, such as
-  `{"value": "whole number"}` or `{"thing": "THG-01", "list": true}`.
+  `{"value": "whole number"}` or `{"thing": "<fingerprint>", "list": true}`.
 - An abstract test chooses one acceptance criterion and holds Given, When and
-  Then steps, and optionally a table of values. A step calls an operation by
-  code and gives each input one value: written out (text in double quotes),
+  Then steps, and optionally a table of values. A step calls an operation and
+  gives each input one value: written out (text in double quotes),
   `"empty": true` where its type is possibly empty, a table column, or an
   earlier named step's result. A Then step expects an
   observation, a result, a duration or a refusal. `get_register_rules` gives an
@@ -87,7 +94,8 @@ tool signs.
   added, changed and proposed for removal against what you meant to do,
   before telling the person.
 - To change the order the page shows items in, use `reorder_items` with every
-  item of the register once. It moves codes, not content, and needs no signature.
+  item of the register once. It moves codes, and with them fingerprints, not
+  content, and needs no signature.
 - Fix exactly what a refused write names and write again. Never weaken the
   items to get past a check.
 - If the stage you need is closed, the person has signatures to give first.
@@ -121,21 +129,20 @@ tool signs.
 - Each reply speaks only to what its thread asks and makes sense read on
   its own.
 - Give an item's code in a reply only inside a marked mention of that item:
-  `[CODE](item:ID)`, with the code and id `get_items` gives the item, or
-  `[Module name/CODE](item:ID)` for an item of another module than the
-  thread's, read with `get_items` and that `module`. Pass the
-  `codesVersion` of the thread's module; a reply whose mention's code names
-  no item, or another item than its id, is refused.
+  `[CODE](item:FINGERPRINT)`, with the code and fingerprint a tool gives the
+  item, of any module or the product level; a reply whose mention's
+  fingerprint names no item now, or that gives a code or name the item does
+  not go by, is refused.
 - Mention an item that the changes sent with a reply add as
   `[](change:N)`, N being the place of its add change among the changes,
-  counting from 1; it has no code or id before the write.
+  counting from 1; it has no code or fingerprint before the write.
 - Name an item that no longer exists by what it said, never by a code.
 
 ## Pointing the person to units
 
 - When items, coverages or impacts need the person's attention, pass
   `pointTo` with `write_items` or `reply_to_thread`: `units`, each with
-  `item` as its code, or `Module name/CODE` for another module's; for its
+  `item` as its fingerprint, of any module or the product level; for its
   coverage or impact, add `unit` and the `stage` that holds it; for an item
   the same write adds, `change` instead of `item`, the place of its add
   change among the changes, counting from 1. Give one `text` for the set,

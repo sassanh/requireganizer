@@ -6,7 +6,6 @@ import { uuid } from "utilities";
 
 import { cachedView, keyedView } from "./cachedViews";
 import { type FieldDefinition, itemsFields, type ModuleReader, placedFields, type ReadItem, referenceRuleApplies, referenceRuleCondition, type ShownParts, type Workflow } from "./definition";
-import { codesMatch } from "./fragmentCodes";
 import { fingerprint } from "./hash";
 import {
   chosenItems,
@@ -16,6 +15,7 @@ import {
   type ItemContent,
   type ItemSignature,
   type ItemVersion,
+  itemFingerprint,
   type RecordContent,
   recordsValue,
   recordValue,
@@ -144,8 +144,6 @@ export interface Scope {
   signable(unitId: string): boolean;
   /** One of its items as every scope names it; null for an item it does not hold. */
   ownItem(id: string): OwnItem | null;
-  /** The item a code or id names among its items. */
-  itemNamed(name: string): string | null;
   /** Every item of it not yet removed, in page order. */
   listedItems(): ListedItem[];
   /** Every item one of its items depends on. */
@@ -153,6 +151,8 @@ export interface Scope {
   /** Its items out of date because of `id`, which may be another scope's. */
   outOfDateBecauseOf(id: string): string[];
   shownNameOf(id: string): string | null;
+  /** What one of its removed items said when it was removed, as a thread on it keeps it; null for none. */
+  removedItemText(itemId: string): string | null;
   isClosed(register: string): boolean;
   /** Every register that is complete. */
   readonly completeRegisters: string[];
@@ -249,7 +249,7 @@ export interface NamedItem {
   /** The other module, for an item of another module. */
   module: { id: string; name: string } | null;
   code: string;
-  /** Its code, or "Module/CODE" for an item of another module, as agents name it. */
+  /** Its code, or "Module/CODE" for an item of another module, as the page and agents read it. */
   name: string;
   /** How the page shows it: by its name where its kind gives its items names, else as `name`. */
   shownName: string;
@@ -267,9 +267,14 @@ export interface NamedItem {
   signable: boolean;
 }
 
-/** How the page and the agent interface name an item: its code, or "Module/CODE" for an item of another module than the one read. */
+/** How the page and agents read an item named: its code, or "Module/CODE" for an item of another module than the one read. */
 function itemName(code: string, moduleName: string | null): string {
   return moduleName == null ? code : `${moduleName}/${code}`;
+}
+
+/** Whether a name a marked mention gives is one the item it marks goes by: its code as the text's scope shows it, or its shown name. */
+export function isMentionNameOf(item: Pick<NamedItem, "name" | "shownName">, written: string): boolean {
+  return item.name === written || item.shownName === written;
 }
 
 /** A unit named by the item it is on: the item itself, or its coverage or an impact on it. */
@@ -618,6 +623,16 @@ export function workflowModuleModel(workflow: Workflow) {
         const located = locate(id);
         return located == null ? null : registerCodes(located.register).get(id)!;
       });
+
+      /** Each item with the fingerprint it goes by: of this scope by the id its project gives it, of none while the project lists no scopes. */
+      const fingerprinted = cachedView(() => {
+        const scopeId = ownEntry()?.id ?? null;
+        return [...index().values()].map((located) => ({ fingerprint: itemFingerprint(located.item.id, { scopeId, code: codeById(located.item.id)!, version: versionOf(located.item) }), located }));
+      });
+
+      const fingerprintById = cachedView(() => new Map(fingerprinted().map(({ fingerprint, located }) => [located.item.id, fingerprint])));
+
+      const itemByFingerprint = cachedView(() => new Map(fingerprinted().map(({ fingerprint, located }) => [fingerprint, located])));
 
       /** This scope, as the instance its views and actions together make it. */
       const thisScope = self as unknown as Scope;
@@ -1150,12 +1165,18 @@ export function workflowModuleModel(workflow: Workflow) {
           return index();
         },
         locate,
+        /** The fingerprint one of its items goes by; null for an item it does not hold. */
+        fingerprintOf: (id: string): string | null => fingerprintById().get(id) ?? null,
+        /** The item of it, with its register, that goes by a fingerprint; null when none does. */
+        itemWithFingerprint: (fingerprint: string): { item: Item; register: string } | null => itemByFingerprint().get(fingerprint) ?? null,
         holderOf,
         findLinked,
         otherScopeEntry,
         referencesOf,
         referencesOfVersion,
         dependenciesOf,
+        /** Every item an item links to now, referencing or depending on it: those a change may keep, whether still there or gone. */
+        heldLinks: (item: Item): ReadonlySet<string> => new Set([...referencesOf(item), ...dependenciesOf(item)]),
         derivedDependenciesOf,
         linksOfVersion,
         /** The module as a kind's rules and displays read it. */
@@ -1230,15 +1251,6 @@ export function workflowModuleModel(workflow: Workflow) {
           .coveringStages(located.item.kind)
           .filter((register) => self.coverageStates(register).find(({ itemId }) => itemId === id)?.referencing.length === 0);
       }, comparer.structural);
-
-      /** The item a code or id names in this module, if any. */
-      function itemNamed(name: string): string | null {
-        if (self.locate(name) != null) return name;
-        return self.allItems.find(({ id }) => {
-          const code = self.codeOf(id)!;
-          return code === name || codesMatch(name, code);
-        })?.id ?? null;
-      }
 
       /** One of this scope's items as every scope names it, apart from which scope holds it; null for one it does not hold. */
       function ownItem(id: string): OwnItem | null {
@@ -1354,7 +1366,6 @@ export function workflowModuleModel(workflow: Workflow) {
           );
         },
         outOfDateBecauseOf,
-        itemNamed,
         /** Every item of this module or another that references or depends on `id` and is out of date because of it. */
         dependentsOutOfDate(id: string): { id: string; module: string | null; code: string }[] {
           return [
@@ -1416,10 +1427,6 @@ export function workflowModuleModel(workflow: Workflow) {
             return { id, kind: item.kind, content: item.content, dependencies: [...item.dependencies], signature: item.signature, threads: self.threads.filter(({ unitId }) => unitId === id) };
           });
         },
-        /** Changes whenever a code may come to name another item. */
-        get codesVersion(): string {
-          return fingerprint(workflow.registerIds.map((register) => self.itemsOf(register).map(({ id }) => id))).slice(0, 12);
-        },
         /** The register's threads, open and resolved, oldest first, including those whose unit is gone. */
         threadsOfRegister(register: string): Thread[] {
           return self.threads.filter((thread) => thread.register === register);
@@ -1460,25 +1467,7 @@ export function workflowModuleModel(workflow: Workflow) {
         itemTextMentionCandidates(register: string, itemId: string | null): MentionCandidate[] {
           return itemTextMentionCandidates(JSON.stringify([register, itemId]));
         },
-        /**
-         * The item a written name names: a code or id of this module, or,
-         * with `otherModules`, "Module name/CODE" of another; or why it
-         * names none.
-         */
-        itemOfName(name: string, otherModules: boolean): { id: string } | { problem: string } {
-          const own = itemNamed(name);
-          if (own != null) return { id: own };
-          const separator = name.lastIndexOf("/");
-          if (otherModules && separator > 0) {
-            const [moduleName, code] = [name.slice(0, separator), name.slice(separator + 1)];
-            const linked = self.otherScopes.find((candidate) => candidate.name === moduleName);
-            if (linked == null) return { problem: `there is no other module named ${moduleName}.` };
-            const id = linked.scope.itemNamed(code);
-            return id == null ? { problem: `${moduleName} has no item ${code}.` } : { id };
-          }
-          return { problem: `this module has no item ${name}.` };
-        },
-        /** How agents name an item of this module or another, by its code, "Module/CODE" for another's; null once it no longer exists. */
+        /** How the page and agents read an item of this module or another named, by its code, "Module/CODE" for another's; null once it no longer exists. */
         itemNameOf(id: string): string | null {
           const holder = self.holderOf(id);
           return holder == null ? null : itemName(holder.scope.codeOf(id)!, self.otherScopeEntry(holder.scope)?.name ?? null);
@@ -1512,32 +1501,34 @@ export function workflowModuleModel(workflow: Workflow) {
         const address = parseUnitId(unitId);
         return unitNamed(address, self.namedItem(address.itemId)?.shownName ?? self.threads.find((thread) => thread.unitId === unitId)?.removedUnit?.name ?? "a removed item");
       },
-      /** A unit as agents and kept records name it: an item by its code, a coverage or an impact by the item it is on. */
+      /** A unit as agents read it and kept records name it: an item by its code, a coverage or an impact by the item it is on. */
       unitLabel(unitId: string): string {
         const address = parseUnitId(unitId);
         return unitNamed(address, self.itemNameOf(address.itemId) ?? self.threads.find((thread) => thread.unitId === unitId)?.removedUnit?.name ?? "a removed item");
       },
+    }))
+    .views((self) => ({
+      /** How refusals and agents name an item a link holds: by its code, "Module/CODE" for another scope's; once it is gone, by what it said, or by the code it had. */
+      linkName(id: string): string {
+        const said = [self, ...self.otherScopes.map(({ scope }) => scope)].map((scope) => scope.removedItemText(id)).find((text) => text != null);
+        return self.itemNameOf(id) ?? said ?? self.unitLabel(id);
+      },
+    }))
+    .views((self) => ({
       /**
-       * What is wrong with each marked mention a message holds, one line
-       * each; empty when each gives exactly the current code of the item its
-       * id names, and each mention of an added item, `[](change:N)`, names an
-       * add among `changes`, those sent with the message.
+       * What is wrong with each marked mention a text holds, one line each:
+       * one that gives a code or name gives the current one of the item its
+       * id names. One that gives none is as a text keeps it, by id alone,
+       * which may name an item since removed.
        */
-      mentionProblems(text: string, changes: readonly ItemChange[] = []): string[] {
-        const ofItems = mentionsIn(text).flatMap(({ writtenAs, itemId }) => {
+      mentionProblems(text: string): string[] {
+        return mentionsIn(text).flatMap(({ writtenAs, itemId }) => {
+          if (writtenAs === "") return [];
           const meant = self.namedItem(itemId);
-          if (meant?.name === writtenAs) return [];
           const markup = mentionMarkup(writtenAs, itemId);
-          if (writtenAs === "") return [`${markup}: it gives no code.`];
           if (meant == null) return [`${markup}: ${itemId} names no item.`];
-          return [`${markup}: the code of ${itemId} is ${meant.name}, not ${writtenAs}.`];
+          return isMentionNameOf(meant, writtenAs) ? [] : [`${markup}: the code of ${itemId} is ${meant.name}, not ${writtenAs}.`];
         });
-        const ofAdded = addedMentionsIn(text).flatMap(({ change }) => {
-          const markup = `[](change:${change})`;
-          if (change < 1 || change > changes.length) return [`${markup}: change ${change} is not among the item changes sent with this message.`];
-          return changes[change - 1]!.type === "add" ? [] : [`${markup}: change ${change} adds no item.`];
-        });
-        return [...ofItems, ...ofAdded];
       },
       /** Why the answers cannot be given now, or null. */
       answerProblem(answers: readonly ThreadAnswer[]): string | null {
@@ -1572,7 +1563,7 @@ export function workflowModuleModel(workflow: Workflow) {
             }
             const linked = self.findLinked(dependency);
             if (linked == null || linked.phase === "removed") {
-              problems.push(`${name} depends on ${dependency}, which is not an item of this project.`);
+              problems.push(`${name} depends on ${self.linkName(dependency)}, which is not an item of this project.`);
               continue;
             }
             if (!self.mayDependOn(located.register, linked)) problems.push(`${name} depends on ${self.itemNameOf(dependency)}, which it may not: ${workflow.dependencyLimit(located.register)}.`);
@@ -1610,7 +1601,8 @@ export function workflowModuleModel(workflow: Workflow) {
         trial.applyChanges(changes);
         return workflow.registerIds.filter((register) => !self.isClosed(register) && trial.isClosed(register));
       },
-      kindProblems(ids: readonly string[]): string[] {
+      /** The problems of items as their kinds' rules find them; a choice an offer leaves out is no problem where it is of an item since gone that `heldBefore` gives, a link the item held before. */
+      kindProblems(ids: readonly string[], heldBefore: (id: string) => ReadonlySet<string>): string[] {
         return ids.flatMap((id) => {
           const located = self.locate(id);
           if (located == null) return [];
@@ -1625,8 +1617,9 @@ export function workflowModuleModel(workflow: Workflow) {
             if (chosen.length === 0) continue;
             const offer = field.offered({ content: item.content, path: placed.path, record: placed.record, module: self.reader });
             for (const value of chosen) {
-              if (offer.values.includes(value)) continue;
-              const shown = field.type === "items" ? self.itemNameOf(value) ?? value : `"${value}"`;
+              // A choice of an item since gone that the item held before stays; every other choice is one the offer gives.
+              if (offer.values.includes(value) || (heldBefore(id).has(value) && self.findLinked(value) == null)) continue;
+              const shown = field.type === "items" ? self.linkName(value) : `"${value}"`;
               problems.push(`${name}${placeLabel(placed.path)}: ${field.label} cannot be ${shown}: ${offer.rule}`);
             }
           }
@@ -1750,17 +1743,6 @@ export function workflowModuleModel(workflow: Workflow) {
         }
       }
 
-      /** What is wrong with each marked mention a text field holds: one that gives a code or name gives the current one of the item its id names. */
-      function textMentionProblems(text: string, label: string): string[] {
-        return mentionsIn(text).flatMap(({ writtenAs, itemId }) => {
-          if (writtenAs === "") return [];
-          const meant = self.namedItem(itemId);
-          const markup = mentionMarkup(writtenAs, itemId);
-          if (meant == null) return [`${label}: ${markup}: ${itemId} names no item.`];
-          return meant.name === writtenAs || meant.shownName === writtenAs ? [] : [`${label}: ${markup}: the code of ${itemId} is ${meant.name}, not ${writtenAs}.`];
-        });
-      }
-
       /** A record's problems against its fields: unknown fields, values of the wrong shape, required fields left empty, a choice outside its options, a marked mention giving another code. */
       function shapeProblems(fields: readonly FieldDefinition[], content: RecordContent, name: string, entry: string): string[] {
         const problems: string[] = [];
@@ -1811,7 +1793,7 @@ export function workflowModuleModel(workflow: Workflow) {
               } else if (field.type === "choice" && !field.options.includes(textValue(value).trim())) {
                 problems.push(`${label} must be one of ${field.options.join(", ")}.`);
               } else if (field.type === "text") {
-                problems.push(...textMentionProblems(textValue(value), label));
+                problems.push(...self.mentionProblems(textValue(value)).map((problem) => `${label}: ${problem}`));
               }
               break;
           }
@@ -1851,7 +1833,7 @@ export function workflowModuleModel(workflow: Workflow) {
         const check = (reference: string, expectedKind: string | null, label: string) => {
           const located = self.locate(reference);
           if (located == null) {
-            if (!before.has(reference)) problems.push(`${label} names ${reference}, which is not an item of this module.`);
+            if (!before.has(reference)) problems.push(`${label} names ${self.linkName(reference)}, which is not an item of this module.`);
             return;
           }
           const code = self.codeOf(reference);
@@ -1881,7 +1863,7 @@ export function workflowModuleModel(workflow: Workflow) {
           const productLevel = self.project?.scopes.find(({ level }) => level === "product");
           const located = productLevel?.scope.locate(reference) ?? null;
           if (productLevel == null || located == null) {
-            if (!before.has(reference)) problems.push(`${label} names ${self.itemNameOf(reference) ?? reference}, which is not an item of this module or of the product level.`);
+            if (!before.has(reference)) problems.push(`${label} names ${self.linkName(reference)}, which is not an item of this module or of the product level.`);
             return;
           }
           const code = self.itemNameOf(reference);
@@ -1910,11 +1892,10 @@ export function workflowModuleModel(workflow: Workflow) {
         const mentionable = new Set(self.itemTextMentionCandidates(register, itemId).map(({ id }) => id));
         for (const mentioned of workflow.mentionedItems(kind, content)) {
           if (before.has(mentioned) || mentionable.has(mentioned)) continue;
-          const shown = self.itemNameOf(mentioned);
           problems.push(
-            shown == null
-              ? `${name}'s text mentions ${mentioned}, which is not an item of this project.`
-              : `${name}'s text mentions ${shown}, which it may not: item text mentions only items of kinds whose definition lets it, other than the item itself, that the item may depend on.`,
+            self.itemNameOf(mentioned) == null
+              ? `${name}'s text mentions ${self.linkName(mentioned)}, which is not an item of this project.`
+              : `${name}'s text mentions ${self.linkName(mentioned)}, which it may not: item text mentions only items of kinds whose definition lets it, other than the item itself, that the item may depend on.`,
           );
         }
         const derived = new Set(self.derivedDependenciesOf(kind, content, register, itemId));
@@ -1989,7 +1970,7 @@ export function workflowModuleModel(workflow: Workflow) {
         return [];
       }
 
-      function applyChange(change: ItemChange, outcome: ChangeOutcome, label: string, single: boolean, addedId: string | undefined): string[] {
+      function applyChange(change: ItemChange, outcome: ChangeOutcome, label: string, single: boolean, addedId: string | undefined, heldBefore: (id: string) => ReadonlySet<string>): string[] {
         if (change.type === "add") {
           if (addedId == null) return [];
           const item = self.locate(addedId)!.item;
@@ -2025,7 +2006,7 @@ export function workflowModuleModel(workflow: Workflow) {
         const content = normalizedContent(item.kind, merged);
         const references = change.references ?? [...item.references];
         const dependencies = change.dependencies ?? [...item.dependencies];
-        const problems = linkProblems(register, item.kind, content, references, dependencies, new Set([...self.referencesOf(item), ...self.dependenciesOf(item)]), item.id, name);
+        const problems = linkProblems(register, item.kind, content, references, dependencies, heldBefore(item.id), item.id, name);
         if (problems.length > 0) return problems;
         const before = self.revisionOf(item.id);
         const withdrawn = phase === "proposed-removal";
@@ -2055,6 +2036,14 @@ export function workflowModuleModel(workflow: Workflow) {
        */
       function applyAll(changes: readonly ItemChange[]): { outcome: ChangeOutcome; problems: string[] } {
         const outcome: ChangeOutcome = { added: [], changed: [], proposedForRemoval: [], removalWithdrawn: [], deleted: [], unchanged: [] };
+        // The links each changed item held before the write, which its change and its kind's offers let it keep; an item the write adds held none.
+        const held = new Map(
+          changes.flatMap((change) => {
+            const located = change.type === "change" ? self.locate(change.item) : null;
+            return located == null ? [] : [[located.item.id, self.heldLinks(located.item)] as const];
+          }),
+        );
+        const heldBefore = (id: string): ReadonlySet<string> => held.get(id) ?? new Set();
         const single = changes.length === 1;
         const addedIds = new Map<number, string>();
         const problems = changes.flatMap((change, index) => {
@@ -2064,13 +2053,13 @@ export function workflowModuleModel(workflow: Workflow) {
           if (outcome.added.length > before) addedIds.set(index, outcome.added.at(-1)!);
           return found;
         });
-        problems.push(...changes.flatMap((change, index) => applyChange(change, outcome, `Change ${index + 1}`, single, addedIds.get(index))));
+        problems.push(...changes.flatMap((change, index) => applyChange(change, outcome, `Change ${index + 1}`, single, addedIds.get(index), heldBefore)));
         for (const id of [...outcome.added, ...outcome.changed]) {
           const item = self.locate(id)!.item;
           item.basis = self.currentBasisOf(item);
         }
         problems.push(...self.dependencyProblems([...outcome.added, ...outcome.changed]));
-        if (problems.length === 0) problems.push(...self.kindProblems([...outcome.added, ...outcome.changed]));
+        if (problems.length === 0) problems.push(...self.kindProblems([...outcome.added, ...outcome.changed], heldBefore));
         return { outcome, problems };
       }
 
@@ -2080,9 +2069,19 @@ export function workflowModuleModel(workflow: Workflow) {
         );
       }
 
-      /** Refuses a message, naming each one, when a marked mention is wrong; see mentionProblems. */
+      /**
+       * Refuses a message, naming each one, when a marked mention is wrong:
+       * as `mentionProblems` finds it, or a mention of an added item,
+       * `[](change:N)`, that names no add among `changes`, those sent with the
+       * message.
+       */
       function checkMentions(text: string, changes: readonly ItemChange[] = []): void {
-        const problems = self.mentionProblems(text, changes);
+        const ofAdded = addedMentionsIn(text).flatMap(({ change }) => {
+          const markup = `[](change:${change})`;
+          if (change < 1 || change > changes.length) return [`${markup}: change ${change} is not among the item changes sent with this message.`];
+          return changes[change - 1]!.type === "add" ? [] : [`${markup}: change ${change} adds no item.`];
+        });
+        const problems = [...self.mentionProblems(text), ...ofAdded];
         if (problems.length > 0) throw new UserFacingError(problems.join("\n"));
       }
 
@@ -2193,7 +2192,7 @@ export function workflowModuleModel(workflow: Workflow) {
           }
           const problems = moved.flatMap(({ id, kind, content, dependencies }) => linkProblems(register, kind, content, [], dependencies, new Set(), id, self.codeOf(id)!));
           problems.push(...self.dependencyProblems(ids));
-          if (problems.length === 0) problems.push(...self.kindProblems(ids));
+          if (problems.length === 0) problems.push(...self.kindProblems(ids, () => new Set()));
           if (problems.length > 0) throw new UserFacingError(problems.join("\n"));
         },
         /**

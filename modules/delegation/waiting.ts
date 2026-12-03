@@ -16,8 +16,9 @@ export interface WaitingThread {
   key: string;
   /** What it asks: what the first message of its thread asked. */
   kind: AskKind;
+  /** The module's or the product level's id. */
   moduleId: string;
-  /** The module's name while the project has modules turned on. */
+  /** The module's or the product level's name while the project has modules turned on. */
   moduleName: string | null;
   register: string;
   /** Its thread, the unit the thread is on or null for its register itself, and the message that set it waiting. */
@@ -31,7 +32,7 @@ export interface WaitingThread {
 /** A waiting thread an agent has. */
 export type HeldThread = WaitingThread & { holder: NonNullable<WaitingThread["holder"]> };
 
-/** One module of the open project, as the threads waiting for an agent are read from it. */
+/** A module or the product level of the open project, as agents work on it and the threads waiting for an agent are read from it; named while the project has modules. */
 export interface ProjectModule {
   id: string;
   name: string | null;

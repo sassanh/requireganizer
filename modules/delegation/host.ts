@@ -1,6 +1,6 @@
 import type { AgentId, AgentsHost, AgentView, CallingAgent } from "agents";
 import { UserFacingError } from "lib/errors";
-import { createProjectStore, type ProjectStore, visibleModuleNamed } from "modules";
+import { createProjectStore, PRODUCT_LEVEL_ID, PRODUCT_LEVEL_NAME, type ProjectStore } from "modules";
 import type { ProjectSession } from "project-session";
 import type { ProjectState } from "storage";
 import type { Store } from "store";
@@ -9,8 +9,9 @@ import { type ItemChange, parseUnitId, revisionOf } from "workflow";
 import { asksAnnotation, choicesOf, findingsOf, notedUnitId, proposalOf, replyAgent } from "./annotations";
 import { type TakeContext, whyCannotTake } from "./availability";
 import { type ConfirmationNote, ConfirmationNeededError, Desk, type SpecOwnerAction, type WaitingThreadState } from "./desk";
+import { FINGERPRINT_RULE } from "./interface/fingerprintIndex";
 import { replyRulesText } from "./interface/replyRules";
-import { type AgentInterfaceAddition, agentToolChange, agentToolDescriptions, callAgentTool, type WorkScope } from "./interface/tools";
+import { type AgentInterfaceAddition, agentToolChange, agentToolDescriptions, callAgentTool, type ToolSet, type WorkScope } from "./interface/tools";
 import { type Failure, type ReplyChange, type ThreadPlace, threadKey } from "./record";
 import {
   askText,
@@ -117,9 +118,14 @@ export type DelegationHostEvent = { type: "delegation"; view: DelegationView };
 /** An action of the spec owner's that shows another state of the project, as the session tells what it would leave. */
 export type ReplacingAction = Parameters<ProjectSession["stateAfter"]>[0];
 
-/** A project's listed modules as waiting threads are read from them, each named while the project has modules. */
+/**
+ * What of a project agents work on and waiting threads are read from, in
+ * the order the page lists them: while the project has modules, its product
+ * level and each listed module, each named; else its one module.
+ */
 export function projectModules(project: ProjectStore): ProjectModule[] {
-  return project.listedModules.map((entry) => ({ id: entry.id, name: project.modulesEnabled ? entry.name : null, store: entry.content }));
+  const modules = project.listedModules.map((entry) => ({ id: entry.id, name: project.modulesEnabled ? entry.name : null, store: entry.content }));
+  return project.modulesEnabled ? [{ id: PRODUCT_LEVEL_ID, name: PRODUCT_LEVEL_NAME, store: project.productLevel }, ...modules] : modules;
 }
 
 /** The modules of a state of the project, such as one undo would bring back. */
@@ -127,12 +133,15 @@ function projectModulesOfState(state: ProjectState): ProjectModule[] {
   return projectModules(createProjectStore(state, []));
 }
 
+/** The open project as the session gives it once it is ready. */
+type ReadySnapshot = Extract<ReturnType<ProjectSession["getSnapshot"]>, { status: "ready" }>;
+
 /** A target that names no agent yet: a new internal agent, which no thread has. */
 const NEW_AGENT = "a new internal agent";
 
 /** The instructions every agent gets of the work on the spec. */
 function workInstructions(): string {
-  return `Requireganizer holds the spec the spec owner signs for this project, register by register, each item traced to what it builds on. Read it before building: get_workflow_state shows which registers there are and which stages are open; get_register_rules gives the published rules of each kind of item a register holds, and get_items reads a register's items by code. Write, change and remove items with write_items; the spec owner signs them, and no tool signs. The spec owner assigns you threads by your name; a message telling you of one names it by its thread_id and gives the id of its assignment, which you pass to report_cannot_answer, its register, what it asks (kind: message, an answer to the spec owner's message; update or review, the update or a review of the register), and while the project has modules its module: pass that module to each tool that takes one. Read the thread with get_thread. Answer a thread with a reply in it, with reply_to_thread, or with write_items and its answers; a reply of yours to a thread assigned to you may give findings, each naming an item, a published rule of its kind that it breaks, and how. Your reply ends your assignment to the thread. When you cannot answer a thread assigned to you, pass the id of its assignment to report_cannot_answer. To point the spec owner to a set of items, coverages and impacts that need them, pass pointTo with write_items or reply_to_thread, with one text of at most 80 characters saying why. ${replyRulesText()}`;
+  return `Requireganizer holds the spec the spec owner signs for this project, register by register, each item traced to what it builds on. Read it before building: get_workflow_state shows which registers there are and which stages are open; get_register_rules gives the published rules of each kind of item a register holds, and get_items reads a register's items. ${FINGERPRINT_RULE} Write, change and remove items with write_items; the spec owner signs them, and no tool signs. The spec owner assigns you threads by your name; a message telling you of one names it by its thread_id and gives the id of its assignment, which you pass to report_cannot_answer, its register, what it asks (kind: message, an answer to the spec owner's message; update or review, the update or a review of the register), and while the project has modules its module: pass that module to each tool that takes one. Read the thread with get_thread. Answer a thread with a reply in it, with reply_to_thread, or with write_items and its answers; a reply of yours to a thread assigned to you may give findings, each naming an item, a published rule of its kind that it breaks, and how. Your reply ends your assignment to the thread. When you cannot answer a thread assigned to you, pass the id of its assignment to report_cannot_answer. To point the spec owner to a set of items, coverages and impacts that need them, pass pointTo with write_items or reply_to_thread, with one text of at most 80 characters saying why. ${replyRulesText()}`;
 }
 
 /**
@@ -209,12 +218,11 @@ export class DelegationHost {
     agents.registry.subscribe(() => this.scheduleView());
     agents.runner.subscribe(() => this.scheduleView());
     agents.provideWork({
-      tools: () => agentToolDescriptions(this.scope(null)),
+      tools: () => agentToolDescriptions(this.toolSet()),
       call: async (name, args, agent) => {
-        const store = await this.openStore();
-        const scope = this.scope(agent);
+        const scope = this.scope(await this.openProject(), agent);
         const makes = agentToolChange(name, scope);
-        const run = () => callAgentTool(store, name, args, scope, agent);
+        const run = () => callAgentTool(name, args, scope, agent);
         return makes == null ? session.read(run) : session.change(makes, run, { agent: agent.label });
       },
       instructions: workInstructions,
@@ -610,55 +618,35 @@ export class DelegationHost {
     });
   }
 
-  /**
-   * What an agent works on: the module the page shows, every other module by
-   * its name, read or changed without showing it, and the threads waiting
-   * for an agent. Nothing an agent does moves the spec owner's page.
-   */
-  private scope(agent: CallingAgent | null): WorkScope {
+  /** What decides which tools agents have: creating a module only while the open project has modules. */
+  private toolSet(): ToolSet {
     const snapshot = this.session.getSnapshot();
-    if (snapshot.status !== "ready") return {};
-    const { store: project, shownId } = snapshot;
-    const pointOut: WorkScope["pointOut"] = (units, text) => {
-      const places = units.map((unit) => {
-        const moduleId = unit.module == null ? shownId : visibleModuleNamed(project, unit.module)?.id;
-        if (moduleId == null) throw new UserFacingError(`There is no module named “${unit.module}”.`);
-        return { moduleId, register: unit.register, unitId: unit.unitId };
-      });
-      this.session.pointOut(places, text, agent?.label ?? "An agent");
-    };
-    const base: WorkScope = { desk: this.desk, moduleId: shownId, labelOf: this.labelOf, pointOut, additions: this.additions };
-    if (!project.modulesEnabled) return base;
-    // While the product level is shown, a call naming no module works on it, and every module is another.
-    const moduleName = snapshot.shown.ownName();
-    const modules = project.listedModules;
-    const moduleNamed = (name: string) => {
-      const target = visibleModuleNamed(project, name);
-      if (target != null) return target;
-      throw new UserFacingError(`There is no module named “${name}”. The modules are ${modules.map((entry) => `“${entry.name}”`).join(", ")}.`);
-    };
+    const withModules = snapshot.status === "ready" && snapshot.store.modulesEnabled;
+    return { desk: this.desk, additions: this.additions, ...(withModules ? { addModule: (name: string) => this.session.addModule(name, { show: false }) } : {}) };
+  }
+
+  /**
+   * What an agent works on: the module or the product level the page shows,
+   * every other by its name, read or changed without showing it, and the
+   * threads waiting for an agent. Nothing an agent does moves the spec
+   * owner's page.
+   */
+  private scope(snapshot: ReadySnapshot, agent: CallingAgent): WorkScope {
     return {
-      ...base,
-      ...(moduleName == null ? {} : { moduleName }),
-      ...(modules.some((entry) => entry.id !== shownId)
-        ? {
-            otherModule: (name: string) => {
-              const target = moduleNamed(name);
-              return { id: target.id, name: target.name, store: target.content };
-            },
-          }
-        : {}),
-      addModule: (name) => this.session.addModule(name, { show: false }),
+      ...this.toolSet(),
+      shownId: snapshot.shownId,
+      labelOf: this.labelOf,
+      pointOut: (places, text) => this.session.pointOut(places, text, agent.label),
     };
   }
 
-  /** What the open project shows, the product level or a module, opening the only project a single-project storage holds. */
-  private async openStore(): Promise<Store> {
+  /** The open project, opening the only project a single-project storage holds. */
+  private async openProject(): Promise<ReadySnapshot> {
     await this.session.openOnlyProject();
     const snapshot = this.session.getSnapshot();
     switch (snapshot.status) {
       case "ready":
-        return snapshot.shown;
+        return snapshot;
       case "failed":
         throw new UserFacingError(snapshot.persistenceError);
       case "loading":

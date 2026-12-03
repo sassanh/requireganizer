@@ -26,7 +26,7 @@ function modelField(name: string, label: string, kind: string, what: string): It
   return {
     name,
     label,
-    description: `A ${what} of the model, by code, instead of a kind of value.`,
+    description: `A ${what} of the model, instead of a kind of value.`,
     type: "items",
     of: kind,
     shows: "name",

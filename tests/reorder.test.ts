@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { agentToolDescriptions, callAgentTool } from "../modules/delegation/interface/tools";
 import { Store } from "../shared/store";
 
 function itemOf(store: Store, register: string, code: string): string {
@@ -88,26 +87,5 @@ describe("reordering items", () => {
     assert.throws(() => store.reorderItems("features-and-target-users", [...order, order[0]!]), /FEA-01 appears more than once in the order\./);
     assert.throws(() => store.reorderItems("features-and-target-users", [...order, "missing"]), /missing is not an item of Features and Target Users\./);
     assert.throws(() => store.reorderItems("requirements", []), /Requirements is closed to reordering/);
-  });
-
-  it("reorders through the agent tool and reports the codes that moved", async () => {
-    const store = Store.create({});
-    overview(store);
-    signAll(store, "module-overview");
-    scope(store);
-    assert.ok(agentToolDescriptions({}).some(({ name }) => name === "reorder_items"));
-    const state = JSON.parse(await callAgentTool(store, "get_workflow_state", {})) as { codesVersion: string };
-
-    const reply = await callAgentTool(store, "reorder_items", {
-      codesVersion: state.codesVersion,
-      register: "features-and-target-users",
-      order: ["FEA-01", "USR-02", "USR-01"],
-    });
-
-    assert.match(reply, /Reordered Features and Target Users\./);
-    assert.match(reply, /USR-01 → USR-02/);
-    assert.match(reply, /USR-02 → USR-01/);
-    assert.match(reply, /codesVersion is now/);
-    assert.deepEqual(store.itemsOf("features-and-target-users").map(({ id }) => store.codeOf(id)), ["FEA-01", "USR-01", "USR-02"]);
   });
 });

@@ -176,21 +176,32 @@ export function itemsFields(fields: readonly FieldDefinition[]): ItemsFieldDefin
   });
 }
 
-/** The content with each items field's value, at any depth, replaced: such as its ids by codes for a reader, or back. */
-export function mapItemsFields(fields: readonly FieldDefinition[], content: RecordContent, map: (value: FieldValue, field: ItemsFieldDefinition) => FieldValue): RecordContent {
+/** How the values of a content that name items are replaced: each items field's value by a `Named`, and each text field's text, which may mark items as mentioned. */
+export interface NamingValuesMap<Named> {
+  items(value: FieldValue, field: ItemsFieldDefinition): Named;
+  text(text: string): string;
+}
+
+/** A content whose items fields' values are each a `Named`, at any depth. */
+export type NamedContent<Named> = { readonly [field: string]: FieldValue | Named | NamedContent<Named> | readonly NamedContent<Named>[] };
+
+/** The content with each value naming items, at any depth, replaced: such as each item's id by how an agent names it, or back. */
+export function mapNamingValues<Named>(fields: readonly FieldDefinition[], content: RecordContent, map: NamingValuesMap<Named>): NamedContent<Named> {
   const known = new Map(fields.map((field) => [field.name, field] as const));
   return Object.fromEntries(
     Object.entries(content).map(([name, value]) => {
       const field = known.get(name);
       switch (field?.type) {
         case "items":
-          return [name, map(value, field)];
+          return [name, map.items(value, field)];
+        case "text":
+          return [name, typeof value === "string" ? map.text(value) : value];
         case "record": {
           const record = recordValue(value);
-          return [name, record == null ? value : mapItemsFields(field.fields, record, map)];
+          return [name, record == null ? value : mapNamingValues(field.fields, record, map)];
         }
         case "records":
-          return [name, Array.isArray(value) && recordsValue(value).length === value.length ? recordsValue(value).map((record) => mapItemsFields(field.fields, record, map)) : value];
+          return [name, Array.isArray(value) && recordsValue(value).length === value.length ? recordsValue(value).map((record) => mapNamingValues(field.fields, record, map)) : value];
         default:
           return [name, value];
       }

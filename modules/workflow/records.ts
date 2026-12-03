@@ -70,6 +70,37 @@ export function revisionOf(version: ItemVersion): string {
   });
 }
 
+/** How many hex characters an item's fingerprint has: 64 bits, so that two items of a project all but never share one. */
+const ITEM_FINGERPRINT_LENGTH = 16;
+
+const ITEM_FINGERPRINT_PATTERN = new RegExp(`^[0-9a-f]{${ITEM_FINGERPRINT_LENGTH}}$`);
+
+/** An item that is there, as its fingerprint takes it: its scope, by the id its project gives it, or null while the project lists no scopes and has one alone; its code; and its version. */
+export interface FingerprintedPlace {
+  scopeId: string | null;
+  code: string;
+  version: ItemVersion;
+}
+
+/**
+ * The fingerprint agents name an item by: the hash of its id, its scope, its
+ * code and its revision. It names the item only while the item is exactly as
+ * it was read, in the same place, saying the same.
+ */
+export function itemFingerprint(id: string, place: FingerprintedPlace): string {
+  return fingerprint({ scope: place.scopeId, id, code: place.code, revision: revisionOf(place.version) }).slice(0, ITEM_FINGERPRINT_LENGTH);
+}
+
+/** The fingerprint agents name an item that is gone by: its removed revision, by its id alone. */
+export function goneItemFingerprint(id: string): string {
+  return removedRevision(id).slice(0, ITEM_FINGERPRINT_LENGTH);
+}
+
+/** Whether a text has the shape of an item's fingerprint, whether or not an item goes by it. */
+export function isItemFingerprint(text: string): boolean {
+  return ITEM_FINGERPRINT_PATTERN.test(text);
+}
+
 /** Who gave a signature or wrote a message. */
 export type Signer = { kind: "person" } | { kind: "model"; model: string };
 

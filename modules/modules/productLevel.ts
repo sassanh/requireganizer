@@ -10,12 +10,12 @@ import { visibleModuleWithId } from "./registry";
  */
 export const PRODUCT_LEVEL_ID = "product-level";
 
-/** The name the page shows the product level by. */
+/** The name the page shows the product level by, and agents name it by. */
 export const PRODUCT_LEVEL_NAME = "Product level";
 
 /**
- * The name other modules name the product level by: an item of it is
- * "/CODE" where another module's is "Module name/CODE".
+ * The name other modules show the product level by before the code of one
+ * of its items: "/CODE", where another module's item is "Module name/CODE".
  */
 export const PRODUCT_LEVEL_LINKED_NAME = "";
 
