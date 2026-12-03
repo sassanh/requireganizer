@@ -8,7 +8,6 @@ import { ItemChip, useWorkflowView } from "workflow/ui";
 
 import { THING } from "../identifiers";
 import { type Held, ModelReading } from "../model";
-import { modelLevelOf } from "../registers";
 
 /** Held entries on one line after their label: each as its chip, those from a thing it is a kind of marked with that thing. */
 function HeldLine({ label, held, thing }: { label: string; held: readonly Held[]; thing: string }) {
@@ -33,10 +32,9 @@ function HeldLine({ label, held, thing }: { label: string; held: readonly Held[]
 
 /** Every fact and relationship a thing holds, its own and those it holds from each thing it is a kind of, directly or further up, each of those marked with the thing it comes from. */
 const ThingHoldings = observer(function ThingHoldings({ unitId }: { unitId: string }) {
-  const { module, workflow } = useWorkflowView();
-  const level = modelLevelOf(workflow);
-  if (level == null || module.locate(unitId)?.item.kind !== THING) return null;
-  const model = new ModelReading(module.reader, level);
+  const { module } = useWorkflowView();
+  if (module.locate(unitId)?.item.kind !== THING) return null;
+  const model = new ModelReading(module.reader);
   return (
     <Stack spacing={0.5} sx={{ mt: 1 }}>
       <HeldLine label="Facts" held={model.heldFacts(unitId)} thing={unitId} />

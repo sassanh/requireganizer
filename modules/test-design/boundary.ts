@@ -1,3 +1,4 @@
+import { capitalized } from "utilities";
 import { flagValue, type ItemContent, type ModuleReader, recordsValue, recordValue, type ShownParts, textValue } from "workflow";
 
 import { ACTION, DIRECT_SETUP, OBSERVATION, OPERATION, type OperationKind } from "./identifiers";
@@ -108,7 +109,7 @@ export function displayOperation(parts: ShownParts): string {
   const inputs = recordsValue(content.inputs);
   const refusals = recordsValue(content.refusals);
   return [
-    `${kind.charAt(0).toUpperCase()}${kind.slice(1)} "${parts.text("name")}": ${parts.text("phrase")}`,
+    `${capitalized(kind)} "${parts.text("name")}": ${parts.text("phrase")}`,
     ...(inputs.length === 0 ? [] : [`Inputs: ${inputs.map((input) => `${textValue(input.name)}, ${describeWrittenType(recordValue(input.type), module)}`).join("; ")}`]),
     `Result: ${describeWrittenType(recordValue(content.result), module)}`,
     ...(refusals.length === 0 ? [] : [`Refusals: ${refusals.map((refusal) => `${textValue(refusal.name)}, meaning ${textValue(refusal.meaning)}`).join("; ")}`]),

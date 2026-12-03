@@ -31,14 +31,14 @@ import { returnShortcut, signShortcut, registerThreadShortcut, threadShortcut } 
 import { autoScrollBehavior } from "lib/scroll";
 
 import { type FieldDefinition, itemsFields, referenceRuleCondition } from "../definition";
-import type { CoverageState, ImpactState, ItemState, OutOfDateCause, UnitState, WorkflowModule } from "../module";
+import { type CoverageState, type ImpactState, type ItemState, markedName, type OutOfDateCause, type UnitState, type WorkflowModule } from "../module";
 import { revisionOf, textValue, type ItemVersion } from "../records";
 import { inListOrder, mentionMarkup, type Thread } from "../threads";
 import { SIGNABLE_CATEGORY_LABELS, REGISTER_PROGRESS_LABELS, threadPlace, unitInPlaceOf } from "../units";
 import { type MessagePlace, perform, type RemovedUnitMark, type RevealRequest, shownWithRemoved, type ThreadMark, useWorkflowNavigation, useWorkflowView } from "./context";
 import CountedLabel from "./CountedLabel";
 import { FrameSchedule, FrameScheduleProvider } from "./frameSchedule";
-import ItemChip, { ItemOption, markedName, useItemLabel } from "./ItemChip";
+import ItemChip, { ItemOption, useItemLabel } from "./ItemChip";
 import ItemEditor, { type EditorTarget } from "./ItemEditor";
 import { SIGNATURE_STATE_PALETTE, signatureStateOf, registerSignatureState } from "./signatureState";
 import { Slot, useWaitsForSpecOwner, useWorkflowSlots } from "./slots";
@@ -466,7 +466,7 @@ function RulesDialog({ register, initialKind, onClose }: { register: string; ini
       return `Each ${condition == null ? "" : `whose ${condition} `}references at least one ${wordList(rule.kinds.map(label), "or")}.`;
     }),
     ...itemsFields(definition.fields).map(
-      (field) => `Each counts as ${workflow.registerOfKind(field.of) === register ? "depending on" : "referencing"} the ${plural(field.of)} its ${field.label} field chooses, without listing them.`,
+      (field) => `Each counts as ${bases.includes(workflow.registerOfKind(field.of)) ? "referencing" : "depending on"} the ${plural(field.of)} its ${field.label} field chooses, without listing them.`,
     ),
     ...(stageKind?.mayNotReference ?? []).map((name) => `Each references no ${label(name)}.`),
     ...(stageKind?.referencesSingle ?? []).map((name) => `Each counts as referencing the ${label(name)}, without listing it.`),

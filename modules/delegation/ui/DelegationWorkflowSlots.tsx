@@ -10,7 +10,8 @@ import { attempt, notify } from "components/notices";
 import { howLongAgo } from "lib/elapsed";
 import { requestPlace } from "lib/placeRequests";
 import type { Store } from "store";
-import { authorLabel, parseUnitId, threadPlace, type ThreadMessage, type UnsignedReason } from "workflow";
+import { capitalized } from "utilities";
+import { authorLabel, parseUnitId, REMOVED_ITEM, threadPlace, type ThreadMessage, type UnsignedReason } from "workflow";
 import { type ThreadSendProps, type UnitFilter, type WorkflowSlots, workflowSlotsContext } from "workflow/ui";
 
 import { replyAgent } from "../annotations";
@@ -174,7 +175,7 @@ const UnitWalk = observer(function UnitWalk({ moduleId, label, color, units, cha
       </Stack>
       {shown != null && (
         <Typography variant="caption" color="text.secondary">
-          {store?.unitLabel(shown.unitId) ?? "A removed unit"} ({index! + 1} of {units.length})
+          {store?.unitLabel(shown.unitId) ?? capitalized(REMOVED_ITEM)} ({index! + 1} of {units.length})
           {shown.changed ? ` · ${changedLabel}` : ""}
           {shown.ownWork ? " · on its own work" : ""}
         </Typography>

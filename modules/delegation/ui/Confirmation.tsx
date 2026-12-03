@@ -5,6 +5,7 @@ import { Button, Dialog, DialogActions, DialogContent, DialogContentText, Dialog
 import { labelOfId } from "agents";
 import { useAgents } from "agents/ui";
 import { howLongAgo, howLongSince } from "lib/elapsed";
+import { capitalized } from "utilities";
 
 import type { ConfirmationNote, WaitingThreadState } from "../desk";
 
@@ -34,15 +35,15 @@ export default function Confirmation({
 }) {
   const { view } = useAgents();
   const held = threads.filter(({ holder }) => holder != null);
-  const capitalized = action == null ? "Stop" : action.charAt(0).toUpperCase() + action.slice(1);
+  const verb = action == null ? "Stop" : capitalized(action);
   const these = held.length === 1 ? "the agent working on this thread" : "the agents working on these threads";
   const title =
     held.length === 0
       ? action == null
         ? "No agent works on these threads any more."
         : notes.length > 0
-          ? `${capitalized}?`
-          : `No agent works on a thread it concerns now. ${capitalized} without stopping any agent?`
+          ? `${verb}?`
+          : `No agent works on a thread it concerns now. ${verb} without stopping any agent?`
       : action == null
         ? `Stop ${these}?`
         : `To ${action}, stop ${these}?`;
@@ -77,7 +78,7 @@ export default function Confirmation({
           </Button>
         ) : (
           <Button variant="contained" autoFocus onClick={() => onCarryOut(keys)}>
-            {held.length === 0 ? capitalized : action == null ? "Stop" : `Stop and ${action}`}
+            {held.length === 0 ? verb : action == null ? "Stop" : `Stop and ${action}`}
           </Button>
         )}
       </DialogActions>

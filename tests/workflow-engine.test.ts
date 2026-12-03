@@ -85,7 +85,7 @@ describe("workflow engine", () => {
     assert.throws(feature({ name: "Show", description: "Shows the stages." }), /missing Capability/);
     assert.throws(feature({ description: "Shows the stages.", capability: [capability] }), /missing Name/);
     assert.throws(feature({ name: "Show", capability: [capability] }), /missing Description/);
-    assert.throws(feature({ name: "Show", description: "Shows the stages.", capability: [user] }), /but it is a target user/);
+    assert.throws(feature({ name: "Show", description: "Shows the stages.", capability: [user] }), /which it cannot choose: it chooses a capability/);
     feature({ name: "Show", description: "Shows the stages.", capability: [capability] })();
     const added = itemOf(store, "features-and-target-users", "FEA-02");
     assert.equal(store.textOf(added), "Show: Shows the stages.");

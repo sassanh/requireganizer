@@ -2,7 +2,7 @@ import { applySnapshot, getEnv, getParent, getSnapshot, type Instance, types } f
 
 import { type ModuleContent, type ProjectState, sharedWith } from "storage";
 import { PRODUCT_LEVEL_WORKFLOW, type Store, storeModelOf, WORKFLOW } from "store";
-import { type ProjectScope, type ScopeProject, scopeProject } from "workflow";
+import { type ProjectScope, type ScopeProject, ScopeLevel, scopeProject } from "workflow";
 
 import { isOpenable, PRODUCT_LEVEL_ID, PRODUCT_LEVEL_LINKED_NAME } from "./productLevel";
 import { assertModuleNameAvailable, LEGACY_MODULE_ID, listedModules, normalizeModuleName, visibleModules, visibleModuleWithId } from "./registry";
@@ -44,8 +44,8 @@ const ProjectModel = types
         () =>
           self.modulesEnabled
             ? [
-                { id: PRODUCT_LEVEL_ID, name: PRODUCT_LEVEL_LINKED_NAME, level: "product", scope: self.productLevel },
-                ...listedModules(self).map((module): ProjectScope => ({ id: module.id, name: module.name, level: "module", scope: module.content })),
+                { id: PRODUCT_LEVEL_ID, name: PRODUCT_LEVEL_LINKED_NAME, level: ScopeLevel.Product, scope: self.productLevel },
+                ...listedModules(self).map((module): ProjectScope => ({ id: module.id, name: module.name, level: ScopeLevel.Module, scope: module.content })),
               ]
             : [],
         () => getEnv<ProjectEnvironment>(self).inPreview,

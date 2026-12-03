@@ -5,12 +5,12 @@ import { Box, Button, Dialog, DialogContent, DialogTitle, IconButton, Stack, Too
 import { observer } from "mobx-react-lite";
 import { type KeyboardEvent, useContext, useRef, useState } from "react";
 
+import { ScopeLevel } from "workflow";
 import { unitOpenerContext, useWorkflowView } from "workflow/ui";
 
 import { CHARACTER_WIDTH, diagramOf, layOut, LINE_HEIGHT, PADDING, type PlacedNode } from "../diagram";
 import { KIND_OF_LINK, MODEL, THING } from "../identifiers";
 import { ModelReading } from "../model";
-import { modelLevelOf } from "../registers";
 
 const FONT = { fontFamily: "monospace", fontSize: 12 } as const;
 
@@ -50,12 +50,10 @@ function neighbour(nodes: readonly PlacedNode[], from: PlacedNode, key: string):
  * the arrow keys and opened with Enter or a click.
  */
 const DiagramView = observer(function DiagramView({ onOpened }: { onOpened: () => void }) {
-  const { module, workflow } = useWorkflowView();
+  const { module } = useWorkflowView();
   const openUnit = useContext(unitOpenerContext);
-  const level = modelLevelOf(workflow);
   const boxes = useRef(new Map<string, SVGGElement>());
-  if (level == null) return null;
-  const layout = layOut(diagramOf(new ModelReading(module.reader, level)));
+  const layout = layOut(diagramOf(new ModelReading(module.reader)));
   if (layout.nodes.length === 0) return <Typography color="text.secondary">The model holds no thing yet.</Typography>;
   const open = (id: string) => {
     const named = module.namedItem(id);
@@ -124,11 +122,9 @@ const DiagramView = observer(function DiagramView({ onOpened }: { onOpened: () =
 
 /** The button under the model register's header that shows the model's diagram, by pointer or keyboard, and the diagram it shows. */
 export default function ModelDiagramButton() {
-  const { workflow } = useWorkflowView();
+  const { module } = useWorkflowView();
   const [open, setOpen] = useState(false);
-  const level = modelLevelOf(workflow);
-  if (level == null) return null;
-  const title = level === "product" ? "The whole product's model" : "This module's model";
+  const title = module.reader.level === ScopeLevel.Product ? "The whole product's model" : "This module's model";
   return (
     <>
       <Tooltip title="Show the model as a diagram">

@@ -4,7 +4,7 @@ import { Box, Chip, Link, Stack, Tooltip, Typography } from "@mui/material";
 import { observer } from "mobx-react-lite";
 import { createContext, type FocusEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent, type ReactNode, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 
-import type { NamedItem, OutOfDateCause } from "../module";
+import { markedName, type NamedItem, type OutOfDateCause } from "../module";
 import { LINK_REASON_LABELS, type LinkReason, REMOVED_ITEM } from "../units";
 import { type MessagePlace, placeOf, useOpenUnit, useWorkflowView } from "./context";
 import { SIGNATURE_STATE_CHIP_VARIANT, SIGNATURE_STATE_PALETTE, signatureStateOf } from "./signatureState";
@@ -14,7 +14,7 @@ import WrittenText from "./WrittenText";
 /**
  * How the page shows an item: by its name where its kind gives its items
  * names, else by its code, "Module/CODE" for an item of another module; or
- * "removed item" once it no longer exists.
+ * "a removed item" once it no longer exists.
  */
 export function useItemName(): (id: string) => string {
   const { module } = useWorkflowView();
@@ -25,11 +25,6 @@ export function useItemName(): (id: string) => string {
 export function useMentionName(): (id: string) => string {
   const { module } = useWorkflowView();
   return (id) => module.itemNameOf(id) ?? REMOVED_ITEM;
-}
-
-/** A named item's name as the page shows it wherever it names the item: after its kind's mark, if it has one. */
-export function markedName(named: Pick<NamedItem, "mark" | "shownName">): string {
-  return named.mark == null ? named.shownName : `${named.mark} ${named.shownName}`;
 }
 
 /**
@@ -254,7 +249,7 @@ const ItemChip = observer(function ItemChip({
 /**
  * A marked mention inside running text, such as an item's text or a thread
  * message: the item's marked name as a link in the sentence, in its font,
- * size and line height, or "removed item" in grey once the item is removed.
+ * size and line height, or "a removed item" in grey once the item is removed.
  * Hovering or focusing it previews the item, as a chip does, and clicking it
  * or pressing Enter on it opens the item in its register and module.
  */

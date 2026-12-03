@@ -1,5 +1,5 @@
-import { KINDS_OF_VALUE, ModelReading, SET_OF_WORDS, THING } from "domain-model";
-import { chosenItems, type FieldDefinition, type FieldPlace, flagValue, type ItemsFieldDefinition, type ModuleReader, type Offer, type RecordContent, textValue } from "workflow";
+import { KINDS_OF_VALUE, ModelReading, offeredOf, SET_OF_WORDS, THING } from "domain-model";
+import { chosenItems, type FieldDefinition, flagValue, type ItemsFieldDefinition, type ModuleReader, type RecordContent, textValue } from "workflow";
 
 /** A kind of value a fact of the model can take, other than a set of words. */
 export type KindOfValue = (typeof KINDS_OF_VALUE)[number];
@@ -16,11 +16,6 @@ export interface ValueType {
 
 export const DURATION: ValueType = { base: { value: "duration" }, list: false, possiblyEmpty: false };
 
-/** The model a module of Test design sees: its own and the product-wide one. */
-function modelOf(module: ModuleReader): ModelReading {
-  return new ModelReading(module, "module");
-}
-
 /** An items field choosing a thing or a set of words of the model, offering those the module sees. */
 function modelField(name: string, label: string, kind: string, what: string): ItemsFieldDefinition {
   return {
@@ -32,11 +27,8 @@ function modelField(name: string, label: string, kind: string, what: string): It
     shows: "name",
     single: true,
     required: false,
-    productLevelToo: true,
-    offered: (place: FieldPlace): Offer => ({
-      values: modelOf(place.module).offered(kind),
-      rule: `a ${what} of this module's model, or a product-wide one that no ${what} of this module shares a name with.`,
-    }),
+    otherScopesToo: true,
+    offered: offeredOf(kind, what),
   };
 }
 
@@ -106,7 +98,7 @@ export function holdsEntities(type: ValueType): boolean {
 
 /** A type as the spec owner reads it, such as "possibly empty list of Order". */
 export function describeType(type: ValueType, module: ModuleReader): string {
-  const base = "value" in type.base ? type.base.value : modelOf(module).nameOf("thing" in type.base ? type.base.thing : type.base.words);
+  const base = "value" in type.base ? type.base.value : new ModelReading(module).nameOf("thing" in type.base ? type.base.thing : type.base.words);
   return `${type.possiblyEmpty ? "possibly empty " : ""}${type.list ? "list of " : ""}${base}`;
 }
 
@@ -170,7 +162,7 @@ export function literalProblem(type: ValueType, written: string, module: ModuleR
   const withEmptyHint = (problem: string | null) =>
     problem == null || !type.possiblyEmpty ? problem : `${problem.replace(/\.$/, "")}; to give no value, choose empty.`;
   if ("words" in type.base) {
-    const model = modelOf(module);
+    const model = new ModelReading(module);
     const set = model.entry(type.base.words);
     const known = set == null ? [] : model.wordsOf(set);
     return withEmptyHint(known.includes(written) ? null : `${written} is not a word of ${described}; it is one of ${known.join(", ")}.`);

@@ -26,6 +26,7 @@ import { ProjectSession } from "project-session";
 import { type ExportOptions, webProjectAuthority } from "storage";
 import { webPersistence } from "storage/persistence";
 import { storeContext } from "store";
+import { REMOVED_ITEM } from "workflow";
 
 import { projectContext, type ProjectContextValue } from "./projectContext";
 import { theme } from "./theme";
@@ -278,7 +279,7 @@ export default observer(function Providers({ children }: { children: React.React
       offers,
       dismissOffer: client.dismissOffer,
       placeLabel: (place: PointedPlace) => {
-        const label = client.moduleStore(place.moduleId)?.unitLabel(place.unitId) ?? "a removed item";
+        const label = client.moduleStore(place.moduleId)?.unitLabel(place.unitId) ?? REMOVED_ITEM;
         const workflow = workflowOf(place.moduleId);
         const register = workflow.isRegister(place.register) ? workflow.register(place.register).label : null;
         return [label, scopeDisplayName(project, place.moduleId), register].filter((part) => part != null).join(", ");

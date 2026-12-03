@@ -1,7 +1,7 @@
-import { textValue } from "workflow";
+import { afterMark, markedName, textValue } from "workflow";
 
-import { KIND_OF_LINK, type Level, MODULE_MARK, RELATIONSHIP, THING } from "./identifiers";
-import { chosenOne, type Entry, ModelReading, sidesOf } from "./model";
+import { KIND_OF_LINK, RELATIONSHIP, THING } from "./identifiers";
+import { chosenOne, counted, type Entry, type ModelReading, sidesOf } from "./model";
 
 /** A box of the diagram: a thing with its facts, or a relationship with how many on each side. */
 export interface DiagramNode {
@@ -25,11 +25,6 @@ export interface DiagramContent {
   edges: readonly DiagramEdge[];
 }
 
-/** How many of a thing, as a relationship box reads it. */
-function counted(count: string, thing: string): string {
-  return count === "any number" ? `any number of ${thing}` : `${count} ${thing}`;
-}
-
 /**
  * The diagram of a model: at the product level, the product-wide things,
  * relationships and kind-of links; for a module, its own things,
@@ -46,23 +41,23 @@ export function diagramOf(model: ModelReading): DiagramContent {
   ]);
   const things = [...own(THING), ...model.entriesOf(THING).filter(({ id, place }) => place !== model.level && spokenOf.has(id))];
   const shown = new Set(things.map(({ id }) => id));
-  const marked = (place: Level, name: string) => (place === "module" ? `${MODULE_MARK} ${name}` : name);
   const nodes: DiagramNode[] = [
     ...things.map((thing): DiagramNode => ({
       id: thing.id,
       kind: THING,
-      title: marked(thing.place, model.nameOf(thing.id)),
-      lines: model.factsOf(thing.id).map((fact) => `${marked(fact.place, textValue(fact.content.name))}: ${model.kindOfValueOf(fact)}`),
+      title: markedName(thing),
+      lines: model.factsOf(thing.id).map((fact) => `${afterMark(fact.mark, textValue(fact.content.name))}: ${model.kindOfValueOf(fact)}`),
     })),
     ...relationships.map((relationship): DiagramNode => {
-      const [first, second] = sidesOf(relationship).map((side) => (side == null ? "a removed thing" : model.nameOf(side)));
+      const [firstSide, secondSide] = sidesOf(relationship);
+      const [first, second] = [model.nameOf(firstSide), model.nameOf(secondSide)];
       return {
         id: relationship.id,
         kind: RELATIONSHIP,
-        title: marked(relationship.place, model.nameOf(relationship.id)),
+        title: markedName(relationship),
         lines: [
-          `each ${second} → ${counted(textValue(relationship.content.firstCount), first!)}`,
-          `each ${first} → ${counted(textValue(relationship.content.secondCount), second!)}`,
+          `each ${second} → ${counted(textValue(relationship.content.firstCount), first)}`,
+          `each ${first} → ${counted(textValue(relationship.content.secondCount), second)}`,
         ],
       };
     }),

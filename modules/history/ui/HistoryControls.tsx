@@ -26,6 +26,7 @@ import { getUserFacingErrorMessage } from "lib/errors";
 import { requestPlace } from "lib/placeRequests";
 import { previewHref } from "lib/routes";
 import { useProject } from "projectContext";
+import { capitalized } from "utilities";
 
 import DifferenceList, { DifferenceFromNowOverlay } from "./DifferenceList";
 
@@ -47,10 +48,6 @@ const PLACE_LABELS: Partial<Record<StepPlace, string>> = {
   undone: "Undone",
   "other branch": "Other branch",
 };
-
-function kindLabel(kind: ListedStep["kind"]): string {
-  return kind.charAt(0).toUpperCase() + kind.slice(1);
-}
 
 /** Undo, Redo and the list of steps of the open project, with their keys outside text fields. */
 export default function HistoryControls() {
@@ -148,7 +145,7 @@ function HistoryPanel({ onClose }: { onClose: () => void }) {
           const ledToNow = step.place === "current" || step.place === "done";
           return (
             <ListItem key={step.id} sx={{ display: "block", px: 2, opacity: ledToNow ? 1 : 0.6 }}>
-              <ListedStateHead label={step.description ?? kindLabel(step.kind)} place={step.place} target={{ kind: "step", id: step.id }} onPreview={onClose} />
+              <ListedStateHead label={step.description ?? capitalized(step.kind)} place={step.place} target={{ kind: "step", id: step.id }} onPreview={onClose} />
               <Typography variant="caption" sx={{ display: "block", color: "text.secondary" }}>
                 {step.by.kind === "agent" ? labelOfName(agents, step.by.name) : "You"}, {new Date(step.at).toLocaleString()}
               </Typography>

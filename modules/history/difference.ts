@@ -8,6 +8,7 @@ import {
   type ItemVersion,
   parseUnitId,
   phaseOf,
+  REMOVED_ITEM,
   shownItemOrder,
   type Thread,
   threadPlace,
@@ -635,14 +636,8 @@ export class StateComparer {
     const moduleName = (moduleId: string) => (modulesThen.find(({ id }) => id === moduleId) ?? modulesNow.find(({ id }) => id === moduleId))!.name;
     /** The model that names a module's units: the project's now, or, for a module it no longer holds, the one `here` holds. */
     const namer = (moduleId: string) => now(moduleId) ?? this.storeIn(here, modulesNow.find(({ id }) => id === moduleId)!, () => null);
-    /** A unit as the page shows it now: an item after the mark of its kind, where its kind has one. */
-    const labelOf = (unit: StoredUnitDifference): string => {
-      const store = now(unit.moduleId);
-      if (store == null) return "a removed item";
-      const label = store.unitShownLabel(unit.unitId);
-      const mark = unit.unitKind === "item" ? (store.namedItem(unit.unitId)?.mark ?? null) : null;
-      return mark == null ? label : `${mark} ${label}`;
-    };
+    /** A unit as the page shows it now. */
+    const labelOf = (unit: StoredUnitDifference): string => now(unit.moduleId)?.unitShownLabel(unit.unitId) ?? REMOVED_ITEM;
     const units = stored.units.map((unit): UnitDifference => {
       const named = { ...unit, module: moduleName(unit.moduleId), label: labelOf(unit) };
       switch (named.change) {
@@ -670,7 +665,7 @@ export class StateComparer {
         register: thread.register,
         threadId: thread.threadId,
         unitId: threadPlace(shown),
-        label: shown.unitId == null ? "Thread on the register" : (shown.removedUnit?.name ?? "a removed item"),
+        label: shown.unitId == null ? "Thread on the register" : (shown.removedUnit?.name ?? REMOVED_ITEM),
         text: shown.removedUnit?.text ?? "",
         messagesAdded: texts(earlier, thread.messagesAdded),
         messagesRemoved: texts(current, thread.messagesRemoved),

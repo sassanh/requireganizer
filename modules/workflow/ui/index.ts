@@ -18,7 +18,7 @@ export {
   type WorkflowView,
 } from "./context";
 export { default as CountedLabel } from "./CountedLabel";
-export { default as ItemChip, ItemPreviewProvider, markedName } from "./ItemChip";
+export { default as ItemChip, ItemPreviewProvider } from "./ItemChip";
 export { currentEntryKey, currentOpener, recordOpener, returnToOpener, subscribeToEntries } from "./openedFrom";
 export { default as RegisterNavigation } from "./RegisterNavigation";
 export { default as RegisterView } from "./RegisterView";

@@ -32,7 +32,7 @@ import {
 import { getUserFacingErrorMessage } from "lib/errors";
 import { previewHref, previewOf } from "lib/routes";
 import { rememberedModule, rememberModule } from "lib/viewState";
-import { PRODUCT_LEVEL_ID, scopeDisplayName } from "modules";
+import { scopeDisplayName } from "modules";
 import { EnableModulesDialog, ModulesPage } from "modules/ui";
 import { usePersistence, useProject } from "projectContext";
 import { Factory } from "screens";
@@ -160,20 +160,14 @@ function Home() {
     if (activeProject?.id !== projectId || !modulesEnabled) return;
     if (restoringRef.current?.projectId === projectId) return;
     const remembered = rememberedModule(projectId);
-    const wanted =
-      searchParams.get("module") == null &&
-      remembered != null &&
-      remembered !== shownId &&
-      (remembered === PRODUCT_LEVEL_ID || modules.some(({ id }) => id === remembered))
-        ? remembered
-        : null;
+    const wanted = searchParams.get("module") == null && remembered != null && remembered !== shownId ? remembered : null;
     restoringRef.current = { projectId, moduleId: wanted };
     if (wanted == null) return;
     void switchModule(wanted).finally(() => {
       if (restoringRef.current?.moduleId === wanted) restoringRef.current = { projectId, moduleId: null };
       noteRefusedUrlModule();
     });
-  }, [activeProject, projectId, modulesEnabled, searchParams, shownId, modules, switchModule]);
+  }, [activeProject, projectId, modulesEnabled, searchParams, shownId, switchModule]);
   const restoring = () => restoringRef.current?.moduleId != null;
   useEffect(() => {
     if (activeProject?.id !== projectId || !modulesEnabled || restoring()) return;

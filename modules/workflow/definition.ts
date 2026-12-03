@@ -12,6 +12,16 @@ export interface ReadItem {
   references: readonly string[];
   /** Its text as every view of it shows it. */
   text: string;
+  /** How the page shows it: by its name where its kind gives its items names, else by its code. */
+  shownName: string;
+  /** The mark its kind shows with it wherever the page names it; null for none. */
+  mark: string | null;
+}
+
+/** Whether a scope is a module or the product level. */
+export enum ScopeLevel {
+  Module = "module",
+  Product = "product",
 }
 
 /** The module's items, as a kind's rules read them. */
@@ -20,6 +30,8 @@ export interface ModuleReader {
   item(id: string): ReadItem | null;
   /** The items of a kind that are neither proposed for removal nor removed. */
   itemsOf(kind: string): ReadItem[];
+  /** Whether it is a module or the product level, as its project holds it: a module while it takes part in no project, as the one module of a project without modules. */
+  readonly level: ScopeLevel;
   /**
    * The product level of the project, read the same way; null for a
    * project without modules.
@@ -105,11 +117,12 @@ export interface ItemsFieldDefinition extends FieldBase {
   /** Whether it chooses at most one item. */
   single?: boolean;
   /**
-   * Whether, in a module, it also chooses items of its kind that the
-   * product level holds and the item may depend on, which the item counts
-   * as depending on; it chooses only its module's own when left out.
+   * Whether it also chooses items of its kind that other scopes hold and
+   * the item may depend on, as its register's register kind says, which the
+   * item counts as depending on; it chooses only its own scope's when left
+   * out.
    */
-  productLevelToo?: boolean;
+  otherScopesToo?: boolean;
   /** The items it offers where it sits, by id, when they depend on the rest of the item. */
   offered?: (place: FieldPlace) => Offer;
 }
@@ -523,10 +536,11 @@ export class Workflow {
   /**
    * The definition, checked once: a stage builds only on earlier stages; its
    * kinds cover, require and refuse only kinds of those stages, each covered
-   * kind by one kind; each items field chooses a kind that its register, a
-   * stage it builds on, or a register of its own scope its items may depend
-   * on holds, and shows a text field of that kind; and each kind's examples
-   * hold one trap of each other kind next to it.
+   * kind by one kind, and refuse none they count as referencing; each items
+   * field chooses a kind that its register, a stage it builds on, or a
+   * register of its own scope its items may depend on holds, and shows a
+   * text field of that kind; and each kind's examples hold one trap of each
+   * other kind next to it.
    */
   private checkDefinition(): void {
     const { definition } = this;
@@ -587,6 +601,10 @@ export class Workflow {
           }
           for (const single of kind.referencesSingle ?? []) {
             if (basisKinds.get(single)?.single !== true) throw new Error(`${kind.kind} references ${single}, which is not a single kind of a stage ${register.id} builds on.`);
+          }
+          const countedKinds = [...itemsFields(kind.fields).map(({ of }) => of), ...(kind.referencesSingle ?? [])];
+          for (const refused of kind.mayNotReference ?? []) {
+            if (countedKinds.includes(refused)) throw new Error(`${kind.kind} never references ${refused}, which it counts as referencing.`);
           }
         }
       }

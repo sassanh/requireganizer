@@ -1,6 +1,6 @@
 "use client";
 
-import { Divider, Stack, Typography } from "@mui/material";
+import { Divider, Stack } from "@mui/material";
 import { observer } from "mobx-react-lite";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -25,20 +25,6 @@ function revealRequestOf(search: URLSearchParams): RevealRequest | null {
 
 /** What is open, a module or the product level: its registers beside the one the page shows. */
 const Factory = observer(function Factory() {
-  const store = useStore();
-  // The product level has no register until a module gives it one.
-  if (store.workflow.registerIds.length === 0) {
-    return (
-      <Typography color="text.secondary" sx={{ p: 3 }}>
-        No module gives the product level a register yet.
-      </Typography>
-    );
-  }
-  return <Registers />;
-});
-
-/** The registers of what is open beside the one the page shows. */
-const Registers = observer(function Registers() {
   const store = useStore();
   const { activeProject, modulesEnabled, shownId, preview, reportFocus, withFocusMove } = useProject();
   const projectId = activeProject?.id ?? "";

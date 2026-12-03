@@ -5,7 +5,10 @@ import { Alert, Autocomplete, Box, Button, Checkbox, Dialog, FormControlLabel, I
 import { observer } from "mobx-react-lite";
 import { type ReactNode, useEffect, useState } from "react";
 
+import { capitalized } from "utilities";
+
 import type { FieldDefinition, FieldPlace, ItemsFieldDefinition } from "../definition";
+import { markedName } from "../module";
 import { chosenItems, type FieldValue, flagValue, type RecordContent, recordsValue, recordValue, textsValue, textValue } from "../records";
 import { perform, useWorkflowView } from "./context";
 import ItemChip, { ItemOption } from "./ItemChip";
@@ -22,27 +25,24 @@ interface Option {
  */
 const ItemsChoice = observer(function ItemsChoice({
   field,
+  register,
   value,
   offered,
   onChange,
 }: {
   field: ItemsFieldDefinition;
+  /** The register of the item whose field it is. */
+  register: string;
   value: readonly string[];
   /** The only items it offers where it sits, when its kind narrows them. */
   offered: readonly string[] | null;
   onChange: (value: string[]) => void;
 }) {
   const { module, workflow } = useWorkflowView();
-  const register = workflow.registerOfKind(field.of);
-  const own = module.itemsOf(register).filter(({ kind, removal }) => kind === field.of && removal == null).map(({ id }) => id);
-  const ofProductLevel =
-    field.productLevelToo === true
-      ? module.otherScopes
-          .filter(({ level }) => level === "product")
-          .flatMap((linked) => linked.scope.listedItems().filter(({ kind, register: listedRegister }) => kind === field.of && module.mayDependOn(register, { register: listedRegister, scope: linked.scope })))
-          .map(({ id }) => id)
-      : [];
-  const options = [...own, ...ofProductLevel].filter((id) => offered == null || offered.includes(id) || value.includes(id)).map((id) => ({ id }));
+  const options = module
+    .choosableItems(register, field)
+    .filter((id) => offered == null || offered.includes(id) || value.includes(id))
+    .map((id) => ({ id }));
   const [adding, setAdding] = useState(false);
   const slots = value.length === 0 || adding ? [...value, ""] : [...value];
   const canAddMore = !field.single;
@@ -50,7 +50,7 @@ const ItemsChoice = observer(function ItemsChoice({
     const named = module.namedItem(id);
     if (named == null) return id;
     const shows = module.readableText(textValue(module.findLinked(id)?.version.content[field.shows]));
-    return [named.mark, named.shownName, shows === named.shownName ? "" : shows].filter((part) => part != null && part !== "").join(" ");
+    return [markedName(named), shows === named.shownName ? "" : shows].filter((part) => part !== "").join(" ");
   };
   const unchosen = options.filter(({ id }) => !slots.includes(id));
   return (
@@ -209,7 +209,7 @@ const FieldsEditor = observer(function FieldsEditor({
             return <TextsEditor key={field.name} label={field.label} value={textsValue(value)} onChange={(texts) => set(field.name, texts)} />;
           case "items":
             return (
-              <ItemsChoice key={field.name} field={field} value={chosenItems(value)} offered={field.offered?.(place).values ?? null} onChange={(chosen) => set(field.name, chosen)} />
+              <ItemsChoice key={field.name} field={field} register={placement.item.register} value={chosenItems(value)} offered={field.offered?.(place).values ?? null} onChange={(chosen) => set(field.name, chosen)} />
             );
           case "record": {
             const nested = recordValue(value);
@@ -245,8 +245,7 @@ const FieldsEditor = observer(function FieldsEditor({
                   <Box key={position} sx={{ pl: 1.5, borderLeft: 2, borderColor: "divider" }}>
                     <Stack direction="row" sx={{ alignItems: "center", gap: 1, mb: 1 }}>
                       <Typography variant="subtitle2" sx={{ flexGrow: 1 }}>
-                        {field.entry.charAt(0).toUpperCase()}
-                        {field.entry.slice(1)} {position + 1}
+                        {capitalized(field.entry)} {position + 1}
                       </Typography>
                       <IconButton size="small" aria-label={`Remove ${field.entry} ${position + 1}`} onClick={() => set(field.name, records.filter((_entry, current) => current !== position))}>
                         <Close fontSize="small" />
@@ -327,22 +326,9 @@ const ItemEditor = observer(function ItemEditor({
   useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange]);
 
   const option = (id: string, label: string): Option => ({ id, label });
-  const chosenKinds = workflow.chosenKinds(kind);
-  const stageKind = workflow.stageKind(kind);
-  const kindsNotOfferedAsReferences = [...chosenKinds, ...(stageKind?.referencesSingle ?? []), ...(stageKind?.mayNotReference ?? [])];
   const shownOption = (id: string) => option(id, `${module.shownNameOf(id) ?? id} ${module.readableText(module.textOf(id))}`);
-  const referenceOptions: Option[] = workflow.basisOfKind(kind).flatMap((basis) =>
-    module.itemsOf(basis)
-      .filter(({ kind: candidate, removal }) => removal == null && !kindsNotOfferedAsReferences.includes(candidate))
-      .map(({ id }) => shownOption(id)),
-  );
-  // An item names the items of the kinds its fields choose in those fields, counts as depending on the items of single kinds it depends on, and on what its text mentions, so none of them is offered.
-  const kindsNotOfferedAsDependencies = [...chosenKinds, ...(definition.dependsOnSingle ?? [])];
-  const counted = new Set(module.linksOfVersion(kind, { content, references, dependencies }, itemId).countedDependencies);
-  const dependencyOptions: Option[] = module
-    .dependableItems(register)
-    .filter((id) => id !== itemId && !counted.has(id) && !kindsNotOfferedAsDependencies.includes(module.locate(id)?.item.kind ?? ""))
-    .map(shownOption);
+  const referenceOptions: Option[] = module.listableReferences(kind).map(shownOption);
+  const dependencyOptions: Option[] = module.listableDependencies(kind, register, content, itemId).map(shownOption);
   const labelOf = (options: Option[], id: string) => options.find((candidate) => candidate.id === id) ?? option(id, module.shownNameOf(id) ?? id);
 
   const save = async () => {

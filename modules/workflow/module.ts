@@ -5,7 +5,19 @@ import { UserFacingError } from "lib/errors";
 import { uuid } from "utilities";
 
 import { cachedView, keyedView } from "./cachedViews";
-import { type FieldDefinition, itemsFields, type ModuleReader, placedFields, type ReadItem, referenceRuleApplies, referenceRuleCondition, type ShownParts, type Workflow } from "./definition";
+import {
+  type FieldDefinition,
+  type ItemsFieldDefinition,
+  itemsFields,
+  type ModuleReader,
+  placedFields,
+  type ReadItem,
+  referenceRuleApplies,
+  referenceRuleCondition,
+  ScopeLevel,
+  type ShownParts,
+  type Workflow,
+} from "./definition";
 import { fingerprint } from "./hash";
 import {
   chosenItems,
@@ -102,6 +114,7 @@ export interface ListedItem {
   mark: string | null;
   /** Whether an item's text may mention it. */
   mentionableInItemText: boolean;
+  phase: ItemPhase;
 }
 
 /** An item of a scope as every scope names it, apart from which scope holds it. */
@@ -190,8 +203,8 @@ export interface ProjectScope {
   id: string;
   /** What another scope names it by, before the code of one of its items: "Name/CODE". */
   name: string;
-  /** "product" for the product level, whose registers follow a workflow of their own. */
-  level: "product" | "module";
+  /** Whether it is a module or the product level, whose registers follow a workflow of their own. */
+  level: ScopeLevel;
   scope: Scope;
 }
 
@@ -265,6 +278,16 @@ export interface NamedItem {
   approved: boolean;
   /** Whether it is signable, in its own register in its own scope. */
   signable: boolean;
+}
+
+/** A text after a mark, as the page shows a marked name; the text alone without a mark. */
+export function afterMark(mark: string | null, text: string): string {
+  return mark == null ? text : `${mark} ${text}`;
+}
+
+/** An item's name as the page shows it wherever it names the item: after its kind's mark, if it has one. */
+export function markedName(item: { mark: string | null; shownName: string }): string {
+  return afterMark(item.mark, item.shownName);
 }
 
 /** How the page and agents read an item named: its code, or "Module/CODE" for an item of another module than the one read. */
@@ -593,7 +616,7 @@ export function workflowModuleModel(workflow: Workflow) {
       /** The name of the module this is, as the project names it; null for the product level, and while the project has no modules. */
       const ownName = (): string | null => {
         const own = ownEntry();
-        return own == null || own.level === "product" ? null : own.name;
+        return own == null || own.level === ScopeLevel.Product ? null : own.name;
       };
 
       const itemsOf = (register: string): readonly Item[] => self.registers.get(register)?.items ?? [];
@@ -1077,8 +1100,11 @@ export function workflowModuleModel(workflow: Workflow) {
           if (!workflow.isKind(kind)) return [];
           return itemsOf(workflow.registerOfKind(kind)).filter((item) => item.kind === kind && item.removal == null).map(readItem);
         },
+        get level() {
+          return ownEntry()?.level ?? ScopeLevel.Module;
+        },
         get productLevel() {
-          return project()?.scopes.find(({ level }) => level === "product")?.scope.reader ?? null;
+          return project()?.scopes.find(({ level }) => level === ScopeLevel.Product)?.scope.reader ?? null;
         },
       };
 
@@ -1092,13 +1118,17 @@ export function workflowModuleModel(workflow: Workflow) {
           get text() {
             return shownText(item.kind, item.content);
           },
+          get shownName() {
+            return workflow.nameOf(item.kind, shownParts(item.kind, item.content)) ?? codeById(item.id)!;
+          },
+          mark: workflow.markOf(item.kind),
         };
       }
 
       /** A chosen item, of this module or of the product level, by the field its items field shows, or by its code when that is empty. */
       function chosenName(field: FieldDefinition | undefined, id: string): string {
         const linked = findLinked(id);
-        if (linked == null) return "a removed item";
+        if (linked == null) return REMOVED_ITEM;
         const shown = field?.type === "items" ? textValue(linked.version.content[field.shows]) : "";
         if (shown !== "") return shown;
         return linked.scope.codeOf(id) ?? id;
@@ -1275,7 +1305,7 @@ export function workflowModuleModel(workflow: Workflow) {
       const listedItems = cachedView((): ListedItem[] =>
         self.allItems
           .filter(({ removal }) => phaseOf(removal) !== "removed")
-          .map(({ id, kind, content }) => ({
+          .map(({ id, kind, content, removal }) => ({
             id,
             code: self.codeOf(id)!,
             register: self.locate(id)!.register,
@@ -1284,6 +1314,7 @@ export function workflowModuleModel(workflow: Workflow) {
             foundBy: workflow.foundNamesOf(kind, self.shownParts(kind, content)),
             mark: workflow.markOf(kind),
             mentionableInItemText: workflow.mentionableInItemText(kind),
+            phase: phaseOf(removal),
           })),
       );
 
@@ -1296,21 +1327,111 @@ export function workflowModuleModel(workflow: Workflow) {
         return workflow.mayDependOn(register, self.reader, { register: place.scope.workflow.register(place.register), scope: place.scope.reader });
       }
 
-      /** Every item an item of a register may depend on, of this module, another or the product level, none whose removal is signed or, of this module, proposed. */
+      /**
+       * Every item of the project a new link may name, this scope's first,
+       * then each other scope's in page order: none proposed for removal or
+       * removed. Each comes with whether this scope holds it, and with the
+       * workflow and reader of the scope that does.
+       */
+      const linkableItems = cachedView(() =>
+        [
+          ...listedItems().map((listed) => ({ listed, own: true, workflow, reader: self.reader })),
+          ...self.otherScopes.flatMap(({ scope }) => scope.listedItems().map((listed) => ({ listed, own: false, workflow: scope.workflow, reader: scope.reader }))),
+        ].filter(({ listed }) => listed.phase === "active"),
+      );
+
+      /** Every item a new link of an item of a register may name as a dependency, of this module, another or the product level. */
       const dependableItems = keyedView(
-        (register: string): string[] => [
-          ...workflow
-            .dependableRegisters(register, self.reader)
-            .flatMap((candidate) => self.itemsOf(candidate).filter(({ removal }) => removal == null).map(({ id }) => id)),
-          ...self.otherScopes.flatMap((linked) =>
-            linked.scope
-              .listedItems()
-              .filter((listed) => mayDependOn(register, { register: listed.register, scope: linked.scope }))
-              .map(({ id }) => id),
-          ),
-        ],
+        (register: string): string[] =>
+          linkableItems()
+            .filter((linkable) => workflow.mayDependOn(register, self.reader, { register: linkable.workflow.register(linkable.listed.register), scope: linkable.reader }))
+            .map(({ listed }) => listed.id),
         comparer.structural,
       );
+
+      /**
+       * The items an items field of an item of `register` may choose: those
+       * of its kind a new link may name, of this scope, and, for a field that
+       * chooses beyond its own scope, of other scopes when the item may
+       * depend on them.
+       */
+      function choosableItems(register: string, field: ItemsFieldDefinition): string[] {
+        const dependable = new Set(field.otherScopesToo === true ? dependableItems(register) : []);
+        return linkableItems()
+          .filter(({ listed, own }) => listed.kind === field.of && (own || dependable.has(listed.id)))
+          .map(({ listed }) => listed.id);
+      }
+
+      /**
+       * Why an item of `kind` may not list a reference among its references,
+       * as a clause; null when it may. It lists only items of a stage its
+       * register builds on, none proposed for removal, of no kind it chooses
+       * through a field, counts as referencing or never references; one it
+       * `held` before is refused only for its kind.
+       */
+      function referenceRefusal(kind: string): (reference: string, held: boolean) => string | null {
+        const definition = workflow.kind(kind);
+        const stageKind = workflow.stageKind(kind);
+        const basis = workflow.basisOfKind(kind);
+        return (reference, held) => {
+          const located = self.locate(reference);
+          if (located == null) return held ? null : "it is not an item of this module";
+          const referenced = workflow.kind(located.item.kind);
+          const field = itemsFields(definition.fields).find((candidate) => candidate.of === located.item.kind);
+          if (field != null) return `a ${definition.label.toLowerCase()} names its ${referenced.plural.toLowerCase()} in ${field.label} instead, and counts as referencing them`;
+          if ((stageKind?.referencesSingle ?? []).includes(located.item.kind)) return "it counts as referencing it already, so leave it out";
+          if ((stageKind?.mayNotReference ?? []).includes(located.item.kind)) return `a ${definition.label.toLowerCase()} references no ${referenced.label.toLowerCase()}`;
+          if (held) return null;
+          if (basis.length === 0) return `${workflow.register(workflow.registerOfKind(kind)).label} builds on no stage`;
+          if (!basis.includes(located.register)) return `it is not in ${basis.map((id) => workflow.register(id).label).join(" or ")}`;
+          switch (phaseOf(located.item.removal)) {
+            case "active":
+              return null;
+            case "proposed-removal":
+              return "it is proposed for removal";
+            case "removed":
+              return "it is removed";
+          }
+        };
+      }
+
+      /** The items an item of `kind` may list among its references, as `referenceRefusal` refuses none of them. */
+      const listableReferences = keyedView((kind: string): string[] => {
+        const refusal = referenceRefusal(kind);
+        return workflow
+          .basisOfKind(kind)
+          .flatMap((basis) => self.itemsOf(basis).map(({ id }) => id))
+          .filter((id) => refusal(id, false) == null);
+      }, comparer.structural);
+
+      /**
+       * Why an item of `kind` in `register`, `itemId` or a new one for null,
+       * with `content`, may not list an item among its dependencies, as a
+       * clause; null when it may as far as its kind and content go. It lists
+       * none it counts as depending on, and none an items field of it could
+       * choose, which it names in that field instead. Whether it may depend on
+       * the item at all, `dependencyProblems` says.
+       */
+      function dependencyRefusal(kind: string, register: string, content: ItemContent, itemId: string | null): (dependency: string) => string | null {
+        const definition = workflow.kind(kind);
+        const counted = new Set(self.derivedDependenciesOf(kind, content, register, itemId));
+        const fieldChoosing = new Map(itemsFields(definition.fields).flatMap((field) => choosableItems(register, field).map((id) => [id, field] as const)));
+        return (dependency) => {
+          if (counted.has(dependency)) return "it counts as depending on it already, so leave it out";
+          const field = fieldChoosing.get(dependency);
+          return field == null ? null : `a ${definition.label.toLowerCase()} names its ${workflow.kind(field.of).plural.toLowerCase()} in ${field.label} instead, and counts as depending on them`;
+        };
+      }
+
+      /**
+       * The items an item of `kind` in `register`, `itemId` or a new one for
+       * null, with `content`, may list among its dependencies: those it may
+       * depend on, other than itself and those `dependencyRefusal` refuses.
+       */
+      function listableDependencies(kind: string, register: string, content: ItemContent, itemId: string | null): string[] {
+        const refusal = dependencyRefusal(kind, register, content, itemId);
+        return dependableItems(register).filter((id) => id !== itemId && refusal(id) == null);
+      }
 
       /**
        * Every item a text of this module may mark as mentioned, of this
@@ -1440,6 +1561,11 @@ export function workflowModuleModel(workflow: Workflow) {
         listedItems: () => listedItems(),
         mayDependOn,
         dependableItems,
+        choosableItems,
+        referenceRefusal,
+        listableReferences,
+        dependencyRefusal,
+        listableDependencies,
         /**
          * Each item of this scope, other than `ids`, that depends on one of
          * `ids` and that the register kind of its register would not let depend on it
@@ -1496,15 +1622,16 @@ export function workflowModuleModel(workflow: Workflow) {
       removedItemText(itemId: string): string | null {
         return self.threads.find((thread) => thread.removedUnit != null && thread.unitId != null && parseUnitId(thread.unitId).itemId === itemId)?.removedUnit?.text ?? null;
       },
-      /** A unit as the page shows it: an item by its shown name, a coverage or an impact by the item it is on. */
+      /** A unit as the page shows it: an item by its marked name, a coverage or an impact by the item it is on. */
       unitShownLabel(unitId: string): string {
         const address = parseUnitId(unitId);
-        return unitNamed(address, self.namedItem(address.itemId)?.shownName ?? self.threads.find((thread) => thread.unitId === unitId)?.removedUnit?.name ?? "a removed item");
+        const named = self.namedItem(address.itemId);
+        return unitNamed(address, named != null ? markedName(named) : (self.threads.find((thread) => thread.unitId === unitId)?.removedUnit?.name ?? REMOVED_ITEM));
       },
       /** A unit as agents read it and kept records name it: an item by its code, a coverage or an impact by the item it is on. */
       unitLabel(unitId: string): string {
         const address = parseUnitId(unitId);
-        return unitNamed(address, self.itemNameOf(address.itemId) ?? self.threads.find((thread) => thread.unitId === unitId)?.removedUnit?.name ?? "a removed item");
+        return unitNamed(address, self.itemNameOf(address.itemId) ?? self.threads.find((thread) => thread.unitId === unitId)?.removedUnit?.name ?? REMOVED_ITEM);
       },
     }))
     .views((self) => ({
@@ -1828,67 +1955,30 @@ export function workflowModuleModel(workflow: Workflow) {
         const problems: string[] = [];
         const definition = workflow.kind(kind);
         const stageKind = workflow.stageKind(kind);
-        const basis = workflow.basisOfKind(kind);
-        const chosenKinds = workflow.chosenKinds(kind);
-        const check = (reference: string, expectedKind: string | null, label: string) => {
-          const located = self.locate(reference);
-          if (located == null) {
-            if (!before.has(reference)) problems.push(`${label} names ${self.linkName(reference)}, which is not an item of this module.`);
-            return;
-          }
-          const code = self.codeOf(reference);
-          if (expectedKind != null && located.item.kind !== expectedKind) {
-            problems.push(`${label} chooses ${code}, but it is a ${workflow.kind(located.item.kind).label.toLowerCase()}, not a ${workflow.kind(expectedKind).label.toLowerCase()}.`);
-          } else if (expectedKind == null && chosenKinds.includes(located.item.kind)) {
-            const field = itemsFields(definition.fields).find((candidate) => candidate.of === located.item.kind)!;
-            problems.push(`${name} lists ${code} in its references; a ${definition.label.toLowerCase()} names its ${workflow.kind(located.item.kind).plural.toLowerCase()} in ${field.label} instead, and counts as referencing them.`);
-          } else if (expectedKind == null && (stageKind?.referencesSingle ?? []).includes(located.item.kind)) {
-            problems.push(`${name} lists ${code} in its references; it counts as referencing it already, so leave it out.`);
-          }
-          if (before.has(reference)) return;
-          const chosenRegister = expectedKind == null ? null : workflow.registerOfKind(expectedKind);
-          const allowed = chosenRegister != null && workflow.dependableRegisters(register, self.reader).includes(chosenRegister) ? [chosenRegister] : basis;
-          if (!allowed.includes(located.register)) {
-            problems.push(
-              allowed.length === 0
-                ? `${name} cannot reference ${code}: ${workflow.register(register).label} builds on no stage.`
-                : `${label} names ${code}, which is not in ${allowed.map((id) => workflow.register(id).label).join(" or ")}.`,
-            );
-          } else if (located.item.removal != null) {
-            problems.push(`${label} names ${code}, which is removed.`);
-          }
-        };
-        /** An item an items field that chooses the product level's items too chooses there: of its kind, one the item may depend on, and not removed. */
-        const checkOfProductLevel = (reference: string, expectedKind: string, label: string) => {
-          const productLevel = self.project?.scopes.find(({ level }) => level === "product");
-          const located = productLevel?.scope.locate(reference) ?? null;
-          if (productLevel == null || located == null) {
-            if (!before.has(reference)) problems.push(`${label} names ${self.linkName(reference)}, which is not an item of this module or of the product level.`);
-            return;
-          }
-          const code = self.itemNameOf(reference);
-          if (located.item.kind !== expectedKind) {
-            problems.push(`${label} chooses ${code}, but it is not a ${workflow.kind(expectedKind).label.toLowerCase()}.`);
-          } else if (before.has(reference)) {
-            return;
-          } else if (!self.mayDependOn(register, { register: located.register, scope: productLevel.scope })) {
-            problems.push(`${label} names ${code}, which no item of this module may depend on.`);
-          } else if (phaseOf(located.item.removal) !== "active") {
-            problems.push(`${label} names ${code}, which is removed.`);
-          }
-        };
         for (const placed of placedFields(definition.fields, content)) {
-          if (placed.field.type !== "items") continue;
-          const label = `${name}${placeLabel(placed.path)}: ${placed.field.label}`;
+          const { field } = placed;
+          if (field.type !== "items") continue;
+          const label = `${name}${placeLabel(placed.path)}: ${field.label}`;
           const chosen = chosenItems(placed.value);
           if (new Set(chosen).size !== chosen.length) problems.push(`${label} chooses an item twice.`);
+          const choosable = new Set(self.choosableItems(register, field));
+          const chosenKind = workflow.kind(field.of).label.toLowerCase();
+          const ownRule = `a ${chosenKind} of its own scope that is not proposed for removal`;
+          const rule = field.otherScopesToo === true ? `${ownRule}, or one of another scope that is not removed and that it may depend on: ${workflow.dependencyLimit(register)}` : ownRule;
           for (const reference of chosen) {
-            if (placed.field.productLevelToo === true && self.locate(reference) == null) checkOfProductLevel(reference, placed.field.of, label);
-            else check(reference, placed.field.of, label);
+            if (choosable.has(reference)) continue;
+            // A choice the item held before stays while it is of the field's kind, or once its item is gone.
+            const linked = self.findLinked(reference);
+            if (before.has(reference) && (linked == null || linked.kind === field.of)) continue;
+            problems.push(`${label} names ${self.linkName(reference)}, which it cannot choose: it chooses ${rule}.`);
           }
         }
         if (new Set(references).size !== references.length) problems.push(`${name} references an item twice.`);
-        for (const reference of references) check(reference, null, `${name}'s references`);
+        const referenceRefusal = self.referenceRefusal(kind);
+        for (const reference of references) {
+          const refusal = referenceRefusal(reference, before.has(reference));
+          if (refusal != null) problems.push(`${name} lists ${self.linkName(reference)} in its references; ${refusal}.`);
+        }
         const mentionable = new Set(self.itemTextMentionCandidates(register, itemId).map(({ id }) => id));
         for (const mentioned of workflow.mentionedItems(kind, content)) {
           if (before.has(mentioned) || mentionable.has(mentioned)) continue;
@@ -1898,11 +1988,10 @@ export function workflowModuleModel(workflow: Workflow) {
               : `${name}'s text mentions ${self.linkName(mentioned)}, which it may not: item text mentions only items of kinds whose definition lets it, other than the item itself, that the item may depend on.`,
           );
         }
-        const derived = new Set(self.derivedDependenciesOf(kind, content, register, itemId));
+        const dependencyRefusal = self.dependencyRefusal(kind, register, content, itemId);
         for (const dependency of dependencies) {
-          if (derived.has(dependency)) {
-            problems.push(`${name} lists ${self.codeOf(dependency)} in its dependencies; it counts as depending on it already, so leave it out.`);
-          }
+          const refusal = dependencyRefusal(dependency);
+          if (refusal != null) problems.push(`${name} lists ${self.linkName(dependency)} in its dependencies; ${refusal}.`);
         }
         const referencedKinds = new Set(
           self.referencesOfVersion(kind, { content, references }).flatMap((id) => {
@@ -1923,11 +2012,6 @@ export function workflowModuleModel(workflow: Workflow) {
           const condition = referenceRuleCondition(rule, definition.fields);
           const because = condition == null ? "" : `, since its ${condition}`;
           problems.push(`${name} references no ${named} of this module; reference at least one${because}.`);
-        }
-        for (const refused of stageKind?.mayNotReference ?? []) {
-          if (referencedKinds.has(refused)) {
-            problems.push(`${name} references a ${workflow.kind(refused).label.toLowerCase()}; a ${definition.label.toLowerCase()} references none.`);
-          }
         }
         return problems;
       }
@@ -2139,7 +2223,7 @@ export function workflowModuleModel(workflow: Workflow) {
           const problems = scopes.flatMap((holder) =>
             holder.scope
               .dependentsRefusing(ids, { register: to.register, scope: target.scope })
-              .map(({ dependent, on }) => `${holder.level === "product" ? "The product level's" : `${holder.name}'s`} ${holder.scope.shownNameOf(dependent) ?? holder.scope.codeOf(dependent)} depends on ${target.scope.shownNameOf(on) ?? on}, which it could no longer depend on there.`),
+              .map(({ dependent, on }) => `${holder.level === ScopeLevel.Product ? "The product level's" : `${holder.name}'s`} ${holder.scope.shownNameOf(dependent) ?? holder.scope.codeOf(dependent)} depends on ${target.scope.shownNameOf(on) ?? on}, which it could no longer depend on there.`),
           );
           if (problems.length > 0) throw new UserFacingError(problems.join("\n"));
           target.scope.putIn(to.register, from.scope.takeOut(ids));

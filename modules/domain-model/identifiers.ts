@@ -20,8 +20,5 @@ export const WORDS_VALUE = "set of words";
 /** How many of a side's thing each thing of the other side of a relationship is related to. */
 export const COUNTS = ["exactly one", "at most one", "at least one", "any number"] as const;
 
-/** Where a model is held: a module's own model, or the product-wide model of the product level. */
-export type Level = "module" | "product";
-
 /** The mark every entry of a module's own model is shown with, and no product-wide entry. */
 export const MODULE_MARK = "◆";

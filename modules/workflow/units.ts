@@ -72,7 +72,7 @@ export const NOT_APPROVED_REASON_LABELS: Record<NotApprovedReason, string> = {
 export type LinkReason = "changed" | "removed" | "not-approved" | "out-of-date";
 
 /** How an item that no longer exists is named, wherever it was named. */
-export const REMOVED_ITEM = "removed item";
+export const REMOVED_ITEM = "a removed item";
 
 export const LINK_REASON_LABELS: Record<LinkReason, string> = {
   changed: "changed",

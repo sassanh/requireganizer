@@ -104,6 +104,15 @@ interface Preview extends ShownPreview {
 
 const PREVIEW_REFUSAL = "This is a preview of an earlier state. Close it to change the project.";
 
+const NOT_OPEN_REFUSAL = "The project is still opening. Try again once it shows.";
+
+/** A root action called on a replica, as its middleware sees it. */
+interface RootActionCall {
+  context: IAnyStateTreeNode;
+  name: string;
+  args: unknown[];
+}
+
 /** The requests that change the project or what it shows, which a client refuses while it shows a preview. */
 const REFUSED_DURING_PREVIEW: ReadonlySet<RequestName> = new Set<RequestName>([
   "runStoreAction",
@@ -202,9 +211,7 @@ export class ProjectClient {
     this.timeZone = options.timeZone ?? null;
     // Archiving an agent is confirmed as every action concerning threads agents have is.
     this.agents.setGate(this.delegation.confirmed);
-    // Until the host's first event arrives, actions on this blank replica
-    // name a store the host never holds, so they are refused.
-    this.replica = this.createReplica("", { ...blankProjectState(), arrangement: [] });
+    this.replica = this.createReplica({ ...blankProjectState(), arrangement: [] }, () => Promise.reject(new UserFacingError(NOT_OPEN_REFUSAL)));
     this.view = { status: "idle", activeProject: null, persistenceError: null, outsideChange: null, shownId: this.replica.idOf(this.replica.shownScope(null)) };
     this.snapshot = snapshotFrom(this.view, this.replica);
     this.persistence = this.remotePersistence();
@@ -587,7 +594,7 @@ export class ProjectClient {
   /** Forward a root action called on the replica showing store image `store`. */
   private forwardAction(
     store: string,
-    call: { context: IAnyStateTreeNode; name: string; args: unknown[] },
+    call: RootActionCall,
   ): Promise<unknown> {
     let args: unknown[];
     try {
@@ -695,8 +702,8 @@ export class ProjectClient {
     for (const listener of this.listeners) listener();
   }
 
-  /** A replica of the project store image `id`; the blank one before any image arrives. */
-  private createReplica(id: string, snapshot: unknown): ProjectStore {
+  /** A replica of a project store image, whose root actions `act` takes, as the host's or as refused for the blank replica before any image arrives. */
+  private createReplica(snapshot: unknown, act: (call: RootActionCall) => Promise<unknown>): ProjectStore {
     const { arrangement, ...state } = snapshot as ProjectState & { arrangement: readonly string[] };
     const replica = createProjectStore(state, arrangement);
     addMiddleware(
@@ -706,7 +713,7 @@ export class ProjectClient {
           next(call);
           return;
         }
-        abort(this.forwardAction(id, call));
+        abort(act(call));
       },
       // Lifecycle hooks run on the replica itself and are never forwarded.
       false,
@@ -755,7 +762,7 @@ export class ProjectClient {
   private applySession(event: Extract<HostEvent, { type: "session" }>): void {
     if (event.store != null) {
       const { id, snapshot } = event.store;
-      this.replica = this.createReplica(id, snapshot);
+      this.replica = this.createReplica(snapshot, (call) => this.forwardAction(id, call));
     }
     // An event holds copies; a part left as it was stays the one held, so what reads it sees no change.
     const previousHistory = this.view.status === "ready" ? this.view.history : null;

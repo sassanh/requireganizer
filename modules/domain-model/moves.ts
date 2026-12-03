@@ -1,4 +1,4 @@
-import { mentionsIn, textValue } from "workflow";
+import { mentionsIn, ScopeLevel, textValue } from "workflow";
 
 import { DOMAIN_RULE, KIND_OF_LINK, RELATIONSHIP, SET_OF_WORDS, THING } from "./identifiers";
 import { chosenOne, ModelReading, sidesOf } from "./model";
@@ -20,18 +20,16 @@ export function movingWith(model: ModelReading, id: string): string[] {
   const entry = model.entry(id);
   if (entry == null || entry.kind !== THING) return [id];
   const moving = new Set([id, ...model.factsOf(id).filter(({ place }) => place === entry.place).map((fact) => fact.id)]);
-  if (model.level !== "module" || entry.place !== "module") return [...moving];
-  const productWide = (spokenOf: string | null) => spokenOf != null && (moving.has(spokenOf) || !model.isOwn(spokenOf));
-  const own = (kind: string) => model.entriesOf(kind).filter(({ place }) => place === "module");
+  if (model.level !== ScopeLevel.Module || entry.place !== ScopeLevel.Module) return [...moving];
+  const own = (kind: string) => model.entriesOf(kind).filter(({ place }) => place === ScopeLevel.Module);
   for (const relationship of own(RELATIONSHIP)) {
-    if (sidesOf(relationship).every(productWide)) moving.add(relationship.id);
+    if (model.speaksOnlyOfProductWide(sidesOf(relationship), moving)) moving.add(relationship.id);
   }
   for (const link of own(KIND_OF_LINK)) {
     if (chosenOne(link.content, "kind") === id) moving.add(link.id);
   }
   for (const rule of own(DOMAIN_RULE)) {
-    const mentioned = mentionsIn(textValue(rule.content.text)).map(({ itemId }) => itemId);
-    if (mentioned.length > 0 && mentioned.every(productWide)) moving.add(rule.id);
+    if (model.speaksOnlyOfProductWide(mentionsIn(textValue(rule.content.text)).map(({ itemId }) => itemId), moving)) moving.add(rule.id);
   }
   return [...moving];
 }

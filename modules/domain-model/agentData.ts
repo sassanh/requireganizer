@@ -1,34 +1,28 @@
 import type { AgentInterfaceAddition, AgentReading } from "delegation/interface/tools";
 import type { Store } from "store";
-import { textsValue, textValue } from "workflow";
+import { ScopeLevel, textsValue, textValue } from "workflow";
 
-import { DOMAIN_RULE, FACT, KIND_OF_LINK, type Level, RELATIONSHIP, SET_OF_WORDS, THING, WORDS_VALUE } from "./identifiers";
+import { DOMAIN_RULE, FACT, KIND_OF_LINK, RELATIONSHIP, SET_OF_WORDS, THING, WORDS_VALUE } from "./identifiers";
 import { chosenOne, type Entry, ModelReading } from "./model";
-import { modelLevelOf } from "./registers";
-
-/** The model a store holds or sees, at its level; null for a store without a model register. */
-function readingOf(store: Store): ModelReading | null {
-  const level = modelLevelOf(store.workflow);
-  return level == null ? null : new ModelReading(store.reader, level);
-}
 
 /** Where an entry is held, as an agent reads it: the product level, null while the project has none, or the module read, each as agents name scopes. */
-function placeName(place: Level, reading: AgentReading): AgentReading["productLevel"] {
-  return place === "product" ? reading.productLevel : reading.scope;
+function placeName(place: ScopeLevel, reading: AgentReading): AgentReading["productLevel"] {
+  return place === ScopeLevel.Product ? reading.productLevel : reading.scope;
 }
 
 /** A thing's or a fact's definition, as an agent reads it with an item mentioning it. */
 function definitionOf(model: ModelReading, entry: Entry, reading: AgentReading): Record<string, unknown> {
   const common = { item: reading.fingerprints.nameOf(entry.id), kind: entry.kind, name: model.nameOf(entry.id), sentence: textValue(entry.content.description), place: placeName(entry.place, reading) };
   if (entry.kind !== FACT) return common;
-  return { ...common, thing: model.nameOf(chosenOne(entry.content, "thing") ?? ""), kindOfValue: model.kindOfValueOf(entry) };
+  const thing = chosenOne(entry.content, "thing");
+  return { ...common, thing: thing == null ? null : model.nameOf(thing), kindOfValue: model.kindOfValueOf(entry) };
 }
 
 /** The definitions of the things and facts an item's text mentions, as an agent reads them with the item; null for none. */
 function mentionedDefinitions(store: Store, itemId: string, reading: AgentReading): unknown {
-  const model = readingOf(store);
+  const model = new ModelReading(store.reader);
   const located = store.locate(itemId);
-  if (model == null || located == null) return null;
+  if (located == null) return null;
   const definitions = store.workflow.mentionedItems(located.item.kind, located.item.content).flatMap((id) => {
     const entry = model.entry(id);
     return entry != null && (entry.kind === THING || entry.kind === FACT) ? [definitionOf(model, entry, reading)] : [];
@@ -48,10 +42,10 @@ function entriesAsData(store: Store, model: ModelReading, kind: string, reading:
 
 /** The model as data: the product-wide model, or the model a module sees, its own entries and the product-wide ones. */
 function modelAsData(store: Store, productWide: boolean, reading: AgentReading): Record<string, unknown> {
-  const seen = readingOf(store);
-  if (seen == null) return { problem: "This module has no domain model." };
-  const model = productWide && seen.level === "module" ? (seen.productLevel == null ? null : new ModelReading(seen.productLevel, "product")) : seen;
-  if (model == null) return { model: placeName("product", reading), things: [], facts: [], setsOfWords: [], relationships: [], kindOfLinks: [], domainRules: [] };
+  // The product-wide model is the one the project's product level holds; a project without modules has none.
+  const read = productWide ? store.reader.productLevel : store.reader;
+  if (read == null) return { model: reading.productLevel, things: [], facts: [], setsOfWords: [], relationships: [], kindOfLinks: [], domainRules: [] };
+  const model = new ModelReading(read);
   const named = (id: string | null) => (id == null ? null : reading.fingerprints.nameOf(id));
   const side = (entry: Entry, thing: string, count: string) => ({ thing: named(chosenOne(entry.content, thing)), howMany: textValue(entry.content[count]) });
   return {

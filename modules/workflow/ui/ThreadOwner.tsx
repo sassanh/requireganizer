@@ -3,8 +3,10 @@
 import { Chip } from "@mui/material";
 import { observer } from "mobx-react-lite";
 
+import { capitalized } from "utilities";
+
 import type { Thread } from "../threads";
-import { parseUnitId, threadPlace } from "../units";
+import { parseUnitId, REMOVED_ITEM, threadPlace } from "../units";
 import { useOpenUnit, useWorkflowView } from "./context";
 import ItemChip from "./ItemChip";
 
@@ -36,7 +38,7 @@ const ThreadOwner = observer(function ThreadOwner({
     );
   }
   const registerLabel = workflow.isRegister(thread.register) ? workflow.register(thread.register).label : thread.register;
-  const label = thread.unitId == null ? [moduleName, registerLabel].filter((part) => part != null).join(" · ") : (thread.removedUnit?.text ?? "A removed item");
+  const label = thread.unitId == null ? [moduleName, registerLabel].filter((part) => part != null).join(" · ") : (thread.removedUnit?.text ?? capitalized(REMOVED_ITEM));
   return <Chip size="small" variant="outlined" label={label} title={label} onClick={go} sx={{ maxWidth: 320 }} />;
 });
 

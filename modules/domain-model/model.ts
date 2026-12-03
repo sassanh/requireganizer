@@ -1,10 +1,10 @@
-import { chosenItems, type ItemContent, mentionsIn, type ModuleReader, type ReadItem, replaceMentions, textsValue, textValue } from "workflow";
+import { chosenItems, type ItemContent, markedName, mentionsIn, type ModuleReader, type ReadItem, REMOVED_ITEM, replaceMentions, ScopeLevel, textsValue, textValue } from "workflow";
 
-import { DOMAIN_RULE, FACT, KIND_OF_LINK, type Level, MODULE_MARK, RELATIONSHIP, SET_OF_WORDS, THING, WORDS_VALUE } from "./identifiers";
+import { FACT, KIND_OF_LINK, RELATIONSHIP, SET_OF_WORDS, THING, WORDS_VALUE } from "./identifiers";
 
 /** An entry of the model, with where it is held. */
 export interface Entry extends ReadItem {
-  place: Level;
+  place: ScopeLevel;
 }
 
 /** A thing that a thing holds, and the thing it holds it from: itself, or a thing it is a kind of. */
@@ -28,6 +28,14 @@ export function sameName(name: string): string {
   return name.trim().toLocaleLowerCase();
 }
 
+/** How the page names an entry an items field of another entry has not chosen. */
+export const NONE_CHOSEN = "none chosen";
+
+/** How many of a thing, as a relationship reads it, such as "any number of Book". */
+export function counted(count: string, thing: string): string {
+  return count === "any number" ? `any number of ${thing}` : `${count} ${thing}`;
+}
+
 /** The things at the two sides of a relationship, the first side's first. */
 export function sidesOf(relationship: { content: ItemContent }): [string | null, string | null] {
   return [chosenOne(relationship.content, "first"), chosenOne(relationship.content, "second")];
@@ -40,26 +48,30 @@ export function sidesOf(relationship: { content: ItemContent }): [string | null,
  * view and every agent.
  */
 export class ModelReading {
+  /** Where the model is held: a module's own model, or the product-wide model. */
+  readonly level: ScopeLevel;
   /** The product level's reader, for a module's model. */
   readonly productLevel: ModuleReader | null;
 
-  constructor(
-    readonly own: ModuleReader,
-    readonly level: Level,
-  ) {
-    this.productLevel = level === "module" ? own.productLevel : null;
+  constructor(readonly own: ModuleReader) {
+    this.level = own.level;
+    this.productLevel = own.level === ScopeLevel.Module ? own.productLevel : null;
   }
 
-  private placed(item: ReadItem, place: Level): Entry {
-    const { id, kind, code, content, references } = item;
+  private placed(item: ReadItem, place: ScopeLevel): Entry {
+    const { id, kind, code, content, references, mark } = item;
     return {
       id,
       kind,
       code,
       content,
       references,
+      mark,
       get text() {
         return item.text;
+      },
+      get shownName() {
+        return item.shownName;
       },
       place,
     };
@@ -69,7 +81,7 @@ export class ModelReading {
   entriesOf(kind: string): Entry[] {
     return [
       ...this.own.itemsOf(kind).map((item) => this.placed(item, this.level)),
-      ...(this.productLevel?.itemsOf(kind).map((item) => this.placed(item, "product")) ?? []),
+      ...(this.productLevel?.itemsOf(kind).map((item) => this.placed(item, ScopeLevel.Product)) ?? []),
     ];
   }
 
@@ -78,41 +90,30 @@ export class ModelReading {
     const own = this.own.item(id);
     if (own != null) return this.placed(own, this.level);
     const product = this.productLevel?.item(id) ?? null;
-    return product == null ? null : this.placed(product, "product");
+    return product == null ? null : this.placed(product, ScopeLevel.Product);
   }
 
-  /** Whether an entry is the model's own: of the module, for a module's model. */
-  isOwn(id: string): boolean {
-    return this.own.item(id) != null;
+  /**
+   * Whether what an entry speaks of is only product-wide entries, at least
+   * one, for a module's model: entries the product level holds, or those
+   * of `leaving`, which leave the module for the product level. A side or
+   * a thing not chosen is not one.
+   */
+  speaksOnlyOfProductWide(spokenOf: readonly (string | null)[], leaving: ReadonlySet<string> = new Set()): boolean {
+    return spokenOf.length > 0 && spokenOf.every((id) => id != null && (leaving.has(id) || this.productLevel?.item(id) != null));
   }
 
-  /** The name an entry of any kind is shown by, as the page shows it in place of its code. */
-  nameOf(id: string): string {
-    const entry = this.entry(id);
-    if (entry == null) return "a removed entry";
-    const name = textValue(entry.content.name);
-    switch (entry.kind) {
-      case FACT: {
-        const thing = chosenOne(entry.content, "thing");
-        return `${thing == null ? "a removed thing" : this.nameOf(thing)}'s ${name}`;
-      }
-      case KIND_OF_LINK: {
-        const [kind, of] = [chosenOne(entry.content, "kind"), chosenOne(entry.content, "of")];
-        return `${kind == null ? "a removed thing" : this.nameOf(kind)} is a kind of ${of == null ? "a removed thing" : this.nameOf(of)}`;
-      }
-      case DOMAIN_RULE:
-        return this.readable(textValue(entry.content.text));
-      default:
-        return name;
-    }
+  /** The name an entry is shown by, as the page shows it in place of its code; "a removed item" for one this model does not see, and "none chosen" for none. */
+  nameOf(id: string | null): string {
+    if (id == null) return NONE_CHOSEN;
+    return this.entry(id)?.shownName ?? REMOVED_ITEM;
   }
 
-  /** A text with each marked mention as the entry it marks is shown: by its name, after the mark of a module's own entry. */
+  /** A text with each marked mention as the entry it marks is shown: by its marked name. */
   readable(text: string): string {
     return replaceMentions(text, ({ itemId }) => {
       const entry = this.entry(itemId);
-      if (entry == null) return "a removed entry";
-      return entry.place === "module" ? `${MODULE_MARK} ${this.nameOf(itemId)}` : this.nameOf(itemId);
+      return entry == null ? REMOVED_ITEM : markedName(entry);
     });
   }
 

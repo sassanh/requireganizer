@@ -87,6 +87,17 @@ export interface ModulePieces extends ContentPieces {
   archivedAt: string | null;
 }
 
+/** The contents of the product level and of modules a piece store keeps by address at most, for the states put together one after another. */
+const KEPT_SCOPE_CONTENTS = 64;
+
+/** The product level's content, or a module, as its piece holds it: a module's piece holds its id, name and archivedAt besides its content. */
+type ScopePiece = { level: "product level"; content: ModuleContent } | ({ level: "module" } & ModuleState);
+
+/** A piece's level and what it holds besides its content, as canonical JSON: what tells apart two pieces of one content. */
+function identityOf({ content: _content, ...identity }: ScopePiece): string {
+  return serializeCanonical(identity);
+}
+
 /**
  * The pieces of the states a session keeps, by address. A state's address
  * is its project piece's. Equal values make equal pieces, so a state shares
@@ -96,23 +107,17 @@ export interface ModulePieces extends ContentPieces {
  * that did not change, so an unchanged item, thread, register or module costs a
  * lookup, never a new hash.
  */
-/** The module contents a piece store keeps by address at most, for the states put together one after another. */
-const KEPT_MODULE_CONTENTS = 64;
-
 export class PieceStore {
   private readonly pieces = new Map<Address, Piece>();
   private readonly addresses = new WeakMap<object, Address>();
-  private readonly modules = new WeakMap<ModuleContent, { id: string; name: string; archivedAt: string | null; address: Address }>();
+  /** The piece of the product level or a module by its content: its address, and its identity as `identityOf` gives it. */
+  private readonly scopes = new WeakMap<ModuleContent, { identity: string; address: Address }>();
   /**
-   * The module contents last read or held, by their module's address, so a
-   * state put together reads only the modules it does not share with them;
-   * the oldest give way.
+   * The contents of the product level and of modules last read or held, by
+   * their piece's address, so a state put together reads only the contents
+   * it does not share with them; the oldest give way.
    */
-  private readonly moduleContents = new Map<Address, ModuleContent>();
-  /** The product level's piece by its content, as `modules` keeps each module's. */
-  private readonly productLevels = new WeakMap<ModuleContent, Address>();
-  /** The product level's contents last read or held, by their address, as `moduleContents` keeps modules'. */
-  private readonly productLevelContents = new Map<Address, ModuleContent>();
+  private readonly scopeContents = new Map<Address, ModuleContent>();
 
   get(address: Address): Piece | undefined {
     return this.pieces.get(address);
@@ -124,8 +129,8 @@ export class PieceStore {
 
   /** Hold every piece of a state, and return its address. */
   addressOf(state: ProjectState): Address {
-    const productLevel = this.productLevelAddress(state.productLevel);
-    const modules = state.modules.map((module) => this.moduleAddress(module));
+    const productLevel = this.scopeAddress({ level: "product level", content: state.productLevel });
+    const modules = state.modules.map((module) => this.moduleAddressOf(module));
     return this.hold(
       "project",
       { schemaVersion: PROJECT_SCHEMA_VERSION, modulesEnabled: state.modulesEnabled, productLevel, modules },
@@ -227,7 +232,7 @@ export class PieceStore {
 
   /** The address of a module's piece, holding its pieces. */
   moduleAddressOf(module: ModuleState): Address {
-    return this.moduleAddress(module);
+    return this.scopeAddress({ level: "module", ...module });
   }
 
   /** Whether a content of the product level or of a module is the one `pieces` names: the same registers and threads, held from then on. */
@@ -256,19 +261,19 @@ export class PieceStore {
 
   /** One module of a held state, put together from its pieces and read by the one project parser. */
   moduleAt(moduleAddress: Address): ModuleState {
-    const known = this.moduleContents.get(moduleAddress) ?? null;
+    const known = this.scopeContents.get(moduleAddress) ?? null;
     const node = known == null ? this.contentNode(moduleAddress) : this.read(moduleAddress);
     const read = parseModuleEntry(node, known);
-    this.recognise(read, moduleAddress);
+    this.recognise({ level: "module", ...read }, moduleAddress);
     return read;
   }
 
-  /** A module's content as kept by its address from now on, the newest last. */
-  private recognise(module: ModuleState, address: Address): void {
-    this.modules.set(module.content, { id: module.id, name: module.name, archivedAt: module.archivedAt, address });
-    this.moduleContents.delete(address);
-    this.moduleContents.set(address, module.content);
-    if (this.moduleContents.size > KEPT_MODULE_CONTENTS) this.moduleContents.delete(this.moduleContents.keys().next().value!);
+  /** The content of the product level or a module as kept by its piece's address from now on, the newest last, with what else its piece holds. */
+  private recognise(piece: ScopePiece, address: Address): void {
+    this.scopes.set(piece.content, { identity: identityOf(piece), address });
+    this.scopeContents.delete(address);
+    this.scopeContents.set(address, piece.content);
+    if (this.scopeContents.size > KEPT_SCOPE_CONTENTS) this.scopeContents.delete(this.scopeContents.keys().next().value!);
   }
 
   /** A thread's piece, read. */
@@ -297,14 +302,14 @@ export class PieceStore {
   stateAt(address: Address): ProjectState {
     const project = this.read(address);
     const productLevelAddress = project.productLevel as Address;
-    const knownProductLevel = this.productLevelContents.get(productLevelAddress) ?? null;
+    const knownProductLevel = this.scopeContents.get(productLevelAddress) ?? null;
     const productLevel = knownProductLevel == null ? this.contentNode(productLevelAddress).content : knownProductLevel;
     const moduleAddresses = textsOf(project.modules);
-    const known = moduleAddresses.map((moduleAddress) => this.moduleContents.get(moduleAddress) ?? null);
+    const known = moduleAddresses.map((moduleAddress) => this.scopeContents.get(moduleAddress) ?? null);
     const modules = moduleAddresses.map((moduleAddress, index) => (known[index] == null ? this.contentNode(moduleAddress) : this.read(moduleAddress)));
     const state = parseProject({ ...project, productLevel, modules }, { productLevel: knownProductLevel, modules: known });
-    this.recogniseProductLevel(state.productLevel, productLevelAddress);
-    state.modules.forEach((module, index) => this.recognise(module, moduleAddresses[index]!));
+    this.recognise({ level: "product level", content: state.productLevel }, productLevelAddress);
+    state.modules.forEach((module, index) => this.recognise({ level: "module", ...module }, moduleAddresses[index]!));
     return state;
   }
 
@@ -339,16 +344,17 @@ export class PieceStore {
     });
   }
 
-  /** The address of the product level's piece, holding its pieces. */
-  private productLevelAddress(content: ModuleContent): Address {
-    const known = this.productLevels.get(content);
-    if (known != null && this.pieces.has(known)) {
-      this.recogniseProductLevel(content, known);
-      return known;
+  /** The address of the piece of the product level or a module, holding its pieces: its content, with what else a module's piece holds. */
+  private scopeAddress(piece: ScopePiece): Address {
+    const known = this.scopes.get(piece.content);
+    if (known != null && known.identity === identityOf(piece) && this.pieces.has(known.address)) {
+      this.recognise(piece, known.address);
+      return known.address;
     }
+    const { level, content, ...identity } = piece;
     const pieces = this.contentPieces(content);
-    const address = this.hold("product level", { content: pieces }, contentChildren(pieces));
-    this.recogniseProductLevel(content, address);
+    const address = this.hold(level, { ...identity, content: pieces }, contentChildren(pieces));
+    this.recognise(piece, address);
     return address;
   }
 
@@ -361,29 +367,4 @@ export class PieceStore {
     };
   }
 
-  /** The product level's content as kept by its address from now on, the newest last. */
-  private recogniseProductLevel(content: ModuleContent, address: Address): void {
-    this.productLevels.set(content, address);
-    this.productLevelContents.delete(address);
-    this.productLevelContents.set(address, content);
-    if (this.productLevelContents.size > KEPT_MODULE_CONTENTS) this.productLevelContents.delete(this.productLevelContents.keys().next().value!);
-  }
-
-  private moduleAddress(module: ModuleState): Address {
-    const known = this.modules.get(module.content);
-    if (
-      known != null &&
-      known.id === module.id &&
-      known.name === module.name &&
-      known.archivedAt === module.archivedAt &&
-      this.pieces.has(known.address)
-    ) {
-      this.recognise(module, known.address);
-      return known.address;
-    }
-    const content = this.contentPieces(module.content);
-    const address = this.hold("module", { id: module.id, name: module.name, archivedAt: module.archivedAt, content }, contentChildren(content));
-    this.recognise(module, address);
-    return address;
-  }
 }
