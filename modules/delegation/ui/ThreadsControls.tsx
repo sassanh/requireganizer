@@ -19,28 +19,28 @@ import { useDelegation } from "./context";
 import { threadsShortcut } from "./shortcuts";
 import ThreadList, { useThreadGroups } from "./ThreadList";
 
-/** In the agents dialog's tab of its own: the agent of each module, set, changed and cleared by the spec owner, one row per module. */
-export const ModuleAgentsTab = observer(function ModuleAgentsTab() {
-  const { client, view, modules } = useDelegation();
+/** In the agents dialog's tab of its own: the agent of the product level and of each module, set, changed and cleared by the spec owner, one row each. */
+export const ScopeAgentsTab = observer(function ScopeAgentsTab() {
+  const { client, view, scopes } = useDelegation();
   const agents = useAgents().view.agents;
   const choosable = agents.filter(availableForEveryThread);
   return (
     <Stack spacing={2}>
       <Typography variant="body2" color="text.secondary">
-        The agent offered first when you assign a thread of the module.
+        The agent offered first when you assign one of its threads.
       </Typography>
       <Stack divider={<Divider flexItem />}>
-        {modules.map((module) => (
-          <Stack key={module.id} direction="row" sx={{ alignItems: "center", gap: 2, py: 1 }}>
+        {scopes.map((scope) => (
+          <Stack key={scope.id} direction="row" sx={{ alignItems: "center", gap: 2, py: 1 }}>
             <Typography variant="body1" sx={{ flexGrow: 1, minWidth: 0 }} noWrap>
-              {module.name ?? "The module"}
+              {scope.name ?? "The module"}
             </Typography>
             <TextField
               select
               size="small"
-              aria-label={`Agent of ${module.name ?? "the module"}`}
-              value={view.moduleAgents[module.id] ?? ""}
-              onChange={(event) => attempt(() => client.setModuleAgent(module.id, event.target.value === "" ? null : event.target.value), "The agent of the module could not be set.")}
+              aria-label={`Agent of ${scope.name ?? "the module"}`}
+              value={view.moduleAgents[scope.id] ?? ""}
+              onChange={(event) => attempt(() => client.setScopeAgent(scope.id, event.target.value === "" ? null : event.target.value), "The agent could not be set.")}
               sx={{ width: 240, flexShrink: 0 }}
               slotProps={{ select: { displayEmpty: true } }}
             >
@@ -59,7 +59,7 @@ export const ModuleAgentsTab = observer(function ModuleAgentsTab() {
 });
 
 /**
- * Every thread of every module, dropped down from its top-bar button or
+ * Every thread of the product level and every module, dropped down from its top-bar button or
  * opened with its key, in three lists, with how many agents are available
  * for every thread. Its badges count, top right in the attention colour,
  * the threads waiting for the spec owner and, bottom right, the agents

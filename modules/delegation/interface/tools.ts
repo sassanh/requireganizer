@@ -35,7 +35,7 @@ import { type Choice, choicesOf, type Finding, findingsOf, type NotedUnit, noted
 import type { Desk } from "../desk";
 import type { PointedPlace } from "../pointers";
 import type { ReplyChange } from "../record";
-import { asksForProposal, type HeldThread, type ProjectModule, PROPOSAL_RULE } from "../waiting";
+import { asksForProposal, type HeldThread, type OpenScope, PROPOSAL_RULE, type ScopeName, scopeName, scopeText } from "../waiting";
 import { FINGERPRINT_RULE, FingerprintIndex, type FoundItem } from "./fingerprintIndex";
 import { replyRulesText } from "./replyRules";
 
@@ -46,7 +46,7 @@ type RecordContent = ItemContent;
  * the one the spec owner has open, and the threads waiting for an agent.
  * Nothing here moves the spec owner's page.
  */
-export interface WorkScope {
+export interface AgentWork {
   /** The threads waiting for an agent and the agents that have them, and the modules and the product level they are in. */
   desk: Desk;
   /** The module or the product level the spec owner has open, which a call naming none works on. */
@@ -54,19 +54,25 @@ export interface WorkScope {
   labelOf: (agentId: AgentId) => string;
   /** Point the spec owner to a set of units with one text, offered as one and browsed one by one. */
   pointOut: (places: readonly PointedPlace[], text: string) => void;
-  /** Add a module, leaving the spec owner's page where it is; only while the project has modules. */
-  addModule?: (name: string) => void;
+  /** Add a module, leaving the spec owner's page where it is, and give its id; only while the project has modules. */
+  addModule?: (name: string) => string;
   /** What other modules give agents through this interface. */
   additions: readonly AgentInterfaceAddition[];
 }
 
 /** What decides which tools agents have, whether a project is open or not. */
-export type ToolSet = Pick<WorkScope, "desk" | "addModule" | "additions">;
+export type ToolSet = Pick<AgentWork, "desk" | "addModule" | "additions">;
 
-/** How a tool another module gives reads the module or the product level a call works on: its name, null while the project has no modules, and every item named as agents name items. */
+/** How a tool another module gives reads the module or the product level a call works on, and the product level, null while the project has no modules, each named as agents name scopes, and every item named as agents name items. */
 export interface AgentReading {
-  moduleName: string | null;
+  scope: ScopeName;
+  productLevel: ScopeName | null;
   fingerprints: FingerprintIndex;
+}
+
+function agentReading({ scope, fingerprints, work }: ToolCall): AgentReading {
+  const productLevel = work.desk.productLevel();
+  return { scope: scopeName(scope), productLevel: productLevel == null ? null : scopeName(productLevel), fingerprints };
 }
 
 /** A read tool another module gives agents. It works on the module or the product level a call names, or the open one, as get_items does. */
@@ -86,17 +92,17 @@ type Arguments = Record<string, unknown>;
 
 /** One call of a tool: the module or the product level it works on, the items of the project as agents name them, the calling agent, and the assignment of a thread to it that the call is about, if any. */
 interface ToolCall {
-  worked: ProjectModule;
+  scope: OpenScope;
   fingerprints: FingerprintIndex;
-  scope: WorkScope;
+  work: AgentWork;
   agent: CallingAgent;
   assigned: HeldThread | null;
 }
 
 interface AgentTool {
   description: AgentToolDescription;
-  /** Takes `module`, to work on another module or the product level than the open one; its schema gets the property. */
-  inModule?: boolean;
+  /** Takes `scope`, to work on another module or the product level than the open one; its schema gets the property. */
+  takesScope?: boolean;
   /**
    * The argument naming, by its id, the assignment of a thread to the
    * calling agent that this call is about. The call then works on that
@@ -342,9 +348,9 @@ function parseFields(store: Store, fingerprints: FingerprintIndex, kind: string,
 }
 
 /** The item a change or a removal names, which the module or the product level a write works on holds. */
-function itemOfWorked(fingerprints: FingerprintIndex, worked: ProjectModule, entry: Record<string, unknown>, label: string): FoundItem {
+function itemOfScope(fingerprints: FingerprintIndex, scope: OpenScope, entry: Record<string, unknown>, label: string): FoundItem {
   const found = fingerprints.itemOf(stringArgument(entry, "item"), label);
-  if (found.holder.id !== worked.id) throw new UserFacingError(`${label}: the item is of “${found.holder.name}”; change it in a write with module “${found.holder.name}”.`);
+  if (found.holder.id !== scope.id) throw new UserFacingError(`${label}: the item is of ${scopeText(found.holder)}; change it in a write with scope ${JSON.stringify(found.holder.id)}.`);
   return found;
 }
 
@@ -353,7 +359,7 @@ function itemOfWorked(fingerprints: FingerprintIndex, worked: ProjectModule, ent
  * item it names, and every "change:N" to the id the write gives the item its
  * add change N adds.
  */
-function parseChanges(store: Store, fingerprints: FingerprintIndex, worked: ProjectModule, value: unknown): ItemChange[] {
+function parseChanges(store: Store, fingerprints: FingerprintIndex, scope: OpenScope, value: unknown): ItemChange[] {
   if (!Array.isArray(value)) throw new UserFacingError("changes must be a list.");
   const added: AddedIds = new Map(value.flatMap((entry, index): [number, string][] => (isRecord(entry) && entry.action === "add" ? [[index + 1, uuid()]] : [])));
   const problems: string[] = [];
@@ -380,12 +386,12 @@ function parseChanges(store: Store, fingerprints: FingerprintIndex, worked: Proj
           return [{ type: "add", id: added.get(index + 1)!, register, kind, content: content(kind) ?? {}, references: references ?? [], dependencies: dependencies ?? [] }];
         }
         case "change": {
-          const { item } = itemOfWorked(fingerprints, worked, entry, label);
+          const { item } = itemOfScope(fingerprints, scope, entry, label);
           const { references, dependencies, content } = sent([...store.heldLinks(item)]);
           return [{ type: "change", item: item.id, content: content(item.kind), references, dependencies }];
         }
         case "remove":
-          return [{ type: "remove", item: itemOfWorked(fingerprints, worked, entry, label).id }];
+          return [{ type: "remove", item: itemOfScope(fingerprints, scope, entry, label).id }];
         default:
           throw new UserFacingError(`${label}: action must be add, change or remove.`);
       }
@@ -409,7 +415,7 @@ interface SentNotes {
 type SentAnswer = ThreadAnswer & SentNotes;
 
 /** The answers an agent sends with a write, each reply's marked mentions tied to the items their fingerprints name; the store checks the rest of each reply, as it checks every message. */
-function parseAnswers(store: Store, fingerprints: FingerprintIndex, worked: ProjectModule, value: unknown): SentAnswer[] {
+function parseAnswers(store: Store, fingerprints: FingerprintIndex, scope: OpenScope, value: unknown): SentAnswer[] {
   if (value == null) return [];
   if (
     !Array.isArray(value) ||
@@ -419,12 +425,12 @@ function parseAnswers(store: Store, fingerprints: FingerprintIndex, worked: Proj
   }
   return value.map((entry: { threadId: string; reply: string; findings?: unknown; choices?: unknown; proposal?: unknown }) => {
     const label = `The reply to thread ${entry.threadId}`;
-    return { threadId: entry.threadId, text: fingerprints.writtenText(entry.reply, label), ...parseNotes(store, fingerprints, worked, entry, label) };
+    return { threadId: entry.threadId, text: fingerprints.writtenText(entry.reply, label), ...parseNotes(store, fingerprints, scope, entry, label) };
   });
 }
 
 /** A noted unit an agent names: an item by its fingerprint, or its coverage or impact with the stage that holds it; with the module or the product level holding it. Throws what is wrong. */
-function parseNotedUnit(fingerprints: FingerprintIndex, entry: Record<string, unknown>, named: string): { noted: Omit<NotedUnit, "revision">; holder: ProjectModule; kind: string | null; register: string } {
+function parseNotedUnit(fingerprints: FingerprintIndex, entry: Record<string, unknown>, named: string): { noted: Omit<NotedUnit, "revision">; holder: OpenScope; kind: string | null; register: string } {
   if (typeof entry.item !== "string") throw new UserFacingError(`${named} names no item. Give its fingerprint.`);
   const unit = entry.unit ?? "item";
   if (unit !== "item" && unit !== "coverage" && unit !== "impact") throw new UserFacingError(`${named}: unit must be item, coverage or impact.`);
@@ -451,7 +457,7 @@ function revisionOfNoted(holder: Scope, noted: Omit<NotedUnit, "revision">): str
  * a proposal, the units of the thread's register proposed for signing in one
  * act. Throws every problem at once, so the call changes nothing.
  */
-function parseNotes(store: Store, fingerprints: FingerprintIndex, worked: ProjectModule, value: { findings?: unknown; choices?: unknown; proposal?: unknown }, label: string): SentNotes {
+function parseNotes(store: Store, fingerprints: FingerprintIndex, scope: OpenScope, value: { findings?: unknown; choices?: unknown; proposal?: unknown }, label: string): SentNotes {
   const problems: string[] = [];
   const each = <Entry,>(list: unknown, name: string, shape: string, parse: (entry: Record<string, unknown>, named: string) => Entry): Entry[] => {
     if (list == null) return [];
@@ -500,7 +506,7 @@ function parseNotes(store: Store, fingerprints: FingerprintIndex, worked: Projec
       ? null
       : each(value.proposal, "proposal", "{ item, unit, stage }", (entry, named): ProposedUnit => {
           const { noted, holder } = parseNotedUnit(fingerprints, entry, named);
-          if (holder.id !== worked.id) throw new UserFacingError(`${named}: a proposal holds only units of the module or the product level the thread is in.`);
+          if (holder.id !== scope.id) throw new UserFacingError(`${named}: a proposal holds only units of the module or the product level the thread is in.`);
           const unitId = notedUnitId(noted);
           return { unitId, covers: store.signingCovers(unitId)! };
         });
@@ -698,13 +704,13 @@ function parsePointer(fingerprints: FingerprintIndex, value: unknown, changes: r
 }
 
 /** Point the spec owner to what a pointer names, once its write ran; the line the reply says it with. */
-function pointOut(store: Store, scope: WorkScope, worked: ProjectModule, pointer: Pointer, changes: readonly ItemChange[], added: readonly string[]): string {
+function pointOut(store: Store, work: AgentWork, scope: OpenScope, pointer: Pointer, changes: readonly ItemChange[], added: readonly string[]): string {
   const places = pointer.targets.map((target): PointedPlace => {
     if (target.kind === "unit") return target.place;
     const itemId = addedByChange(changes, added, target.change)!;
-    return { moduleId: worked.id, register: store.locate(itemId)!.register, unitId: itemId };
+    return { moduleId: scope.id, register: store.locate(itemId)!.register, unitId: itemId };
   });
-  scope.pointOut(places, pointer.text);
+  work.pointOut(places, pointer.text);
   return `The spec owner is offered a way to go to ${places.map(({ unitId }) => store.unitLabel(unitId)).join(", ")}.`;
 }
 
@@ -757,22 +763,22 @@ function outcomeLines(store: Store, fingerprints: FingerprintIndex, outcome: Cha
 const REGISTER_PROPERTY = { type: "string", description: "A register id, as get_workflow_state lists them." };
 
 /** The wait of a thread of the module or the product level a call works on; null when the thread does not wait for an agent. */
-function waitOf(worked: ProjectModule, scope: WorkScope, thread: Thread): ReturnType<Desk["waitingIn"]> {
-  return scope.desk.waitingIn(worked.id, thread.id);
+function waitOf(scope: OpenScope, work: AgentWork, thread: Thread): ReturnType<Desk["waitingIn"]> {
+  return work.desk.waitingIn(scope.id, thread.id);
 }
 
 /** The wait of a thread assigned to the calling agent; null when the thread is not assigned to it. */
-function heldByCaller(worked: ProjectModule, scope: WorkScope, agent: CallingAgent, thread: Thread): HeldThread | null {
-  const waiting = waitOf(worked, scope, thread);
+function heldByCaller(scope: OpenScope, work: AgentWork, agent: CallingAgent, thread: Thread): HeldThread | null {
+  const waiting = waitOf(scope, work, thread);
   return waiting?.holder != null && waiting.holder.agentId === agent.id ? (waiting as HeldThread) : null;
 }
 
 /** How the calling agent reads threads: whom each waits for, who wrote each message, and that it read each. */
-function readingOf(worked: ProjectModule, scope: WorkScope, agent: CallingAgent): ThreadReading {
+function readingOf(scope: OpenScope, work: AgentWork, agent: CallingAgent): ThreadReading {
   return {
     status: (thread) => {
       if (thread.resolution != null) return "resolved";
-      const waiting = waitOf(worked, scope, thread);
+      const waiting = waitOf(scope, work, thread);
       if (waiting == null) return waitsForSpecOwner(thread) ? "waiting for the spec owner" : "open; no agent is to answer it";
       if (waiting.holder == null) return "waiting for the spec owner to assign it to an agent";
       return waiting.holder.agentId === agent.id ? "waiting for you" : "assigned to another agent";
@@ -780,31 +786,31 @@ function readingOf(worked: ProjectModule, scope: WorkScope, agent: CallingAgent)
     author: (message: ThreadMessage) => {
       if (message.author.kind === "person") return "spec owner";
       const agentId = replyAgent(message);
-      return agentId == null ? authorLabel(message.author) : scope.labelOf(agentId);
+      return agentId == null ? authorLabel(message.author) : work.labelOf(agentId);
     },
-    read: (thread) => scope.desk.noteRead(agent.id, worked.id, thread.id),
+    read: (thread) => work.desk.noteRead(agent.id, scope.id, thread.id),
   };
 }
 
 /** The threads assigned to the calling agent in the module or the product level a call works on. */
-function assignedToCaller(worked: ProjectModule, scope: WorkScope, agent: CallingAgent): { thread: Thread; waiting: HeldThread }[] {
-  return scope.desk
+function assignedToCaller(scope: OpenScope, work: AgentWork, agent: CallingAgent): { thread: Thread; waiting: HeldThread }[] {
+  return work.desk
     .held()
-    .filter((waiting) => waiting.moduleId === worked.id && waiting.holder.agentId === agent.id)
+    .filter((waiting) => waiting.moduleId === scope.id && waiting.holder.agentId === agent.id)
     .flatMap((waiting) => {
-      const thread = worked.store.threads.find(({ id }) => id === waiting.thread.id);
+      const thread = scope.store.threads.find(({ id }) => id === waiting.thread.id);
       return thread == null ? [] : [{ thread, waiting }];
     });
 }
 
 /** The thread a tool call names by the id of its assignment to the calling agent; null when the tool or the call names none. */
-function assignedNamedBy(tool: AgentTool, args: Arguments, scope: WorkScope, agent: CallingAgent): HeldThread | null {
+function assignedNamedBy(tool: AgentTool, args: Arguments, work: AgentWork, agent: CallingAgent): HeldThread | null {
   const named = tool.assigned;
   if (named == null) return null;
   const value = args[named.argument];
   if (value == null) return null;
   if (typeof value !== "string") throw new UserFacingError(`${named.argument} must be the id given with a thread assigned to you.`);
-  return scope.desk.requireAssigned(agent.id, value);
+  return work.desk.requireAssigned(agent.id, value);
 }
 
 /** The register each change changes. */
@@ -840,14 +846,14 @@ const workflowStateTool: AgentTool = {
   description: {
     name: "get_workflow_state",
     description:
-      "Get the workflow state of a module or the product level: the one the spec owner has open, or the one module names. It says whether every register is complete, and for each register its registerKind (stage, or another register kind, which is never closed), for a stage whether it is open (every stage it builds on is complete, so it can be written, signed and discussed) or closed, its progress (empty, in progress, complete), how many of its items, coverages and impacts are approved out of how many, what in it is signable, whether its items, and whether its coverages and impacts, can be signed in a set (signedInSet), and its open threads. Its open threads include those on the register itself. threadsAssignedToYou lists the threads of what you read that the spec owner assigned to you, each with the id of its assignment, which you pass back, its thread and what it asks: an answer to the spec owner's message, or the update or a review of the thread's register. otherModules names the other modules and the product level, to pass as module. Each item it names comes with its code and its fingerprint.",
+      "Get the workflow state of a module or the product level: the one the spec owner has open, or the one scope names. It says whether every register is complete, and for each register its registerKind (stage, or another register kind, which is never closed), for a stage whether it is open (every stage it builds on is complete, so it can be written, signed and discussed) or closed, its progress (empty, in progress, complete), how many of its items, coverages and impacts are approved out of how many, what in it is signable, whether its items, and whether its coverages and impacts, can be signed in a set (signedInSet), and its open threads. Its open threads include those on the register itself. threadsAssignedToYou lists the threads of what you read that the spec owner assigned to you, each with the id of its assignment, which you pass back, its thread and what it asks: an answer to the spec owner's message, or the update or a review of the thread's register. scope names what it reads, and otherScopes each other module and the product level, each by the id to pass as scope, a module with its name too. Each item it names comes with its code and its fingerprint.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
   },
-  inModule: true,
-  run: (_args, { worked, fingerprints, scope, agent }) => {
-    const { store } = worked;
-    const mine = assignedToCaller(worked, scope, agent);
-    const reading = readingOf(worked, scope, agent);
+  takesScope: true,
+  run: (_args, { scope, fingerprints, work, agent }) => {
+    const { store } = scope;
+    const mine = assignedToCaller(scope, work, agent);
+    const reading = readingOf(scope, work, agent);
     const registers = store.workflow.registerIds.map((register) => {
       const summary = store.registerSummary(register);
       const definition = store.workflow.register(register);
@@ -864,8 +870,8 @@ const workflowStateTool: AgentTool = {
       };
     });
     return JSON.stringify({
-      ...(worked.name == null ? {} : { module: worked.name }),
-      otherModules: scope.desk.modules().filter(({ id }) => id !== worked.id).map(({ name }) => name),
+      scope: scopeName(scope),
+      otherScopes: work.desk.scopes().filter(({ id }) => id !== scope.id).map(scopeName),
       complete: store.isComplete,
       registers,
       threadsAssignedToYou: mine.map(({ thread, waiting }) => ({
@@ -906,11 +912,11 @@ const registerRulesTool: AgentTool = {
   description: {
     name: "get_register_rules",
     description:
-      "Read the published rules of each kind of item one register holds, the same the spec owner reads and signs against, and the shared rules every kind follows. For each kind: the question its items answer, which decides what belongs in an item of it; its own rules; its code and fields; the kinds of the stages it builds on whose coverage its items give; what it must reference: for each entry, at least one item of any of its kinds, and with when only an item whose field holds that option, such as a requirement whose type is constraint; the kinds it never references; the single items it counts as referencing or depending on without listing them; an example of its fields where the shape is not plain; and examples: one item of the kind, then items of other kinds, or wrong items of the same kind, that could pass for one, each with why it is not. Each field has a type: text; choice, one of its options; flag, true or false; texts, a list of texts; items, a list of fingerprints of items of the kind it chooses, or one fingerprint, never a list, when single, which count as the item's references when that kind is in a stage this stage builds on, or as its dependencies when it is in this register or in a register whose items this register's items may depend on, and are never listed again in references or dependencies; record, an object of its own fields, or null for none; records, a list of such objects, one per entry. A field with shownAfter holds only what follows those words. A refused write names the field by its place, such as \"AT-01, Then step 2: Comparison\". Read them before writing a register. Pass module for a register of another module or the product level.",
+      "Read the published rules of each kind of item one register holds, the same the spec owner reads and signs against, and the shared rules every kind follows. For each kind: the question its items answer, which decides what belongs in an item of it; its own rules; its code and fields; the kinds of the stages it builds on whose coverage its items give; what it must reference: for each entry, at least one item of any of its kinds, and with when only an item whose field holds that option, such as a requirement whose type is constraint; the kinds it never references; the single items it counts as referencing or depending on without listing them; an example of its fields where the shape is not plain; and examples: one item of the kind, then items of other kinds, or wrong items of the same kind, that could pass for one, each with why it is not. Each field has a type: text; choice, one of its options; flag, true or false; texts, a list of texts; items, a list of fingerprints of items of the kind it chooses, or one fingerprint, never a list, when single, which count as the item's references when that kind is in a stage this stage builds on, or as its dependencies when it is in this register or in a register whose items this register's items may depend on, and are never listed again in references or dependencies; record, an object of its own fields, or null for none; records, a list of such objects, one per entry. A field with shownAfter holds only what follows those words. A refused write names the field by its place, such as \"AT-01, Then step 2: Comparison\". Read them before writing a register. Pass scope for a register of another module or the product level.",
     inputSchema: { type: "object", properties: { register: REGISTER_PROPERTY }, required: ["register"], additionalProperties: false },
   },
-  inModule: true,
-  run: (args, { worked: { store } }) => {
+  takesScope: true,
+  run: (args, { scope: { store } }) => {
     const register = store.workflow.register(registerNamed(store, args.register));
     return JSON.stringify({
       register: register.id,
@@ -947,10 +953,10 @@ const registerRulesTool: AgentTool = {
 };
 
 /** What other modules give with an item get_items gives, each under its own key. */
-function itemDetails({ worked, fingerprints, scope }: ToolCall, itemId: string): Record<string, unknown> {
+function itemDetails(call: ToolCall, itemId: string): Record<string, unknown> {
   return Object.fromEntries(
-    scope.additions.flatMap(({ itemDetails: details }) => {
-      const given = details?.of(worked.store, itemId, { moduleName: worked.name, fingerprints });
+    call.work.additions.flatMap(({ itemDetails: details }) => {
+      const given = details?.of(call.scope.store, itemId, agentReading(call));
       return details == null || given == null ? [] : [[details.key, given]];
     }),
   );
@@ -961,7 +967,7 @@ const itemsTool: AgentTool = {
   description: {
     name: "get_items",
     description:
-      `List one register's items in the order the page shows them: each with its code and fingerprint, kind, whether it is approved and if not why, its text as the spec owner reads it, its fields, its references and dependencies, what makes it out of date, which items it makes out of date, who signed it, what its last signature covered where that differs from it now (sinceSigned), and its open thread; each item it names, in an items field, a link or a marked mention, by its code and fingerprint. Read without items to also get the register's coverages and impacts. Pass items, as fingerprints, to read only those. Pass module to read a register of another module or the product level without opening it. ${FINGERPRINT_RULE}`,
+      `List one register's items in the order the page shows them: each with its code and fingerprint, kind, whether it is approved and if not why, its text as the spec owner reads it, its fields, its references and dependencies, what makes it out of date, which items it makes out of date, who signed it, what its last signature covered where that differs from it now (sinceSigned), and its open thread; each item it names, in an items field, a link or a marked mention, by its code and fingerprint. Read without items to also get the register's coverages and impacts. Pass items, as fingerprints, to read only those. Pass scope to read a register of another module or the product level without opening it. ${FINGERPRINT_RULE}`,
     inputSchema: {
       type: "object",
       properties: {
@@ -972,9 +978,9 @@ const itemsTool: AgentTool = {
       additionalProperties: false,
     },
   },
-  inModule: true,
+  takesScope: true,
   run: (args, call) => {
-    const { worked: { store }, fingerprints } = call;
+    const { scope: { store }, fingerprints } = call;
     const register = registerNamed(store, args.register);
     const all = store.itemsOf(register).map(({ id }) => id);
     const wanted = optionalStrings(args, "items", "get_items");
@@ -994,7 +1000,7 @@ const itemsTool: AgentTool = {
 };
 
 const threadTool: AgentTool = {
-  inModule: true,
+  takesScope: true,
   makes: null,
   description: {
     name: "get_thread",
@@ -1007,16 +1013,16 @@ const threadTool: AgentTool = {
       additionalProperties: false,
     },
   },
-  run: (args, { worked, fingerprints, scope, agent }) => {
+  run: (args, { scope, fingerprints, work, agent }) => {
     const threadId = stringArgument(args, "threadId");
-    const thread = worked.store.threads.find(({ id }) => id === threadId);
+    const thread = scope.store.threads.find(({ id }) => id === threadId);
     if (thread == null) throw new UserFacingError(`There is no thread ${threadId}.`);
-    return JSON.stringify(threadWithUnit(worked.store, fingerprints, thread, readingOf(worked, scope, agent)));
+    return JSON.stringify(threadWithUnit(scope.store, fingerprints, thread, readingOf(scope, work, agent)));
   },
 };
 
 const threadsTool: AgentTool = {
-  inModule: true,
+  takesScope: true,
   makes: null,
   description: {
     name: "get_threads",
@@ -1024,10 +1030,10 @@ const threadsTool: AgentTool = {
       "Read every thread of the module or the product level, open and resolved, with all their messages and their findings and, for an item, the item as get_items gives it, oldest first; pass a register to read only its threads, including those on the register itself and those whose unit was removed. Messages read as in get_thread.",
     inputSchema: { type: "object", properties: { register: REGISTER_PROPERTY }, additionalProperties: false },
   },
-  run: (args, { worked, fingerprints, scope, agent }) => {
-    const { store } = worked;
+  run: (args, { scope, fingerprints, work, agent }) => {
+    const { store } = scope;
     const threads = args.register == null ? store.threads : store.threadsOfRegister(registerNamed(store, args.register));
-    const reading = readingOf(worked, scope, agent);
+    const reading = readingOf(scope, work, agent);
     return JSON.stringify(threads.map((thread) => threadWithUnit(store, fingerprints, thread, reading)));
   },
 };
@@ -1045,7 +1051,7 @@ const ANSWERS_PROPERTY = {
 };
 
 const writeTool: AgentTool = {
-  inModule: true,
+  takesScope: true,
   makes: "write of items",
   description: {
     name: "write_items",
@@ -1081,11 +1087,11 @@ const writeTool: AgentTool = {
       additionalProperties: false,
     },
   },
-  run: (args, { worked, fingerprints, scope, agent }) => {
-    const { store } = worked;
-    const { desk } = scope;
-    const changes = parseChanges(store, fingerprints, worked, args.changes);
-    const answers = parseAnswers(store, fingerprints, worked, args.answers);
+  run: (args, { scope, fingerprints, work, agent }) => {
+    const { store } = scope;
+    const { desk } = work;
+    const changes = parseChanges(store, fingerprints, scope, args.changes);
+    const answers = parseAnswers(store, fingerprints, scope, args.answers);
     const touched = touchedBy(store, changes);
     const notesProblemsFound = answers.flatMap((answer) => {
       const thread = store.threads.find(({ id }) => id === answer.threadId);
@@ -1093,11 +1099,11 @@ const writeTool: AgentTool = {
     });
     if (notesProblemsFound.length > 0) throw new UserFacingError(notesProblemsFound.join("\n"));
     const pointer = parsePointer(fingerprints, args.pointTo, changes);
-    const othersHold = desk.held().some((waiting) => waiting.moduleId === worked.id && waiting.holder.agentId !== agent.id);
+    const othersHold = desk.held().some((waiting) => waiting.moduleId === scope.id && waiting.holder.agentId !== agent.id);
     const problems = desk.writeProblems(
       agent.id,
-      { moduleId: worked.id, registers: registersChangedBy(store, changes), closes: othersHold && changes.length > 0 ? store.registersClosedBy(changes) : [], answers: answers.map(({ threadId }) => threadId) },
-      scope.labelOf,
+      { moduleId: scope.id, registers: registersChangedBy(store, changes), closes: othersHold && changes.length > 0 ? store.registersClosedBy(changes) : [], answers: answers.map(({ threadId }) => threadId) },
+      work.labelOf,
     );
     if (problems.length > 0) throw new UserFacingError(problems.join("\n"));
     const codesBefore = codesNow(store);
@@ -1123,21 +1129,21 @@ const writeTool: AgentTool = {
       const reply = store.threads.find(({ id }) => id === threadId)?.messages.at(-1);
       if (reply != null) desk.noteReplyChanges(reply.id, made);
       // Each thread answered is one assigned to this agent, as the desk checked.
-      desk.answered(worked.id, threadId);
+      desk.answered(scope.id, threadId);
     }
     return [
       ...outcomeLines(store, fingerprints, outcome, codesBefore),
       ...(answers.length > 0
         ? [`Replied to ${answers.length === 1 ? "one thread, answering it" : `${answers.length} threads, answering them`}; your assignment to ${answers.length === 1 ? "it" : "them"} ended, and the spec owner reads the replies and resolves the threads.`]
         : []),
-      ...(pointer == null ? [] : [pointOut(store, scope, worked, pointer, changes, outcome.added)]),
+      ...(pointer == null ? [] : [pointOut(store, work, scope, pointer, changes, outcome.added)]),
       "The spec owner signs these in Requireganizer; get_workflow_state shows what is signable.",
     ].join("\n");
   },
 };
 
 const reorderTool: AgentTool = {
-  inModule: true,
+  takesScope: true,
   makes: "write of items",
   description: {
     name: "reorder_items",
@@ -1157,10 +1163,10 @@ const reorderTool: AgentTool = {
       additionalProperties: false,
     },
   },
-  run: (args, { worked, fingerprints, scope, agent }) => {
-    const { store } = worked;
+  run: (args, { scope, fingerprints, work, agent }) => {
+    const { store } = scope;
     const register = registerNamed(store, args.register);
-    const problems = scope.desk.writeProblems(agent.id, { moduleId: worked.id, registers: [register], closes: [], answers: [] }, scope.labelOf);
+    const problems = work.desk.writeProblems(agent.id, { moduleId: scope.id, registers: [register], closes: [], answers: [] }, work.labelOf);
     if (problems.length > 0) throw new UserFacingError(problems.join("\n"));
     const order = optionalStrings(args, "order", "reorder_items");
     if (order == null) throw new UserFacingError("order must be a list of fingerprints.");
@@ -1174,7 +1180,7 @@ const reorderTool: AgentTool = {
 };
 
 const replyTool: AgentTool = {
-  inModule: true,
+  takesScope: true,
   makes: "thread message",
   description: {
     name: "reply_to_thread",
@@ -1194,15 +1200,15 @@ const replyTool: AgentTool = {
       additionalProperties: false,
     },
   },
-  run: (args, { worked, fingerprints, scope, agent }) => {
-    const { store } = worked;
+  run: (args, { scope, fingerprints, work, agent }) => {
+    const { store } = scope;
     const threadId = stringArgument(args, "threadId");
     const text = fingerprints.writtenText(stringArgument(args, "text"), "The reply");
-    const notes = parseNotes(store, fingerprints, worked, args, "The reply");
+    const notes = parseNotes(store, fingerprints, scope, args, "The reply");
     const pointer = parsePointer(fingerprints, args.pointTo, []);
     const thread = store.threads.find(({ id }) => id === threadId);
     // Only the agent the thread is assigned to answers it, and only it gives findings; any other agent's message leaves it waiting.
-    const answering = thread == null ? null : heldByCaller(worked, scope, agent, thread);
+    const answering = thread == null ? null : heldByCaller(scope, work, agent, thread);
     if ((notes.findings.length > 0 || notes.choices.length > 0 || notes.proposal != null) && answering == null) {
       throw new UserFacingError(`Thread ${threadId} is not assigned to you now, so you may add a message to it but give no findings, choices or proposal.`);
     }
@@ -1210,12 +1216,12 @@ const replyTool: AgentTool = {
       const problems = notesProblems(store, thread, notes, new Set());
       if (problems.length > 0) throw new UserFacingError(problems.join("\n"));
     }
-    store.answerThreads([{ threadId, text, annotations: replyAnnotation({ agentId: agent.id, ...markOwnWork(store, scope.desk, agent.id, notes) }) }], { kind: "agent", name: agent.label });
-    if (answering != null) scope.desk.answered(worked.id, threadId);
-    else scope.desk.agentMessaged({ moduleId: worked.id, threadId }, agent.id);
+    store.answerThreads([{ threadId, text, annotations: replyAnnotation({ agentId: agent.id, ...markOwnWork(store, work.desk, agent.id, notes) }) }], { kind: "agent", name: agent.label });
+    if (answering != null) work.desk.answered(scope.id, threadId);
+    else work.desk.agentMessaged({ moduleId: scope.id, threadId }, agent.id);
     return [
       answering == null ? "Replied. If the thread waits for an agent, it still does." : "Replied, answering the thread; your assignment to it ended, and the spec owner reads your reply.",
-      ...(pointer == null ? [] : [pointOut(store, scope, worked, pointer, [], [])]),
+      ...(pointer == null ? [] : [pointOut(store, work, scope, pointer, [], [])]),
     ].join("\n");
   },
 };
@@ -1225,7 +1231,7 @@ const createModuleTool: AgentTool = {
   description: {
     name: "create_module",
     description:
-      "Create a module the spec owner asked for, empty. The spec owner's page stays where it is; pass module with the new module's name to read and write it.",
+      "Create a module the spec owner asked for, empty. The spec owner's page stays where it is; pass scope with the id this call gives to read and write it.",
     inputSchema: {
       type: "object",
       properties: { name: { type: "string", minLength: 1, description: "The module's name, as the spec owner gave it." } },
@@ -1233,15 +1239,14 @@ const createModuleTool: AgentTool = {
       additionalProperties: false,
     },
   },
-  run: (args, { scope }) => {
-    const name = stringArgument(args, "name");
-    scope.addModule!(name);
-    return `Created the module. Pass module: "${name.trim()}" to work on it; call get_workflow_state with it first.`;
+  run: (args, { work }) => {
+    const id = work.addModule!(stringArgument(args, "name"));
+    return `Created the module. Pass scope: ${JSON.stringify(id)} to work on it; call get_workflow_state with it first.`;
   },
 };
 
 const reportCannotAnswerTool: AgentTool = {
-  inModule: false,
+  takesScope: false,
   assigned: { argument: "id" },
   makes: null,
   description: {
@@ -1258,11 +1263,11 @@ const reportCannotAnswerTool: AgentTool = {
       additionalProperties: false,
     },
   },
-  run: (args, { scope, assigned }) => {
+  run: (args, { work, assigned }) => {
     if (assigned == null) throw new UserFacingError("Pass the id get_workflow_state or the channel event gives with the thread you cannot answer.");
     const reason = stringArgument(args, "reason").trim();
     if (reason.length === 0) throw new UserFacingError("Say why you cannot answer the thread.");
-    scope.desk.endAssignment(assigned.holder.assignmentId, "failed", reason);
+    work.desk.endAssignment(assigned.holder.assignmentId, "failed", reason);
     return "Reported. Your assignment to the thread ended; it waits for the spec owner, who sees your reason with it until they assign it again.";
   },
 };
@@ -1274,9 +1279,9 @@ function addedReadTools(set: ToolSet): AgentTool[] {
   return set.additions.flatMap(({ readTools = [] }) =>
     readTools.map((tool): AgentTool => ({
       description: tool.description,
-      inModule: true,
+      takesScope: true,
       makes: null,
-      run: (args, { worked, fingerprints }) => tool.run(worked.store, args, { moduleName: worked.name, fingerprints }),
+      run: (args, call) => tool.run(call.scope.store, args, agentReading(call)),
     })),
   );
 }
@@ -1301,36 +1306,37 @@ export function agentToolChange(name: string, set: ToolSet): ChangeKind | null {
  * spec owner, so no tool does either.
  */
 export function agentToolDescriptions(set: ToolSet): AgentToolDescription[] {
-  return toolsFor(set).map((tool) => describedTool(tool, set));
+  return toolsFor(set).map(describedTool);
 }
 
-const MODULE_PROPERTY = {
+const SCOPE_PROPERTY = {
   type: "string",
-  description: "Another module, or the product level, to work on, by its name as get_workflow_state lists it under otherModules; the one the spec owner has open when left out. Working on it does not move the spec owner's page.",
+  description: "The id of another module, or of the product level, to work on, as get_workflow_state gives it under otherScopes or a thread assigned to you gives it; the one the spec owner has open when left out. Working on it does not move the spec owner's page.",
 };
 
-/** A tool as it is listed: one that works on any module or the product level takes module while the project has more than one. */
-function describedTool(tool: AgentTool, set: ToolSet): AgentToolDescription {
-  if (!tool.inModule || set.desk.modules().length < 2) return tool.description;
+/** A tool as it is listed: one that works on any module or the product level takes scope. */
+function describedTool(tool: AgentTool): AgentToolDescription {
+  if (!tool.takesScope) return tool.description;
   const schema = tool.description.inputSchema as { properties?: Record<string, unknown> };
-  return { ...tool.description, inputSchema: { ...schema, properties: { ...schema.properties, module: MODULE_PROPERTY } } };
+  return { ...tool.description, inputSchema: { ...schema, properties: { ...schema.properties, scope: SCOPE_PROPERTY } } };
 }
 
 /**
  * The module or the product level a call works on: that of the assigned
- * thread it names, if it names one, else the one `module` names, else the one
- * the spec owner has open. Another is read or changed without being shown.
+ * thread it names, if it names one, else the one `scope` names by its id,
+ * else the one the spec owner has open. Another is read or changed without
+ * being shown.
  */
-function workedBy(tool: AgentTool, named: unknown, scope: WorkScope, assigned: HeldThread | null): ProjectModule {
-  if (named != null && typeof named !== "string") throw new UserFacingError("module must be the name of a module or of the product level.");
+function scopeOfCall(tool: AgentTool, named: unknown, work: AgentWork, assigned: HeldThread | null): OpenScope {
+  if (named != null && typeof named !== "string") throw new UserFacingError("scope must be the id of a module or of the product level.");
   if (assigned != null) {
-    const held = scope.desk.module(assigned.moduleId);
-    if (named != null && named !== held.name) throw new UserFacingError(`The thread this call is about is in “${held.name}”, not “${named}”.`);
+    const held = work.desk.scope(assigned.moduleId);
+    if (named != null && named !== held.id) throw new UserFacingError(`The thread this call is about is in ${scopeText(held)}, not in scope ${JSON.stringify(named)}.`);
     return held;
   }
-  if (named == null || !tool.inModule) return scope.desk.module(scope.shownId);
-  const found = scope.desk.modules().find(({ name }) => name === named);
-  if (found == null) throw new UserFacingError(`There is no module named “${named}”. get_workflow_state lists the modules and the product level under otherModules.`);
+  if (named == null || !tool.takesScope) return work.desk.scope(work.shownId);
+  const found = work.desk.scopes().find(({ id }) => id === named);
+  if (found == null) throw new UserFacingError(`There is no scope ${JSON.stringify(named)}. get_workflow_state gives each other module and the product level under otherScopes, by its id.`);
   return found;
 }
 
@@ -1338,10 +1344,10 @@ function workedBy(tool: AgentTool, named: unknown, scope: WorkScope, assigned: H
  * Run one tool for an agent, synchronously, so the host can take the call
  * as one change. Throws a message the agent can act on when the call fails.
  */
-export function callAgentTool(name: string, args: Arguments, scope: WorkScope, agent: CallingAgent): string {
-  const tool = toolNamed(name, scope);
-  const assigned = assignedNamedBy(tool, args, scope, agent);
-  const { module: named, ...rest } = args;
-  const worked = workedBy(tool, named, scope, assigned);
-  return tool.run(rest, { worked, fingerprints: new FingerprintIndex(scope.desk.modules(), worked.store), scope, agent, assigned });
+export function callAgentTool(name: string, args: Arguments, work: AgentWork, agent: CallingAgent): string {
+  const tool = toolNamed(name, work);
+  const assigned = assignedNamedBy(tool, args, work, agent);
+  const { scope: named, ...rest } = args;
+  const scope = scopeOfCall(tool, named, work, assigned);
+  return tool.run(rest, { scope, fingerprints: new FingerprintIndex(work.desk.scopes(), scope.store), work, agent, assigned });
 }

@@ -21,7 +21,7 @@ import { switchModuleShortcut } from "actions/actions";
 import { AgentsButton, LetInPrompt } from "agents/ui";
 import { PersistentAlert, ProjectActionsMenu } from "components";
 import { notify } from "components/notices";
-import { AttentionOffers, ConfirmationHost, ModuleAgentsTab, ModuleWorkingSign, ThreadsControls } from "delegation/ui";
+import { AttentionOffers, ConfirmationHost, ScopeAgentsTab, ScopeWorkingSign, ThreadsControls } from "delegation/ui";
 import { HistoryControls, PreviewControls, RestorePointsControls } from "history/ui";
 import {
   isEditableTarget,
@@ -32,7 +32,7 @@ import {
 import { getUserFacingErrorMessage } from "lib/errors";
 import { previewHref, previewOf } from "lib/routes";
 import { rememberedModule, rememberModule } from "lib/viewState";
-import { PRODUCT_LEVEL_ID, PRODUCT_LEVEL_NAME } from "modules";
+import { PRODUCT_LEVEL_ID, scopeDisplayName } from "modules";
 import { EnableModulesDialog, ModulesPage } from "modules/ui";
 import { usePersistence, useProject } from "projectContext";
 import { Factory } from "screens";
@@ -64,7 +64,7 @@ function Home() {
     openPreview,
     closePreview,
   } = useProject();
-  const shownName = shownId === PRODUCT_LEVEL_ID ? PRODUCT_LEVEL_NAME : (modules.find(({ id }) => id === shownId)?.name ?? null);
+  const shownName = scopeDisplayName({ modulesEnabled, modules }, shownId);
   const persistence = usePersistence();
   const router = useRouter();
   const pathname = usePathname();
@@ -334,7 +334,7 @@ function Home() {
           <Typography variant="h6" noWrap>
             {activeProject.name}
           </Typography>
-          {modulesEnabled && shownName != null ? (
+          {shownName != null ? (
             <ActionTooltip name={showingModules ? `Back to ${shownName}` : "Modules"} shortcut={switchModuleShortcut}>
               <Button variant="text" color="inherit" onClick={toggleModules} sx={{ textTransform: "none", minWidth: 0 }}>
                 <Typography variant="h6" component="span" color="text.secondary" noWrap>
@@ -343,11 +343,11 @@ function Home() {
               </Button>
             </ActionTooltip>
           ) : null}
-          <ModuleWorkingSign moduleId={shownId} />
+          <ScopeWorkingSign moduleId={shownId} />
         </Stack>
         <PreviewControls />
         <ThreadsControls />
-        <AgentsButton tabs={[{ label: "Agents of modules", content: <ModuleAgentsTab /> }]} />
+        <AgentsButton tabs={[{ label: "Agents of the product level and modules", content: <ScopeAgentsTab /> }]} />
         <HistoryControls />
         <RestorePointsControls />
         </Toolbar>

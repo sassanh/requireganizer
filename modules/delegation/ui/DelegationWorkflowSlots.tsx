@@ -39,34 +39,34 @@ function useReplyAgent(): (place: ReplyPlace) => string {
  * ask opens a thread of its own on the register it asks for.
  */
 const RegisterAsks = observer(function RegisterAsks({ register }: { register: string }) {
-  const { client, view, activeModuleId, moduleStore, registerLabel } = useDelegation();
+  const { client, view, shownScopeId, scopeStore } = useDelegation();
   const agents = useAgents().view;
-  const store = moduleStore(activeModuleId);
+  const store = scopeStore(shownScopeId);
   if (store == null) return null;
-  const asks = view.asks.find((entry) => entry.moduleId === activeModuleId && entry.register === register);
-  const choices = (asked: string) => choicesFor(agents, view, store, { moduleId: activeModuleId, register: asked, threadId: null });
+  const asks = view.asks.find((entry) => entry.moduleId === shownScopeId && entry.register === register);
+  const choices = (asked: string) => choicesFor(agents, view, store, { moduleId: shownScopeId, register: asked, threadId: null });
   const parts: ReactNode[] = [
     ...(asks?.update === true
-      ? [<SendChoice key="update" label="Ask to update" variant="outlined" choices={choices(register)} onSend={(to) => attempt(() => client.askToUpdate(activeModuleId, [register], to), "The update could not be asked for.")} />]
+      ? [<SendChoice key="update" label="Ask to update" variant="outlined" choices={choices(register)} onSend={(to) => attempt(() => client.askToUpdate(shownScopeId, [register], to), "The update could not be asked for.")} />]
       : []),
     ...(asks?.review === true
-      ? [<SendChoice key="review" label="Ask to review" variant="outlined" choices={choices(register)} onSend={(to) => attempt(() => client.askToReview(activeModuleId, register, to), "The review could not be asked for.")} />]
+      ? [<SendChoice key="review" label="Ask to review" variant="outlined" choices={choices(register)} onSend={(to) => attempt(() => client.askToReview(shownScopeId, register, to), "The review could not be asked for.")} />]
       : []),
     ...(asks != null && asks.updateAfter.length > 0
       ? [
           <SendChoice
             key="update after"
-            label={`Ask to update ${asks.updateAfter.map(registerLabel).join(", ")}`}
+            label={`Ask to update ${asks.updateAfter.map((later) => store.registerLabel(later)).join(", ")}`}
             variant="outlined"
             choices={choices(asks.updateAfter[0]!)}
-            onSend={(to) => attempt(() => client.askToUpdate(activeModuleId, asks.updateAfter, to), "The updates could not be asked for.")}
+            onSend={(to) => attempt(() => client.askToUpdate(shownScopeId, asks.updateAfter, to), "The updates could not be asked for.")}
           />,
         ]
       : []),
   ];
   return (
     <Stack direction="row" sx={{ alignItems: "center", gap: 1, flexWrap: "wrap" }}>
-      <WorkingSign place={{ kind: "register", moduleId: activeModuleId, register }} />
+      <WorkingSign place={{ kind: "register", moduleId: shownScopeId, register }} />
       {parts}
     </Stack>
   );
@@ -74,13 +74,13 @@ const RegisterAsks = observer(function RegisterAsks({ register }: { register: st
 
 /** Beside a unit's actions: the agent work sign. */
 function UnitWorking({ unitId }: { unitId: string }) {
-  const { activeModuleId } = useDelegation();
-  return <WorkingSign place={{ kind: "unit", moduleId: activeModuleId, unitId }} />;
+  const { shownScopeId } = useDelegation();
+  return <WorkingSign place={{ kind: "unit", moduleId: shownScopeId, unitId }} />;
 }
 
 /** Open the reply that gave a note or a proposal, in its thread, with the focus on it. */
 function openReply(delegation: DelegationPageValue, place: ReplyPlace): void {
-  const thread = delegation.moduleStore(place.moduleId)?.threads.find(({ id }) => id === place.threadId);
+  const thread = delegation.scopeStore(place.moduleId)?.threads.find(({ id }) => id === place.threadId);
   if (thread == null) return;
   const index = thread.messages.findIndex(({ id }) => id === place.messageId);
   requestPlace({ moduleId: place.moduleId, register: thread.register, unitId: threadPlace(thread) }, { leavePreview: true, message: { threadId: thread.id, index } });
@@ -150,9 +150,9 @@ interface WalkedUnit {
  * own work. The details are on each unit, where it is gone to.
  */
 const UnitWalk = observer(function UnitWalk({ moduleId, label, color, units, changedLabel, children }: { moduleId: string; label: string; color: string; units: readonly WalkedUnit[]; changedLabel: string; children?: ReactNode }) {
-  const { moduleStore } = useDelegation();
+  const { scopeStore } = useDelegation();
   const [index, setIndex] = useState<number | null>(null);
-  const store = moduleStore(moduleId);
+  const store = scopeStore(moduleId);
   const shown = index == null ? null : units[index];
   const go = (next: number) => {
     const unit = units[next];
@@ -198,13 +198,13 @@ const counted = (count: number, one: string, many: string) => `${count} ${count 
  */
 const ReplySummary = observer(function ReplySummary({ moduleId, threadId, notes, proposal }: { moduleId: string; threadId: string; notes: readonly NoteView[]; proposal: ProposalView | undefined }) {
   const delegation = useDelegation();
-  const { moduleStore } = delegation;
+  const { scopeStore } = delegation;
   const agents = useAgents().view;
   const agentOf = useReplyAgent();
   const findings = notes.filter((note) => note.note.kind === "finding");
   const choices = notes.filter((note) => note.note.kind === "choice");
   const walked = (each: readonly NoteView[]) => each.map(({ unitId, changed, ownWork }) => ({ unitId, changed, ownWork }));
-  const store = moduleStore(moduleId);
+  const store = scopeStore(moduleId);
   const thread = store?.threads.find(({ id }) => id === threadId);
   const signSet = (shown: ProposalView) =>
     attempt(async () => {
@@ -264,13 +264,13 @@ const ReplySummary = observer(function ReplySummary({ moduleId, threadId, notes,
  * name.
  */
 const ThreadWaiting = observer(function ThreadWaiting({ threadId }: { threadId: string }) {
-  const { view, activeModuleId } = useDelegation();
+  const { view, shownScopeId } = useDelegation();
   const agents = useAgents().view.agents;
   const [context, setContext] = useState<string | null>(null);
-  const waiting = view.waiting.find(({ moduleId, thread }) => moduleId === activeModuleId && thread.id === threadId);
-  const key = threadKey({ moduleId: activeModuleId, threadId });
+  const waiting = view.waiting.find(({ moduleId, thread }) => moduleId === shownScopeId && thread.id === threadId);
+  const key = threadKey({ moduleId: shownScopeId, threadId });
   const internal = [...new Set(view.threadAgents[key] ?? [])].flatMap((agentId) => agents.filter((agent) => agent.id === agentId && agent.kind === "internal"));
-  const unnamed = agents.find((agent) => agent.kind === "internal" && agent.name == null && !agent.archived && view.startedIn[agent.id]?.moduleId === activeModuleId && view.startedIn[agent.id]?.threadId === threadId);
+  const unnamed = agents.find((agent) => agent.kind === "internal" && agent.name == null && !agent.archived && view.startedIn[agent.id]?.moduleId === shownScopeId && view.startedIn[agent.id]?.threadId === threadId);
   if (waiting == null && internal.length === 0) return null;
   return (
     <Stack spacing={0.5}>
@@ -297,18 +297,18 @@ const ThreadWaiting = observer(function ThreadWaiting({ threadId }: { threadId: 
  * that set the thread waiting, that it was withdrawn from waiting and when.
  */
 const MessageNotes = observer(function MessageNotes({ threadId, messageId }: { threadId: string; messageId: string }) {
-  const { view, activeModuleId, moduleStore } = useDelegation();
+  const { view, shownScopeId, scopeStore } = useDelegation();
   const [showingChanges, setShowingChanges] = useState(false);
-  const store = moduleStore(activeModuleId);
+  const store = scopeStore(shownScopeId);
   const message = store?.threads.find(({ id }) => id === threadId)?.messages.find(({ id }) => id === messageId);
-  const notes = view.notes.filter((note) => note.moduleId === activeModuleId && note.messageId === messageId);
-  const proposal = view.proposals.find((each) => each.moduleId === activeModuleId && each.messageId === messageId);
-  const withdrawn = view.withdrawn.find((note) => note.moduleId === activeModuleId && note.threadId === threadId && note.messageId === messageId);
+  const notes = view.notes.filter((note) => note.moduleId === shownScopeId && note.messageId === messageId);
+  const proposal = view.proposals.find((each) => each.moduleId === shownScopeId && each.messageId === messageId);
+  const withdrawn = view.withdrawn.find((note) => note.moduleId === shownScopeId && note.threadId === threadId && note.messageId === messageId);
   const changes = message?.author.kind === "agent" && message.withChanges === true;
   if (notes.length === 0 && proposal == null && withdrawn == null && !changes) return null;
   return (
     <Stack spacing={0.75} sx={{ mt: 0.5, alignItems: "flex-start" }}>
-      <ReplySummary moduleId={activeModuleId} threadId={threadId} notes={notes} proposal={proposal} />
+      <ReplySummary moduleId={shownScopeId} threadId={threadId} notes={notes} proposal={proposal} />
       {changes && (
         <Button size="small" onClick={() => setShowingChanges(true)}>
           Item changes
@@ -331,14 +331,14 @@ const sendPlace = ({ register, unitId, threadId }: Pick<ThreadSendProps, "regist
 const ThreadSend = observer(function ThreadSend({ label, disabled, ...props }: ThreadSendProps & { label: string; disabled: boolean }) {
   const delegation = useDelegation();
   const agents = useAgents().view;
-  const store = delegation.moduleStore(delegation.activeModuleId);
+  const store = delegation.scopeStore(delegation.shownScopeId);
   if (store == null) return null;
   return (
     <SendChoice
       label={label}
       place={sendPlace(props)}
       disabled={disabled}
-      choices={choicesFor(agents, delegation.view, store, { moduleId: delegation.activeModuleId, register: props.register, threadId: props.threadId })}
+      choices={choicesFor(agents, delegation.view, store, { moduleId: delegation.shownScopeId, register: props.register, threadId: props.threadId })}
       onSend={(to) => attempt(() => delegation.withAssignment(to, props.send), "The message could not be sent.")}
     />
   );
@@ -350,10 +350,10 @@ const ThreadSend = observer(function ThreadSend({ label, disabled, ...props }: T
  * that can still be signed as proposed; none for a set that names nothing.
  */
 function reviewFilters(delegation: DelegationPageValue, labelOf: (agentId: string) => string, register: string): UnitFilter[] {
-  const { view, activeModuleId } = delegation;
+  const { view, shownScopeId } = delegation;
   const replies = [...view.notes.map(({ messageId, at, agentId, writtenBy, moduleId }) => ({ messageId, at, agentId, writtenBy, moduleId })), ...view.proposals]
-    .filter(({ moduleId }) => moduleId === activeModuleId)
-    .filter(({ messageId }) => delegation.moduleStore(activeModuleId)?.threads.some((thread) => thread.register === register && thread.unitId == null && thread.messages.some(({ id }) => id === messageId)) === true);
+    .filter(({ moduleId }) => moduleId === shownScopeId)
+    .filter(({ messageId }) => delegation.scopeStore(shownScopeId)?.threads.some((thread) => thread.register === register && thread.unitId == null && thread.messages.some(({ id }) => id === messageId)) === true);
   const latest = replies.sort((left, right) => (left.at ?? "").localeCompare(right.at ?? "")).at(-1);
   if (latest == null) return [];
   const by = latest.agentId == null ? latest.writtenBy : labelOf(latest.agentId);
@@ -380,8 +380,8 @@ export default function DelegationWorkflowSlots({ children }: { children: ReactN
     const labelOf = (agentId: string) => labelOfId(agents, agentId) ?? "An agent";
     // Whom each open thread waits for: the agent that has it; else the spec owner, whatever its last message.
     const threadWaits = new Map<string, { forSpecOwner: boolean; who: string }>();
-    for (const { id } of delegation.modules) {
-      for (const thread of delegation.moduleStore(id)?.threads ?? []) {
+    for (const { id } of delegation.scopes) {
+      for (const thread of delegation.scopeStore(id)?.threads ?? []) {
         if (thread.resolution == null && thread.messages.at(-1)?.author.kind === "person") threadWaits.set(thread.id, { forSpecOwner: true, who: "Waits for you" });
       }
     }

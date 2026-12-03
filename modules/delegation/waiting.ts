@@ -1,4 +1,5 @@
 import type { AgentId } from "agents/record";
+import { PRODUCT_LEVEL_ID, type ProjectStore } from "modules";
 import type { Store } from "store";
 import type { Thread } from "workflow";
 
@@ -18,8 +19,6 @@ export interface WaitingThread {
   kind: AskKind;
   /** The module's or the product level's id. */
   moduleId: string;
-  /** The module's or the product level's name while the project has modules turned on. */
-  moduleName: string | null;
   register: string;
   /** Its thread, the unit the thread is on or null for its register itself, and the message that set it waiting. */
   thread: { id: string; unitId: string | null; messageId: string };
@@ -32,23 +31,47 @@ export interface WaitingThread {
 /** A waiting thread an agent has. */
 export type HeldThread = WaitingThread & { holder: NonNullable<WaitingThread["holder"]> };
 
-/** A module or the product level of the open project, as agents work on it and the threads waiting for an agent are read from it; named while the project has modules. */
-export interface ProjectModule {
+/** A module or the product level of the open project, as agents work on it and the threads waiting for an agent are read from it. */
+export interface OpenScope {
   id: string;
+  /** The module's name while the project has modules; null for the product level, which its id alone names, and for the one module while the project has none. */
   name: string | null;
   store: Store;
 }
 
 /**
- * Every thread waiting for an agent in the given modules, in the order they
+ * What of a project agents work on and waiting threads are read from, in
+ * the order the page lists them: while the project has modules, its product
+ * level and each listed module; else its one module.
+ */
+export function openScopes(project: ProjectStore): OpenScope[] {
+  const modules = project.listedModules.map((entry) => ({ id: entry.id, name: project.modulesEnabled ? entry.name : null, store: entry.content }));
+  return project.modulesEnabled ? [{ id: PRODUCT_LEVEL_ID, name: null, store: project.productLevel }, ...modules] : modules;
+}
+
+/** A module or the product level as agents read it named: by its id, which tools take, and a module by its name too. */
+export type ScopeName = Pick<OpenScope, "id" | "name">;
+
+/** An open scope as agents read it named, as `ScopeName` names it. */
+export function scopeName({ id, name }: OpenScope): ScopeName {
+  return { id, name };
+}
+
+/** A module or the product level as a text to an agent names it: by its id, and a module by its name too. */
+export function scopeText({ id, name }: OpenScope): string {
+  return name == null ? `scope ${JSON.stringify(id)}` : `scope ${JSON.stringify(id)} (module “${name}”)`;
+}
+
+/**
+ * Every thread waiting for an agent in the given scopes, in the order they
  * were set waiting, with the agent that has each. Whether a thread waits is
  * the record's alone, which no move in the history changes; a thread the
- * modules do not hold, such as one an undo took away, is not shown.
+ * scopes do not hold, such as one an undo took away, is not shown.
  */
-export function waitingThreads(modules: readonly ProjectModule[], record: DelegationRecord): WaitingThread[] {
+export function waitingThreads(scopes: readonly OpenScope[], record: DelegationRecord): WaitingThread[] {
   return record.waits.flatMap((wait): WaitingThread[] => {
     if (wait.ended != null) return [];
-    const found = modules.find(({ id }) => id === wait.moduleId);
+    const found = scopes.find(({ id }) => id === wait.moduleId);
     const thread = found?.store.threads.find(({ id }) => id === wait.threadId);
     if (found == null || thread == null) return [];
     const assignment = record.assignments.find((candidate) => candidate.until == null && candidate.moduleId === wait.moduleId && candidate.threadId === wait.threadId);
@@ -57,7 +80,6 @@ export function waitingThreads(modules: readonly ProjectModule[], record: Delega
         key: wait.id,
         kind: threadAsks(thread),
         moduleId: found.id,
-        moduleName: found.name,
         register: thread.register,
         thread: { id: thread.id, unitId: thread.unitId, messageId: wait.messageId },
         since: wait.since,
@@ -82,8 +104,8 @@ export function readOnlyThread<Held extends HeldThread>(held: readonly Held[], s
 }
 
 /** Whether a thread asking for a register's update or review waits for an agent. */
-function updateOrReviewWaits(module: ProjectModule, record: DelegationRecord, register: string): boolean {
-  return waitingThreads([module], record).some((waiting) => waiting.kind !== "message" && waiting.register === register);
+function updateOrReviewWaits(scope: OpenScope, record: DelegationRecord, register: string): boolean {
+  return waitingThreads([scope], record).some((waiting) => waiting.kind !== "message" && waiting.register === register);
 }
 
 /**
@@ -93,34 +115,34 @@ function updateOrReviewWaits(module: ProjectModule, record: DelegationRecord, re
  * had no thread asking for its update answered since the complete register
  * last became complete.
  */
-export function stagesToUpdateAfter(module: ProjectModule, record: DelegationRecord, register: string): string[] {
-  const { store } = module;
+export function stagesToUpdateAfter(scope: OpenScope, record: DelegationRecord, register: string): string[] {
+  const { store } = scope;
   if (!store.registerComplete(register)) return [];
   const completedAt = store.registerCompletedAt(register);
   const updateThreads = new Map(store.threads.filter((thread) => thread.unitId == null && threadAsks(thread) === "update").map((thread) => [thread.id, thread.register]));
   return store.workflow.stagesBuildingOn(register).filter((later) => {
-    if (store.isClosed(later) || store.registerComplete(later) || updateOrReviewWaits(module, record, later)) return false;
+    if (store.isClosed(later) || store.registerComplete(later) || updateOrReviewWaits(scope, record, later)) return false;
     // When the complete register became complete is unknown, as after an import without signature times, no answer is known to have come after it.
     if (completedAt == null) return true;
-    return !record.waits.some((wait) => wait.moduleId === module.id && wait.ended?.how === "answered" && updateThreads.get(wait.threadId) === later && wait.ended.at > completedAt);
+    return !record.waits.some((wait) => wait.moduleId === scope.id && wait.ended?.how === "answered" && updateThreads.get(wait.threadId) === later && wait.ended.at > completedAt);
   });
 }
 
 /** Why a register cannot be asked to be updated now; null when it can. */
-export function updateAskProblem(module: ProjectModule, record: DelegationRecord, register: string): string | null {
-  const label = module.store.workflow.register(register).label;
-  if (module.store.isClosed(register)) return `${label} is closed.`;
-  if (updateOrReviewWaits(module, record, register)) return `A thread asking for the update or a review of ${label} already waits for an agent.`;
+export function updateAskProblem(scope: OpenScope, record: DelegationRecord, register: string): string | null {
+  const label = scope.store.workflow.register(register).label;
+  if (scope.store.isClosed(register)) return `${label} is closed.`;
+  if (updateOrReviewWaits(scope, record, register)) return `A thread asking for the update or a review of ${label} already waits for an agent.`;
   return null;
 }
 
 /** Why a register cannot be asked to be reviewed now; null when it can. */
-export function reviewAskProblem(module: ProjectModule, record: DelegationRecord, register: string): string | null {
-  const { store } = module;
+export function reviewAskProblem(scope: OpenScope, record: DelegationRecord, register: string): string | null {
+  const { store } = scope;
   const label = store.workflow.register(register).label;
   if (store.isClosed(register)) return `${label} is closed.`;
   if (store.registerUnits(register).length === 0) return `${label} holds nothing to review.`;
-  if (updateOrReviewWaits(module, record, register)) return `A thread asking for the update or a review of ${label} already waits for an agent.`;
+  if (updateOrReviewWaits(scope, record, register)) return `A thread asking for the update or a review of ${label} already waits for an agent.`;
   return null;
 }
 
@@ -149,10 +171,10 @@ export function askText(kind: "update" | "review", registerLabel: string, propos
     : `Review ${registerLabel}: check each of its units against the published rules that apply to it, and give a finding for each rule a unit breaks.`;
 }
 
-/** What a waiting thread asks, in one line, such as "Update Requirements" or "Thread on REQ-04". */
-export function threadSummary(waiting: WaitingThread, store: Store): string {
+/** What a waiting thread asks, in one line, such as "Update Requirements" or "Thread on REQ-04", after `scopeLabel`, the name people read its module or the product level by, if any. */
+export function threadSummary(waiting: WaitingThread, store: Store, scopeLabel: string | null): string {
   const register = store.workflow.isRegister(waiting.register) ? store.workflow.register(waiting.register).label : waiting.register;
-  const where = waiting.moduleName == null ? "" : `${waiting.moduleName}: `;
+  const where = scopeLabel == null ? "" : `${scopeLabel}: `;
   switch (waiting.kind) {
     case "update":
       return `${where}Update ${register}`;
@@ -167,24 +189,26 @@ export function threadSummary(waiting: WaitingThread, store: Store): string {
 }
 
 /**
- * What an agent is asked to do with a thread assigned to it, naming the
- * thread, the assignment's id it passes back and the module its calls need.
+ * What an agent is asked to do with a thread assigned to it, in `scope`,
+ * naming the thread, the assignment's id it passes back and the scope its
+ * calls take.
  */
-export function assignmentPrompt(waiting: HeldThread, summary: string, store: Store): string {
-  const where = waiting.moduleName == null ? "" : ` in module “${waiting.moduleName}”`;
-  const moduleArgument = waiting.moduleName == null ? "" : ` with module: ${JSON.stringify(waiting.moduleName)}`;
+export function assignmentPrompt(waiting: HeldThread, summary: string, scope: OpenScope): string {
+  const { store } = scope;
+  const where = ` in ${scopeText(scope)}`;
+  const scopeArgument = ` with scope: ${JSON.stringify(scope.id)}`;
   const thread = waiting.thread.id;
   const cannot = `If you cannot answer it, call report_cannot_answer with id: ${JSON.stringify(waiting.holder.assignmentId)}.`;
   switch (waiting.kind) {
     case "message":
-      return `The spec owner assigned you a thread${where}: ${summary}. Read thread ${thread} with get_thread${moduleArgument}, then answer the spec owner's last message with reply_to_thread${moduleArgument}, or with write_items${moduleArgument} and its answers. ${cannot}`;
+      return `The spec owner assigned you a thread${where}: ${summary}. Read thread ${thread} with get_thread${scopeArgument}, then answer the spec owner's last message with reply_to_thread${scopeArgument}, or with write_items${scopeArgument} and its answers. ${cannot}`;
     case "update":
-      return `The spec owner assigned you a thread asking to update a register${where}: ${summary}. Read thread ${thread} with get_thread${moduleArgument}, the rules of the register's kinds of item with get_register_rules (register ${waiting.register}), its items and those of the stages it builds on, if it is a stage, with get_items${moduleArgument}. Update the register with write_items${moduleArgument}, then answer the thread with a reply, in the answers of your last write or with reply_to_thread. ${cannot}`;
+      return `The spec owner assigned you a thread asking to update a register${where}: ${summary}. Read thread ${thread} with get_thread${scopeArgument}, the rules of the register's kinds of item with get_register_rules (register ${waiting.register})${scopeArgument}, its items and those of the stages it builds on, if it is a stage, with get_items${scopeArgument}. Update the register with write_items${scopeArgument}, then answer the thread with a reply, in the answers of your last write or with reply_to_thread. ${cannot}`;
     case "review": {
-      const read = `The spec owner assigned you a thread asking to review a register${where}: ${summary}. Read thread ${thread} with get_thread${moduleArgument}, the rules of the register's kinds of item with get_register_rules (register ${waiting.register}) and its units with get_items${moduleArgument}.`;
+      const read = `The spec owner assigned you a thread asking to review a register${where}: ${summary}. Read thread ${thread} with get_thread${scopeArgument}, the rules of the register's kinds of item with get_register_rules (register ${waiting.register})${scopeArgument} and its units with get_items${scopeArgument}.`;
       return reviewProposes(store, waiting.register)
-        ? `${read} Answer the thread with reply_to_thread${moduleArgument}, giving findings, choices and a proposal. ${PROPOSAL_RULE} ${cannot}`
-        : `${read} Answer the thread with reply_to_thread${moduleArgument}, giving a finding for each unit that breaks a published rule that applies to it: the unit, the rule as published, and how the unit breaks it. ${cannot}`;
+        ? `${read} Answer the thread with reply_to_thread${scopeArgument}, giving findings, choices and a proposal. ${PROPOSAL_RULE} ${cannot}`
+        : `${read} Answer the thread with reply_to_thread${scopeArgument}, giving a finding for each unit that breaks a published rule that applies to it: the unit, the rule as published, and how the unit breaks it. ${cannot}`;
     }
   }
 }

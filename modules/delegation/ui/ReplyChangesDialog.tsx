@@ -36,7 +36,7 @@ function ChangeShown({ store, change }: { store: Store; change: ReplyChange }) {
 
 /** The item changes a reply made, each item with its version before and after, read from the host when opened. */
 export default function ReplyChangesDialog({ messageId, onClose }: { messageId: string; onClose: () => void }) {
-  const { client, moduleStore, activeModuleId } = useDelegation();
+  const { client, scopeStore, shownScopeId } = useDelegation();
   const [changes, setChanges] = useState<ReplyChange[] | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => {
@@ -53,7 +53,7 @@ export default function ReplyChangesDialog({ messageId, onClose }: { messageId: 
       current = false;
     };
   }, [client, messageId]);
-  const store = moduleStore(activeModuleId);
+  const store = scopeStore(shownScopeId);
   return (
     <Dialog open onClose={onClose} fullWidth maxWidth="md" scroll="paper">
       <DialogTitle>Item changes of the reply</DialogTitle>

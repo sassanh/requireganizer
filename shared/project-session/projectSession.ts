@@ -1567,12 +1567,11 @@ export class ProjectSession {
     return true;
   };
 
-  /** Add a module; the spec owner's addition shows it, an agent's leaves the shown module shown. */
-  addModule = (name: string, options: { show: boolean } = { show: true }): void => {
-    const state = this.readyState();
-    if (state == null) return;
-    const id = state.store.addModule(name);
+  /** Add a module, giving its id; the spec owner's addition shows it, an agent's leaves the shown module shown. */
+  addModule = (name: string, options: { show: boolean } = { show: true }): string => {
+    const id = this.changeableState().store.addModule(name);
     if (options.show) this.switchModule(id);
+    return id;
   };
 
   /**

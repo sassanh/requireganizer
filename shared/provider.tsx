@@ -19,13 +19,13 @@ import { delegationContext, type DelegationPageValue, DelegationWorkflowSlots } 
 import { PROJECT_HOST_LOCATION } from "deployment";
 import { DomainModelWorkflowSlots } from "domain-model/ui";
 import type { ListedRestorePoint } from "history";
-import { archivedModuleSummaries, type ModuleSummary, moduleSummaries } from "modules";
+import { archivedModuleSummaries, isOpenable, type ModuleSummary, moduleSummaries, scopeDisplayName, scopeIdsInPageOrder, workflowOf } from "modules";
 import { type ConnectionStatus, ProjectClient } from "project-client";
 import { ProjectHost } from "project-host";
 import { ProjectSession } from "project-session";
 import { type ExportOptions, webProjectAuthority } from "storage";
 import { webPersistence } from "storage/persistence";
-import { storeContext, WORKFLOW } from "store";
+import { storeContext } from "store";
 
 import { projectContext, type ProjectContextValue } from "./projectContext";
 import { theme } from "./theme";
@@ -264,21 +264,24 @@ export default observer(function Providers({ children }: { children: React.React
   const agentsValue = useMemo((): AgentsPageValue => ({ client: client.agents, view: agents }), [client, agents]);
 
   const delegationValue = useMemo((): DelegationPageValue => {
-    const registerLabel = (register: string) => (WORKFLOW.isRegister(register) ? WORKFLOW.register(register).label : register);
+    // The project as the page lists it now, its archived modules named too.
+    const project = { modulesEnabled, modules: store.modules };
     return {
-      activeModuleId: shownId,
-      modules: modules.map(({ id, name }) => ({ id, name: modulesEnabled ? name : null })),
-      moduleStore: client.moduleStore,
+      shownScopeId: shownId,
+      scopes: scopeIdsInPageOrder(modules.map(({ id }) => id))
+        .filter((id) => isOpenable(project, id))
+        .map((id) => ({ id, name: scopeDisplayName(project, id) })),
+      scopeStore: client.moduleStore,
       withAssignment: client.withAssignment,
       client: client.delegation,
       view: delegation,
       offers,
       dismissOffer: client.dismissOffer,
-      registerLabel,
       placeLabel: (place: PointedPlace) => {
         const label = client.moduleStore(place.moduleId)?.unitLabel(place.unitId) ?? "a removed item";
-        const moduleName = modulesEnabled ? store.modules.find(({ id }) => id === place.moduleId)?.name : undefined;
-        return [label, moduleName, WORKFLOW.isRegister(place.register) ? registerLabel(place.register) : null].filter((part) => part != null).join(", ");
+        const workflow = workflowOf(place.moduleId);
+        const register = workflow.isRegister(place.register) ? workflow.register(place.register).label : null;
+        return [label, scopeDisplayName(project, place.moduleId), register].filter((part) => part != null).join(", ");
       },
     };
   }, [client, delegation, offers, store, shownId, modules, modulesEnabled]);

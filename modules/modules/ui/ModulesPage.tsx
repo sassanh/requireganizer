@@ -23,9 +23,9 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { ActionTooltip } from "actions/ActionHint";
 import { NameField, RenameButton } from "components/RenameableName";
 import { VISUALLY_HIDDEN } from "components/visuallyHidden";
-import { ModuleWorkingSign } from "delegation/ui";
+import { ScopeWorkingSign } from "delegation/ui";
 import { isEditableTarget, isOverlayTarget, type ShortcutBinding, useShortcut } from "hooks/shortcuts";
-import { type ModuleSummary, PRODUCT_LEVEL_ID, PRODUCT_LEVEL_NAME } from "modules";
+import { type ModuleSummary, PRODUCT_LEVEL_ID, PRODUCT_LEVEL_LABEL } from "modules";
 import { useProject } from "projectContext";
 import type { Store } from "store";
 import { unitInPlaceOf } from "workflow";
@@ -192,7 +192,7 @@ function ModuleCard({ module, onOpen, onError }: { module: ModuleSummary; onOpen
       </Stack>
       {/* Hidden while empty: most modules are neither open nor worked on. */}
       <Stack direction="row" sx={{ gap: 0.75, flexWrap: "wrap", alignItems: "center", "&:empty": { display: "none" } }}>
-        <ModuleWorkingSign moduleId={module.id} />
+        <ScopeWorkingSign moduleId={module.id} />
       </Stack>
       {store != null && <RegisterStrip store={store} onOpenRegister={(register) => onOpen(module.id, register)} />}
       {store != null && <WaitingBadges store={store} />}
@@ -245,7 +245,7 @@ const ProductLevelCard = observer(function ProductLevelCard({ onOpen }: { onOpen
       data-module-cell="product"
       data-module-id={PRODUCT_LEVEL_ID}
       data-cell-focus
-      aria-label={open ? `${PRODUCT_LEVEL_NAME}, open` : `Open ${PRODUCT_LEVEL_NAME}`}
+      aria-label={open ? `${PRODUCT_LEVEL_LABEL}, open` : `Open ${PRODUCT_LEVEL_LABEL}`}
       aria-current={open ? "true" : undefined}
       onClick={() => onOpen(PRODUCT_LEVEL_ID)}
       onKeyDown={(event) => {
@@ -267,7 +267,7 @@ const ProductLevelCard = observer(function ProductLevelCard({ onOpen }: { onOpen
         "&:focus-visible": { boxShadow: (theme) => `0 0 0 2px ${theme.vars.palette.primary.main}` },
       }}
     >
-      <Typography variant="h6">{PRODUCT_LEVEL_NAME}</Typography>
+      <Typography variant="h6">{PRODUCT_LEVEL_LABEL}</Typography>
       {store != null && <RegisterStrip store={store} onOpenRegister={(register) => onOpen(PRODUCT_LEVEL_ID, register)} />}
       {store != null && <WaitingBadges store={store} />}
     </Paper>

@@ -17,14 +17,12 @@ export interface DelegationPageValue {
   dismissOffer: (offerId: string) => Promise<void>;
   /** A pointed unit as the spec owner reads where it is, such as "REQ-04, Requirements". */
   placeLabel: (place: PointedPlace) => string;
-  /** A register's label. */
-  registerLabel: (register: string) => string;
-  /** The module the page shows. */
-  activeModuleId: string;
-  /** Every module of the open project, each with its name while the project has modules turned on. */
-  modules: readonly { id: string; name: string | null }[];
-  /** The model of a module the page holds; null for one it holds none of. */
-  moduleStore: (moduleId: string) => Store | null;
+  /** The id of the module or the product level the page shows. */
+  shownScopeId: string;
+  /** The product level, while the project has modules, and every listed module, in the order the page lists them, each with the name people read it by, none while the project has no modules. */
+  scopes: readonly { id: string; name: string | null }[];
+  /** The model of a module or of the product level the page holds, by its id; null for one it holds none of. */
+  scopeStore: (scopeId: string) => Store | null;
   /** Run `run`, assigning the thread of each message of the spec owner's it sends to `to`, or to none. */
   withAssignment: <Value>(to: AssignTarget | null, run: () => Value) => Value;
 }

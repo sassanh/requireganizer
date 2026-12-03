@@ -41,13 +41,14 @@ tool signs.
   give none when no unit breaks a rule. Where the register lets its units be
   signed in a set, the thread asks for `choices` and a `proposal` too.
 - When you cannot answer a thread assigned to you, pass its `id`, which
-  names its module, to `report_cannot_answer` with why.
+  names its scope, to `report_cannot_answer` with why.
 - Before writing a register, read the rules of each kind of item it holds with
   `get_register_rules`, and follow them: the person signs against the same
   rules.
 - To work on a module other than the one the person has open, or on the
-  product level, pass `module` to a tool that takes one, named by
-  `get_workflow_state` under `otherModules` or by a thread assigned to you.
+  product level, pass its id as `scope` to a tool that takes one, as
+  `get_workflow_state` gives it under `otherScopes` or a thread assigned to
+  you gives it.
 - Name every item by its fingerprint, which tools give with its code; the
   code is only shown. A fingerprint names the item exactly as you read it:
   once the item changes or moves, a call naming it by that fingerprint is

@@ -1,5 +1,5 @@
 import { exactRecord, InvalidJsonError, isRecord, readFlag, readText } from "lib/json";
-import { createProjectStore, PRODUCT_LEVEL_ID, PRODUCT_LEVEL_NAME, type ProjectStore, workflowOf } from "modules";
+import { createProjectStore, PRODUCT_LEVEL_ID, type ProjectStore, scopeDisplayName, workflowOf } from "modules";
 import { type Address, type ContentPieces, isAddress, type PieceStore, serializeCanonical, type StoredItem } from "storage";
 import type { Store } from "store";
 import {
@@ -17,8 +17,8 @@ import {
 
 import { inPageOrder, type ScopeRank, type UnitPlace } from "./focus";
 
-/** The product level, by `PRODUCT_LEVEL_ID`, or a module of a state as its pieces name it: its id, its name and the addresses of its pieces. */
-export type ScopePieces = ContentPieces & { id: string; name: string };
+/** The product level, by `PRODUCT_LEVEL_ID`, or a module of a state as its pieces name it: its id, the name people read it by, none while the state has no modules, and the addresses of its pieces. */
+export type ScopePieces = ContentPieces & { id: string; name: string | null };
 
 /** What bringing an earlier state back would do to one item, coverage or impact. */
 export type UnitChange =
@@ -54,8 +54,8 @@ export type UnitChange =
 export type UnitDifference = UnitChange & {
   /** The module's id, or `PRODUCT_LEVEL_ID` for the product level. */
   moduleId: string;
-  /** The module's name, or the product level's. */
-  module: string;
+  /** The name people read the module or the product level by; null while the project has no modules. */
+  module: string | null;
   register: string;
   unitId: string;
   unitKind: UnitState["kind"];
@@ -70,7 +70,8 @@ export type UnitDifference = UnitChange & {
  */
 export interface ThreadDifference {
   moduleId: string;
-  module: string;
+  /** As a unit difference names it. */
+  module: string | null;
   register: string;
   threadId: string;
   /** Where it shows: the unit it was on, or its own place for a thread on the register itself. */
@@ -392,10 +393,14 @@ export class StateComparer {
 
   /** The product level and the modules the page shows of the state at an address, archived ones left out, in the state's order. */
   private scopesAt(address: Address): ScopePieces[] {
-    return kept(this.scopes, address, KEPT_READS, () => [
-      { ...this.pieces.productLevelAt(address), id: PRODUCT_LEVEL_ID, name: PRODUCT_LEVEL_NAME },
-      ...this.pieces.modulesAt(address).filter(({ archivedAt }) => archivedAt == null),
-    ]);
+    return kept(this.scopes, address, KEPT_READS, () => {
+      const modules = this.pieces.modulesAt(address);
+      const project = { modulesEnabled: this.pieces.modulesEnabledAt(address), modules };
+      return [
+        { ...this.pieces.productLevelAt(address), id: PRODUCT_LEVEL_ID, name: scopeDisplayName(project, PRODUCT_LEVEL_ID) },
+        ...modules.filter(({ archivedAt }) => archivedAt == null).map((module) => ({ ...module, name: scopeDisplayName(project, module.id) })),
+      ];
+    });
   }
 
   /**

@@ -49,7 +49,7 @@ export function differingParts(unit: Extract<UnitDifference, { change: "change" 
  * there.
  */
 function ChangedThread({ thread, reading }: { thread: ThreadDifference; reading: Reading }) {
-  const { moduleStore, modulesEnabled } = useProject();
+  const { moduleStore } = useProject();
   const store = moduleStore(thread.moduleId);
   // A thread on the register itself keeps no text of a unit.
   const onRegister = thread.text === "";
@@ -67,7 +67,7 @@ function ChangedThread({ thread, reading }: { thread: ThreadDifference; reading:
           <ItemPreviewProvider>
             <ThreadOwner
               thread={{ id: thread.threadId, register: thread.register, unitId: onRegister ? null : thread.unitId, removedUnit: onRegister ? null : { name: thread.label, text: thread.text } }}
-              moduleName={modulesEnabled ? thread.module : null}
+              moduleName={thread.module}
             />
           </ItemPreviewProvider>
         </InModule>
@@ -101,8 +101,8 @@ export default function DifferenceList({
       </Typography>
     );
   }
-  const groups: { module: string; moduleName: string; register: string; units: UnitDifference[]; threads: ThreadDifference[] }[] = [];
-  const groupOf = (moduleId: string, moduleName: string, register: string) => {
+  const groups: { module: string; moduleName: string | null; register: string; units: UnitDifference[]; threads: ThreadDifference[] }[] = [];
+  const groupOf = (moduleId: string, moduleName: string | null, register: string) => {
     let group = groups.find((entry) => entry.module === moduleId && entry.register === register);
     if (group == null) {
       group = { module: moduleId, moduleName, register, units: [], threads: [] };

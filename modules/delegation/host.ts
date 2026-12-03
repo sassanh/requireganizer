@@ -1,6 +1,6 @@
 import type { AgentId, AgentsHost, AgentView, CallingAgent } from "agents";
 import { UserFacingError } from "lib/errors";
-import { createProjectStore, PRODUCT_LEVEL_ID, PRODUCT_LEVEL_NAME, type ProjectStore } from "modules";
+import { createProjectStore } from "modules";
 import type { ProjectSession } from "project-session";
 import type { ProjectState } from "storage";
 import type { Store } from "store";
@@ -11,15 +11,17 @@ import { type TakeContext, whyCannotTake } from "./availability";
 import { type ConfirmationNote, ConfirmationNeededError, Desk, type SpecOwnerAction, type WaitingThreadState } from "./desk";
 import { FINGERPRINT_RULE } from "./interface/fingerprintIndex";
 import { replyRulesText } from "./interface/replyRules";
-import { type AgentInterfaceAddition, agentToolChange, agentToolDescriptions, callAgentTool, type ToolSet, type WorkScope } from "./interface/tools";
+import { type AgentInterfaceAddition, agentToolChange, agentToolDescriptions, callAgentTool, type AgentWork, type ToolSet } from "./interface/tools";
 import { type Failure, type ReplyChange, type ThreadPlace, threadKey } from "./record";
 import {
   askText,
   assignmentPrompt,
   type HeldThread,
-  type ProjectModule,
+  type OpenScope,
+  openScopes,
   reviewAskProblem,
   reviewProposes,
+  scopeName,
   stagesToUpdateAfter,
   updateAskProblem,
 } from "./waiting";
@@ -45,7 +47,7 @@ export interface DelegationHostApi {
   /** Ask for a register of a module to be reviewed, in a thread of its own, assigned to `target` or to none. */
   askToReview(moduleId: string, register: string, target: AssignTarget | null, confirmed?: string[]): void;
   /** Set or clear the agent of a module. */
-  setModuleAgent(moduleId: string, agentId: AgentId | null): void;
+  setScopeAgent(moduleId: string, agentId: AgentId | null): void;
   /** The item changes a reply made. */
   readReplyChanges(messageId: string): ReplyChange[];
 }
@@ -118,19 +120,9 @@ export type DelegationHostEvent = { type: "delegation"; view: DelegationView };
 /** An action of the spec owner's that shows another state of the project, as the session tells what it would leave. */
 export type ReplacingAction = Parameters<ProjectSession["stateAfter"]>[0];
 
-/**
- * What of a project agents work on and waiting threads are read from, in
- * the order the page lists them: while the project has modules, its product
- * level and each listed module, each named; else its one module.
- */
-export function projectModules(project: ProjectStore): ProjectModule[] {
-  const modules = project.listedModules.map((entry) => ({ id: entry.id, name: project.modulesEnabled ? entry.name : null, store: entry.content }));
-  return project.modulesEnabled ? [{ id: PRODUCT_LEVEL_ID, name: PRODUCT_LEVEL_NAME, store: project.productLevel }, ...modules] : modules;
-}
-
 /** The modules of a state of the project, such as one undo would bring back. */
-function projectModulesOfState(state: ProjectState): ProjectModule[] {
-  return projectModules(createProjectStore(state, []));
+function openScopesOfState(state: ProjectState): OpenScope[] {
+  return openScopes(createProjectStore(state, []));
 }
 
 /** The open project as the session gives it once it is ready. */
@@ -141,7 +133,7 @@ const NEW_AGENT = "a new internal agent";
 
 /** The instructions every agent gets of the work on the spec. */
 function workInstructions(): string {
-  return `Requireganizer holds the spec the spec owner signs for this project, register by register, each item traced to what it builds on. Read it before building: get_workflow_state shows which registers there are and which stages are open; get_register_rules gives the published rules of each kind of item a register holds, and get_items reads a register's items. ${FINGERPRINT_RULE} Write, change and remove items with write_items; the spec owner signs them, and no tool signs. The spec owner assigns you threads by your name; a message telling you of one names it by its thread_id and gives the id of its assignment, which you pass to report_cannot_answer, its register, what it asks (kind: message, an answer to the spec owner's message; update or review, the update or a review of the register), and while the project has modules its module: pass that module to each tool that takes one. Read the thread with get_thread. Answer a thread with a reply in it, with reply_to_thread, or with write_items and its answers; a reply of yours to a thread assigned to you may give findings, each naming an item, a published rule of its kind that it breaks, and how. Your reply ends your assignment to the thread. When you cannot answer a thread assigned to you, pass the id of its assignment to report_cannot_answer. To point the spec owner to a set of items, coverages and impacts that need them, pass pointTo with write_items or reply_to_thread, with one text of at most 80 characters saying why. ${replyRulesText()}`;
+  return `Requireganizer holds the spec the spec owner signs for this project, register by register, each item traced to what it builds on. Read it before building: get_workflow_state shows which registers there are and which stages are open; get_register_rules gives the published rules of each kind of item a register holds, and get_items reads a register's items. ${FINGERPRINT_RULE} Write, change and remove items with write_items; the spec owner signs them, and no tool signs. The spec owner assigns you threads by your name; a message telling you of one names it by its thread_id and gives the id of its assignment, which you pass to report_cannot_answer, its register, what it asks (kind: message, an answer to the spec owner's message; update or review, the update or a review of the register), and its scope, the id of the module or of the product level it is in, with a module's name as scope_name: pass that scope to each tool that takes one. Read the thread with get_thread. Answer a thread with a reply in it, with reply_to_thread, or with write_items and its answers; a reply of yours to a thread assigned to you may give findings, each naming an item, a published rule of its kind that it breaks, and how. Your reply ends your assignment to the thread. When you cannot answer a thread assigned to you, pass the id of its assignment to report_cannot_answer. To point the spec owner to a set of items, coverages and impacts that need them, pass pointTo with write_items or reply_to_thread, with one text of at most 80 characters saying why. ${replyRulesText()}`;
 }
 
 /**
@@ -209,7 +201,7 @@ export class DelegationHost {
     this.desk = new Desk(
       () => {
         const snapshot = session.getSnapshot();
-        return snapshot.status === "ready" ? projectModules(snapshot.store) : [];
+        return snapshot.status === "ready" ? snapshot.store : null;
       },
       (record) => session.keepBeside("delegation", record),
     );
@@ -220,9 +212,9 @@ export class DelegationHost {
     agents.provideWork({
       tools: () => agentToolDescriptions(this.toolSet()),
       call: async (name, args, agent) => {
-        const scope = this.scope(await this.openProject(), agent);
-        const makes = agentToolChange(name, scope);
-        const run = () => callAgentTool(name, args, scope, agent);
+        const work = this.work(await this.openProject(), agent);
+        const makes = agentToolChange(name, work);
+        const run = () => callAgentTool(name, args, work, agent);
         return makes == null ? session.read(run) : session.change(makes, run, { agent: agent.label });
       },
       instructions: workInstructions,
@@ -235,7 +227,7 @@ export class DelegationHost {
         agents.runner.abort(agentId, threadKey({ moduleId: held.moduleId, threadId: held.thread.id }));
         desk.endAssignment(held.holder.assignmentId, "archived");
       }
-      desk.clearModuleAgent(agentId);
+      desk.clearScopeAgent(agentId);
     });
     // A coding agent let in hears of each thread it has.
     agents.registry.onLetIn((agentId) => {
@@ -265,13 +257,13 @@ export class DelegationHost {
       withdrawThread: (key) => desk.withdraw(key),
       askToUpdate: (moduleId, registers, target, confirmed = []) => this.ask("update", moduleId, registers, target, confirmed),
       askToReview: (moduleId, register, target, confirmed = []) => this.ask("review", moduleId, [register], target, confirmed),
-      setModuleAgent: (moduleId, agentId) => {
-        desk.module(moduleId);
+      setScopeAgent: (moduleId, agentId) => {
+        desk.scope(moduleId);
         if (agentId != null) {
           const agent = agents.registry.agent(agentId);
-          if (agent == null || agent.name == null || agent.archived) throw new UserFacingError("Only an agent that has a name and is not archived can be a module's agent.");
+          if (agent == null || agent.name == null || agent.archived) throw new UserFacingError("Only an agent that has a name and is not archived can be the agent of a module or the product level.");
         }
-        desk.setModuleAgent(moduleId, agentId);
+        desk.setScopeAgent(moduleId, agentId);
       },
       readReplyChanges: (messageId) => desk.replyChanges(messageId),
     };
@@ -282,7 +274,7 @@ export class DelegationHost {
 
   /** What decides whether an agent can take a thread of a register, apart from the agent. */
   private takeContext(moduleId: string, register: string, thread: ThreadPlace | null): TakeContext {
-    const { store } = this.desk.module(moduleId);
+    const { store } = this.desk.scope(moduleId);
     const readOnly = this.desk.readOnlyBy(moduleId, register);
     return {
       thread,
@@ -341,8 +333,10 @@ export class DelegationHost {
     }
   }
 
+  /** What a notice of a thread gives besides its text: the assignment's id, the thread, its register, what it asks, and its scope, a module's with its name. */
   private noticeMeta(held: HeldThread, extra: Record<string, string> = {}): Record<string, string> {
-    return { id: held.holder.assignmentId, thread_id: held.thread.id, register: held.register, kind: held.kind, ...(held.moduleName == null ? {} : { module: held.moduleName }), ...extra };
+    const { id, name } = scopeName(this.desk.scope(held.moduleId));
+    return { id: held.holder.assignmentId, thread_id: held.thread.id, register: held.register, kind: held.kind, scope: id, ...(name == null ? {} : { scope_name: name }), ...extra };
   }
 
   /**
@@ -357,7 +351,7 @@ export class DelegationHost {
     const agent = this.agents.registry.agent(held.holder.agentId);
     if (agent == null || agent.archived) return;
     const summary = this.desk.summary(held);
-    const prompt = assignmentPrompt(held, summary, this.desk.module(held.moduleId).store);
+    const prompt = assignmentPrompt(held, summary, this.desk.scope(held.moduleId));
     const said: Record<typeof why, string> = {
       assigned: prompt,
       continue: `The spec owner asks you to continue your work on a thread assigned to you: ${summary}. ${prompt}`,
@@ -418,7 +412,7 @@ export class DelegationHost {
    * target, if any.
    */
   private setWaiting(moduleId: string, threadId: string, target: AssignTarget | null): void {
-    const { store } = this.desk.module(moduleId);
+    const { store } = this.desk.scope(moduleId);
     const message = store.threads.find(({ id }) => id === threadId)?.messages.at(-1);
     if (message == null) return;
     const wait = this.desk.setWaiting(moduleId, threadId, message.id);
@@ -432,7 +426,7 @@ export class DelegationHost {
 
   /** Ask for registers to be updated, or one reviewed, each in a thread of its own on the register, assigned to the target, or to none. */
   private ask(kind: "update" | "review", moduleId: string, registers: readonly string[], target: AssignTarget | null, confirmed: readonly string[]): void {
-    const asked = this.desk.module(moduleId);
+    const asked = this.desk.scope(moduleId);
     const { store } = asked;
     if (registers.length === 0) throw new UserFacingError("Name a register to ask for.");
     for (const register of registers) {
@@ -506,7 +500,7 @@ export class DelegationHost {
    */
   async clearReplacing(action: ReplacingAction, confirmed: readonly string[] = []): Promise<void> {
     const after = await this.session.stateAfter(action);
-    if (after != null) this.clearAction({ kind: "move in history", after: projectModulesOfState(after) }, confirmed);
+    if (after != null) this.clearAction({ kind: "move in history", after: openScopesOfState(after) }, confirmed);
   }
 
   /** The session changed: a project that opens brings what Delegation kept beside it. */
@@ -527,21 +521,21 @@ export class DelegationHost {
 
   view(): DelegationView {
     const { desk } = this;
-    const modules = desk.modules();
+    const scopes = desk.scopes();
     const record = desk.kept;
-    const waiting = desk.waiting(modules).map((each): WaitingView => ({ ...desk.state(each), continueProblem: each.holder == null ? null : this.continueProblem(each as HeldThread) }));
+    const waiting = desk.waiting(scopes).map((each): WaitingView => ({ ...desk.state(each), continueProblem: each.holder == null ? null : this.continueProblem(each as HeldThread) }));
     const threadAgents: Record<string, AgentId[]> = {};
     for (const assignment of record.assignments) (threadAgents[threadKey(assignment)] ??= []).push(assignment.agentId);
     return {
       waiting,
       withdrawn: record.waits.flatMap((wait) => (wait.ended?.how === "withdrawn" ? [{ moduleId: wait.moduleId, threadId: wait.threadId, messageId: wait.messageId, at: wait.ended.at }] : [])),
-      ...this.replyNotes(modules),
-      asks: modules.flatMap((module) =>
-        module.store.workflow.registerIds.flatMap((register): RegisterAsks[] => {
-          const update = updateAskProblem(module, record, register) == null;
-          const review = reviewAskProblem(module, record, register) == null;
-          const updateAfter = stagesToUpdateAfter(module, record, register);
-          return !update && !review && updateAfter.length === 0 ? [] : [{ moduleId: module.id, register, update, review, updateAfter }];
+      ...this.replyNotes(scopes),
+      asks: scopes.flatMap((scope) =>
+        scope.store.workflow.registerIds.flatMap((register): RegisterAsks[] => {
+          const update = updateAskProblem(scope, record, register) == null;
+          const review = reviewAskProblem(scope, record, register) == null;
+          const updateAfter = stagesToUpdateAfter(scope, record, register);
+          return !update && !review && updateAfter.length === 0 ? [] : [{ moduleId: scope.id, register, update, review, updateAfter }];
         }),
       ),
       moduleAgents: record.moduleAgents,
@@ -555,10 +549,10 @@ export class DelegationHost {
    * Every finding and choice the replies of the open project's modules give,
    * whatever module the unit it names is of, and every proposal they give.
    */
-  private replyNotes(modules: readonly ProjectModule[]): Pick<DelegationView, "notes" | "proposals"> {
+  private replyNotes(scopes: readonly OpenScope[]): Pick<DelegationView, "notes" | "proposals"> {
     const holderOf = (unitId: string, itemId: string): Store | null => {
-      if (parseUnitId(unitId).kind === "item") return modules.find((module) => module.store.locate(itemId) != null)?.store ?? null;
-      return modules.find((module) => module.store.unitState(unitId) != null)?.store ?? null;
+      if (parseUnitId(unitId).kind === "item") return scopes.find((scope) => scope.store.locate(itemId) != null)?.store ?? null;
+      return scopes.find((scope) => scope.store.unitState(unitId) != null)?.store ?? null;
     };
     const revisionNow = (unitId: string, itemId: string): string | null => {
       const holder = holderOf(unitId, itemId);
@@ -569,12 +563,12 @@ export class DelegationHost {
     };
     const notes: NoteView[] = [];
     const proposals: ProposalView[] = [];
-    for (const projectModule of modules) {
-      for (const thread of projectModule.store.threads) {
+    for (const openScope of scopes) {
+      for (const thread of openScope.store.threads) {
         for (const message of thread.messages) {
           if (message.author.kind !== "agent") continue;
           const agentId = replyAgent(message);
-          const place: ReplyPlace = { moduleId: projectModule.id, threadId: thread.id, messageId: message.id, agentId, writtenBy: message.author.name, at: message.at };
+          const place: ReplyPlace = { moduleId: openScope.id, threadId: thread.id, messageId: message.id, agentId, writtenBy: message.author.name, at: message.at };
           const noted = [
             ...findingsOf(message).map(({ rule, how, ...unit }) => ({ unit, note: { kind: "finding", rule, how } as const })),
             ...choicesOf(message).map(({ choice, ...unit }) => ({ unit, note: { kind: "choice", choice } as const })),
@@ -589,7 +583,7 @@ export class DelegationHost {
             unitId,
             itemId: parseUnitId(unitId).itemId,
             covers,
-            signable: projectModule.store.signableInSet(unitId) && projectModule.store.signingCovers(unitId) === covers,
+            signable: openScope.store.signableInSet(unitId) && openScope.store.signingCovers(unitId) === covers,
             ownWork: ownWork === true,
           }));
           proposals.push({ ...place, register: thread.register, units, offered: thread.resolution == null && units.some(({ signable }) => signable) });
@@ -627,11 +621,11 @@ export class DelegationHost {
 
   /**
    * What an agent works on: the module or the product level the page shows,
-   * every other by its name, read or changed without showing it, and the
+   * every other by its id, read or changed without showing it, and the
    * threads waiting for an agent. Nothing an agent does moves the spec
    * owner's page.
    */
-  private scope(snapshot: ReadySnapshot, agent: CallingAgent): WorkScope {
+  private work(snapshot: ReadySnapshot, agent: CallingAgent): AgentWork {
     return {
       ...this.toolSet(),
       shownId: snapshot.shownId,

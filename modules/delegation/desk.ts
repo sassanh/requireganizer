@@ -2,6 +2,7 @@ import { getSnapshot } from "mobx-state-tree";
 
 import type { AgentId } from "agents/record";
 import { UserFacingError } from "lib/errors";
+import { PRODUCT_LEVEL_ID, type ProjectStore, scopeDisplayName } from "modules";
 import type { Store } from "store";
 import { uuid } from "utilities";
 import { removalRevision, revisionOf, type Scope } from "workflow";
@@ -19,7 +20,7 @@ import {
   type Wait,
   type WaitEnd,
 } from "./record";
-import { type HeldThread, isHeld, makesReadOnly, type ProjectModule, readOnlyThread, threadSummary, type WaitingThread, waitingThreads } from "./waiting";
+import { type HeldThread, isHeld, makesReadOnly, type OpenScope, openScopes, readOnlyThread, threadSummary, type WaitingThread, waitingThreads } from "./waiting";
 
 /** A thread waiting for an agent as the spec owner sees it. */
 export interface WaitingThreadState extends WaitingThread {
@@ -69,7 +70,7 @@ export type SpecOwnerAction =
   | { kind: "change items"; moduleId: string; registers: readonly string[] }
   | { kind: "assign"; key: string; agentId: AgentId }
   /** Undo, redo, going to a step or another state shown in place of the project: its modules as the move would leave them. */
-  | { kind: "move in history"; after: readonly ProjectModule[] }
+  | { kind: "move in history"; after: readonly OpenScope[] }
   /** Archiving an agent, with what the Agents module asks the spec owner to confirm of it. */
   | { kind: "archive"; agentId: AgentId; asks: readonly ConfirmationNote[] };
 
@@ -112,11 +113,17 @@ export class Desk {
   private readonly agentMessageListeners = new Set<(place: ThreadPlace, by: AgentId) => void>();
 
   constructor(
-    /** The open project's modules; none while no project is open. */
-    readonly modules: () => readonly ProjectModule[],
+    /** The open project; null while no project is open. */
+    private readonly project: () => ProjectStore | null,
     /** Keep the record beside the open project. */
     private readonly keep: (record: DelegationRecord) => void,
   ) {}
+
+  /** The open project's modules and its product level; none while no project is open. */
+  scopes(): OpenScope[] {
+    const project = this.project();
+    return project == null ? [] : openScopes(project);
+  }
 
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
@@ -145,14 +152,19 @@ export class Desk {
     return this.record;
   }
 
-  module(moduleId: string): ProjectModule {
-    const found = this.modules().find(({ id }) => id === moduleId);
-    if (found == null) throw new UserFacingError("That module is no longer open.");
+  /** The product level; null while the project has no modules. */
+  productLevel(): OpenScope | null {
+    return this.scopes().find(({ id }) => id === PRODUCT_LEVEL_ID) ?? null;
+  }
+
+  scope(moduleId: string): OpenScope {
+    const found = this.scopes().find(({ id }) => id === moduleId);
+    if (found == null) throw new UserFacingError("That module or the product level is no longer open.");
     return found;
   }
 
-  waiting(modules: readonly ProjectModule[] = this.modules()): WaitingThread[] {
-    return waitingThreads(modules, this.record);
+  waiting(scopes: readonly OpenScope[] = this.scopes()): WaitingThread[] {
+    return waitingThreads(scopes, this.record);
   }
 
   held(): HeldThread[] {
@@ -178,16 +190,17 @@ export class Desk {
   }
 
   summary(waiting: WaitingThread): string {
-    return threadSummary(waiting, this.module(waiting.moduleId).store);
+    const project = this.project();
+    return threadSummary(waiting, this.scope(waiting.moduleId).store, project == null ? null : scopeDisplayName(project, waiting.moduleId));
   }
 
   state(waiting: WaitingThread): WaitingThreadState {
-    return { ...waiting, summary: this.summary(waiting), registerClosed: this.module(waiting.moduleId).store.isClosed(waiting.register) };
+    return { ...waiting, summary: this.summary(waiting), registerClosed: this.scope(waiting.moduleId).store.isClosed(waiting.register) };
   }
 
   /** The thread on a register itself that makes a register read-only to all but the agent that has it: one on that register or on a stage it builds on. */
   readOnlyBy(moduleId: string, register: string, held: readonly HeldThread[] = this.held()): HeldThread | null {
-    return readOnlyThread(held, this.module(moduleId).store, moduleId, register);
+    return readOnlyThread(held, this.scope(moduleId).store, moduleId, register);
   }
 
   // What the record says of agents and threads.
@@ -282,13 +295,13 @@ export class Desk {
     this.endWait(waiting.moduleId, waiting.thread.id, "withdrawn");
   }
 
-  setModuleAgent(moduleId: string, agentId: AgentId | null): void {
+  setScopeAgent(moduleId: string, agentId: AgentId | null): void {
     const { [moduleId]: _cleared, ...moduleAgents } = this.record.moduleAgents;
     this.save({ ...this.record, moduleAgents: agentId == null ? moduleAgents : { ...moduleAgents, [moduleId]: agentId } });
   }
 
   /** An agent was archived: no module has it as its agent any more. */
-  clearModuleAgent(agentId: AgentId): void {
+  clearScopeAgent(agentId: AgentId): void {
     if (!Object.values(this.record.moduleAgents).includes(agentId)) return;
     this.save({ ...this.record, moduleAgents: Object.fromEntries(Object.entries(this.record.moduleAgents).filter(([, kept]) => kept !== agentId)) });
   }
@@ -345,7 +358,7 @@ export class Desk {
 
   /** Why the threads other agents have refuse an agent's write; empty when they do not. */
   writeProblems(agentId: AgentId, write: AgentWrite, labelOf: (agentId: AgentId) => string): string[] {
-    const { store } = this.module(write.moduleId);
+    const { store } = this.scope(write.moduleId);
     const label = (register: string) => store.workflow.register(register).label;
     const held = this.held();
     const problems: string[] = [];
@@ -368,13 +381,13 @@ export class Desk {
 
   /** The threads other agents have in a register or in a stage building on it, which a thread on that register itself, assigned to `agentId`, would make read-only. */
   private madeReadOnly(held: readonly HeldThread[], moduleId: string, register: string, agentId: AgentId): HeldThread[] {
-    const { workflow } = this.module(moduleId).store;
+    const { workflow } = this.scope(moduleId).store;
     return held.filter((waiting) => waiting.moduleId === moduleId && waiting.holder.agentId !== agentId && (waiting.register === register || workflow.buildsOn(waiting.register, register)));
   }
 
   /** The note on an agent reviewing a register it took part in a unit of; none otherwise. */
   private ownWorkNotes(moduleId: string, register: string, agentId: AgentId | null, labelOf: (agentId: AgentId) => string): ConfirmationNote[] {
-    if (agentId == null || !this.tookPartInAnyOf(agentId, this.module(moduleId).store, register)) return [];
+    if (agentId == null || !this.tookPartInAnyOf(agentId, this.scope(moduleId).store, register)) return [];
     return [{ key: OWN_WORK, text: `${labelOf(agentId)} took part in items, coverages or impacts of this register, so it would review its own work.` }];
   }
 
@@ -396,12 +409,12 @@ export class Desk {
           action.to == null || action.unitId != null
             ? []
             : this.madeReadOnly(held, action.moduleId, action.register, action.to).filter((waiting) => !ended.includes(waiting) && waiting.thread.id !== action.threadId);
-        const thread = action.threadId == null ? null : this.module(action.moduleId).store.threads.find(({ id }) => id === action.threadId);
+        const thread = action.threadId == null ? null : this.scope(action.moduleId).store.threads.find(({ id }) => id === action.threadId);
         const review = action.asksReview || (thread != null && thread.unitId == null && threadAsks(thread) === "review");
         return { threads: [...ended, ...readOnly], notes: review ? this.ownWorkNotes(action.moduleId, action.register, action.to, labelOf) : [] };
       }
       case "change items": {
-        const { store } = this.module(action.moduleId);
+        const { store } = this.scope(action.moduleId);
         const { workflow } = store;
         return {
           threads: held.filter((waiting) => {
@@ -423,7 +436,7 @@ export class Desk {
       case "move in history":
         return {
           threads: held.filter((waiting) => {
-            const before = this.module(waiting.moduleId).store;
+            const before = this.scope(waiting.moduleId).store;
             const after = action.after.find(({ id }) => id === waiting.moduleId)?.store;
             // The step that set the thread waiting would be taken back.
             const thread = after?.threads.find(({ id }) => id === waiting.thread.id);

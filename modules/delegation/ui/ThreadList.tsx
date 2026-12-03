@@ -27,9 +27,9 @@ import SendChoice from "./SendChoice";
  * in the thread itself.
  */
 function WaitActions({ waiting }: { waiting: WaitingView }) {
-  const { client, view, moduleStore } = useDelegation();
+  const { client, view, scopeStore } = useDelegation();
   const agents = useAgents().view;
-  const store = moduleStore(waiting.moduleId);
+  const store = scopeStore(waiting.moduleId);
   const failure = view.failures[threadKey({ moduleId: waiting.moduleId, threadId: waiting.thread.id })];
   const free = waiting.holder == null;
   return (
@@ -98,17 +98,17 @@ interface ListedThread {
   /** Where the thread is, as `threadPlace` names it. */
   place: string;
   moduleId: string;
-  moduleName: string | null;
+  scopeName: string | null;
   store: Store;
 }
 
-/** Every thread of every module of the open project. */
+/** Every thread of the product level and every module of the open project. */
 function useEveryThread(): ListedThread[] {
-  const { modules, moduleStore } = useDelegation();
-  return modules.flatMap(({ id, name }) => {
-    const store = moduleStore(id);
+  const { scopes, scopeStore } = useDelegation();
+  return scopes.flatMap(({ id, name }) => {
+    const store = scopeStore(id);
     if (store == null) return [];
-    return store.threads.map((thread) => ({ key: `${id} ${thread.id}`, thread, place: threadPlace(thread), moduleId: id, moduleName: name, store }));
+    return store.threads.map((thread) => ({ key: `${id} ${thread.id}`, thread, place: threadPlace(thread), moduleId: id, scopeName: name, store }));
   });
 }
 
@@ -120,7 +120,7 @@ const GROUPS = [
 ] as const;
 type Group = (typeof GROUPS)[number]["group"];
 
-/** The threads of every module in their lists: those waiting for the spec owner, those an agent has, and the resolved, each in the order threads are listed. */
+/** The threads of the product level and every module in their lists: those waiting for the spec owner, those an agent has, and the resolved, each in the order threads are listed. */
 export function useThreadGroups(): Map<Group, ListedThread[]> {
   const waitsForSpecOwner = useWaitsForSpecOwner();
   const grouped = new Map<Group, ListedThread[]>(GROUPS.map(({ group }) => [group, []]));
@@ -137,12 +137,12 @@ export function useThreadGroups(): Map<Group, ListedThread[]> {
  * with the ways to act on it.
  */
 const Listed = observer(function Listed({ listed, onGo }: { listed: ListedThread; onGo: () => void }) {
-  const { view, registerLabel } = useDelegation();
+  const { view } = useDelegation();
   const agents = useAgents().view.agents;
-  const { thread, place, moduleId, moduleName, store } = listed;
+  const { thread, place, moduleId, scopeName, store } = listed;
   const waiting = view.waiting.find((each) => each.moduleId === moduleId && each.thread.id === thread.id) ?? null;
   const labelOf = (agentId: string) => labelOfId(agents, agentId) ?? "An agent";
-  const where = [moduleName, registerLabel(thread.register), ...(waiting == null ? [] : [waitText(waiting, labelOf)])].filter((part) => part != null).join(" · ");
+  const where = [scopeName, store.registerLabel(thread.register), ...(waiting == null ? [] : [waitText(waiting, labelOf)])].filter((part) => part != null).join(" · ");
   const context = (
     <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: "nowrap" }}>
       {where}
@@ -154,20 +154,20 @@ const Listed = observer(function Listed({ listed, onGo }: { listed: ListedThread
         <ThreadRow
           register={thread.register}
           place={place}
-          moduleName={moduleName}
+          moduleName={scopeName}
           who={waiting?.holder == null ? undefined : `${labelOf(waiting.holder.agentId)} has it`}
           context={context}
           actions={waiting == null ? null : <WaitActions waiting={waiting} />}
         />
       ) : (
-        <ThreadCard thread={thread} moduleName={moduleName} footer={context} />
+        <ThreadCard thread={thread} moduleName={scopeName} footer={context} />
       )}
     </InModule>
   );
 });
 
 /**
- * All threads of every module in three lists, one shown at a time, switched
+ * All threads of the product level and every module in three lists, one shown at a time, switched
  * with a button per list that counts its threads: those waiting for the
  * spec owner, those an agent has, and the resolved. It opens on those
  * waiting for the spec owner.

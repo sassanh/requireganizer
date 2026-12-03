@@ -91,17 +91,6 @@ export function listedModules<State extends { modules: readonly ModuleEntry[]; a
     .map(({ module }) => module);
 }
 
-/** The visible module a name names, compared as names are compared for uniqueness. */
-export function visibleModuleNamed<State extends { modules: readonly ModuleEntry[] }>(
-  state: State,
-  name: string,
-): State["modules"][number] | null {
-  const wanted = moduleNameKey(name);
-  return visibleModules(state).find(
-    (module) => moduleNameKey(module.name) === wanted,
-  ) ?? null;
-}
-
 /** The visible module an id names; null for an unknown or archived one. */
 export function visibleModuleWithId<State extends { modules: readonly ModuleEntry[] }>(state: State, id: string): State["modules"][number] | null {
   return visibleModules(state).find((module) => module.id === id) ?? null;

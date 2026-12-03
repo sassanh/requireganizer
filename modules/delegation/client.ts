@@ -92,7 +92,7 @@ export class DelegationClient {
   askToReview = (moduleId: string, register: string, target: AssignTarget | null): Promise<void> =>
     this.confirmed("ask for the review", (confirmed) => this.request("askToReview", moduleId, register, target, confirmed));
 
-  setModuleAgent = (moduleId: string, agentId: string | null): Promise<void> => this.request("setModuleAgent", moduleId, agentId);
+  setScopeAgent = (moduleId: string, agentId: string | null): Promise<void> => this.request("setScopeAgent", moduleId, agentId);
 
   readReplyChanges = (messageId: string): Promise<ReplyChange[]> => this.request("readReplyChanges", messageId);
 }

@@ -1,8 +1,9 @@
 export {
   isOpenable,
   PRODUCT_LEVEL_ID,
+  PRODUCT_LEVEL_LABEL,
   PRODUCT_LEVEL_LINKED_NAME,
-  PRODUCT_LEVEL_NAME,
+  scopeDisplayName,
   scopeIdsInPageOrder,
   workflowOf,
 } from "./productLevel";
@@ -16,7 +17,6 @@ export {
   type ModuleSummary,
   normalizeModuleName,
   parseModuleArrangement,
-  visibleModuleNamed,
   visibleModules,
   visibleModuleWithId,
 } from "./registry";

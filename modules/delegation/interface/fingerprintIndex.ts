@@ -2,7 +2,7 @@ import { UserFacingError } from "lib/errors";
 import type { Store } from "store";
 import { goneItemFingerprint, isItemFingerprint, isMentionNameOf, type Item, mentionMarkup, replaceMentions } from "workflow";
 
-import type { ProjectModule } from "../waiting";
+import type { OpenScope } from "../waiting";
 
 /** How agents name items, as every tool that names one tells them. */
 export const FINGERPRINT_RULE =
@@ -11,7 +11,7 @@ export const FINGERPRINT_RULE =
 /** An item an agent named, with the module or product level holding it and its place there. */
 export interface FoundItem {
   id: string;
-  holder: ProjectModule;
+  holder: OpenScope;
   item: Item;
   register: string;
 }
@@ -28,13 +28,13 @@ export type AgentItemName = { shownAs: string; fingerprint: string };
 export class FingerprintIndex {
   constructor(
     /** Every module of the project and its product level. */
-    private readonly scopes: readonly ProjectModule[],
+    private readonly scopes: readonly OpenScope[],
     /** The one a call works on, from which an item is shown. */
     private readonly reader: Store,
   ) {}
 
   /** The module or product level holding an item; null for an item none holds. */
-  holderOf(itemId: string): ProjectModule | null {
+  holderOf(itemId: string): OpenScope | null {
     return this.scopes.find(({ store }) => store.locate(itemId) != null) ?? null;
   }
 
