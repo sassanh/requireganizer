@@ -63,7 +63,7 @@ export const ItemModel = types.model("Item", {
   content: types.frozen<ItemContent>(),
   /** Items of a stage this item's stage builds on directly, by id. */
   references: types.array(types.string),
-  /** Items it relies on, of its own module, another or the product level, by id. */
+  /** Items it relies on, of its own scope, another or the product level, by id. */
   dependencies: types.array(types.string),
   /** The revision of each item it references or depends on, as it was last written or signed against. */
   basis: types.optional(types.frozen<Record<string, string>>(), {}),
@@ -263,7 +263,7 @@ export interface NamedItem {
   labels: { kind: string; register: string };
   phase: ItemPhase;
   approved: boolean;
-  /** Whether it is signable, in its own register in its own module. */
+  /** Whether it is signable, in its own register in its own scope. */
   signable: boolean;
 }
 

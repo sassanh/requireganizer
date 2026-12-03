@@ -407,7 +407,7 @@ export function isStageDefinition(register: RegisterDefinition): register is Sta
 
 /** How a published rule names a scope. */
 const SCOPE_WORDS: Record<DependencyScope, string> = {
-  [DependencyScope.OwnScope]: "its own module",
+  [DependencyScope.OwnScope]: "its own scope",
   [DependencyScope.ProductLevel]: "the product level",
   [DependencyScope.AnotherModule]: "another module",
 };
@@ -430,7 +430,7 @@ function dependencyLimit(name: string, places: readonly DependencyPlace<Dependab
       case DependableRegisters.OwnRegisterKind:
         return `a ${name}`;
       case DependableRegisters.NotStages:
-        return "a register of a kind other than stage";
+        return "a register that is not a stage";
       case DependableRegisters.OwnStageOrOneItBuildsOn:
         return `its own ${name} or a stage it builds on, directly or through other stages`;
     }
