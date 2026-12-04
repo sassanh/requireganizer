@@ -2,7 +2,7 @@ import { applySnapshot, getEnv, getParent, getSnapshot, type Instance, types } f
 
 import { type ModuleContent, type ProjectState, sharedWith } from "storage";
 import { PRODUCT_LEVEL_WORKFLOW, type Store, storeModelOf, WORKFLOW } from "store";
-import { type ProjectScope, type ScopeProject, ScopeLevel, scopeProject } from "workflow";
+import { type ProjectScope, type ScopeProject, ScopeLevel, scopeProject, viewsOf } from "workflow";
 
 import { isOpenable, PRODUCT_LEVEL_ID, PRODUCT_LEVEL_LINKED_NAME, scopeDisplayName } from "./productLevel";
 import { assertModuleNameAvailable, LEGACY_MODULE_ID, listedModules, normalizeModuleName, visibleModules, visibleModuleWithId } from "./registry";
@@ -45,19 +45,22 @@ const ProjectModel = types
   })
   .views(
     (self): ScopeProject =>
-      scopeProject({
-        scopes: () =>
-          self.modulesEnabled
-            ? [
-                { id: PRODUCT_LEVEL_ID, name: PRODUCT_LEVEL_LINKED_NAME, level: ScopeLevel.Product, scope: self.productLevel },
-                ...listedModules(self).map((module): ProjectScope => ({ id: module.id, name: module.name, level: ScopeLevel.Module, scope: module.content })),
-              ]
-            : [],
-        scopeIdOf: (scope) => (Object.is(scope, self.productLevel) ? PRODUCT_LEVEL_ID : (self.modules.find(({ content }) => Object.is(content, scope))?.id ?? null)),
-        displayNameOf: (id) => scopeDisplayName(self, id),
-        heldScopes: () => heldContents(self),
-        inPreview: () => getEnv<ProjectEnvironment>(self).inPreview,
-      }),
+      scopeProject(
+        {
+          scopes: () =>
+            self.modulesEnabled
+              ? [
+                  { id: PRODUCT_LEVEL_ID, name: PRODUCT_LEVEL_LINKED_NAME, level: ScopeLevel.Product, scope: self.productLevel },
+                  ...listedModules(self).map((module): ProjectScope => ({ id: module.id, name: module.name, level: ScopeLevel.Module, scope: module.content })),
+                ]
+              : [],
+          scopeIdOf: (scope) => (Object.is(scope, self.productLevel) ? PRODUCT_LEVEL_ID : (self.modules.find(({ content }) => Object.is(content, scope))?.id ?? null)),
+          displayNameOf: (id) => scopeDisplayName(self, id),
+          heldScopes: () => heldContents(self),
+          inPreview: () => getEnv<ProjectEnvironment>(self).inPreview,
+        },
+        viewsOf(self),
+      ),
   )
   .views((self) => {
     /** The product level by `PRODUCT_LEVEL_ID`, or a visible module by its id; null for an id that names neither. */
