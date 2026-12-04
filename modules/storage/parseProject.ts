@@ -1,4 +1,4 @@
-import { exactRecord, InvalidJsonError, isRecord, readText, readTexts } from "lib/json";
+import { exactRecord, InvalidJsonError, isRecord, readFlag, readText, readTexts } from "lib/json";
 import { assertModuleNameAvailable, normalizeModuleName, PRODUCT_LEVEL_ID, workflowOf } from "modules";
 import { storeModelOf } from "store";
 import { isFieldValue, type ItemVersion, type Workflow } from "workflow";
@@ -47,10 +47,12 @@ function checkContent(value: unknown, label: string): void {
 }
 
 function checkVersion(value: unknown, label: string): void {
-  const version = exactRecord(value, label, ["content", "references", "dependencies"]);
+  const version = exactRecord(value, label, ["scope", "content", "references", "dependencies", "removed"]);
+  if (version.scope !== null) readText(version.scope, `${label} scope`);
   checkContent(version.content, `${label} content`);
   readTexts(version.references, `${label} references`);
   readTexts(version.dependencies, `${label} dependencies`);
+  readFlag(version.removed, `${label} removed`);
 }
 
 /** An item's version as stored, read; throws what is wrong with it. */
@@ -77,15 +79,7 @@ function checkItemSignature(value: unknown, label: string): void {
   if (value === null) return;
   const signature = signatureRecord(value, label, ["version", "basis"]);
   checkVersion(signature.version, `${label} version`);
-  checkEntries(signature.basis, `${label} basis`, readText);
-}
-
-function checkRemoval(value: unknown, label: string): void {
-  if (value === null) return;
-  const removal = exactRecord(value, label, ["signature"]);
-  if (removal.signature === null) return;
-  const signatureLabel = `${label} signature`;
-  checkVersion(signatureRecord(removal.signature, signatureLabel, ["version"]).version, `${signatureLabel} version`);
+  checkEntries(signature.basis, `${label} basis`, checkVersion);
 }
 
 function checkCoverage(value: unknown, label: string): void {
@@ -102,11 +96,11 @@ function checkCoverage(value: unknown, label: string): void {
 function checkImpact(value: unknown, label: string): void {
   const impact = signatureRecord(value, label, ["before", "after"]);
   checkVersion(impact.before, `${label} before`);
-  if (impact.after !== null) checkVersion(impact.after, `${label} after`);
+  checkVersion(impact.after, `${label} after`);
 }
 
 function checkItem(workflow: Workflow, register: string, value: unknown, label: string, ids: Set<string>): void {
-  const item = exactRecord(value, label, ["id", "kind", "content", "references", "dependencies", "basis", "signature", "removal"]);
+  const item = exactRecord(value, label, ["id", "kind", "content", "references", "dependencies", "basis", "signature", "removed"]);
   if (typeof item.id !== "string" || item.id.length === 0) throw new InvalidJsonError(`${label} has no id.`);
   if (ids.has(item.id)) throw new InvalidJsonError(`${label} has the id ${item.id}, which another item has.`);
   ids.add(item.id);
@@ -116,9 +110,9 @@ function checkItem(workflow: Workflow, register: string, value: unknown, label: 
   checkContent(item.content, `${label} content`);
   readTexts(item.references, `${label} references`);
   readTexts(item.dependencies, `${label} dependencies`);
-  checkEntries(item.basis, `${label} basis`, readText);
+  checkEntries(item.basis, `${label} basis`, checkVersion);
   checkItemSignature(item.signature, `${label} signature`);
-  checkRemoval(item.removal, `${label} removal`);
+  readFlag(item.removed, `${label} removed`);
 }
 
 function checkMessage(value: unknown, label: string): void {
@@ -155,9 +149,9 @@ function checkThread(workflow: Workflow, value: unknown, label: string): void {
 
 /**
  * A module's or the product level's content, checked: every register is one
- * its workflow defines, every item is of a kind its register holds, and every
- * record has exactly the keys Requireganizer stores. It is returned as
- * given.
+ * its workflow defines, stored as its register kind holds it, every item is
+ * of a kind its register holds, and every record has exactly the keys
+ * Requireganizer stores. It is returned as given.
  */
 function parseContent(workflow: Workflow, value: unknown, label: string): ModuleContent {
   const content = exactRecord(value, label, ["registers", "threads"]);
@@ -166,14 +160,14 @@ function parseContent(workflow: Workflow, value: unknown, label: string): Module
   for (const [register, entry] of Object.entries(content.registers)) {
     if (!workflow.isRegister(register)) throw new InvalidJsonError(`${label} has a register ${JSON.stringify(register)}, which is no register.`);
     const registerLabel = `${label}, ${workflow.register(register).label}`;
-    const stored = exactRecord(entry, registerLabel, ["items", "intake", "coverages", "impacts", "completedAt"]);
+    const stage = workflow.isStage(register);
+    const stored = exactRecord(entry, registerLabel, ["items", "completedAt", ...(stage ? ["intake", "coverages", "impacts"] : [])]);
     checkTime(stored.completedAt, `${registerLabel} completion time`);
     checkList(stored.items, `${registerLabel} item`, (item, itemLabel) => checkItem(workflow, register, item, itemLabel, ids));
-    checkEntries(stored.intake, `${registerLabel} intake of`, checkVersion);
-    checkEntries(stored.coverages, `${registerLabel} coverage of`, checkCoverage);
-    checkEntries(stored.impacts, `${registerLabel} impact on`, checkImpact);
-    if (!workflow.isStage(register) && [stored.intake, stored.coverages, stored.impacts].some((entries) => Object.keys(entries as object).length > 0)) {
-      throw new InvalidJsonError(`${registerLabel} is not a stage, so it takes in no item and holds no coverage or impact.`);
+    if (stage) {
+      checkEntries(stored.intake, `${registerLabel} intake of`, checkVersion);
+      checkEntries(stored.coverages, `${registerLabel} coverage of`, checkCoverage);
+      checkEntries(stored.impacts, `${registerLabel} impact on`, checkImpact);
     }
   }
   checkList(content.threads, `${label} thread`, (thread, threadLabel) => checkThread(workflow, thread, threadLabel));

@@ -12,6 +12,7 @@ import {
   type ModuleState,
   type ProjectState,
   type RegisterContent,
+  type StageContent,
   type StoredItem,
 } from "./projectState";
 
@@ -287,9 +288,9 @@ export class PieceStore {
   }
 
   /** A register's piece, read: its content, with the addresses of its items' pieces, in its order, in place of its items. */
-  registerAt(address: Address): Omit<RegisterContent, "items"> & { items: Address[] } {
+  registerAt(address: Address): (Omit<RegisterContent, "items"> | Omit<StageContent, "items">) & { items: Address[] } {
     const node = this.read(address);
-    return { ...(node as unknown as Omit<RegisterContent, "items">), items: textsOf(node.items) };
+    return { ...(node as unknown as Omit<RegisterContent, "items"> | Omit<StageContent, "items">), items: textsOf(node.items) };
   }
 
   /**

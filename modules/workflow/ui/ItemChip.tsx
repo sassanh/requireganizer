@@ -54,7 +54,7 @@ function ItemPreview({ item, change }: { item: NamedItem; change: OutOfDateCause
       {change != null && <VersionDiff kind={item.kind} signed={change.from} current={change.to} caption="Since the version referenced here" />}
       <WrittenText text={item.text} />
       <Typography variant="caption">
-        {item.labels.register} · {item.approved ? "Approved" : item.phase === "removed" ? "Removed" : item.signable ? "Signable" : "Not approved"}
+        {item.labels.register} · {item.approved ? "Approved" : item.removed ? "Removed" : item.signable ? "Signable" : "Not approved"}
       </Typography>
     </Stack>
   );

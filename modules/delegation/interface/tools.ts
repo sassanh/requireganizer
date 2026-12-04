@@ -21,13 +21,13 @@ import {
   NOT_APPROVED_REASON_LABELS,
   parseUnitId,
   REGISTER_PROGRESS_LABELS,
-  removalRevision,
   revisionOf,
   type Scope,
   signerLabel,
   type Thread,
   type ThreadAnswer,
   type ThreadMessage,
+  versionIn,
   waitsForSpecOwner,
 } from "workflow";
 
@@ -137,7 +137,7 @@ function registerNamed(store: Store, name: unknown): string {
   return name;
 }
 
-/** A version as an agent reads it: its text and marks as the page shows them, and its fields and links, each item it names or mentions named as agents name items. */
+/** A version as an agent reads it: its text and marks as the page shows them, its fields and links, each item it names or mentions named as agents name items, and whether it is removed. */
 function versionView(store: Store, fingerprints: FingerprintIndex, kind: string | null, version: ItemVersion): Record<string, unknown> {
   const fields = kind == null
     ? version.content
@@ -155,6 +155,7 @@ function versionView(store: Store, fingerprints: FingerprintIndex, kind: string 
     fields,
     references: version.references.map((id) => fingerprints.nameOf(id)),
     dependencies: version.dependencies.map((id) => fingerprints.nameOf(id)),
+    ...(version.removed ? { removed: true } : {}),
   };
 }
 
@@ -162,19 +163,21 @@ function versionView(store: Store, fingerprints: FingerprintIndex, kind: string 
 function itemView(store: Store, fingerprints: FingerprintIndex, id: string): Record<string, unknown> {
   const state = store.itemState(id)!;
   const now = versionView(store, fingerprints, state.itemKind, state.version);
-  const signed = state.signature == null ? null : versionView(store, fingerprints, state.itemKind, state.signature.version);
   const sinceSigned: Record<string, unknown> = {};
-  if (signed != null && !state.signatureCounts) {
+  if (state.signature != null && !state.signatureCounts) {
+    const signed = versionView(store, fingerprints, state.itemKind, state.signature.version);
     for (const key of ["text", "fields", "references", "dependencies"] as const) {
       if (JSON.stringify(signed[key]) !== JSON.stringify(now[key])) sinceSigned[key] = signed[key];
     }
+    if (state.signature.version.scope !== state.version.scope) sinceSigned.scope = state.signature.version.scope;
+    if (state.signature.version.removed !== state.version.removed) sinceSigned.removed = state.signature.version.removed;
   }
   const dependents = store.dependentsOutOfDate(id);
   return {
     code: state.code,
     fingerprint: fingerprints.nameOf(id).fingerprint,
     kind: state.itemKind,
-    ...(state.phase === "active" ? {} : { removal: state.phase === "removed" ? "removed, waiting for impacts" : "proposed" }),
+    ...(state.removed ? { removed: true } : {}),
     approved: state.approved,
     ...(state.approved ? {} : { notApprovedBecause: state.reasons.map((reason) => NOT_APPROVED_REASON_LABELS[reason]) }),
     ...now,
@@ -303,13 +306,13 @@ function coverageAndImpactViews(store: Store, fingerprints: FingerprintIndex, re
     ...(coverage.openThread == null ? {} : { openThreadId: coverage.openThread.id }),
   }));
   const impacts = store.impactStates(register).map((impact) => {
-    const kind = store.locate(impact.itemId)?.item.kind ?? null;
+    const kind = store.findLinked(impact.itemId)?.kind ?? null;
     return {
       ...unitView(fingerprints, impact.unitId),
       approved: impact.approved,
       ...(impact.approved ? {} : { notApprovedBecause: impact.reasons.map((reason) => NOT_APPROVED_REASON_LABELS[reason]) }),
       before: versionView(store, fingerprints, kind, impact.before),
-      after: impact.after == null ? "removed" : versionView(store, fingerprints, kind, impact.after),
+      after: versionView(store, fingerprints, kind, impact.after),
       ...(impact.openThread == null ? {} : { openThreadId: impact.openThread.id }),
     };
   });
@@ -727,36 +730,27 @@ function codesNow(store: Store): Map<string, string> {
 }
 
 /**
- * An item a write or a reorder leaves, as its reply names it: by the code it
- * had before, with the code it has now where that moved, and the fingerprint
- * it goes by now.
+ * An item a write or a reorder names, as its reply names it: by the code it
+ * had before, with its code now where that moved, or that it is out of its
+ * register once removed; and by the fingerprint it goes by now, while the
+ * project keeps it.
  */
-function leftNamed(fingerprints: FingerprintIndex, itemId: string, codeBefore: string | undefined): string {
-  const now = fingerprints.nameOf(itemId);
-  const code = codeBefore == null || codeBefore === now.shownAs ? now.shownAs : `${codeBefore} → ${now.shownAs}`;
-  return `${code} (fingerprint ${now.fingerprint})`;
+function leftNamed(store: Store, fingerprints: FingerprintIndex, itemId: string, codeBefore: string | undefined): string {
+  const { shownAs, fingerprint } = fingerprints.nameOf(itemId);
+  const left = store.holderOf(itemId) == null;
+  const code = left || codeBefore == null || codeBefore === shownAs ? (codeBefore ?? shownAs) : `${codeBefore} → ${shownAs}`;
+  const notes = [...(left ? ["removed, out of its register"] : []), ...(fingerprint == null ? [] : [`fingerprint ${fingerprint}`])];
+  return `${code} (${notes.join("; ")})`;
 }
 
-/**
- * What a write did, each item it leaves named as `leftNamed` names it, and
- * each it deleted by the code it had; and every other item whose code the
- * write moved, which goes by a new fingerprint.
- */
+/** What a write did, each item it names as `leftNamed` names it. */
 function outcomeLines(store: Store, fingerprints: FingerprintIndex, outcome: ChangeOutcome, codesBefore: ReadonlyMap<string, string>): string[] {
-  const named = (ids: readonly string[]) => ids.map((id) => leftNamed(fingerprints, id, codesBefore.get(id))).join(", ");
-  const listed = new Set(Object.values(outcome).flat());
-  const moved = [...codesBefore].flatMap(([id, code]) => {
-    const now = store.codeOf(id);
-    return listed.has(id) || now == null || now === code ? [] : [id];
-  });
+  const named = (ids: readonly string[]) => ids.map((id) => leftNamed(store, fingerprints, id, codesBefore.get(id))).join(", ");
   return [
     ...(outcome.added.length === 0 ? [] : [`Added: ${named(outcome.added)}.`]),
     ...(outcome.changed.length === 0 ? [] : [`Changed: ${named(outcome.changed)}.`]),
-    ...(outcome.removalWithdrawn.length === 0 ? [] : [`Removal withdrawn: ${named(outcome.removalWithdrawn)}.`]),
-    ...(outcome.proposedForRemoval.length === 0 ? [] : [`Proposed for removal, waiting for the spec owner's signature: ${named(outcome.proposedForRemoval)}.`]),
-    ...(outcome.deleted.length === 0 ? [] : [`Removed at once, never signed: ${outcome.deleted.map((id) => codesBefore.get(id)).join(", ")}.`]),
+    ...(outcome.removed.length === 0 ? [] : [`Removed: ${named(outcome.removed)}.`]),
     ...(outcome.unchanged.length === 0 ? [] : [`Left as they were, since nothing in them changed: ${named(outcome.unchanged)}.`]),
-    ...(moved.length === 0 ? [] : [`Moved by this write: ${named(moved)}.`]),
   ];
 }
 
@@ -821,24 +815,30 @@ function registersChangedBy(store: Store, changes: readonly ItemChange[]): strin
   }))];
 }
 
-/** Each item a write is about to change or remove, with its kind and version now. */
+/** Each item a write is about to change or remove, by id, with its kind and its version now. */
 function versionsBefore(store: Store, changes: readonly ItemChange[]): Map<string, { kind: string; version: ItemVersion }> {
   return new Map(changes.flatMap((change) => {
     if (change.type === "add") return [];
-    const located = store.findLinked(change.item);
-    const kind = store.locate(change.item)?.item.kind;
-    return located == null || kind == null ? [] : [[change.item, { kind, version: located.version }] as const];
+    const linked = store.findLinked(change.item);
+    return linked == null ? [] : [[change.item, { kind: linked.kind, version: linked.version }] as const];
   }));
 }
 
-/** The item changes a write made, each item with its version before and after. */
+/**
+ * The item changes a write made, each item with its version before, none for
+ * one it added, and after: an item it removed as read before, now removed,
+ * since the project may have let it go once nothing names it.
+ */
 function changesMade(store: Store, outcome: ChangeOutcome, before: ReadonlyMap<string, { kind: string; version: ItemVersion }>): ReplyChange[] {
-  const now = (itemId: string) => store.findLinked(itemId)?.version ?? null;
-  return [
-    ...outcome.added.map((itemId) => ({ itemId, kind: store.locate(itemId)?.item.kind ?? "", before: null, after: now(itemId) })),
-    ...[...outcome.changed, ...outcome.removalWithdrawn].map((itemId) => ({ itemId, kind: before.get(itemId)?.kind ?? "", before: before.get(itemId)?.version ?? null, after: now(itemId) })),
-    ...[...outcome.proposedForRemoval, ...outcome.deleted].map((itemId) => ({ itemId, kind: before.get(itemId)?.kind ?? "", before: before.get(itemId)?.version ?? null, after: null })),
-  ];
+  const now = (itemId: string): ReplyChange => {
+    const linked = store.findLinked(itemId)!;
+    return { itemId, kind: linked.kind, before: before.get(itemId)?.version ?? null, after: linked.version };
+  };
+  const removed = (itemId: string): ReplyChange => {
+    const { kind, version } = before.get(itemId)!;
+    return { itemId, kind, before: version, after: versionIn(version.scope, { ...version, removed: true }) };
+  };
+  return [...outcome.added.map(now), ...outcome.changed.map(now), ...outcome.removed.map(removed)];
 }
 
 const workflowStateTool: AgentTool = {
@@ -1056,7 +1056,7 @@ const writeTool: AgentTool = {
   description: {
     name: "write_items",
     description:
-      `Write, change and remove items of any registers that are not closed stages, of the module or the product level the call works on, all or none, following the published rules of each kind of item, from get_register_rules. Name each item by its fingerprint, as a tool gives it, whichever module or the product level holds it. An item missing a required field, referencing none of a kind it must reference, or breaking a rule of its kind (such as a name another item already has, a value of the wrong type, or an operation a step does not offer), is refused with each problem; the rules are checked once all the changes are applied, so their order does not matter. One write never changes a stage together with a stage that builds on it: change the earlier stage, and the later one once the earlier is complete again. Name an item this write adds, wherever a fingerprint goes, as "change:N", N being the place of its add change among the changes, counting from 1, so one write can add items that name each other. An added or changed item rests on the current versions of what it references and depends on; an item changed to exactly what it was stays as it was. Removing a signed item proposes its removal, which the spec owner signs; an item never signed is removed at once. Changing an item proposed for removal withdraws the removal, even when the change leaves it exactly as it was. A reference links to an item of a stage this stage builds on; a dependency links to an item the register kind of its register lets it depend on, as get_register_rules publishes in the shared rules, of any module or the product level. The reply names each item the write added, changed or left, and each whose code it moved, by its code and the fingerprint it goes by now, so you can go on naming them without reading them again. Pass answers to reply, with findings, to the threads assigned to you that these changes answer, and pointTo to point the spec owner to a set of items, coverages and impacts that need them. Only the spec owner signs and resolves threads. ${FINGERPRINT_RULE}`,
+      `Write, change and remove items of any registers that are not closed stages, of the module or the product level the call works on, all or none, following the published rules of each kind of item, from get_register_rules. Name each item by its fingerprint, as a tool gives it, whichever module or the product level holds it. An item missing a required field, referencing none of a kind it must reference, or breaking a rule of its kind (such as a name another item already has, a value of the wrong type, or an operation a step does not offer), is refused with each problem; the rules are checked once all the changes are applied, so their order does not matter. One write never changes a stage together with a stage that builds on it: change the earlier stage, and the later one once the earlier is complete again. Name an item this write adds, wherever a fingerprint goes, as "change:N", N being the place of its add change among the changes, counting from 1, so one write can add items that name each other. An added or changed item rests on the current versions of what it references and depends on; an item changed to exactly what it was stays as it was. Removing an item marks it as removed, a change the spec owner signs like any other: a signed item keeps its place and code until its removal is signed, and an item never signed leaves its register at once. A removed item is neither changed nor removed again. A reference links to an item of a stage this stage builds on; a dependency links to an item the register kind of its register lets it depend on, as get_register_rules publishes in the shared rules, of any module or the product level. The reply names each item the write added, changed, removed or left, by its code and the fingerprint it goes by now, so you can go on naming them without reading them again. Pass answers to reply, with findings, to the threads assigned to you that these changes answer, and pointTo to point the spec owner to a set of items, coverages and impacts that need them. Only the spec owner signs and resolves threads. ${FINGERPRINT_RULE}`,
     inputSchema: {
       type: "object",
       properties: {
@@ -1110,21 +1110,8 @@ const writeTool: AgentTool = {
     const before = versionsBefore(store, changes);
     const replies = answers.map(({ findings, choices, proposal, ...answer }) => ({ ...answer, annotations: replyAnnotation({ agentId: agent.id, ...markOwnWork(store, desk, agent.id, { findings, choices, proposal }) }) }));
     const outcome = store.writeItems(changes, replies.length === 0 ? null : { answers: replies, author: { kind: "agent", name: agent.label } });
-    desk.noteWritten(
-      agent.id,
-      [
-        ...[...outcome.added, ...outcome.changed, ...outcome.removalWithdrawn].flatMap((itemId) => {
-          const version = store.findLinked(itemId)?.version;
-          return version == null ? [] : [{ itemId, revision: revisionOf(version) }];
-        }),
-        // A proposed removal is written as the removal of the version it removes.
-        ...outcome.proposedForRemoval.flatMap((itemId) => {
-          const version = store.findLinked(itemId)?.version;
-          return version == null ? [] : [{ itemId, revision: removalRevision(version) }];
-        }),
-      ],
-    );
     const made = changesMade(store, outcome, before);
+    desk.noteWritten(agent.id, made.map(({ itemId, after }) => ({ itemId, revision: revisionOf(after) })));
     for (const { threadId } of answers) {
       const reply = store.threads.find(({ id }) => id === threadId)?.messages.at(-1);
       if (reply != null) desk.noteReplyChanges(reply.id, made);
@@ -1148,7 +1135,7 @@ const reorderTool: AgentTool = {
   description: {
     name: "reorder_items",
     description:
-      "Put the items of one register that is not a closed stage in the order the page shows them, all or none. Name every item the register holds, by its fingerprint, once each, in the order you want, including one proposed for removal or waiting for impacts; get_items lists them. Reordering changes no item's fields, references, dependencies, version or signature, and needs no signature. Codes are positions, so a moved item may get another code, and with it another fingerprint: the reply names each item whose code changed, with the fingerprint it goes by now.",
+      "Put the items of one register that is not a closed stage in the order the page shows them, all or none. Name every item the register holds, by its fingerprint, once each, in the order you want, including a removed item that keeps its place until its removal is signed; get_items lists them. Reordering changes no item's fields, references, dependencies, version or signature, and needs no signature. Codes are positions, so a moved item may get another code, and with it another fingerprint: the reply names each item whose code changed, with the fingerprint it goes by now.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1175,7 +1162,7 @@ const reorderTool: AgentTool = {
     if (!outcome.reordered) return `${label} is already in that order.`;
     return outcome.recoded.length === 0
       ? `Reordered ${label}. No codes moved.`
-      : `Reordered ${label}. Codes moved: ${outcome.recoded.map(({ id, before }) => leftNamed(fingerprints, id, before)).join(", ")}.`;
+      : `Reordered ${label}. Codes moved: ${outcome.recoded.map(({ id, before }) => leftNamed(store, fingerprints, id, before)).join(", ")}.`;
   },
 };
 

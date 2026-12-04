@@ -32,11 +32,11 @@ A stage is open while every stage it builds on, directly or through other stages
 
 ## Signatures
 
-A signature covers the exact version it was given for: an item's content, references and dependencies; a coverage's item and the items referencing it; an impact's item version or its removal. It records who gave it. An item, coverage or impact is approved while a signature on it counts, no thread on it is open, and, for an item, it is neither out of date nor proposed for removal.
+A signature covers the exact version it was given for: an item's scope, content, references and dependencies, and whether it is removed; a coverage's item and the items referencing it; an impact's item version. It records who gave it. An item, coverage or impact is approved while a signature on it counts, no thread on it is open, and, for an item, it is not out of date.
 
-An item, a proposed removal, a coverage or an impact is signable while its register is not a closed stage, no preview is shown, and a signature would record something new: no signature on it counts or, for an item, it rests on an older version of an item it references or depends on. A signature is offered only on what is signable.
+An item, a coverage or an impact is signable while its register is not a closed stage, no preview is shown, and a signature would record something new: no signature on it counts or, for an item, it rests on an older version of an item it references or depends on. A signature is offered only on what is signable.
 
-Removing a signed item proposes its removal, which is signable; an item never signed is removed at once. An item changed since its last signature, or proposed for removal, can be returned to the signed version.
+Removing an item and moving it to another scope are changes like any other. A removed signed item stays in its place, with its code, until its removal is signed; then it leaves its register, as an item never signed does at once. A removed item, and each version an item rests on, is kept while anything in the project references, depends on, mentions or rests on it. An item changed since its last signature can be returned to the signed version, moving back to the scope it was signed in.
 
 ## Dependencies
 

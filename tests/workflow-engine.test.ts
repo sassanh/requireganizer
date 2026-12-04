@@ -97,7 +97,7 @@ describe("workflow engine", () => {
     assert.deepEqual(store.dependenciesOf(store.locate(added)!.item), []);
   });
 
-  it("asks a reference rule only of the items it applies to, and counts no item whose removal is signed toward it", () => {
+  it("asks a reference rule only of the items it applies to, and counts no removed item toward it", () => {
     const store = Store.create({});
     specified(store);
     const feature = itemOf(store, "features-and-target-users", "FEA-01");
@@ -162,12 +162,12 @@ describe("workflow engine", () => {
     signAll(store, "needs");
     const impactsOf = (register: string) => store.impactStates(register).map(({ itemId }) => itemId);
 
-    // A removal signed while Needs holds an item waits for Needs' impact on it.
+    // Needs, which holds an item, asks for an impact on the removal.
     store.writeItems([{ type: "remove", item: unreferenced }]);
     signAll(store, "features-and-target-users");
     assert.deepEqual(impactsOf("needs"), [unreferenced]);
 
-    // Once Needs holds no item, it asks for no impact, and the removed feature leaves.
+    // Once Needs holds no item, it asks for no impact, and the removed feature has left its register.
     store.writeItems([{ type: "remove", item: itemOf(store, "needs", "US-01") }]);
     signAll(store, "needs");
     assert.equal(store.locate(unreferenced), null);

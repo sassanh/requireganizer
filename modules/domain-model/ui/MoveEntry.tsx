@@ -24,7 +24,7 @@ const MoveEntry = observer(function MoveEntry({ unitId }: { unitId: string }) {
   const { modules } = useProject();
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const located = module.locate(unitId);
-  if (located == null || located.item.removal != null || !movable(located.item.kind)) return null;
+  if (located == null || located.item.removed || !movable(located.item.kind)) return null;
   const targets = module.reader.level === ScopeLevel.Module ? [{ id: PRODUCT_LEVEL_ID, label: "To the whole product" }] : modules.map(({ id, name }) => ({ id, label: `Into ${name}` }));
   if (targets.length === 0 || module.reader.productLevel == null) return null;
   const move = (scope: string) => {

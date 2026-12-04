@@ -1,7 +1,7 @@
-import { createProjectStore } from "modules";
-import type { SignatureRecord, Thread } from "workflow";
+import { createProjectStore, PRODUCT_LEVEL_ID, workflowOf } from "modules";
+import { letGoOfUnnamed, type SignatureRecord, type Thread, type Workflow } from "workflow";
 
-import { type ModuleContent, type ProjectState, serializeProject, type RegisterContent } from "./projectState";
+import { type ModuleContent, type ProjectState, type RegisterContent, serializeProject, type StageContent } from "./projectState";
 
 /** What an export holds besides the product level, every module and their items. */
 export interface ExportOptions {
@@ -59,44 +59,26 @@ function exportedSignatures<Signature extends SignatureRecord>(
 
 /**
  * A register with every signature it records as the export holds it: on its
- * items, on their removals, on its coverages and on its impacts. Without
- * signatures, an item is unsigned; removed items are already left out.
+ * items and, for a stage, on its coverages and on its impacts. Without
+ * signatures, an item is unsigned, so a removed item has left its register.
  */
-function exportedRegister(register: RegisterContent, option: ExportOptions["signatures"]): RegisterContent {
+function exportedRegister(workflow: Workflow, id: string, register: RegisterContent | StageContent, option: ExportOptions["signatures"]): RegisterContent | StageContent {
   if (option === "with times") return register;
-  const signed = <Signature extends SignatureRecord>(signature: Signature | null): Signature | null =>
-    signature == null ? null : exportedSignature(signature, option);
   return {
     ...register,
-    items: register.items.map((item) => ({
-      ...item,
-      signature: signed(item.signature),
-      removal: item.removal == null ? null : { ...item.removal, signature: signed(item.removal.signature) },
-    })),
-    coverages: exportedSignatures(register.coverages, option),
-    impacts: exportedSignatures(register.impacts, option),
+    items: register.items.map((item) => ({ ...item, signature: item.signature == null ? null : exportedSignature(item.signature, option) })),
+    ...(workflow.storedAsStage<RegisterContent, StageContent>(id, register) ? { coverages: exportedSignatures(register.coverages, option), impacts: exportedSignatures(register.impacts, option) } : {}),
     // An export without signature times holds no time the register became complete either.
     completedAt: null,
   };
 }
 
-/**
- * Without signatures a signed removal could only come back as a proposed
- * one, so items whose removal is signed leave the export the way they leave
- * the project once their removal settles.
- */
-function withoutRemovedItems(state: ProjectState): ProjectState {
-  const store = createProjectStore(state, []);
-  for (const scope of store.allScopes) scope.deleteRemovedItems();
-  return store.state;
-}
-
-/** The content of a module or of the product level as the export holds it. */
-function exportedContent(content: ModuleContent, options: ExportOptions): ModuleContent {
+/** The content of the product level or of a module, by its id, as the export holds it. */
+function exportedContent(id: string, content: ModuleContent, options: ExportOptions): ModuleContent {
   return {
     ...content,
     registers: Object.fromEntries(
-      Object.entries(content.registers).map(([register, stored]) => [register, exportedRegister(stored, options.signatures)]),
+      Object.entries(content.registers).map(([register, stored]) => [register, exportedRegister(workflowOf(id), register, stored, options.signatures)]),
     ),
     threads: exportedThreads(content.threads, options.threads),
   };
@@ -108,11 +90,16 @@ function exportedContent(content: ModuleContent, options: ExportOptions): Module
  * exports with the same options differ only where the project did. It
  * never holds the history or restore points, which are not part of a state.
  */
-export function buildExport(stored: ProjectState, options: ExportOptions): string {
-  const state = options.signatures === "none" ? withoutRemovedItems(stored) : stored;
-  return serializeProject({
-    ...state,
-    productLevel: exportedContent(state.productLevel, options),
-    modules: state.modules.map((module) => ({ ...module, content: exportedContent(module.content, options) })),
-  });
+export function buildExport(state: ProjectState, options: ExportOptions): string {
+  const exported = createProjectStore(
+    {
+      ...state,
+      productLevel: exportedContent(PRODUCT_LEVEL_ID, state.productLevel, options),
+      modules: state.modules.map((module) => ({ ...module, content: exportedContent(module.id, module.content, options) })),
+    },
+    [],
+  );
+  // A removed item that left its register, such as every removed one once signatures are left out, is held only while something names it.
+  letGoOfUnnamed(exported.heldScopes);
+  return serializeProject(exported.state);
 }

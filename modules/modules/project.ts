@@ -4,7 +4,7 @@ import { type ModuleContent, type ProjectState, sharedWith } from "storage";
 import { PRODUCT_LEVEL_WORKFLOW, type Store, storeModelOf, WORKFLOW } from "store";
 import { type ProjectScope, type ScopeProject, ScopeLevel, scopeProject } from "workflow";
 
-import { isOpenable, PRODUCT_LEVEL_ID, PRODUCT_LEVEL_LINKED_NAME } from "./productLevel";
+import { isOpenable, PRODUCT_LEVEL_ID, PRODUCT_LEVEL_LINKED_NAME, scopeDisplayName } from "./productLevel";
 import { assertModuleNameAvailable, LEGACY_MODULE_ID, listedModules, normalizeModuleName, visibleModules, visibleModuleWithId } from "./registry";
 
 /** A module of the project, its content following the workflow every module follows. */
@@ -17,6 +17,11 @@ const ModuleModel = types.model("Module", {
 });
 
 type ModuleNode = Instance<typeof ModuleModel>;
+
+/** The product level and every module of a project, archived ones included. */
+function heldContents(project: { productLevel: Store; modules: readonly { content: Store }[] }): Store[] {
+  return [project.productLevel, ...project.modules.map(({ content }) => content)];
+}
 
 /** What a project store is made with besides its state. */
 interface ProjectEnvironment {
@@ -40,16 +45,19 @@ const ProjectModel = types
   })
   .views(
     (self): ScopeProject =>
-      scopeProject(
-        () =>
+      scopeProject({
+        scopes: () =>
           self.modulesEnabled
             ? [
                 { id: PRODUCT_LEVEL_ID, name: PRODUCT_LEVEL_LINKED_NAME, level: ScopeLevel.Product, scope: self.productLevel },
                 ...listedModules(self).map((module): ProjectScope => ({ id: module.id, name: module.name, level: ScopeLevel.Module, scope: module.content })),
               ]
             : [],
-        () => getEnv<ProjectEnvironment>(self).inPreview,
-      ),
+        scopeIdOf: (scope) => (Object.is(scope, self.productLevel) ? PRODUCT_LEVEL_ID : (self.modules.find(({ content }) => Object.is(content, scope))?.id ?? null)),
+        displayNameOf: (id) => scopeDisplayName(self, id),
+        heldScopes: () => heldContents(self),
+        inPreview: () => getEnv<ProjectEnvironment>(self).inPreview,
+      }),
   )
   .views((self) => {
     /** The product level by `PRODUCT_LEVEL_ID`, or a visible module by its id; null for an id that names neither. */
@@ -63,7 +71,7 @@ const ProjectModel = types
       },
       /** The product level and every module, archived ones included. */
       get allScopes(): Store[] {
-        return [self.productLevel, ...self.modules.map(({ content }) => content)];
+        return heldContents(self);
       },
       scopeWithId,
       openableScope,

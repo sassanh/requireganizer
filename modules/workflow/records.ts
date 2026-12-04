@@ -54,20 +54,34 @@ export function isFieldValue(value: unknown): value is FieldValue {
   return typeof value === "object" && Object.values(value as Record<string, unknown>).every(isFieldValue);
 }
 
-/** What an item states and links to: everything a signature on it covers. */
+/** What a signature on an item covers: the scope holding it, by the id its project gives it, or null for a scope of no project; what it states; what it links to; and whether it is removed. */
 export interface ItemVersion {
+  scope: string | null;
   content: ItemContent;
   references: readonly string[];
   dependencies: readonly string[];
+  removed: boolean;
 }
 
-/** The hash of an item version, as a basis or a signature records it. */
+/** The version of each item an item references or depends on, by id, that it rests on. */
+export type Basis = Readonly<Record<string, ItemVersion>>;
+
+/** Each version's revision once worked out: a stored version is the same object for as long as it is unchanged. */
+const revisions = new WeakMap<ItemVersion, string>();
+
+/** The hash of an item version, as a signature records it and a basis is compared by. */
 export function revisionOf(version: ItemVersion): string {
-  return fingerprint({
+  const known = revisions.get(version);
+  if (known != null) return known;
+  const revision = fingerprint({
+    scope: version.scope,
     content: version.content,
     references: version.references,
     dependencies: version.dependencies,
+    removed: version.removed,
   });
+  revisions.set(version, revision);
+  return revision;
 }
 
 /** How many hex characters an item's fingerprint has: 64 bits, so that two items of a project all but never share one. */
@@ -75,25 +89,14 @@ const ITEM_FINGERPRINT_LENGTH = 16;
 
 const ITEM_FINGERPRINT_PATTERN = new RegExp(`^[0-9a-f]{${ITEM_FINGERPRINT_LENGTH}}$`);
 
-/** An item that is there, as its fingerprint takes it: its scope, by the id its project gives it, or null while the project lists no scopes and has one alone; its code; and its version. */
-export interface FingerprintedPlace {
-  scopeId: string | null;
-  code: string;
-  version: ItemVersion;
-}
-
 /**
- * The fingerprint agents name an item by: the hash of its id, its scope, its
- * code and its revision. It names the item only while the item is exactly as
- * it was read, in the same place, saying the same.
+ * The fingerprint agents name an item by: the hash of its id, its code,
+ * null once it has left its register, and its revision. It names the item
+ * only while the item is exactly as it was read, at the same code, saying the
+ * same in the same scope.
  */
-export function itemFingerprint(id: string, place: FingerprintedPlace): string {
-  return fingerprint({ scope: place.scopeId, id, code: place.code, revision: revisionOf(place.version) }).slice(0, ITEM_FINGERPRINT_LENGTH);
-}
-
-/** The fingerprint agents name an item that is gone by: its removed revision, by its id alone. */
-export function goneItemFingerprint(id: string): string {
-  return removedRevision(id).slice(0, ITEM_FINGERPRINT_LENGTH);
+export function itemFingerprint(id: string, code: string | null, version: ItemVersion): string {
+  return fingerprint({ id, code, revision: revisionOf(version) }).slice(0, ITEM_FINGERPRINT_LENGTH);
 }
 
 /** Whether a text has the shape of an item's fingerprint, whether or not an item goes by it. */
@@ -124,17 +127,7 @@ export interface SignatureRecord {
 /** A signature on an item: the version shown, and the versions of what it links to that it rests on. */
 export interface ItemSignature extends SignatureRecord {
   version: ItemVersion;
-  basis: Readonly<Record<string, string>>;
-}
-
-/** A signature on the removal of an item, given for the version removed. */
-export interface RemovalSignature extends SignatureRecord {
-  version: ItemVersion;
-}
-
-/** A proposed removal, signed or not. */
-export interface Removal {
-  signature: RemovalSignature | null;
+  basis: Basis;
 }
 
 /** A signature on a coverage: the covered item and the items referencing it, as shown. */
@@ -143,20 +136,10 @@ export interface CoverageSignature extends SignatureRecord {
   referencing: { id: string; version: ItemVersion }[];
 }
 
-/** A signature on an impact: the item's version as taken in before, and as it is now or null once removed. */
+/** A signature on an impact: the item's version as the stage took it in before, and as it was when signed. */
 export interface ImpactSignature extends SignatureRecord {
   before: ItemVersion;
-  after: ItemVersion | null;
-}
-
-/** The revision an impact's signature covers for a removed item. */
-export function removedRevision(itemId: string): string {
-  return fingerprint({ removed: itemId });
-}
-
-/** The revision a removal's signature covers. */
-export function removalRevision(version: ItemVersion): string {
-  return fingerprint({ removal: revisionOf(version) });
+  after: ItemVersion;
 }
 
 export function signerLabel(signer: Signer): string {

@@ -34,7 +34,7 @@ import { type FieldDefinition, itemsFields, referenceRuleCondition } from "../de
 import { type CoverageState, type ImpactState, type ItemState, markedName, type OutOfDateCause, type UnitState, type WorkflowModule } from "../module";
 import { revisionOf, textValue, type ItemVersion } from "../records";
 import { inListOrder, mentionMarkup, type Thread } from "../threads";
-import { SIGNABLE_CATEGORY_LABELS, REGISTER_PROGRESS_LABELS, threadPlace, unitInPlaceOf } from "../units";
+import { NotApprovedReason, SIGNABLE_CATEGORY_LABELS, REGISTER_PROGRESS_LABELS, threadPlace, unitInPlaceOf } from "../units";
 import { type MessagePlace, perform, type RemovedUnitMark, type RevealRequest, shownWithRemoved, type ThreadMark, useWorkflowNavigation, useWorkflowView } from "./context";
 import CountedLabel from "./CountedLabel";
 import { FrameSchedule, FrameScheduleProvider } from "./frameSchedule";
@@ -147,9 +147,6 @@ const ItemCard = observer(function ItemCard({ state, controls }: { state: ItemSt
   const unreferenced = preview == null ? module.stagesNotReferencing(state.itemId) : [];
   const signed = state.signature?.version ?? null;
   const changedSinceSigned = signed != null && revisionOf(signed) !== state.revision;
-  const removed = state.phase === "removed";
-  const waitingImpacts =
-    removed && preview == null ? workflow.registerIds.filter((register) => module.impactStates(register).some(({ itemId }) => itemId === state.itemId)) : [];
   return (
     <UnitFrame
       unitId={state.unitId}
@@ -161,30 +158,30 @@ const ItemCard = observer(function ItemCard({ state, controls }: { state: ItemSt
       }
       labels={<ChoiceChips kind={state.itemKind} version={state.version} />}
       approved={state.approved}
-      reasons={removed ? [] : state.reasons}
-      reasonNotes={state.outOfDateCauses.length === 0 ? {} : { "out-of-date": <CauseLines causes={state.outOfDateCauses} /> }}
-      signLabel={state.phase === "proposed-removal" ? "Sign removal" : state.outOfDate && state.signatureCounts ? "Sign as it is" : "Sign"}
+      reasons={state.reasons}
+      reasonNotes={state.outOfDateCauses.length === 0 ? {} : { [NotApprovedReason.OutOfDate]: <CauseLines causes={state.outOfDateCauses} /> }}
+      signLabel={state.removed ? "Sign removal" : state.outOfDate && state.signatureCounts ? "Sign as it is" : "Sign"}
       editable={controls.editable}
       onOpenThread={(anchor) => controls.openThread(state.unitId, anchor)}
       onSign={() => controls.sign(state.unitId)}
       actions={
-        controls.editable && !removed && (
+        controls.editable && (
           <>
-            {state.phase === "active" && (
+            {!state.removed && (
               <ActionTooltip name="Edit">
                 <Button size="small" startIcon={<Edit />} onClick={() => controls.edit(state.itemId)}>
                   Edit
                 </Button>
               </ActionTooltip>
             )}
-            {state.phase === "active" && (
+            {!state.removed && (
               <ActionTooltip name="Remove">
                 <Button size="small" startIcon={<Delete />} onClick={() => void perform(() => module.writeItems([{ type: "remove", item: state.itemId }]), "The item could not be removed.")}>
                   Remove
                 </Button>
               </ActionTooltip>
             )}
-            {state.signature != null && (changedSinceSigned || state.phase === "proposed-removal") && (
+            {changedSinceSigned && (
               <Button size="small" startIcon={<Restore />} onClick={() => void perform(() => module.restoreSigned(state.itemId), "The signed version could not be restored.")}>
                 Return to the signed version
               </Button>
@@ -193,19 +190,13 @@ const ItemCard = observer(function ItemCard({ state, controls }: { state: ItemSt
         )
       }
     >
-      {state.phase === "proposed-removal" && (
+      {state.removed && (
         <Alert
           severity={signable ? "warning" : "info"}
           icon={signable ? undefined : false}
           sx={signable ? { mb: 1 } : { mb: 1, bgcolor: "action.hover", color: "text.secondary" }}
         >
-          Proposed for removal: signing removes it.
-        </Alert>
-      )}
-      {removed && (
-        <Alert severity="info" sx={{ mb: 1 }}>
-          Removed. It leaves the register once every impact on its removal is signed
-          {waitingImpacts.length > 0 ? `, in ${wordList(waitingImpacts.map((register) => workflow.register(register).label), "and")}` : ""}.
+          Removed: signing its removal takes it out of the register.
         </Alert>
       )}
       <Fields kind={state.itemKind} version={state.version} choices={false} />
@@ -232,9 +223,7 @@ const ItemCard = observer(function ItemCard({ state, controls }: { state: ItemSt
         ) : (
           <>
             <SignatureLine signature={state.signature} counts={state.signatureCounts} />
-            {state.phase === "active" && changedSinceSigned && (
-              <VersionDiff kind={state.itemKind} signed={signed} current={state.version} />
-            )}
+            {changedSinceSigned && <VersionDiff kind={state.itemKind} signed={signed} current={state.version} />}
           </>
         )}
       </Box>
@@ -308,17 +297,18 @@ const CoverageCard = observer(function CoverageCard({ state, controls }: { state
 
 const ImpactCard = observer(function ImpactCard({ state, controls }: { state: ImpactState; controls: CardControls }) {
   const { module, workflow } = useWorkflowView();
-  const kind = module.locate(state.itemId)?.item.kind ?? null;
+  const kind = module.findLinked(state.itemId)?.kind ?? null;
   const [asking, setAsking] = useState(false);
   const [target, setTarget] = useState<string | null>(null);
   const label = module.unitShownLabel(state.unitId).replace(/^impact of /, "");
   const named = module.namedItem(state.itemId);
-  const candidates = module.itemsOf(state.register).filter(({ removal }) => removal == null);
+  const change = state.after.removed ? "removal" : "change";
+  const candidates = module.activeItems(state.register);
   const ask = async () => {
     if (target == null) return;
     const changed = named == null ? label : mentionMarkup(named.name, named.id);
     const sent = await perform(
-      () => module.messageUnit(target, `Reference ${changed}: this item relies on its ${state.after == null ? "removal" : "change"} without referencing it.`),
+      () => module.messageUnit(target, `Reference ${changed}: this item relies on its ${change} without referencing it.`),
       "The message could not be sent.",
     );
     if (sent) {
@@ -331,7 +321,7 @@ const ImpactCard = observer(function ImpactCard({ state, controls }: { state: Im
       unitId={state.unitId}
       title={
         <Stack direction="row" sx={{ alignItems: "center", gap: 1 }}>
-          <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>Impact of {state.after == null ? "the removal of" : "the change to"}{kind == null ? ` ${label}` : ""}</Typography>
+          <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>Impact of {state.after.removed ? "the removal of" : "the change to"}{kind == null ? ` ${label}` : ""}</Typography>
           {kind != null && <ItemChip itemId={state.itemId} />}
         </Stack>
       }
@@ -350,7 +340,7 @@ const ImpactCard = observer(function ImpactCard({ state, controls }: { state: Im
       }
     >
       <Typography variant="body2" color="text.secondary">
-        Signing confirms that no approved item of {workflow.register(state.register).label} relies on this {state.after == null ? "removal" : "change"} without referencing {label}.
+        Signing confirms that no approved item of {workflow.register(state.register).label} relies on this {change} without referencing {label}.
       </Typography>
       <Stack direction={{ xs: "column", md: "row" }} sx={{ gap: 2, mt: 1 }}>
         <Box sx={{ flex: 1 }}>
@@ -363,8 +353,8 @@ const ImpactCard = observer(function ImpactCard({ state, controls }: { state: Im
           <Links kind={kind} itemId={state.itemId} version={state.before} />
         </Box>
         <Box sx={{ flex: 1 }}>
-          <Typography variant="caption" color="text.secondary">{state.after == null ? "Removed" : "As it is now"}</Typography>
-          {state.after != null && kind != null && (
+          <Typography variant="caption" color="text.secondary">{state.after.removed ? "Removed, as it was before its removal" : "As it is now"}</Typography>
+          {kind != null && (
             <>
               <Fields kind={kind} version={state.after} />
               <Links kind={kind} itemId={state.itemId} version={state.after} />
@@ -372,7 +362,7 @@ const ImpactCard = observer(function ImpactCard({ state, controls }: { state: Im
           )}
         </Box>
       </Stack>
-      {state.after != null && kind != null && <Box sx={{ mt: 1 }}><VersionDiff kind={kind} signed={state.before} current={state.after} /></Box>}
+      {kind != null && <Box sx={{ mt: 1 }}><VersionDiff kind={kind} signed={state.before} current={state.after} /></Box>}
       {asking && (
         <Stack direction="row" sx={{ gap: 1, mt: 1, alignItems: "center" }}>
           <Autocomplete
@@ -629,13 +619,7 @@ const RegisterView = observer(function RegisterView({ register }: { register: st
   const activeTab = shownTab;
   const kindShown = kindTabs.includes(activeTab);
   const units = allUnits.filter((unit) => tabOf(unit) === activeTab);
-  /** Every removed item the register still shows, its card at the end of its kind's tab. */
-  const removedStates = module.itemsOf(register).flatMap((item) => {
-    const state = module.itemState(item.id);
-    return state?.phase === "removed" ? [state] : [];
-  });
-  const removedItems = removedStates.filter((state) => state.itemKind === activeTab && inFilter(state.unitId));
-  /** Every unit the register shows, in the order its tabs show them: each kind's items and removed items, then its coverages and impacts; only those of the set shown alone, if one is. */
+  /** Every unit the register shows, in the order its tabs show them: each kind's items, then its coverages and impacts; only those of the set shown alone, if one is. */
   const orderedUnits = (): UnitState[] => module.unitsInShownOrder(register).filter(({ unitId }) => inFilter(unitId));
   /** Where the threads open are, as `threadPlace` names it, or null for the box that opens a thread on the register; where the overlay shows; and whether its box takes the focus. */
   const [thread, setThread] = useState<{ place: string | null; anchor: HTMLElement | null; autoFocus: boolean; message?: MessagePlace } | null>(null);
@@ -1163,14 +1147,14 @@ const RegisterView = observer(function RegisterView({ register }: { register: st
         <Box ref={containerRef} tabIndex={-1} aria-label={definition.label} onScroll={onScroll} sx={{ flexGrow: 1, minHeight: 0, minWidth: 0, overflowY: "auto", px: 2, pb: 2, outline: "none" }}>
           <FrameScheduleProvider value={frames}>
           <Stack spacing={1.5}>
-            {cardsOf([...items, ...removedItems], marksIn(activeTab), (state) => <ItemCard key={state.unitId} state={state} controls={controls} />)}
-            {kindShown && items.length + removedItems.length + marksIn(activeTab).length === 0 && (
+            {cardsOf(items, marksIn(activeTab), (state) => <ItemCard key={state.unitId} state={state} controls={controls} />)}
+            {kindShown && items.length + marksIn(activeTab).length === 0 && (
               <Typography variant="body2" color="text.secondary">No {workflow.kind(activeTab).plural.toLowerCase()}.</Typography>
             )}
             {editable && kindShown && (
               <Stack direction="row" sx={{ gap: 1, flexWrap: "wrap" }}>
                 {definition.kinds
-                  .filter((kind) => kind.kind === activeTab && (!kind.single || !module.itemsOf(register).some((item) => item.kind === kind.kind && item.removal == null)))
+                  .filter((kind) => kind.kind === activeTab && (!kind.single || !module.activeItems(register).some((item) => item.kind === kind.kind)))
                   .map((kind) => (
                     <Button key={kind.kind} startIcon={<Add />} variant={editor?.itemId == null && editor?.kind === kind.kind ? "contained" : "outlined"} onClick={() => requestEditor({ register, kind: kind.kind, itemId: null })}>
                       Add {kind.label.toLowerCase()}

@@ -104,7 +104,7 @@ export default function ExportDialog({
               <FormControlLabel value="none" control={<Radio />} label="None" />
             </RadioGroup>
             {signatures === "none" && (
-              <FormHelperText>Every item, coverage and impact comes unsigned, and items whose removal you signed are left out.</FormHelperText>
+              <FormHelperText>Every item, coverage and impact comes unsigned, so removed items are out of their registers.</FormHelperText>
             )}
           </FormControl>
           {failure != null && <Alert severity="error">{failure}</Alert>}

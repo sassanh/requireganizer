@@ -52,12 +52,12 @@ export interface Written {
   agentId: AgentId;
 }
 
-/** One item change an agent's reply made: the item, its kind, and its version before and after; null where there is none. */
+/** One item change an agent's reply made: the item, its kind, and its version before, none for an item it added, and after. */
 export interface ReplyChange {
   itemId: string;
   kind: string;
   before: ItemVersion | null;
-  after: ItemVersion | null;
+  after: ItemVersion;
 }
 
 /** A thread of a module, as Delegation keys what it keeps of it. */
@@ -109,13 +109,14 @@ function assignmentOf(value: unknown): Assignment | null {
 }
 
 function versionOf(value: unknown): ItemVersion | null {
-  if (!isRecord(value) || !isRecord(value.content) || !Array.isArray(value.references) || !Array.isArray(value.dependencies)) return null;
+  if (!isRecord(value) || !textOrNull(value.scope) || !isRecord(value.content) || !Array.isArray(value.references) || !Array.isArray(value.dependencies) || typeof value.removed !== "boolean") return null;
   return value as unknown as ItemVersion;
 }
 
 function replyChangeOf(value: unknown): ReplyChange | null {
   if (!isRecord(value) || !text(value.itemId) || !text(value.kind)) return null;
-  return { itemId: value.itemId, kind: value.kind, before: versionOf(value.before), after: versionOf(value.after) };
+  const after = versionOf(value.after);
+  return after == null ? null : { itemId: value.itemId, kind: value.kind, before: versionOf(value.before), after };
 }
 
 function entries<Value>(value: unknown, read: (entry: unknown) => Value | null): Record<string, Value> {

@@ -59,39 +59,47 @@ export function unitInPlaceOf(unitId: string, shownBefore: readonly string[], ex
 }
 
 /** Why a unit is not approved, each reason the spec owner is shown. */
-export type NotApprovedReason = "no-signature" | "open-thread" | "out-of-date" | "proposed-removal";
+export enum NotApprovedReason {
+  NoSignature = "no-signature",
+  OpenThread = "open-thread",
+  OutOfDate = "out-of-date",
+}
 
 export const NOT_APPROVED_REASON_LABELS: Record<NotApprovedReason, string> = {
-  "no-signature": "No counting signature",
-  "open-thread": "Open thread",
-  "out-of-date": "Out of date",
-  "proposed-removal": "Proposed for removal",
+  [NotApprovedReason.NoSignature]: "No counting signature",
+  [NotApprovedReason.OpenThread]: "Open thread",
+  [NotApprovedReason.OutOfDate]: "Out of date",
 };
 
 /** Why an item an out-of-date item references or depends on makes it out of date. */
-export type LinkReason = "changed" | "removed" | "not-approved" | "out-of-date";
+export enum LinkReason {
+  Changed = "changed",
+  Removed = "removed",
+  NotApproved = "not-approved",
+  OutOfDate = "out-of-date",
+}
 
 /** How an item that no longer exists is named, wherever it was named. */
 export const REMOVED_ITEM = "a removed item";
 
 export const LINK_REASON_LABELS: Record<LinkReason, string> = {
-  changed: "changed",
-  removed: "removed",
-  "not-approved": "not approved",
-  "out-of-date": "out of date itself",
+  [LinkReason.Changed]: "changed",
+  [LinkReason.Removed]: "removed",
+  [LinkReason.NotApproved]: "not approved",
+  [LinkReason.OutOfDate]: "out of date itself",
 };
 
-/** Where an item stands in its life: kept, proposed for removal, or removed while impacts on its removal wait. */
-export type ItemPhase = "active" | "proposed-removal" | "removed";
-
 /** What a signable item would be signed as, each item counted once. */
-export type SignableCategory = "new" | "changed" | "out-of-date" | "proposed-removal";
+export enum SignableCategory {
+  New = "new",
+  Changed = "changed",
+  OutOfDate = "out-of-date",
+}
 
 export const SIGNABLE_CATEGORY_LABELS: Record<SignableCategory, string> = {
-  new: "new",
-  changed: "changed",
-  "out-of-date": "out of date",
-  "proposed-removal": "proposed for removal",
+  [SignableCategory.New]: "new",
+  [SignableCategory.Changed]: "changed",
+  [SignableCategory.OutOfDate]: "out of date",
 };
 
 /** A register's progress: whether it holds items, and whether everything in it is approved. */

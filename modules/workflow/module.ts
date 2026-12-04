@@ -16,10 +16,12 @@ import {
   referenceRuleCondition,
   ScopeLevel,
   type ShownParts,
+  type StageDefinition,
   type Workflow,
 } from "./definition";
 import { fingerprint } from "./hash";
 import {
+  type Basis,
   chosenItems,
   type CoverageSignature,
   type FieldValue,
@@ -31,9 +33,6 @@ import {
   type RecordContent,
   recordsValue,
   recordValue,
-  type Removal,
-  removalRevision,
-  removedRevision,
   revisionOf,
   type SetBasis,
   type SignatureRecord,
@@ -58,12 +57,11 @@ import {
 import {
   coverageUnitId,
   impactUnitId,
-  type ItemPhase,
-  type LinkReason,
-  type NotApprovedReason,
+  LinkReason,
+  NotApprovedReason,
   parseUnitId,
   REMOVED_ITEM,
-  type SignableCategory,
+  SignableCategory,
   type SignatureFocusMove,
   type RegisterProgress,
   type UnitAddress,
@@ -77,28 +75,45 @@ export const ItemModel = types.model("Item", {
   references: types.array(types.string),
   /** Items it relies on, of its own scope, another or the product level, by id. */
   dependencies: types.array(types.string),
-  /** The revision of each item it references or depends on, as it was last written or signed against. */
-  basis: types.optional(types.frozen<Record<string, string>>(), {}),
+  /** The version of each item it references or depends on, as it was last written or signed against. */
+  basis: types.optional(types.frozen<Basis>(), {}),
   /** The last signature on the item; it counts only while it covers the item's current version. */
   signature: types.optional(types.maybeNull(types.frozen<ItemSignature>()), null),
-  removal: types.optional(types.maybeNull(types.frozen<Removal>()), null),
+  /** Whether it is removed: it stays in its register until its removal is signed, unless it was never signed. */
+  removed: types.optional(types.boolean, false),
 });
 
 export type Item = Instance<typeof ItemModel>;
 
+/** A register of any register kind: its items, and when it last became complete. */
 export const RegisterModel = types.model("Register", {
+  /** Its items in its order, each removed item that has left it among them for as long as it is kept. */
   items: types.array(ItemModel),
-  /** For a stage, the version of each item of the stages it builds on, as it last took it in. */
-  intake: types.map(types.frozen<ItemVersion>()),
-  /** For a stage, the last signature on the coverage of each item it covers, by that item's id. */
-  coverages: types.map(types.frozen<CoverageSignature>()),
-  /** For a stage, the last signature on the impact on each item it took in, by that item's id. */
-  impacts: types.map(types.frozen<ImpactSignature>()),
   /** When the register last went from not complete to complete; null while that is unknown, such as after an import without signature times. */
   completedAt: types.optional(types.maybeNull(types.string), null),
 });
 
 export type Register = Instance<typeof RegisterModel>;
+
+/** A stage: a register that also takes in the items of the stages it builds on and asks for their coverages and the impacts of their changes. */
+export const StageModel = RegisterModel.named("Stage").props({
+  /** The version of each item of the stages it builds on, as it last took it in. */
+  intake: types.map(types.frozen<ItemVersion>()),
+  /** The last signature on the coverage of each item it covers, by that item's id. */
+  coverages: types.map(types.frozen<CoverageSignature>()),
+  /** The last signature on the impact on each item it took in, by that item's id. */
+  impacts: types.map(types.frozen<ImpactSignature>()),
+});
+
+export type Stage = Instance<typeof StageModel>;
+
+/** The registers a workflow defines, each by its id, stored as its register kind holds it: a stage as a stage, any other as a register. */
+function registersModel(workflow: Workflow) {
+  return types.model(
+    "Registers",
+    Object.fromEntries(workflow.registerIds.map((id) => [id, workflow.isStage(id) ? types.optional(StageModel, {}) : types.optional(RegisterModel, {})])),
+  );
+}
 
 /** One item of another module or of the product level, as a list of its items gives it. */
 export interface ListedItem {
@@ -114,7 +129,7 @@ export interface ListedItem {
   mark: string | null;
   /** Whether an item's text may mention it. */
   mentionableInItemText: boolean;
-  phase: ItemPhase;
+  removed: boolean;
 }
 
 /** An item of a scope as every scope names it, apart from which scope holds it. */
@@ -130,7 +145,7 @@ export interface OwnItem {
   register: string;
   /** The labels of its kind and register, as its scope's definition gives them. */
   labels: { kind: string; register: string };
-  phase: ItemPhase;
+  removed: boolean;
   approved: boolean;
   /** Whether it is signable, in its own register of its own scope. */
   signable: boolean;
@@ -145,9 +160,17 @@ export interface Scope {
   readonly workflow: Workflow;
   /** Its items, as a kind's rules read them. */
   readonly reader: ModuleReader;
-  /** Each of its items by id, with its register. */
-  readonly itemIndex: ReadonlyMap<string, { item: Item; register: string }>;
+  /** Each item it stores by id, with its register: those in their registers, and the removed items that left them and are kept. */
+  readonly storedIndex: ReadonlyMap<string, { item: Item; register: string }>;
+  /** Every item its items in their registers, threads and stages name: by a link, a basis, a signature's basis, an impact asked for, or a marked mention. */
+  readonly namedItems: ReadonlySet<string>;
+  /** The removed items it keeps after they left their registers, by id. */
+  readonly leftItems: readonly string[];
+  /** Delete each item of `ids` it stores, and forget what its stages took in of them. */
+  forget(ids: ReadonlySet<string>): void;
   locate(id: string): { item: Item; register: string } | null;
+  /** The version of an item it stores; null for one it does not store. */
+  versionOf(id: string): ItemVersion | null;
   codeOf(id: string): string | null;
   itemStanding(id: string): { approved: boolean; outOfDate: boolean } | null;
   /** An item of its project: its own, or another scope's; null for none. */
@@ -164,7 +187,7 @@ export interface Scope {
   /** Its items out of date because of `id`, which may be another scope's. */
   outOfDateBecauseOf(id: string): string[];
   shownNameOf(id: string): string | null;
-  /** What one of its removed items said when it was removed, as a thread on it keeps it; null for none. */
+  /** What a removed item of it that left its register said: as it is kept, or as a thread on it keeps it once it is not; null for none. */
   removedItemText(itemId: string): string | null;
   isClosed(register: string): boolean;
   /** Every register that is complete. */
@@ -176,19 +199,18 @@ export interface Scope {
   trialCopy(): Scope;
   takeOut(ids: string[]): MovedItem[];
   putIn(register: string, moved: readonly MovedItem[]): void;
-  countMoves(ids: readonly string[]): void;
+  restoreSigned(itemId: string): void;
   /** Apply changes as far as they go, returning their problems: on a trial copy, as a write tries them before making them. */
   applyChanges(changes: readonly ItemChange[]): { outcome: ChangeOutcome; problems: string[] };
   answerProblem(answers: readonly ThreadAnswer[]): string | null;
   recordCompletions(registers: readonly string[]): void;
 }
 
-/** An item of a project as a scope finds it, with the scope that holds it. */
+/** An item of a project as a scope finds it, in its register or kept after it left it, with the scope that holds it. */
 export interface LinkedItem {
   version: ItemVersion;
   kind: string;
   register: string;
-  phase: ItemPhase;
   scope: Scope;
 }
 
@@ -208,12 +230,6 @@ export interface ProjectScope {
   scope: Scope;
 }
 
-/** Where an item of a project is: the scope holding it, as the project holds it, and its register there. */
-export interface ProjectItemPlace {
-  located: { item: Item; register: string };
-  module: ProjectScope;
-}
-
 /**
  * The project that holds scopes, as each of them reads it: whatever
  * holds scopes gives this at its root. A scope on its own is of no project.
@@ -221,20 +237,40 @@ export interface ProjectItemPlace {
 export interface ScopeProject {
   /** Every scope taking part in the project, in the order the page lists them: none while the project has no modules. */
   readonly scopes: readonly ProjectScope[];
-  /** Where an item of any of its scopes is, by its id; null for an id none of them holds. */
-  locate(id: string): ProjectItemPlace | null;
+  /** The scope storing an item by its id, in its register or kept after it left it; null for an id none of them stores. */
+  scopeOf(id: string): ProjectScope | null;
+  /** The id the project holds a scope under, whether or not the scope takes part, such as the one module of a project without modules; null for a scope it does not hold. */
+  scopeIdOf(scope: Scope): string | null;
+  /** The name people read a scope of the project by, by the id the project holds it under, archived modules included; null for an id that names none. */
+  displayNameOf(id: string): string | null;
+  /** Every scope the project holds, whether or not it takes part, archived modules included. */
+  readonly heldScopes: readonly Scope[];
   /** Whether this is an earlier state of the project, shown in a preview, in which nothing is signable. */
   readonly inPreview: boolean;
 }
 
-/** The project holding `scopes`, every item of them found by one index of the whole project. */
-export function scopeProject(scopes: () => readonly ProjectScope[], inPreview: () => boolean): ScopeProject {
-  const index = cachedView(() => new Map(scopes().flatMap((module) => [...module.scope.itemIndex].map(([id, located]): [string, ProjectItemPlace] => [id, { located, module }]))));
+/** What a project holding scopes gives: the scopes taking part, and how it names them. */
+export interface ScopeProjectSource {
+  scopes: () => readonly ProjectScope[];
+  scopeIdOf: (scope: Scope) => string | null;
+  displayNameOf: (id: string) => string | null;
+  heldScopes: () => readonly Scope[];
+  inPreview: () => boolean;
+}
+
+/** The project holding `scopes`, each stored item of them found by one index of the whole project. */
+export function scopeProject({ scopes, scopeIdOf, displayNameOf, heldScopes, inPreview }: ScopeProjectSource): ScopeProject {
+  const index = cachedView(() => new Map(scopes().flatMap((module) => [...module.scope.storedIndex.keys()].map((id): [string, ProjectScope] => [id, module]))));
   return {
     get scopes() {
       return scopes();
     },
-    locate: (id) => index().get(id) ?? null,
+    scopeOf: (id) => index().get(id) ?? null,
+    scopeIdOf,
+    displayNameOf,
+    get heldScopes() {
+      return heldScopes();
+    },
     get inPreview() {
       return inPreview();
     },
@@ -274,7 +310,7 @@ export interface NamedItem {
   register: string;
   /** The labels of its kind and register, as the definition of its module, or of the product level, gives them. */
   labels: { kind: string; register: string };
-  phase: ItemPhase;
+  removed: boolean;
   approved: boolean;
   /** Whether it is signable, in its own register in its own scope. */
   signable: boolean;
@@ -326,7 +362,7 @@ export interface OutOfDateCause {
   /** The other module's name, for an item of another module. */
   module: string | null;
   reasons: LinkReason[];
-  /** For a changed item of this module, the version the out-of-date item rests on and the current one, when the former is still known. */
+  /** For a changed item, the version the out-of-date item rests on and the current one; null when it rests on no version of it. */
   change: { from: ItemVersion; to: ItemVersion } | null;
 }
 
@@ -345,12 +381,12 @@ export interface ItemState extends UnitStateBase {
   itemId: string;
   itemKind: string;
   code: string;
-  phase: ItemPhase;
+  removed: boolean;
   version: ItemVersion;
   revision: string;
   signature: ItemSignature | null;
-  /** The revision of each item it references or depends on now. */
-  currentBasis: Record<string, string>;
+  /** The version of each item it references or depends on now. */
+  currentBasis: Basis;
   outOfDateCauses: OutOfDateCause[];
   outOfDate: boolean;
   /** What a signature now would record it as, or null when it would record nothing new. */
@@ -371,8 +407,8 @@ export interface ImpactState extends UnitStateBase {
   covers: string;
   /** The item as the stage last took it in. */
   before: ItemVersion;
-  /** The item as it is now, or null once removed. */
-  after: ItemVersion | null;
+  /** The item as it is now: as it was before its removal, marked as removed, once it is removed. */
+  after: ItemVersion;
   signature: ImpactSignature | null;
 }
 
@@ -414,9 +450,7 @@ export type ItemChange =
 export interface ChangeOutcome {
   added: string[];
   changed: string[];
-  proposedForRemoval: string[];
-  removalWithdrawn: string[];
-  deleted: string[];
+  removed: string[];
   unchanged: string[];
 }
 
@@ -445,9 +479,9 @@ export interface MoveTarget {
 /**
  * Record, after each action on the tree of `root` that no other action
  * runs, when each register of `scopes` that it made complete became so:
- * a signature, a resolved thread, a removal settling or a write, made on
- * that scope or on another whose items its own rest on. Reading another
- * state in records nothing. Returns the disposer.
+ * a signature, a resolved thread or a write, made on that scope or on
+ * another whose items its own rest on. Reading another state in records
+ * nothing. Returns the disposer.
  */
 export function recordCompletions(root: IAnyStateTreeNode, scopes: () => readonly Scope[]): () => void {
   return addMiddleware(
@@ -467,15 +501,6 @@ export function recordCompletions(root: IAnyStateTreeNode, scopes: () => readonl
 }
 
 /**
- * A revision of an item as it was before it moved: never a revision of an
- * item, so the move counts as a change of the item for its own signature
- * and for every item resting on it, until each is signed again.
- */
-function movedRevision(revision: string): string {
-  return `moved ${revision}`;
-}
-
-/**
  * The item a write added by its change number `change`, counting its
  * changes from 1, given the items it added in the order of their changes;
  * undefined when that change adds no item.
@@ -485,34 +510,52 @@ export function addedByChange(changes: readonly ItemChange[], added: readonly st
   return added[changes.slice(0, change - 1).filter(({ type }) => type === "add").length];
 }
 
-/** The revision a basis records for an item that no longer exists. */
-const MISSING_REVISION = "missing";
-
 /**
- * A register's items in the order the page shows them: each of its kinds'
- * items in the order the register holds them, those not removed first, then
- * the removed ones.
+ * Delete, in each of `scopes`, each removed item that has left its register
+ * and that none of them names any more, as their `namedItems` find names,
+ * and forget what any of their stages took in of it.
  */
-export function shownItemOrder<Item extends { kind: string; removal: Removal | null }>(kinds: readonly { kind: string }[], items: readonly Item[]): Item[] {
-  return kinds.flatMap(({ kind }) => [
-    ...items.filter((item) => item.kind === kind && phaseOf(item.removal) !== "removed"),
-    ...items.filter((item) => item.kind === kind && phaseOf(item.removal) === "removed"),
-  ]);
+export function letGoOfUnnamed(scopes: readonly Scope[]): void {
+  const named = new Set(scopes.flatMap((scope) => [...scope.namedItems]));
+  const unnamed = new Set(scopes.flatMap((scope) => scope.leftItems.filter((id) => !named.has(id))));
+  for (const scope of scopes) scope.forget(unnamed);
 }
 
-/** An item's version: what it holds, apart from its kind, signature and removal. */
-export function versionOf(item: ItemVersion): ItemVersion {
-  return { content: item.content, references: [...item.references], dependencies: [...item.dependencies] };
+/** A register's items in the order the page shows them: each of its kinds' items in the order the register holds them. */
+export function shownItemOrder<Item extends { kind: string }>(kinds: readonly { kind: string }[], items: readonly Item[]): Item[] {
+  return kinds.flatMap(({ kind }) => items.filter((item) => item.kind === kind));
 }
 
-export function phaseOf(removal: Removal | null): ItemPhase {
-  if (removal == null) return "active";
-  return removal.signature == null ? "proposed-removal" : "removed";
+/** What an item stores, as its scope holds it. */
+export interface StoredItemVersion {
+  content: ItemContent;
+  references: readonly string[];
+  dependencies: readonly string[];
+  removed: boolean;
 }
 
-function sameBasis(left: Readonly<Record<string, string>>, right: Readonly<Record<string, string>>): boolean {
-  const keys = Object.keys(right);
-  return Object.keys(left).length === keys.length && keys.every((key) => left[key] === right[key]);
+/** The version of an item as `scope`, by the id its project gives it, holds it. */
+export function versionIn(scope: string | null, item: StoredItemVersion): ItemVersion {
+  // Frozen: a version never changes once made, so its revision is worked out once.
+  return Object.freeze({ scope, content: item.content, references: Object.freeze([...item.references]), dependencies: Object.freeze([...item.dependencies]), removed: item.removed });
+}
+
+/** Whether an item has left its register: it is removed, and its removal is signed or it was never signed. */
+export function hasLeft(item: { removed: boolean; signature: ItemSignature | null }, revision: string): boolean {
+  return item.removed && (item.signature == null || item.signature.covers === revision);
+}
+
+/** Whether two bases rest on the same versions of the same items. */
+function sameBasis(left: Basis, right: Basis): boolean {
+  const entries = Object.entries(right);
+  return Object.keys(left).length === entries.length && entries.every(([id, version]) => left[id] != null && revisionOf(left[id]) === revisionOf(version));
+}
+
+/** The revision of each version of a basis, by item: what a signature shown records of it. */
+function basisRevisions(basis: Basis): [string, string][] {
+  return Object.entries(basis)
+    .map(([id, version]): [string, string] => [id, revisionOf(version)])
+    .sort(([left], [right]) => left.localeCompare(right));
 }
 
 function signatureRecord(signer: Signer, covers: string, set: SetBasis | null): SignatureRecord {
@@ -587,10 +630,13 @@ function placeLabel(path: readonly { entry: string; index: number }[]): string {
 export function workflowModuleModel(workflow: Workflow) {
   const model = types
     .model("WorkflowModule", {
-      registers: types.optional(types.map(RegisterModel), {}),
+      registers: types.optional(registersModel(workflow), {}),
       threads: types.optional(types.frozen<Thread[]>(), []),
     })
     .views((self) => {
+      /** This scope, as the instance its views and actions together make it. */
+      const thisScope = self as unknown as Scope;
+
       /** The project this scope is part of: the one holding it, or for a trial copy the one its environment gives; null for a scope on its own. */
       const project = (): ScopeProject | null => {
         if (hasParent(self)) return getRoot(self) as unknown as ScopeProject;
@@ -601,7 +647,16 @@ export function workflowModuleModel(workflow: Workflow) {
       function trialCopy(): Scope {
         const live = project();
         const environment: TrialEnvironment = {
-          project: live == null ? null : scopeProject(() => live.scopes.map((entry) => (Object.is(entry.scope, self) ? { ...entry, scope: copy } : entry)), () => live.inPreview),
+          project:
+            live == null
+              ? null
+              : scopeProject({
+                  scopes: () => live.scopes.map((entry) => (Object.is(entry.scope, self) ? { ...entry, scope: copy } : entry)),
+                  scopeIdOf: (scope) => live.scopeIdOf(Object.is(scope, copy) ? thisScope : scope),
+                  displayNameOf: (id) => live.displayNameOf(id),
+                  heldScopes: () => live.heldScopes.map((scope) => (Object.is(scope, self) ? copy : scope)),
+                  inPreview: () => live.inPreview,
+                }),
         };
         const copy: Scope = model.create(getSnapshot(self), environment);
         return copy;
@@ -609,6 +664,9 @@ export function workflowModuleModel(workflow: Workflow) {
 
       /** This scope as its project holds it; null while it takes part in none, such as while the project has no modules. */
       const ownEntry = cachedView((): ProjectScope | null => project()?.scopes.find(({ scope }) => Object.is(scope, self)) ?? null);
+
+      /** The id its project holds this scope under, as the versions of its items name it; null for a scope of no project. */
+      const ownId = cachedView((): string | null => project()?.scopeIdOf(thisScope) ?? null);
 
       /** The project's scopes other than this one, in page order. */
       const otherScopes = (): ProjectScope[] => project()?.scopes.filter(({ scope }) => !Object.is(scope, self)) ?? [];
@@ -619,8 +677,39 @@ export function workflowModuleModel(workflow: Workflow) {
         return own == null || own.level === ScopeLevel.Product ? null : own.name;
       };
 
-      const itemsOf = (register: string): readonly Item[] => self.registers.get(register)?.items ?? [];
+      /** A register as it is stored, as its register kind holds it. */
+      const registerNode = (register: string): Register => self.registers[register];
 
+      /** A stage as it is stored; null for a register of another register kind. */
+      const stageNode = (register: string): Stage | null => {
+        const node = self.registers[register];
+        return workflow.storedAsStage<Register, Stage>(register, node) ? node : null;
+      };
+
+      /** Every item this scope stores by id, with its register: those in their registers, and the removed items that left them and are kept. */
+      const storedIndex = cachedView(() => {
+        const map = new Map<string, { item: Item; register: string }>();
+        for (const register of workflow.registerIds) {
+          for (const item of registerNode(register).items) map.set(item.id, { item, register });
+        }
+        return map;
+      });
+
+      /** The version of an item this scope stores. Compared by content, so it stays the very same object while the item is unchanged. */
+      const versionById = keyedView((id: string): ItemVersion | null => {
+        const stored = storedIndex().get(id);
+        return stored == null ? null : versionIn(ownId(), stored.item);
+      }, comparer.structural);
+
+      const revisionById = keyedView((id: string): string | null => {
+        const version = versionById(id);
+        return version == null ? null : revisionOf(version);
+      });
+
+      /** A register's items: those it stores that have not left it. */
+      const itemsOf = keyedView((register: string): readonly Item[] => registerNode(register).items.filter((item) => !hasLeft(item, revisionById(item.id)!)), comparer.shallow);
+
+      /** Every item in its register, by id, with that register. */
       const index = cachedView(() => {
         const map = new Map<string, { item: Item; register: string }>();
         for (const register of workflow.registerIds) {
@@ -634,46 +723,43 @@ export function workflowModuleModel(workflow: Workflow) {
       /** Each item's place among the module's items: by register, then as its register holds it. */
       const itemPlaces = cachedView(() => new Map([...index().keys()].map((id, place) => [id, place])));
 
-      const revisionById = keyedView((id: string): string | null => {
-        const located = locate(id);
-        return located == null ? null : revisionOf(versionOf(located.item));
-      });
-
       /** Every item's code in a register, worked out in one pass over it. */
       const registerCodes = keyedView((register: string): ReadonlyMap<string, string> => workflow.codesOf(itemsOf(register)));
 
+      /** An item's code; null for one that is not in its register. */
       const codeById = keyedView((id: string): string | null => {
         const located = locate(id);
         return located == null ? null : registerCodes(located.register).get(id)!;
       });
 
-      /** Each item with the fingerprint it goes by: of this scope by the id its project gives it, of none while the project lists no scopes. */
-      const fingerprinted = cachedView(() => {
-        const scopeId = ownEntry()?.id ?? null;
-        return [...index().values()].map((located) => ({ fingerprint: itemFingerprint(located.item.id, { scopeId, code: codeById(located.item.id)!, version: versionOf(located.item) }), located }));
-      });
+      /** Each item this scope stores, with the fingerprint it goes by. */
+      const fingerprinted = cachedView(() =>
+        [...storedIndex().values()].map((stored) => ({ fingerprint: itemFingerprint(stored.item.id, codeById(stored.item.id), versionById(stored.item.id)!), stored })),
+      );
 
-      const fingerprintById = cachedView(() => new Map(fingerprinted().map(({ fingerprint, located }) => [located.item.id, fingerprint])));
+      const fingerprintById = cachedView(() => new Map(fingerprinted().map(({ fingerprint, stored }) => [stored.item.id, fingerprint])));
 
-      const itemByFingerprint = cachedView(() => new Map(fingerprinted().map(({ fingerprint, located }) => [fingerprint, located])));
+      const itemByFingerprint = cachedView(() => new Map(fingerprinted().map(({ fingerprint, stored }) => [fingerprint, stored])));
 
-      /** This scope, as the instance its views and actions together make it. */
-      const thisScope = self as unknown as Scope;
-
-      /** Where an item of the project is: its place, and the scope that holds it, this one for its own items; null for none. */
-      function holderOf(id: string): { located: { item: Item; register: string }; scope: Scope } | null {
-        const own = locate(id);
-        if (own != null) return { located: own, scope: thisScope };
-        const place = project()?.locate(id);
-        return place == null ? null : { located: place.located, scope: place.module.scope };
+      /** The scope of the project storing an item: this one for its own; null for an id none stores. */
+      function storingScope(id: string): Scope | null {
+        if (storedIndex().has(id)) return thisScope;
+        return project()?.scopeOf(id)?.scope ?? null;
       }
 
-      /** An item of the project: this scope's own, or another scope's. */
+      /** Where an item of the project is in its register: its place, and the scope that holds it, this one for its own items; null for none. */
+      function holderOf(id: string): { located: { item: Item; register: string }; scope: Scope } | null {
+        const scope = storingScope(id);
+        const located = scope?.locate(id) ?? null;
+        return scope == null || located == null ? null : { located, scope };
+      }
+
+      /** An item of the project, in its register or kept after it left it: this scope's own, or another scope's. */
       function findLinked(id: string): LinkedItem | null {
-        const holder = holderOf(id);
-        if (holder == null) return null;
-        const { item, register } = holder.located;
-        return { version: versionOf(item), kind: item.kind, register, phase: phaseOf(item.removal), scope: holder.scope };
+        const scope = storingScope(id);
+        const stored = scope?.storedIndex.get(id);
+        if (scope == null || stored == null) return null;
+        return { version: scope.versionOf(id)!, kind: stored.item.kind, register: stored.register, scope };
       }
 
       /** The project's entry for `scope` among its scopes other than this one, by whose name this scope names the items of `scope`, "Name/CODE"; null for this scope, whose items go by their codes alone. */
@@ -738,7 +824,7 @@ export function workflowModuleModel(workflow: Workflow) {
 
       /** Every item an item depends on: those it counts as depending on, then those it lists, each once. */
       function dependenciesOf(item: Item): string[] {
-        const register = index().get(item.id)?.register;
+        const register = storedIndex().get(item.id)?.register;
         const derived = register == null ? [] : derivedDependenciesOf(item.kind, item.content, register, item.id);
         return [...new Set([...derived, ...item.dependencies])];
       }
@@ -770,14 +856,36 @@ export function workflowModuleModel(workflow: Workflow) {
         return linking;
       });
 
-      function currentBasisOf(item: Item): Record<string, string> {
+      /** The version of each item an item links to now, of those the project stores. */
+      function currentBasisOf(item: Item): Basis {
         return Object.fromEntries(
-          linksOf(item).map((id) => {
+          linksOf(item).flatMap((id) => {
             const linked = findLinked(id);
-            return [id, linked == null ? MISSING_REVISION : revisionOf(linked.version)];
+            return linked == null ? [] : [[id, linked.version]];
           }),
         );
       }
+
+      /**
+       * Every item this scope's items in their registers, threads and stages
+       * name: by a link, a basis, a signature's basis, an impact a stage asks
+       * for, or a marked mention in a thread message.
+       */
+      const namedItems = cachedView((): ReadonlySet<string> => {
+        const named = new Set<string>();
+        for (const { item } of index().values()) {
+          for (const id of [...linksOf(item), ...Object.keys(item.basis), ...Object.keys(item.signature?.basis ?? {})]) named.add(id);
+        }
+        for (const register of workflow.registerIds) {
+          for (const { itemId } of impactStates(register)) named.add(itemId);
+        }
+        for (const thread of self.threads) {
+          for (const message of thread.messages) {
+            for (const { itemId } of mentionsIn(message.text)) named.add(itemId);
+          }
+        }
+        return named;
+      });
 
       function finish<State extends UnitStateBase>(state: Omit<State, "approved">): State {
         return { ...state, approved: state.reasons.length === 0 } as State;
@@ -792,52 +900,37 @@ export function workflowModuleModel(workflow: Workflow) {
         const located = locate(id);
         if (located == null) return null;
         const { item, register } = located;
-        const version = versionOf(item);
+        const version = versionById(id)!;
         const revision = revisionById(id)!;
-        const phase = phaseOf(item.removal);
         const signatureCounts = item.signature?.covers === revision;
         const outOfDateCauses: OutOfDateCause[] = [];
         for (const linkId of linksOf(item)) {
           const linked = findLinked(linkId);
           const reasons: LinkReason[] = [];
           let change: OutOfDateCause["change"] = null;
-          if (linked == null || linked.phase === "removed") {
-            reasons.push("removed");
+          if (linked == null || linked.version.removed) {
+            reasons.push(LinkReason.Removed);
           } else {
-            if (item.basis[linkId] !== revisionOf(linked.version)) {
-              reasons.push("changed");
-              // The version rested on is still known when it is the one last signed.
-              const signed = linked.scope.locate(linkId)?.item.signature?.version;
-              if (signed != null && revisionOf(signed) === item.basis[linkId]) change = { from: signed, to: linked.version };
+            const restedOn = item.basis[linkId];
+            if (restedOn == null || revisionOf(restedOn) !== revisionOf(linked.version)) {
+              reasons.push(LinkReason.Changed);
+              change = restedOn == null ? null : { from: restedOn, to: linked.version };
             }
             const standing = linked.scope.itemStanding(linkId);
-            if (standing?.outOfDate === true) reasons.push("out-of-date");
-            else if (standing?.approved !== true) reasons.push("not-approved");
+            if (standing?.outOfDate === true) reasons.push(LinkReason.OutOfDate);
+            else if (standing?.approved !== true) reasons.push(LinkReason.NotApproved);
           }
           if (reasons.length > 0) outOfDateCauses.push({ id: linkId, module: linked == null ? null : (otherScopeEntry(linked.scope)?.name ?? null), reasons, change });
         }
         const outOfDate = outOfDateCauses.length > 0;
         const openThread = openThreadOf(id);
         const reasons: NotApprovedReason[] = [];
-        if (phase !== "removed") {
-          if (!signatureCounts) reasons.push("no-signature");
-          if (openThread != null) reasons.push("open-thread");
-          if (outOfDate) reasons.push("out-of-date");
-          if (phase === "proposed-removal") reasons.push("proposed-removal");
-        }
+        if (!signatureCounts) reasons.push(NotApprovedReason.NoSignature);
+        if (openThread != null) reasons.push(NotApprovedReason.OpenThread);
+        if (outOfDate) reasons.push(NotApprovedReason.OutOfDate);
         const currentBasis = currentBasisOf(item);
         const signsAs: SignableCategory | null =
-          phase === "proposed-removal"
-            ? "proposed-removal"
-            : phase === "removed"
-              ? null
-              : item.signature == null
-                ? "new"
-                : !signatureCounts
-                  ? "changed"
-                  : !sameBasis(item.basis, currentBasis)
-                    ? "out-of-date"
-                    : null;
+          item.signature == null ? SignableCategory.New : !signatureCounts ? SignableCategory.Changed : !sameBasis(item.basis, currentBasis) ? SignableCategory.OutOfDate : null;
         return finish<ItemState>({
           kind: "item",
           unitId: id,
@@ -845,7 +938,7 @@ export function workflowModuleModel(workflow: Workflow) {
           itemKind: item.kind,
           register,
           code: codeById(id)!,
-          phase,
+          removed: item.removed,
           version,
           revision,
           signature: item.signature,
@@ -854,7 +947,7 @@ export function workflowModuleModel(workflow: Workflow) {
           outOfDateCauses,
           outOfDate,
           openThread,
-          reasons: phase === "removed" ? ["proposed-removal"] : reasons,
+          reasons,
           signsAs,
         });
       }, comparer.structural);
@@ -864,14 +957,8 @@ export function workflowModuleModel(workflow: Workflow) {
         return state == null ? null : { approved: state.approved, outOfDate: state.outOfDate };
       }
 
-      /** The items of a register that count toward it: everything not yet removed. */
-      const countedItems = keyedView((register: string): Item[] =>
-        itemsOf(register).filter(({ removal }) => phaseOf(removal) !== "removed"),
-      );
-
-      const activeItems = keyedView((register: string): Item[] =>
-        itemsOf(register).filter(({ removal }) => removal == null),
-      );
+      /** A register's items that are not removed. */
+      const activeItems = keyedView((register: string): Item[] => itemsOf(register).filter(({ removed }) => !removed), comparer.shallow);
 
       /** One unit of those a register's coverages or impacts are derived as, compared by content. */
       function unitOf<State extends UnitStateBase>(kind: "coverage" | "impact", derived: (register: string) => State[]): (unitId: string) => State | null {
@@ -896,8 +983,8 @@ export function workflowModuleModel(workflow: Workflow) {
           }
         }
         const stage = workflow.asStage(register);
-        if (stage == null) return [];
-        const stored = self.registers.get(register)?.coverages;
+        const stored = stageNode(register)?.coverages;
+        if (stage == null || stored == null) return [];
         return stage.buildsOn.flatMap((basis) =>
           activeItems(basis)
             .filter(({ kind }) => workflow.coveredKinds(stage, basis).includes(kind))
@@ -908,12 +995,12 @@ export function workflowModuleModel(workflow: Workflow) {
                 referencing: referencing.map(({ id }) => [id, revisionById(id)]),
               });
               const unitId = coverageUnitId(register, covered.id);
-              const signature = stored?.get(covered.id) ?? null;
+              const signature = stored.get(covered.id) ?? null;
               const signatureCounts = signature?.covers === checked;
               const openThread = openThreadOf(unitId);
               const reasons: NotApprovedReason[] = [];
-              if (!signatureCounts) reasons.push("no-signature");
-              if (openThread != null) reasons.push("open-thread");
+              if (!signatureCounts) reasons.push(NotApprovedReason.NoSignature);
+              if (openThread != null) reasons.push(NotApprovedReason.OpenThread);
               return finish<CoverageState>({
                 kind: "coverage",
                 unitId,
@@ -935,53 +1022,46 @@ export function workflowModuleModel(workflow: Workflow) {
 
       /**
        * A stage's impacts, derived together from what it took in and the
-       * threads on it. A stage holding no item that is not removed asks for
-       * none: nothing in it can rely on a change; nor does a register of
-       * another register kind.
+       * threads on it: one on each item that changed since the stage took it
+       * in, as the item is now, wherever the project stores it. A stage
+       * holding no item that is not removed asks for none: nothing in it can
+       * rely on a change; nor does a register of another register kind.
        */
       const derivedImpacts = keyedView((register: string): ImpactState[] => {
-        if (!workflow.isStage(register) || countedItems(register).length === 0) return [];
-        const stored = self.registers.get(register);
-        const asked = new Map<string, ItemVersion | null>();
-        for (const [id, taken] of stored?.intake.entries() ?? []) {
-          const located = locate(id);
-          if (located == null || phaseOf(located.item.removal) === "removed") {
-            asked.set(id, taken);
-          } else if (revisionById(id) !== revisionOf(taken)) {
-            asked.set(id, taken);
-          }
-        }
-        // A signed impact stays while a thread on it is open, so the thread keeps it from counting as approved.
-        for (const thread of self.threads) {
-          if (thread.resolution != null || thread.register !== register || thread.unitId == null) continue;
+        const stage = stageNode(register);
+        if (stage == null || activeItems(register).length === 0) return [];
+        const asked = [...stage.intake.entries()].flatMap(([id, taken]) => {
+          const now = findLinked(id)?.version;
+          return now == null || revisionOf(now) === revisionOf(taken) ? [] : [{ id, before: taken, after: now }];
+        });
+        // A signed impact the stage no longer asks for stays, as it was signed, while a thread on it is open, so the thread keeps it from counting as approved.
+        const discussed = self.threads.flatMap((thread) => {
+          if (thread.resolution != null || thread.register !== register || thread.unitId == null) return [];
           const address = parseUnitId(thread.unitId);
-          if (address.kind !== "impact" || asked.has(address.itemId)) continue;
-          if (stored?.impacts.get(address.itemId) == null) continue;
-          asked.set(address.itemId, null);
-        }
-        // In the order of the items they are on, as coverages are; those on items no longer held last, by id.
+          const signature = stage.impacts.get(address.itemId);
+          if (address.kind !== "impact" || signature == null || asked.some(({ id }) => id === address.itemId)) return [];
+          return [{ id: address.itemId, before: signature.before, after: signature.after }];
+        });
+        // In the order of the items they are on, as coverages are; those on items not in their registers last, by id.
         const places = itemPlaces();
         const placeOf = (id: string) => places.get(id) ?? Number.POSITIVE_INFINITY;
-        const ordered = [...asked.entries()].sort(([left], [right]) => placeOf(left) - placeOf(right) || left.localeCompare(right));
-        return ordered.map(([id, taken]) => {
-          const located = locate(id);
-          const present = located != null && phaseOf(located.item.removal) !== "removed";
-          const after = present ? versionOf(located.item) : null;
-          const covers = present ? revisionById(id)! : removedRevision(id);
+        const ordered = [...asked, ...discussed].sort((left, right) => placeOf(left.id) - placeOf(right.id) || left.id.localeCompare(right.id));
+        return ordered.map(({ id, before, after }) => {
+          const covers = revisionOf(after);
           const unitId = impactUnitId(register, id);
-          const signature = stored?.impacts.get(id) ?? null;
+          const signature = stage.impacts.get(id) ?? null;
           const signatureCounts = signature?.covers === covers;
           const openThread = openThreadOf(unitId);
           const reasons: NotApprovedReason[] = [];
-          if (!signatureCounts) reasons.push("no-signature");
-          if (openThread != null) reasons.push("open-thread");
+          if (!signatureCounts) reasons.push(NotApprovedReason.NoSignature);
+          if (openThread != null) reasons.push(NotApprovedReason.OpenThread);
           return finish<ImpactState>({
             kind: "impact",
             unitId,
             register,
             itemId: id,
             covers,
-            before: taken ?? signature!.before,
+            before,
             after,
             signature,
             signatureCounts,
@@ -994,10 +1074,10 @@ export function workflowModuleModel(workflow: Workflow) {
       const impactState = unitOf("impact", derivedImpacts);
       const impactStates = unitsOf(derivedImpacts, impactState);
 
-      /** Every unit a register asks for: its items not yet removed, its coverages and its impacts. */
+      /** Every unit a register asks for: its items, its coverages and its impacts. */
       const registerUnits = keyedView(
         (register: string): UnitState[] => [
-          ...countedItems(register).map(({ id }) => itemState(id)!),
+          ...itemsOf(register).map(({ id }) => itemState(id)!),
           ...coverageStates(register),
           ...impactStates(register),
         ],
@@ -1005,7 +1085,7 @@ export function workflowModuleModel(workflow: Workflow) {
       );
 
       const registerComplete = keyedView((register: string): boolean =>
-        (countedItems(register).length > 0 || !workflow.isStage(register)) &&
+        (itemsOf(register).length > 0 || !workflow.isStage(register)) &&
         registerUnits(register).every(({ approved }) => approved) &&
         threadsOnRegister(register).every(({ resolution }) => resolution != null),
       );
@@ -1057,7 +1137,8 @@ export function workflowModuleModel(workflow: Workflow) {
 
       /**
        * The reasons a signature now would settle; none unless the unit is
-       * signable. Signing a removal removes the item, settling every reason.
+       * signable. Signing a removed item makes it leave its register,
+       * settling every reason.
        * Signing an item rebases it on the current versions of its links, so
        * out of date settles only when every cause is a change, and never
        * while a link is removed, unapproved or out of date itself.
@@ -1065,10 +1146,10 @@ export function workflowModuleModel(workflow: Workflow) {
       function signatureSettles(unitId: string): NotApprovedReason[] {
         const state = unitState(unitId);
         if (state == null || !signable(unitId)) return [];
-        if (state.kind !== "item") return ["no-signature"];
-        if (state.phase === "proposed-removal") return state.reasons;
-        const onlyChanges = state.outOfDateCauses.every(({ reasons }) => reasons.every((reason) => reason === "changed"));
-        return state.reasons.filter((reason) => reason === "no-signature" || (reason === "out-of-date" && onlyChanges));
+        if (state.kind !== "item") return [NotApprovedReason.NoSignature];
+        if (state.removed) return state.reasons;
+        const onlyChanges = state.outOfDateCauses.every(({ reasons }) => reasons.every((reason) => reason === LinkReason.Changed));
+        return state.reasons.filter((reason) => reason === NotApprovedReason.NoSignature || (reason === NotApprovedReason.OutOfDate && onlyChanges));
       }
 
       /**
@@ -1081,9 +1162,7 @@ export function workflowModuleModel(workflow: Workflow) {
         if (state == null) return null;
         switch (state.kind) {
           case "item":
-            return state.phase === "proposed-removal"
-              ? removalRevision(state.version)
-              : `${state.revision} ${JSON.stringify(Object.entries(state.currentBasis).sort(([left], [right]) => left.localeCompare(right)))}`;
+            return `${state.revision} ${JSON.stringify(basisRevisions(state.currentBasis))}`;
           case "coverage":
           case "impact":
             return state.covers;
@@ -1098,7 +1177,7 @@ export function workflowModuleModel(workflow: Workflow) {
         },
         itemsOf: (kind) => {
           if (!workflow.isKind(kind)) return [];
-          return itemsOf(workflow.registerOfKind(kind)).filter((item) => item.kind === kind && item.removal == null).map(readItem);
+          return activeItems(workflow.registerOfKind(kind)).filter((item) => item.kind === kind).map(readItem);
         },
         get level() {
           return ownEntry()?.level ?? ScopeLevel.Module;
@@ -1131,7 +1210,7 @@ export function workflowModuleModel(workflow: Workflow) {
         if (linked == null) return REMOVED_ITEM;
         const shown = field?.type === "items" ? textValue(linked.version.content[field.shows]) : "";
         if (shown !== "") return shown;
-        return linked.scope.codeOf(id) ?? id;
+        return linked.scope.codeOf(id) ?? REMOVED_ITEM;
       }
 
       function shownParts(kind: string, content: ItemContent): ShownParts {
@@ -1188,16 +1267,31 @@ export function workflowModuleModel(workflow: Workflow) {
         get otherScopes(): ProjectScope[] {
           return otherScopes();
         },
+        /** Every scope its project holds, archived modules included; this one alone for a scope of no project. */
+        get heldScopes(): readonly Scope[] {
+          return project()?.heldScopes ?? [thisScope];
+        },
         ownName,
         itemsOf,
-        /** Each of its items by id, with its register. */
-        get itemIndex(): ReadonlyMap<string, { item: Item; register: string }> {
-          return index();
+        activeItems,
+        registerNode,
+        stageNode,
+        /** Each item it stores by id, with its register: those in their registers, and the removed items that left them and are kept. */
+        get storedIndex(): ReadonlyMap<string, { item: Item; register: string }> {
+          return storedIndex();
+        },
+        /** Every item its items in their registers, threads and stages name. */
+        get namedItems(): ReadonlySet<string> {
+          return namedItems();
+        },
+        /** The removed items it keeps after they left their registers, by id. */
+        get leftItems(): string[] {
+          return [...storedIndex().keys()].filter((id) => !index().has(id));
         },
         locate,
-        /** The fingerprint one of its items goes by; null for an item it does not hold. */
+        /** The fingerprint an item it stores goes by; null for an item it does not store. */
         fingerprintOf: (id: string): string | null => fingerprintById().get(id) ?? null,
-        /** The item of it, with its register, that goes by a fingerprint; null when none does. */
+        /** The item it stores, with its register, that goes by a fingerprint; null when none does. */
         itemWithFingerprint: (fingerprint: string): { item: Item; register: string } | null => itemByFingerprint().get(fingerprint) ?? null,
         holderOf,
         findLinked,
@@ -1218,24 +1312,22 @@ export function workflowModuleModel(workflow: Workflow) {
         displayOf,
         chosenOf,
         marksOf,
-        /** An item's text as it is now. */
+        /** The text of an item it stores as it is now. */
         textOf(id: string): string {
-          const located = locate(id);
-          return located == null ? "" : shownText(located.item.kind, located.item.content);
+          const stored = storedIndex().get(id);
+          return stored == null ? "" : shownText(stored.item.kind, stored.item.content);
         },
         codeOf: (id: string) => codeById(id),
         revisionOf: (id: string) => revisionById(id),
-        versionOf: (id: string): ItemVersion | null => {
-          const located = locate(id);
-          return located == null ? null : versionOf(located.item);
-        },
+        /** The version of an item it stores; null for one it does not store. */
+        versionOf: (id: string): ItemVersion | null => versionById(id),
         itemState,
         itemStanding,
         coverageStates,
         impactStates,
         registerUnits,
-        /** Whether a register holds an item that is not removed: only then does what a stage took in count. */
-        holdsItems: (register: string) => countedItems(register).length > 0,
+        /** Whether a register holds an item. */
+        holdsItems: (register: string) => itemsOf(register).length > 0,
         registerComplete,
         waitingFor,
         isClosed,
@@ -1276,7 +1368,7 @@ export function workflowModuleModel(workflow: Workflow) {
       /** The stages that build on this item's register and cover its kind, where no item references it. */
       const stagesNotReferencing = keyedView((id: string): string[] => {
         const located = self.locate(id);
-        if (located == null || located.item.removal != null) return [];
+        if (located == null || located.item.removed) return [];
         return workflow
           .coveringStages(located.item.kind)
           .filter((register) => self.coverageStates(register).find(({ itemId }) => itemId === id)?.referencing.length === 0);
@@ -1295,27 +1387,25 @@ export function workflowModuleModel(workflow: Workflow) {
           text: self.textOf(id),
           register,
           labels: { kind: workflow.kind(item.kind).label, register: workflow.registerLabelIn(register, self.ownName()) },
-          phase: phaseOf(item.removal),
+          removed: item.removed,
           approved: self.itemStanding(id)?.approved === true,
           signable: self.signable(id),
         };
       }
 
-      /** Every item of this scope not yet removed, in page order, as another scope lists it. */
+      /** Every item of this scope in its register, in page order, as another scope lists it. */
       const listedItems = cachedView((): ListedItem[] =>
-        self.allItems
-          .filter(({ removal }) => phaseOf(removal) !== "removed")
-          .map(({ id, kind, content, removal }) => ({
-            id,
-            code: self.codeOf(id)!,
-            register: self.locate(id)!.register,
-            kind,
-            name: workflow.nameOf(kind, self.shownParts(kind, content)),
-            foundBy: workflow.foundNamesOf(kind, self.shownParts(kind, content)),
-            mark: workflow.markOf(kind),
-            mentionableInItemText: workflow.mentionableInItemText(kind),
-            phase: phaseOf(removal),
-          })),
+        self.allItems.map(({ id, kind, content, removed }) => ({
+          id,
+          code: self.codeOf(id)!,
+          register: self.locate(id)!.register,
+          kind,
+          name: workflow.nameOf(kind, self.shownParts(kind, content)),
+          foundBy: workflow.foundNamesOf(kind, self.shownParts(kind, content)),
+          mark: workflow.markOf(kind),
+          mentionableInItemText: workflow.mentionableInItemText(kind),
+          removed,
+        })),
       );
 
       /**
@@ -1329,15 +1419,15 @@ export function workflowModuleModel(workflow: Workflow) {
 
       /**
        * Every item of the project a new link may name, this scope's first,
-       * then each other scope's in page order: none proposed for removal or
-       * removed. Each comes with whether this scope holds it, and with the
-       * workflow and reader of the scope that does.
+       * then each other scope's in page order: none removed. Each comes with
+       * whether this scope holds it, and with the workflow and reader of the
+       * scope that does.
        */
       const linkableItems = cachedView(() =>
         [
           ...listedItems().map((listed) => ({ listed, own: true, workflow, reader: self.reader })),
           ...self.otherScopes.flatMap(({ scope }) => scope.listedItems().map((listed) => ({ listed, own: false, workflow: scope.workflow, reader: scope.reader }))),
-        ].filter(({ listed }) => listed.phase === "active"),
+        ].filter(({ listed }) => !listed.removed),
       );
 
       /** Every item a new link of an item of a register may name as a dependency, of this module, another or the product level. */
@@ -1365,7 +1455,7 @@ export function workflowModuleModel(workflow: Workflow) {
       /**
        * Why an item of `kind` may not list a reference among its references,
        * as a clause; null when it may. It lists only items of a stage its
-       * register builds on, none proposed for removal, of no kind it chooses
+       * register builds on, none removed, of no kind it chooses
        * through a field, counts as referencing or never references; one it
        * `held` before is refused only for its kind.
        */
@@ -1384,14 +1474,7 @@ export function workflowModuleModel(workflow: Workflow) {
           if (held) return null;
           if (basis.length === 0) return `${workflow.register(workflow.registerOfKind(kind)).label} builds on no stage`;
           if (!basis.includes(located.register)) return `it is not in ${basis.map((id) => workflow.register(id).label).join(" or ")}`;
-          switch (phaseOf(located.item.removal)) {
-            case "active":
-              return null;
-            case "proposed-removal":
-              return "it is proposed for removal";
-            case "removed":
-              return "it is removed";
-          }
+          return located.item.removed ? "it is removed" : null;
         };
       }
 
@@ -1503,7 +1586,7 @@ export function workflowModuleModel(workflow: Workflow) {
         stagesNotReferencing,
         registerSummary(register: string): RegisterSummary {
           const units = self.registerUnits(register);
-          const signable = { new: 0, changed: 0, "out-of-date": 0, "proposed-removal": 0, coverages: 0, impacts: 0 };
+          const signable = { [SignableCategory.New]: 0, [SignableCategory.Changed]: 0, [SignableCategory.OutOfDate]: 0, coverages: 0, impacts: 0 };
           for (const unit of units) {
             if (!self.signable(unit.unitId)) continue;
             if (unit.kind === "item") signable[unit.signsAs!] += 1;
@@ -1528,16 +1611,17 @@ export function workflowModuleModel(workflow: Workflow) {
         },
         /**
          * Items as they would leave this scope for another, with the threads
-         * on them; throws why they cannot leave, all or none. An item
-         * proposed for removal, one that references items, and one another
-         * item references stay.
+         * on them; throws why they cannot leave, all or none. An item of a
+         * closed register, a removed item, one that references items, and
+         * one another item references stay.
          */
         leaving(ids: readonly string[]): MovedItem[] {
           const problems = ids.flatMap((id) => {
             const located = self.locate(id);
             if (located == null) return [`There is no item ${id}.`];
             const name = self.codeOf(id)!;
-            if (located.item.removal != null) return [`${name} is proposed for removal.`];
+            if (self.isClosed(located.register)) return [`${name} is in ${workflow.register(located.register).label}, which is closed until the stages it builds on are complete.`];
+            if (located.item.removed) return [`${name} is removed.`];
             if (located.item.references.length > 0 || self.referencesOf(located.item).length > 0) return [`${name} references items of its module, which it cannot keep elsewhere.`];
             const referencing = (self.linkingItems().get(id) ?? []).filter((other) => self.referencesOf(self.locate(other)!.item).includes(id));
             return referencing.length === 0 ? [] : [`${name} is referenced by ${referencing.map((other) => self.codeOf(other)).join(", ")}.`];
@@ -1554,10 +1638,10 @@ export function workflowModuleModel(workflow: Workflow) {
         },
         /** When a complete register last became complete; null while it is not complete, or while that is unknown. */
         registerCompletedAt(register: string): string | null {
-          return self.registerComplete(register) ? (self.registers.get(register)?.completedAt ?? null) : null;
+          return self.registerComplete(register) ? self.registerNode(register).completedAt : null;
         },
         ownItem,
-        /** Every item of this scope not yet removed, in page order. */
+        /** Every item of this scope in its register, in page order. */
         listedItems: () => listedItems(),
         mayDependOn,
         dependableItems,
@@ -1618,8 +1702,9 @@ export function workflowModuleModel(workflow: Workflow) {
       readableText(text: string): string {
         return replaceMentions(text, ({ itemId }) => self.namedItem(itemId)?.shownName ?? REMOVED_ITEM);
       },
-      /** What a removed item said when it was removed, as a thread on it keeps it; null for none. */
+      /** What a removed item of this scope that left its register said: as this scope keeps it, or once it is no longer kept, as a thread on it keeps it; null for none. */
       removedItemText(itemId: string): string | null {
+        if (self.storedIndex.has(itemId) && self.locate(itemId) == null) return self.textOf(itemId);
         return self.threads.find((thread) => thread.removedUnit != null && thread.unitId != null && parseUnitId(thread.unitId).itemId === itemId)?.removedUnit?.text ?? null;
       },
       /** A unit as the page shows it: an item by its marked name, a coverage or an impact by the item it is on. */
@@ -1688,18 +1773,22 @@ export function workflowModuleModel(workflow: Workflow) {
               problems.push(`${name} depends on itself.`);
               continue;
             }
-            const linked = self.findLinked(dependency);
-            if (linked == null || linked.phase === "removed") {
-              problems.push(`${name} depends on ${self.linkName(dependency)}, which is not an item of this project.`);
+            const holder = self.holderOf(dependency);
+            if (holder == null) {
+              problems.push(`${name} depends on ${self.linkName(dependency)}, which is not in its register.`);
               continue;
             }
-            if (!self.mayDependOn(located.register, linked)) problems.push(`${name} depends on ${self.itemNameOf(dependency)}, which it may not: ${workflow.dependencyLimit(located.register)}.`);
+            if (!self.mayDependOn(located.register, { register: holder.located.register, scope: holder.scope })) {
+              problems.push(`${name} depends on ${self.itemNameOf(dependency)}, which it may not: ${workflow.dependencyLimit(located.register)}.`);
+            }
           }
-          // A mention of an item since removed stays, shown as a mention of a removed item; a new one is checked with the item's links.
+          // A mention of an item that has since left its register stays, shown as a mention of a removed item; a new one is checked with the item's links.
           for (const mentioned of workflow.mentionedItems(located.item.kind, located.item.content)) {
-            const linked = self.findLinked(mentioned);
-            if (mentioned === id || linked == null || linked.phase === "removed") continue;
-            if (!self.mayDependOn(located.register, linked)) problems.push(`${name}'s text mentions ${self.itemNameOf(mentioned)}, which it may not depend on: ${workflow.dependencyLimit(located.register)}.`);
+            const holder = self.holderOf(mentioned);
+            if (mentioned === id || holder == null) continue;
+            if (!self.mayDependOn(located.register, { register: holder.located.register, scope: holder.scope })) {
+              problems.push(`${name}'s text mentions ${self.itemNameOf(mentioned)}, which it may not depend on: ${workflow.dependencyLimit(located.register)}.`);
+            }
           }
           // Only dependencies can form a cycle; references always point to earlier stages.
           const seen = new Set<string>();
@@ -1756,32 +1845,18 @@ export function workflowModuleModel(workflow: Workflow) {
       },
     }))
     .actions((self) => {
-      function registerNode(register: string): Register {
-        let node = self.registers.get(register);
-        if (node == null) {
-          self.registers.set(register, {});
-          node = self.registers.get(register)!;
-        }
-        return node;
-      }
-
       /** Give a signable unit the signature a signer gives it now, as what `set` rests on when it is given in a set. */
       function signUnit(unitId: string, signer: Signer, set: SetBasis | null): void {
         const state = self.unitState(unitId)!;
-        const node = registerNode(state.register);
         switch (state.kind) {
           case "item": {
             const item = self.locate(state.itemId)!.item;
-            if (state.phase === "proposed-removal") {
-              item.removal = { signature: { ...signatureRecord(signer, removalRevision(state.version), set), version: state.version } };
-              break;
-            }
             item.signature = { ...signatureRecord(signer, state.revision, set), version: state.version, basis: state.currentBasis };
             item.basis = state.currentBasis;
             break;
           }
           case "coverage": {
-            node.coverages.set(state.itemId, {
+            self.stageNode(state.register)!.coverages.set(state.itemId, {
               ...signatureRecord(signer, state.covers, set),
               item: { id: state.itemId, version: self.versionOf(state.itemId)! },
               referencing: state.referencing.map((id) => ({ id, version: self.versionOf(id)! })),
@@ -1789,9 +1864,11 @@ export function workflowModuleModel(workflow: Workflow) {
             break;
           }
           case "impact": {
-            node.impacts.set(state.itemId, { ...signatureRecord(signer, state.covers, set), before: state.before, after: state.after });
-            if (state.after == null) node.intake.delete(state.itemId);
-            else node.intake.set(state.itemId, state.after);
+            const stage = self.stageNode(state.register)!;
+            stage.impacts.set(state.itemId, { ...signatureRecord(signer, state.covers, set), before: state.before, after: state.after });
+            // The stage takes the item in as it is now, or forgets it once it takes it in no more.
+            if (takenIn(workflow.asStage(state.register)!).some(({ id }) => id === state.itemId)) stage.intake.set(state.itemId, state.after);
+            else stage.intake.delete(state.itemId);
             break;
           }
         }
@@ -1806,22 +1883,24 @@ export function workflowModuleModel(workflow: Workflow) {
         }
       }
 
+      /** What a stage takes in: the items in the stages it builds on, directly or through other stages, removed or not. */
+      function takenIn(stage: StageDefinition): Item[] {
+        return workflow.upstreamStages(stage).flatMap((upstream) => self.itemsOf(upstream));
+      }
+
       /**
-       * A write to a stage takes in every item of the stages it builds on that
-       * the stage has not taken in yet; a write to a stage that held no item
-       * takes each in afresh, as it is now. A register of another register
-       * kind takes in nothing.
+       * A write to a stage takes in each item it takes in that it has not
+       * taken in yet; a write to a stage that held no item other than removed
+       * items takes each in afresh, as it is now. A register of another
+       * register kind takes in nothing.
        */
       function takeIn(register: string, afresh: boolean): void {
         const stage = workflow.asStage(register);
-        if (stage == null) return;
-        const node = registerNode(register);
+        const node = self.stageNode(register);
+        if (stage == null || node == null) return;
         if (afresh) node.intake.clear();
-        for (const upstream of workflow.upstreamStages(stage)) {
-          for (const item of self.itemsOf(upstream)) {
-            if (item.removal != null || node.intake.has(item.id)) continue;
-            node.intake.set(item.id, self.versionOf(item.id)!);
-          }
+        for (const item of takenIn(stage)) {
+          if (!node.intake.has(item.id)) node.intake.set(item.id, self.versionOf(item.id)!);
         }
       }
 
@@ -1834,40 +1913,22 @@ export function workflowModuleModel(workflow: Workflow) {
         );
       }
 
-      /** Delete an item from its register, keeping its threads readable from the register. */
+      /** Delete an item this scope stores, keeping the threads on it, its coverages and its impacts readable from their registers. */
       function deleteItem(id: string): void {
-        const located = self.locate(id)!;
+        const stored = self.storedIndex.get(id)!;
         const unitIds = new Set([id]);
         for (const register of workflow.registerIds) {
           unitIds.add(coverageUnitId(register, id));
           unitIds.add(impactUnitId(register, id));
         }
         markThreadsRemoved(unitIds);
-        for (const register of workflow.registerIds) {
-          const node = self.registers.get(register);
-          if (node == null) continue;
-          node.coverages.delete(id);
-        }
-        registerNode(located.register).items.remove(located.item);
+        for (const register of workflow.registerIds) self.stageNode(register)?.coverages.delete(id);
+        self.registerNode(stored.register).items.remove(stored.item);
       }
 
-      /** Forget the version of an item that no longer exists, which stages building on it took in. */
-      function forgetIntake(id: string): void {
-        for (const node of self.registers.values()) node.intake.delete(id);
-      }
-
-      /**
-       * Every item whose removal is signed leaves its register once no stage
-       * holding items still asks for an impact on its removal. Run after
-       * every write and signature, so an item also leaves once the last
-       * stage waiting on it empties.
-       */
-      function settleRemovals(): void {
-        const removed = [...self.registers.values()].flatMap((node) => node.items.filter((item) => phaseOf(item.removal) === "removed").map(({ id }) => id));
-        for (const id of removed) {
-          if (workflow.registerIds.some((register) => self.holdsItems(register) && self.registers.get(register)?.intake.has(id) === true)) continue;
-          deleteItem(id);
-        }
+      /** Let go, across the project, of each removed item that has left its register and that nothing names any more: done as each action that changes items ends. */
+      function letGo(): void {
+        letGoOfUnnamed(self.heldScopes);
       }
 
       /** A record's problems against its fields: unknown fields, values of the wrong shape, required fields left empty, a choice outside its options, a marked mention giving another code. */
@@ -1963,7 +2024,7 @@ export function workflowModuleModel(workflow: Workflow) {
           if (new Set(chosen).size !== chosen.length) problems.push(`${label} chooses an item twice.`);
           const choosable = new Set(self.choosableItems(register, field));
           const chosenKind = workflow.kind(field.of).label.toLowerCase();
-          const ownRule = `a ${chosenKind} of its own scope that is not proposed for removal`;
+          const ownRule = `a ${chosenKind} of its own scope that is not removed`;
           const rule = field.otherScopesToo === true ? `${ownRule}, or one of another scope that is not removed and that it may depend on: ${workflow.dependencyLimit(register)}` : ownRule;
           for (const reference of chosen) {
             if (choosable.has(reference)) continue;
@@ -1996,7 +2057,7 @@ export function workflowModuleModel(workflow: Workflow) {
         const referencedKinds = new Set(
           self.referencesOfVersion(kind, { content, references }).flatMap((id) => {
             const located = self.locate(id);
-            return located == null || phaseOf(located.item.removal) === "removed" ? [] : [located.item.kind];
+            return located == null || located.item.removed ? [] : [located.item.kind];
           }),
         );
         const broken = (stageKind?.mustReference ?? []).filter(
@@ -2040,15 +2101,15 @@ export function workflowModuleModel(workflow: Workflow) {
         const shapeProblems = contentProblems(change.kind, change.content, name);
         if (shapeProblems.length > 0) return shapeProblems;
         const problems: string[] = [];
-        if (definition.single && self.itemsOf(change.register).some(({ kind, removal }) => kind === change.kind && removal == null)) {
+        if (definition.single && self.activeItems(change.register).some(({ kind }) => kind === change.kind)) {
           problems.push(`${name}: ${register.label} already has its ${definition.label.toLowerCase()}; change it instead.`);
         }
         if (self.isClosed(change.register)) problems.push(`${name}: ${register.label} is closed until the stages it builds on are complete.`);
-        if (change.id != null && self.locate(change.id) != null) problems.push(`${name}: another item already has the id ${change.id}.`);
+        if (change.id != null && self.findLinked(change.id) != null) problems.push(`${name}: another item already has the id ${change.id}.`);
         if (problems.length > 0) return problems;
         const item = ItemModel.create({ id: change.id ?? uuid(), kind: change.kind, content: normalizedContent(change.kind, change.content), references: [], dependencies: [] });
-        const afresh = !self.holdsItems(change.register);
-        registerNode(change.register).items.push(item);
+        const afresh = self.activeItems(change.register).length === 0;
+        self.registerNode(change.register).items.push(item);
         takeIn(change.register, afresh);
         outcome.added.push(item.id);
         return [];
@@ -2068,20 +2129,12 @@ export function workflowModuleModel(workflow: Workflow) {
         if (located == null) return [`${label}: there is no item ${change.item}.`];
         const { item, register } = located;
         const name = self.codeOf(item.id)!;
-        const phase = phaseOf(item.removal);
         if (self.isClosed(register)) return [`${name} is in ${workflow.register(register).label}, which is closed until the stages it builds on are complete.`];
-        if (phase === "removed") return [`${name} is removed.`];
+        if (item.removed) return [`${name} is removed.`];
         if (change.type === "remove") {
-          if (phase === "proposed-removal") return [`${name} is already proposed for removal.`];
-          if (item.signature == null) {
-            const id = item.id;
-            deleteItem(id);
-            outcome.deleted.push(id);
-            forgetIntake(id);
-            return [];
-          }
-          item.removal = { signature: null };
-          outcome.proposedForRemoval.push(item.id);
+          item.removed = true;
+          takeIn(register, false);
+          outcome.removed.push(item.id);
           return [];
         }
         const merged = { ...item.content, ...(change.content ?? {}) } as ItemContent;
@@ -2092,14 +2145,8 @@ export function workflowModuleModel(workflow: Workflow) {
         const dependencies = change.dependencies ?? [...item.dependencies];
         const problems = linkProblems(register, item.kind, content, references, dependencies, heldBefore(item.id), item.id, name);
         if (problems.length > 0) return problems;
-        const before = self.revisionOf(item.id);
-        const withdrawn = phase === "proposed-removal";
-        if (withdrawn) {
-          item.removal = null;
-          outcome.removalWithdrawn.push(item.id);
-        }
-        if (revisionOf({ content, references, dependencies }) === before) {
-          if (!withdrawn) outcome.unchanged.push(item.id);
+        if (revisionOf({ ...self.versionOf(item.id)!, content, references, dependencies }) === self.revisionOf(item.id)) {
+          outcome.unchanged.push(item.id);
           return [];
         }
         item.content = content;
@@ -2119,7 +2166,7 @@ export function workflowModuleModel(workflow: Workflow) {
        * the write leaves it.
        */
       function applyAll(changes: readonly ItemChange[]): { outcome: ChangeOutcome; problems: string[] } {
-        const outcome: ChangeOutcome = { added: [], changed: [], proposedForRemoval: [], removalWithdrawn: [], deleted: [], unchanged: [] };
+        const outcome: ChangeOutcome = { added: [], changed: [], removed: [], unchanged: [] };
         // The links each changed item held before the write, which its change and its kind's offers let it keep; an item the write adds held none.
         const held = new Map(
           changes.flatMap((change) => {
@@ -2201,71 +2248,67 @@ export function workflowModuleModel(workflow: Workflow) {
         return thread;
       }
 
+      /**
+       * Move items, all or none, to a register of another module or of the
+       * product level that holds their kinds, as a module's definition asks:
+       * they leave this scope as `leaving` says and arrive as `putIn`
+       * says, tried on a copy of the scope they go to; refused when an item
+       * that depends on a moved item, wherever it is, could no longer
+       * depend on it where it goes. Every refusal is found before anything
+       * changes. A moved item is in another scope, which is a change of it:
+       * its signature stops counting, and every item resting on it is out of
+       * date.
+       */
+      function moveItems(ids: string[], to: MoveTarget): void {
+        const scopes = self.project?.scopes ?? [];
+        const from = scopes.find(({ scope }) => Object.is(scope, self));
+        if (from == null) throw new UserFacingError("Items move between the product level and the modules of a project that has modules.");
+        const target = scopes.find(({ id }) => id === to.scope);
+        if (target === from) throw new UserFacingError("The items are there already.");
+        if (target == null) throw new UserFacingError("That module could not be read.");
+        target.scope.trialCopy().putIn(to.register, from.scope.leaving(ids));
+        const problems = scopes.flatMap((holder) =>
+          holder.scope
+            .dependentsRefusing(ids, { register: to.register, scope: target.scope })
+            .map(({ dependent, on }) => `${holder.level === ScopeLevel.Product ? "The product level's" : `${holder.name}'s`} ${holder.scope.shownNameOf(dependent) ?? holder.scope.codeOf(dependent)} depends on ${target.scope.shownNameOf(on) ?? on}, which it could no longer depend on there.`),
+        );
+        if (problems.length > 0) throw new UserFacingError(problems.join("\n"));
+        target.scope.putIn(to.register, from.scope.takeOut(ids));
+        letGo();
+      }
+
       return {
-        /**
-         * Move items, all or none, to a register of another module or of the
-         * product level that holds their kinds, as a module's definition asks:
-         * they leave this scope as `leaving` says and arrive as `putIn`
-         * says, tried on a copy of the scope they go to; refused when an item
-         * that depends on a moved item, wherever it is, could no longer
-         * depend on it where it goes. Every refusal is found before anything
-         * changes. Every item resting on a moved item counts the move as a
-         * change of it.
-         */
-        moveItems(ids: string[], to: MoveTarget) {
-          const scopes = self.project?.scopes ?? [];
-          const from = scopes.find(({ scope }) => Object.is(scope, self));
-          if (from == null) throw new UserFacingError("Items move between the product level and the modules of a project that has modules.");
-          const target = scopes.find(({ id }) => id === to.scope);
-          if (target === from) throw new UserFacingError("The items are there already.");
-          if (target == null) throw new UserFacingError("That module could not be read.");
-          target.scope.trialCopy().putIn(to.register, from.scope.leaving(ids));
-          const problems = scopes.flatMap((holder) =>
-            holder.scope
-              .dependentsRefusing(ids, { register: to.register, scope: target.scope })
-              .map(({ dependent, on }) => `${holder.level === ScopeLevel.Product ? "The product level's" : `${holder.name}'s`} ${holder.scope.shownNameOf(dependent) ?? holder.scope.codeOf(dependent)} depends on ${target.scope.shownNameOf(on) ?? on}, which it could no longer depend on there.`),
-          );
-          if (problems.length > 0) throw new UserFacingError(problems.join("\n"));
-          target.scope.putIn(to.register, from.scope.takeOut(ids));
-          for (const { scope } of scopes) scope.countMoves(ids);
-        },
+        moveItems,
         /**
          * Take items out of this module for another, all or none, as
-         * `leaving` gives them, and return them. Each asks for the impacts
-         * its removal from the register it leaves would ask for: in each
-         * stage that took it in, unless it was never signed.
+         * `leaving` gives them, and return them. Each stage that took one in
+         * asks for an impact on it, as on any change.
          */
         takeOut(ids: string[]): MovedItem[] {
           const moved = self.leaving(ids);
           const moving = new Set(ids);
           self.threads = self.threads.filter(({ unitId }) => unitId == null || !moving.has(unitId));
-          for (const { id, signature } of moved) {
-            deleteItem(id);
-            if (signature == null) forgetIntake(id);
-          }
+          for (const { id } of moved) deleteItem(id);
           return moved;
         },
         /**
          * Put items another module, or the product level, took out into a
-         * register of this one, keeping their ids and threads. Each counts as
-         * changed until it is signed again, as `countMoves` makes it count
-         * for the items resting on it. Throws every problem the items have
+         * register of this one that is not closed, keeping their ids, their
+         * signatures and their threads. Throws every problem the items have
          * here, by the same rules as a write.
          */
         putIn(register: string, moved: readonly MovedItem[]) {
           if (!workflow.isRegister(register)) throw new UserFacingError(`There is no register ${register}.`);
+          requireOpen(register, "moving items in");
           const definition = workflow.register(register);
           const misplaced = moved.filter(({ kind }) => !definition.kinds.some((held) => held.kind === kind));
           if (misplaced.length > 0) throw new UserFacingError(`${definition.label} holds no ${misplaced.map(({ kind }) => kind).join(", ")}.`);
-          const taken = moved.filter(({ id }) => self.locate(id) != null);
+          const taken = moved.filter(({ id }) => self.storedIndex.has(id));
           if (taken.length > 0) throw new UserFacingError(`Items ${taken.map(({ id }) => id).join(", ")} are here already.`);
-          const afresh = !self.holdsItems(register);
-          const node = registerNode(register);
+          const afresh = self.activeItems(register).length === 0;
+          const node = self.registerNode(register);
           for (const { id, kind, content, dependencies, signature } of moved) {
-            node.items.push(
-              ItemModel.create({ id, kind, content, references: [], dependencies: [...dependencies], signature: signature == null ? null : { ...signature, covers: movedRevision(signature.covers) } }),
-            );
-            node.intake.delete(id);
+            node.items.push(ItemModel.create({ id, kind, content, references: [], dependencies: [...dependencies], signature }));
           }
           self.threads = [...self.threads, ...moved.flatMap(({ threads }) => threads.map((thread) => ({ ...thread, register })))];
           takeIn(register, afresh);
@@ -2278,35 +2321,6 @@ export function workflowModuleModel(workflow: Workflow) {
           problems.push(...self.dependencyProblems(ids));
           if (problems.length === 0) problems.push(...self.kindProblems(ids, () => new Set()));
           if (problems.length > 0) throw new UserFacingError(problems.join("\n"));
-        },
-        /**
-         * Count a move of items, of this module or another, as a change of
-         * each for every other item of this module resting on it: each then
-         * rests on the item as it was before it moved, so it is out of date
-         * until it is written or signed again.
-         */
-        countMoves(ids: readonly string[]) {
-          const moved = new Set(ids);
-          for (const node of self.registers.values()) {
-            for (const item of node.items) {
-              if (moved.has(item.id) || !Object.keys(item.basis).some((id) => moved.has(id))) continue;
-              item.basis = Object.fromEntries(Object.entries(item.basis).map(([id, revision]) => [id, moved.has(id) ? movedRevision(revision) : revision]));
-            }
-          }
-        },
-        /**
-         * Delete every item whose removal is signed, as if every impact on
-         * its removal were settled. For a copy of the module that leaves out
-         * signatures, where a removal could not stand unsigned.
-         */
-        deleteRemovedItems() {
-          const removed = [...self.registers.values()].flatMap((node) =>
-            node.items.filter((item) => phaseOf(item.removal) === "removed").map(({ id }) => id),
-          );
-          for (const id of removed) {
-            forgetIntake(id);
-            deleteItem(id);
-          }
         },
         /**
          * Write, change and remove items, all or none. Items are named by
@@ -2348,8 +2362,8 @@ export function workflowModuleModel(workflow: Workflow) {
             );
           }
           const { outcome } = applyAll(changes);
-          settleRemovals();
           if (replies != null) postAnswers(replies.answers, replies.author, changes, outcome.added);
+          letGo();
           return outcome;
         },
         /** Apply changes as far as they go, returning their problems: on a trial copy, as a write tries them before making them. */
@@ -2392,7 +2406,9 @@ export function workflowModuleModel(workflow: Workflow) {
           if (problems.length > 0) throw new UserFacingError(problems.join("\n"));
           const before = new Map(items.map((item) => [item.id, self.codeOf(item.id)!]));
           if (items.every((item, index) => item.id === ordered[index]!.id)) return { reordered: false, recoded: [] };
-          registerNode(register).items.replace(ordered);
+          // The removed items it keeps after they left it come after its items.
+          const node = self.registerNode(register);
+          node.items.replace([...ordered, ...node.items.filter(({ id }) => self.locate(id) == null)]);
           return {
             reordered: true,
             recoded: ordered
@@ -2415,7 +2431,7 @@ export function workflowModuleModel(workflow: Workflow) {
           }
           if (!self.signable(unitId)) return;
           signUnit(unitId, signer, null);
-          settleRemovals();
+          letGo();
         },
         /**
          * Sign in one act each unit of a set an agent proposes that can be
@@ -2433,23 +2449,44 @@ export function workflowModuleModel(workflow: Workflow) {
               outcome.signed.push(unitId);
             }
           }
-          settleRemovals();
+          letGo();
           return outcome;
         },
-        /** Return an item changed since its last signature, or proposed for removal, to the version that signature covers. */
+        /**
+         * Return an item changed since its last signature to the version that
+         * signature covers: its content, links and removal, and the versions
+         * it rested on when signed. One signed in another scope moves back
+         * first, to the register of that scope that holds its kind, as any
+         * move does.
+         */
         restoreSigned(itemId: string) {
           const state = self.itemState(itemId);
-          if (state == null || state.signature == null || state.phase === "removed") throw new UserFacingError("There is no signed version to return to.");
+          if (state == null || state.signature == null) throw new UserFacingError("There is no signed version to return to.");
           requireOpen(state.register, "writing");
-          const item = self.locate(itemId)!.item;
           const signed = state.signature.version;
           // Returning an item already as signed, such as twice in a row, changes nothing.
-          if (state.phase === "active" && revisionOf(signed) === state.revision) return;
-          item.removal = null;
+          if (revisionOf(signed) === state.revision) return;
+          if (signed.scope !== state.version.scope) {
+            const target = self.project?.scopes.find(({ id }) => id === signed.scope);
+            if (target == null) throw new UserFacingError("The scope its signed version is in is no longer part of the project.");
+            moveItems([itemId], { scope: target.id, register: target.scope.workflow.registerOfKind(state.itemKind) });
+            target.scope.restoreSigned(itemId);
+            return;
+          }
+          const item = self.locate(itemId)!.item;
+          item.removed = signed.removed;
           item.content = signed.content;
           item.references = cast([...signed.references]);
           item.dependencies = cast([...signed.dependencies]);
           item.basis = state.signature.basis;
+          letGo();
+        },
+        /** Delete each item of `ids` this scope stores, and forget what its stages took in of them. */
+        forget(ids: ReadonlySet<string>) {
+          for (const id of ids) {
+            if (self.storedIndex.has(id)) deleteItem(id);
+            for (const register of workflow.registerIds) self.stageNode(register)?.intake.delete(id);
+          }
         },
         /** The spec owner writes a message on a unit: a new thread, or the next message of its open one. Returns the thread's id. */
         messageUnit(unitId: string, text: string): string {
@@ -2509,10 +2546,7 @@ export function workflowModuleModel(workflow: Workflow) {
       /** Record that each of `registers` became complete now, as `recordCompletions` finds them. */
       recordCompletions(registers: readonly string[]) {
         const at = new Date().toISOString();
-        for (const register of registers) {
-          if (self.registers.get(register) == null) self.registers.set(register, {});
-          self.registers.get(register)!.completedAt = at;
-        }
+        for (const register of registers) self.registerNode(register).completedAt = at;
       },
     }));
   return model;

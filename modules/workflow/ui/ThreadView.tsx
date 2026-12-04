@@ -52,7 +52,8 @@ export function threadsAt(module: WorkflowModule, register: string, place: strin
 function placeLabel(module: WorkflowModule, place: string, threads: readonly Thread[]): string {
   if (module.unitState(place) != null) return module.unitShownLabel(place);
   const first = threads[0];
-  return first?.unitId == null ? "the register" : `${first.removedUnit?.name ?? module.unitShownLabel(first.unitId)}, removed`;
+  if (first?.unitId == null) return "the register";
+  return first.removedUnit == null ? module.unitShownLabel(first.unitId) : `${first.removedUnit.name}, removed`;
 }
 
 /**

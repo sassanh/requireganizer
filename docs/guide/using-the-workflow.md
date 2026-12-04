@@ -6,7 +6,7 @@ A module's stages open in order: a stage opens once every stage it builds on is 
 
 A register shows one tab per kind of item under its progress bar, and, whatever the number of kinds, to the right of them and apart from them, for a stage a tab for its coverages where it can hold any and a tab for its impacts where it builds on a stage, and last a **Resolved** tab for its resolved threads, latest resolved first. A tab you are not on shows how many of its units are not approved, so you can see which tab keeps the register from completing. **Rules**, beside the register's name, shows the shown kind's published rules: its question, its rules, the shared rules and its examples.
 
-Sign each item, coverage and impact on its own. An item changed since you signed it shows how it differs, and **Restore** returns it to the version you signed. An item that is not approved names every reason: no signature, an open thread, out of date, or proposed for removal.
+Sign each item, coverage and impact on its own. An item changed since you signed it shows how it differs, and **Restore** returns it to the version you signed. An item that is not approved names every reason: no signature, an open thread, or out of date. Removing an item is a change you sign like any other: a signed item stays in its place, marked as removed, until you sign its removal.
 
 ## Threads
 

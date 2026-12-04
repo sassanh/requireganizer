@@ -20,16 +20,16 @@ function VersionText({ store, kind, version }: { store: Store; kind: string; ver
 
 /** What one change did to its item: added it, changed it from one version to another, or removed it. */
 function ChangeShown({ store, change }: { store: Store; change: ReplyChange }) {
-  const what = change.before == null ? "Added" : change.after == null ? "Removed or proposed for removal" : "Changed";
+  const what = change.before == null ? "Added" : change.after.removed ? "Removed" : "Changed";
   return (
     <Stack spacing={0.5}>
       <Typography variant="subtitle2">
         {what}: {store.itemNameOf(change.itemId) ?? REMOVED_ITEM}
       </Typography>
-      {change.before != null && change.after != null && <Typography variant="caption" color="text.secondary">Before</Typography>}
+      {change.before != null && !change.after.removed && <Typography variant="caption" color="text.secondary">Before</Typography>}
       {change.before != null && <VersionText store={store} kind={change.kind} version={change.before} />}
-      {change.before != null && change.after != null && <Typography variant="caption" color="text.secondary">After</Typography>}
-      {change.after != null && <VersionText store={store} kind={change.kind} version={change.after} />}
+      {change.before != null && !change.after.removed && <Typography variant="caption" color="text.secondary">After</Typography>}
+      {!change.after.removed && <VersionText store={store} kind={change.kind} version={change.after} />}
     </Stack>
   );
 }

@@ -51,14 +51,13 @@ tool signs.
   you gives it.
 - Name every item by its fingerprint, which tools give with its code; the
   code is only shown. A fingerprint names the item exactly as you read it:
-  once the item changes or moves, a call naming it by that fingerprint is
-  refused, and you read the item again. Removal changes no fingerprint;
-  where a removed item may not be named, the call refuses it as removed. A
-  link to an item that is gone, a mention, a reference, a dependency or an
-  items field's choice, reads by what the item said; its fingerprint names
-  it only in a change of the item that holds the link already, so sending
-  the link back keeps it. A write's reply gives the new fingerprint of each
-  item it added, changed or moved.
+  once the item changes, is removed, moves to another scope or gets another
+  code, a call naming it by that fingerprint is refused, and you read the
+  item again. A link (a mention, a reference, a dependency or an items
+  field's choice) to a removed item that has left its register reads by
+  what the item said; its fingerprint names it only in a change of the item
+  that holds the link already, so sending the link back keeps it. A write's
+  reply gives the new fingerprint of each item it added, changed or removed.
 
 ## When implementing code
 
@@ -92,8 +91,8 @@ tool signs.
   observation, a result, a duration or a refusal. `get_register_rules` gives an
   example of an operation's fields and of an abstract test's.
 - Write, change and remove items with `write_items`. Check what it reports it
-  added, changed and proposed for removal against what you meant to do,
-  before telling the person.
+  added, changed and removed against what you meant to do, before telling
+  the person.
 - To change the order the page shows items in, use `reorder_items` with every
   item of the register once. It moves codes, and with them fingerprints, not
   content, and needs no signature.

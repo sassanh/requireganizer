@@ -5,7 +5,7 @@ import { UserFacingError } from "lib/errors";
 import { PRODUCT_LEVEL_ID, type ProjectStore, scopeDisplayName } from "modules";
 import type { Store } from "store";
 import { uuid } from "utilities";
-import { removalRevision, revisionOf, type Scope } from "workflow";
+import { revisionOf, type Scope } from "workflow";
 
 import { threadAsks } from "./annotations";
 import {
@@ -67,7 +67,8 @@ export type SpecOwnerAction =
    * none. `asksReview` for a message asking for the register's review.
    */
   | { kind: "send message"; moduleId: string; register: string; unitId: string | null; threadId: string | null; to: AgentId | null; asksReview: boolean }
-  | { kind: "change items"; moduleId: string; registers: readonly string[] }
+  /** A change of items, each register it changes by its module or the product level. */
+  | { kind: "change items"; changed: readonly { moduleId: string; register: string }[] }
   | { kind: "assign"; key: string; agentId: AgentId }
   /** Undo, redo, going to a step or another state shown in place of the project: its modules as the move would leave them. */
   | { kind: "move in history"; after: readonly OpenScope[] }
@@ -90,8 +91,7 @@ const OWN_WORK = "review of own work";
 
 /** A register's items as a change to them is told apart, signatures left out: signing changes no item. */
 function itemsOf(store: Store, register: string): string {
-  const node = store.registers.get(register);
-  return node == null ? "[]" : JSON.stringify(getSnapshot(node).items.map(({ id, kind, content, references, dependencies }) => [id, kind, content, references, dependencies]));
+  return JSON.stringify(getSnapshot(store.registerNode(register)).items.map(({ id, kind, content, references, dependencies, removed }) => [id, kind, content, references, dependencies, removed]));
 }
 
 const now = () => new Date().toISOString();
@@ -210,14 +210,14 @@ export class Desk {
     return this.record.assignments.findLast((assignment) => assignment.moduleId === place.moduleId && assignment.threadId === place.threadId)?.agentId ?? null;
   }
 
-  /** The agent that wrote an item version, or proposed its removal, if an agent did. */
+  /** The agent that wrote an item version, if an agent did. */
   writerOf(itemId: string, revision: string): AgentId | null {
     return this.record.writers.findLast((written) => written.itemId === itemId && written.revision === revision)?.agentId ?? null;
   }
 
   /**
    * Whether an agent took part in a unit: wrote an item's current version,
-   * proposed its removal, wrote the current version of an item a coverage
+   * removing it included, wrote the current version of an item a coverage
    * counts toward, or made the change an impact is on, which is its item's
    * current version.
    */
@@ -229,7 +229,6 @@ export class Desk {
       return version != null && this.writerOf(itemId, revisionOf(version)) === agentId;
     };
     if (state.kind === "coverage") return state.referencing.some(wrote);
-    if (state.kind === "item" && state.phase === "proposed-removal" && this.writerOf(state.itemId, removalRevision(state.version)) === agentId) return true;
     return wrote(state.itemId);
   }
 
@@ -413,19 +412,19 @@ export class Desk {
         const review = action.asksReview || (thread != null && thread.unitId == null && threadAsks(thread) === "review");
         return { threads: [...ended, ...readOnly], notes: review ? this.ownWorkNotes(action.moduleId, action.register, action.to, labelOf) : [] };
       }
-      case "change items": {
-        const { store } = this.scope(action.moduleId);
-        const { workflow } = store;
+      case "change items":
         return {
-          threads: held.filter((waiting) => {
-            if (waiting.moduleId !== action.moduleId) return false;
-            const readOnlyHere = makesReadOnly(waiting) && action.registers.some((register) => register === waiting.register || workflow.buildsOn(register, waiting.register));
-            const closes = action.registers.some((register) => store.registerComplete(register) && workflow.buildsOn(waiting.register, register));
-            return readOnlyHere || closes;
-          }),
+          threads: held.filter((waiting) =>
+            action.changed.some(({ moduleId, register }) => {
+              if (waiting.moduleId !== moduleId) return false;
+              const { store } = this.scope(moduleId);
+              const readOnlyHere = makesReadOnly(waiting) && (register === waiting.register || store.workflow.buildsOn(register, waiting.register));
+              const closes = store.registerComplete(register) && store.workflow.buildsOn(waiting.register, register);
+              return readOnlyHere || closes;
+            }),
+          ),
           notes: [],
         };
-      }
       case "assign": {
         const assigned = this.waitingThread(action.key);
         return {

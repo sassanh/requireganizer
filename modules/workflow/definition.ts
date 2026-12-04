@@ -26,9 +26,9 @@ export enum ScopeLevel {
 
 /** The module's items, as a kind's rules read them. */
 export interface ModuleReader {
-  /** Any item the module holds, whatever its phase. */
+  /** Any item in a register of the module, removed or not. */
   item(id: string): ReadItem | null;
-  /** The items of a kind that are neither proposed for removal nor removed. */
+  /** The items of a kind that are not removed. */
   itemsOf(kind: string): ReadItem[];
   /** Whether it is a module or the product level, as its project holds it: a module while it takes part in no project, as the one module of a project without modules. */
   readonly level: ScopeLevel;
@@ -709,6 +709,15 @@ export class Workflow {
     const register = this.registersById.get(id);
     if (register == null) throw new Error(`No register ${id}.`);
     return register;
+  }
+
+  /**
+   * Whether a register, as `stored` holds it, is stored as a stage: it is,
+   * exactly while the register is a stage, since every register is stored
+   * as its register kind holds it.
+   */
+  storedAsStage<Stored, StoredStage extends Stored>(register: string, stored: Stored | StoredStage): stored is StoredStage {
+    return this.isStage(register);
   }
 
   /** Whether a register is a stage. */

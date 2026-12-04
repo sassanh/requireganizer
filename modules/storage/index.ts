@@ -16,5 +16,6 @@ export {
   type ProjectState,
   serializeProject,
   type RegisterContent,
+  type StageContent,
   type StoredItem,
 } from "./projectState";

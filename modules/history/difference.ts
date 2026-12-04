@@ -1,19 +1,20 @@
 import { exactRecord, InvalidJsonError, isRecord, readFlag, readText } from "lib/json";
 import { createProjectStore, PRODUCT_LEVEL_ID, type ProjectStore, scopeDisplayName, workflowOf } from "modules";
-import { type Address, type ContentPieces, isAddress, type PieceStore, serializeCanonical, type StoredItem } from "storage";
+import { type Address, type ContentPieces, isAddress, type PieceStore, serializeCanonical, type StageContent, type StoredItem } from "storage";
 import type { Store } from "store";
 import {
   coverageUnitId,
+  hasLeft,
   impactUnitId,
   type ItemVersion,
   parseUnitId,
-  phaseOf,
   REMOVED_ITEM,
+  revisionOf,
   shownItemOrder,
   type Thread,
   threadPlace,
   type UnitState,
-  versionOf,
+  versionIn,
 } from "workflow";
 
 import { inPageOrder, type ScopeRank, type UnitPlace } from "./focus";
@@ -30,6 +31,8 @@ export type UnitChange =
       content: boolean;
       signature: boolean;
       threads: boolean;
+      /** For an item in another scope: the scope it is in there and now, each by the id its project gives it. */
+      scope: { then: string; now: string } | null;
       /** For an item in another place in its register: its code there and now. */
       place: { then: string; now: string } | null;
       /** For an item whose content differs, its version now, to show how the earlier one differs. */
@@ -133,6 +136,7 @@ export type StoredUnitDifference = (
       content: boolean;
       signature: boolean;
       threads: boolean;
+      scope: { then: string; now: string } | null;
       place: { then: string; now: string } | null;
       /** For an item whose content differs, the piece of the item as it is now. */
       itemNow: Address | null;
@@ -207,7 +211,7 @@ function places(value: unknown, label: string): number[] {
 function parseUnitDifference(value: unknown, label: string): StoredUnitDifference {
   const shared = ["moduleId", "register", "unitId", "unitKind", "itemKind"];
   if (!isRecord(value)) throw new InvalidJsonError(`${label} must be an object.`);
-  const keys = value.change === "add" ? [] : value.change === "change" ? ["content", "signature", "threads", "place", "itemNow"] : value.change === "remove" ? ["itemNow", "after"] : null;
+  const keys = value.change === "add" ? [] : value.change === "change" ? ["content", "signature", "threads", "scope", "place", "itemNow"] : value.change === "remove" ? ["itemNow", "after"] : null;
   if (keys == null) throw new InvalidJsonError(`${label} must be an add, a change or a remove.`);
   const fields = exactRecord(value, label, ["change", ...shared, ...keys]);
   if (!UNIT_KINDS.includes(fields.unitKind as UnitState["kind"])) throw new InvalidJsonError(`${label} unitKind must be item, coverage or impact.`);
@@ -223,19 +227,25 @@ function parseUnitDifference(value: unknown, label: string): StoredUnitDifferenc
       return { ...base, change: "add" };
     case "remove":
       return { ...base, change: "remove", itemNow: address(fields.itemNow, `${label} itemNow`), after: textOrNull(fields.after, `${label} after`) };
-    default: {
-      const place = fields.place === null ? null : exactRecord(fields.place, `${label} place`, ["then", "now"]);
+    default:
       return {
         ...base,
         change: "change",
         content: readFlag(fields.content, `${label} content`),
         signature: readFlag(fields.signature, `${label} signature`),
         threads: readFlag(fields.threads, `${label} threads`),
-        place: place == null ? null : { then: readText(place.then, `${label} place then`), now: readText(place.now, `${label} place now`) },
+        scope: thenAndNow(fields.scope, `${label} scope`),
+        place: thenAndNow(fields.place, `${label} place`),
         itemNow: addressOrNull(fields.itemNow, `${label} itemNow`),
       };
-    }
   }
+}
+
+/** A pair a stored difference keeps of what something was there and is now, read; null for none. */
+function thenAndNow(value: unknown, label: string): { then: string; now: string } | null {
+  if (value === null) return null;
+  const pair = exactRecord(value, label, ["then", "now"]);
+  return { then: readText(pair.then, `${label} then`), now: readText(pair.now, `${label} now`) };
 }
 
 function parseThreadDifference(value: unknown, label: string): StoredThreadDifference {
@@ -341,11 +351,11 @@ interface ThreadsRead {
 
 /** What a comparison reads of an item as its content and as its signature: what differs for it to change. */
 function contentOf(item: StoredItem): string {
-  return serializeCanonical({ kind: item.kind, version: versionOf(item), phase: phaseOf(item.removal) });
+  return serializeCanonical({ kind: item.kind, content: item.content, references: item.references, dependencies: item.dependencies, removed: item.removed });
 }
 
 function signatureOf(item: StoredItem): string {
-  return serializeCanonical({ signature: item.signature, removal: item.removal });
+  return serializeCanonical(item.signature);
 }
 
 function addressesOf(threads: readonly ThreadRead[] | undefined): string {
@@ -415,19 +425,24 @@ export class StateComparer {
     return kept(this.states, state, KEPT_STATES, () => createProjectStore(this.pieces.stateAt(state), [])).scopeWithId(scope.id)!;
   }
 
-  /** A register of a version of the product level or of a module, read from its piece; an empty one for one the state lacks, or a register it holds none of. */
+  /**
+   * A register of a version of the product level or of a module, read from
+   * its piece, with the items in it, none that left it; an empty one for one
+   * the state lacks, or a register it holds none of.
+   */
   private registerOf(scope: ScopePieces | null, register: string): RegisterRead {
     const address = scope?.registers[register];
     if (scope == null || address == null) return NO_REGISTER;
     const workflow = workflowOf(scope.id);
     return kept(this.registers, `${scope.id} ${address} ${register}`, KEPT_READS, () => {
       const read = this.pieces.registerAt(address);
-      const held = read.items.map((itemAddress) => {
+      const held = read.items.flatMap((itemAddress) => {
         const item = this.pieces.itemAt(itemAddress);
-        return { id: item.id, address: itemAddress, item };
+        return hasLeft(item, revisionOf(versionIn(scope.id, item))) ? [] : [{ id: item.id, address: itemAddress, item }];
       });
       const shown = shownItemOrder(workflow.register(register).kinds, held.map(({ item }) => item)).map((item) => held.find(({ id }) => id === item.id)!);
-      return { held, shown, coverages: read.coverages, impacts: read.impacts };
+      const stage = workflow.storedAsStage<typeof read, typeof read & Pick<StageContent, "coverages" | "impacts">>(register, read) ? read : null;
+      return { held, shown, coverages: stage?.coverages ?? {}, impacts: stage?.impacts ?? {} };
     });
   }
 
@@ -435,9 +450,12 @@ export class StateComparer {
     if (module == null) return { byUnit: new Map(), removed: new Map(), registers: new Map() };
     return kept(this.threads, module.address, KEPT_READS, () => {
       const read: ThreadsRead = { byUnit: new Map(), removed: new Map(), registers: new Map() };
+      const places = this.placesOf(module);
       for (const address of module.threads) {
         const thread = this.pieces.threadAt(address);
-        if (thread.removedUnit == null && thread.unitId != null) read.byUnit.set(thread.unitId, [...(read.byUnit.get(thread.unitId) ?? []), { address, thread }]);
+        // A thread whose removed unit it keeps, or on an item no register of this version holds, is on a removed unit.
+        const unitId = thread.removedUnit == null ? thread.unitId : null;
+        if (unitId != null && (parseUnitId(unitId).kind !== "item" || places.has(unitId))) read.byUnit.set(unitId, [...(read.byUnit.get(unitId) ?? []), { address, thread }]);
         else read.removed.set(thread.id, { address, thread });
         read.registers.set(thread.register, `${read.registers.get(thread.register) ?? ""} ${address}`);
       }
@@ -516,6 +534,7 @@ export class StateComparer {
           content,
           signature,
           threads,
+          scope: null,
           place: moved ? { then: codeIn(then, inThen), now: codeIn(now, inNow) } : null,
           itemNow: content ? inNow.address : null,
         },
@@ -537,7 +556,7 @@ export class StateComparer {
           const signature = serializeCanonical(signatures(now)[itemId] ?? null) !== serializeCanonical(signatures(then)[itemId] ?? null);
           const threads = threadsDiffer(unitId);
           if (!signature && !threads) return [];
-          return [{ moduleId, register, unitId, unitKind: kind, itemKind: null, change: "change", content: false, signature, threads, place: null, itemNow: null }];
+          return [{ moduleId, register, unitId, unitKind: kind, itemKind: null, change: "change", content: false, signature, threads, scope: null, place: null, itemNow: null }];
         });
     };
     return [...items, ...signed("coverage", coverageUnitId), ...signed("impact", impactUnitId)];
@@ -584,9 +603,43 @@ export class StateComparer {
     return {
       modulesEnabled: here !== there && enabledThen !== this.pieces.modulesEnabledAt(here) ? enabledThen : null,
       modules: this.moduleDifferences(here, there),
-      units: pairs.flatMap((pair) => this.registerDifference(pair)),
+      units: this.withMoves(here, there, pairs.flatMap((pair) => this.registerDifference(pair))),
       threads: pairs.flatMap((pair) => this.threadDifferences(pair)),
     };
+  }
+
+  /**
+   * `units` with each item that is in one scope at `here` and in another at
+   * `there`, which comparing register by register finds removed from one and
+   * added to the other, as one change of it, where it is at `there`.
+   */
+  private withMoves(here: Address, there: Address, units: StoredUnitDifference[]): StoredUnitDifference[] {
+    const removedHere = new Map(units.flatMap((unit) => (unit.change === "remove" && unit.unitKind === "item" ? [[unit.unitId, unit] as const] : [])));
+    const moved = new Set(units.flatMap((unit) => (unit.change === "add" && removedHere.has(unit.unitId) ? [unit.unitId] : [])));
+    if (moved.size === 0) return units;
+    const scopeAt = (address: Address, moduleId: string) => this.scopesAt(address).find(({ id }) => id === moduleId)!;
+    return units.flatMap((unit): StoredUnitDifference[] => {
+      if (!moved.has(unit.unitId) || unit.change === "change") return [unit];
+      if (unit.change === "remove") return [];
+      const from = removedHere.get(unit.unitId)!;
+      const scopeHere = scopeAt(here, from.moduleId);
+      const scopeThere = scopeAt(there, unit.moduleId);
+      const itemHere = this.pieces.itemAt(from.itemNow);
+      const itemThere = this.registerOf(scopeThere, unit.register).held.find(({ id }) => id === unit.unitId)!.item;
+      const content = contentOf(itemHere) !== contentOf(itemThere);
+      return [
+        {
+          ...unit,
+          change: "change",
+          content,
+          signature: signatureOf(itemHere) !== signatureOf(itemThere),
+          threads: addressesOf(this.threadsOf(scopeHere).byUnit.get(unit.unitId)) !== addressesOf(this.threadsOf(scopeThere).byUnit.get(unit.unitId)),
+          scope: { then: unit.moduleId, now: from.moduleId },
+          place: null,
+          itemNow: content ? from.itemNow : null,
+        },
+      ];
+    });
   }
 
   /**
@@ -650,7 +703,7 @@ export class StateComparer {
         }
         case "change": {
           const { itemNow, ...change } = named;
-          return { ...change, versionNow: itemNow == null ? null : versionOf(this.pieces.itemAt(itemNow)) };
+          return { ...change, versionNow: itemNow == null ? null : versionIn(change.scope?.now ?? change.moduleId, this.pieces.itemAt(itemNow)) };
         }
       }
     });
@@ -666,7 +719,7 @@ export class StateComparer {
         threadId: thread.threadId,
         unitId: threadPlace(shown),
         label: shown.unitId == null ? "Thread on the register" : (shown.removedUnit?.name ?? REMOVED_ITEM),
-        text: shown.removedUnit?.text ?? "",
+        text: shown.unitId == null ? "" : (shown.removedUnit?.text ?? namer(thread.moduleId).removedItemText(parseUnitId(shown.unitId).itemId) ?? REMOVED_ITEM),
         messagesAdded: texts(earlier, thread.messagesAdded),
         messagesRemoved: texts(current, thread.messagesRemoved),
         resolutionDiffers: thread.resolutionDiffers,

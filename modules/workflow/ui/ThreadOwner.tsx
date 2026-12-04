@@ -38,7 +38,10 @@ const ThreadOwner = observer(function ThreadOwner({
     );
   }
   const registerLabel = workflow.isRegister(thread.register) ? workflow.register(thread.register).label : thread.register;
-  const label = thread.unitId == null ? [moduleName, registerLabel].filter((part) => part != null).join(" · ") : (thread.removedUnit?.text ?? capitalized(REMOVED_ITEM));
+  const label =
+    thread.unitId == null
+      ? [moduleName, registerLabel].filter((part) => part != null).join(" · ")
+      : (thread.removedUnit?.text ?? module.removedItemText(parseUnitId(thread.unitId).itemId) ?? capitalized(REMOVED_ITEM));
   return <Chip size="small" variant="outlined" label={label} title={label} onClick={go} sx={{ maxWidth: 320 }} />;
 });
 

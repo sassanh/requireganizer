@@ -77,7 +77,7 @@ export class ModelReading {
     };
   }
 
-  /** The entries of a kind this model sees, neither proposed for removal nor removed: its own, then the product-wide ones. */
+  /** The entries of a kind this model sees, none removed: its own, then the product-wide ones. */
   entriesOf(kind: string): Entry[] {
     return [
       ...this.own.itemsOf(kind).map((item) => this.placed(item, this.level)),

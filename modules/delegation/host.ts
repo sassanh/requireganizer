@@ -1,5 +1,6 @@
 import type { AgentId, AgentsHost, AgentView, CallingAgent } from "agents";
 import { UserFacingError } from "lib/errors";
+import { isRecord } from "lib/json";
 import { createProjectStore } from "modules";
 import type { ProjectSession } from "project-session";
 import type { ProjectState } from "storage";
@@ -142,18 +143,28 @@ function workInstructions(): string {
  */
 function storeAction(store: Store, moduleId: string, name: string, args: readonly unknown[], to: AgentId | null): SpecOwnerAction | null {
   const registerOfItem = (id: unknown) => (typeof id === "string" ? (store.locate(id)?.register ?? null) : null);
+  /** The registers of this module or the product level, each once. */
+  const changedHere = (registers: readonly (string | null)[]) => [...new Set(registers.flatMap((register) => (register == null ? [] : [register])))].map((register) => ({ moduleId, register }));
   switch (name) {
     case "writeItems": {
       const changes = (args[0] ?? []) as ItemChange[];
-      const registers = [...new Set(changes.flatMap((change) => {
-        const register = change.type === "add" ? change.register : registerOfItem(change.item);
-        return register == null ? [] : [register];
-      }))];
-      return { kind: "change items", moduleId, registers };
+      return { kind: "change items", changed: changedHere(changes.map((change) => (change.type === "add" ? change.register : registerOfItem(change.item)))) };
     }
     case "restoreSigned": {
-      const register = registerOfItem(args[0]);
-      return register == null ? null : { kind: "change items", moduleId, registers: [register] };
+      const state = typeof args[0] === "string" ? store.itemState(args[0]) : null;
+      if (state == null) return null;
+      // An item signed in another scope moves back to the register of that scope holding its kind.
+      const signedIn = state.signature?.version.scope;
+      const back = store.project?.scopes.find(({ id }) => id !== moduleId && id === signedIn);
+      return {
+        kind: "change items",
+        changed: [{ moduleId, register: state.register }, ...(back == null ? [] : [{ moduleId: back.id, register: back.scope.workflow.registerOfKind(state.itemKind) }])],
+      };
+    }
+    case "moveItems": {
+      const [ids, to] = args;
+      if (!Array.isArray(ids) || !isRecord(to) || typeof to.scope !== "string" || typeof to.register !== "string") return null;
+      return { kind: "change items", changed: [...changedHere(ids.map(registerOfItem)), { moduleId: to.scope, register: to.register }] };
     }
     case "resolveThread":
       return typeof args[0] === "string" ? { kind: "resolve thread", moduleId, threadId: args[0] } : null;

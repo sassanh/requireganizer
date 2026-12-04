@@ -80,10 +80,11 @@ function fieldText(field: FieldDefinition, value: FieldValue, name: (id: string)
   }
 }
 
-/** How a version differs from an earlier one, by default the one its last signature covers, field by field and link by link. */
+/** How a version differs from an earlier one, by default the one its last signature covers: its scope, field by field, link by link, and whether it is removed. */
 export default function VersionDiff({ kind, signed, current, caption = "Since the last signature" }: { kind: string; signed: ItemVersion; current: ItemVersion; caption?: string }) {
-  const { workflow } = useWorkflowView();
+  const { workflow, module } = useWorkflowView();
   const name = useItemName();
+  const scopeName = (id: string | null): string => (id == null ? null : module.project?.displayNameOf(id)) ?? "a scope no longer in the project";
   const changed = workflow
     .kind(kind)
     .fields.filter((field) => JSON.stringify(signed.content[field.name] ?? null) !== JSON.stringify(current.content[field.name] ?? null));
@@ -92,6 +93,12 @@ export default function VersionDiff({ kind, signed, current, caption = "Since th
       <Typography variant="caption" color="text.secondary">
         {caption}
       </Typography>
+      {signed.scope !== current.scope && (
+        <Typography variant="body2">
+          Moved from {scopeName(signed.scope)} to {scopeName(current.scope)}
+        </Typography>
+      )}
+      {signed.removed !== current.removed && <Typography variant="body2">{current.removed ? "Removed" : "No longer removed"}</Typography>}
       {changed.map((field) =>
         field.type === "items" ? (
           <LinkDiff key={field.name} label={field.label} before={chosenItems(signed.content[field.name])} after={chosenItems(current.content[field.name])} />
