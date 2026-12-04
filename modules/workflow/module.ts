@@ -11,6 +11,7 @@ import {
   itemsFields,
   type ModuleReader,
   placedFields,
+  placeLabel,
   type ReadItem,
   referenceRuleApplies,
   referenceRuleCondition,
@@ -45,12 +46,10 @@ import {
   type Thread,
   type ThreadAnswer,
   type ThreadAuthor,
-  addedMentionsIn,
   keptMentions,
   keptMessageText,
   mentionMarkup,
   mentionsIn,
-  replaceAddedMentions,
   replaceMentions,
   type ThreadMessage,
 } from "./threads";
@@ -429,8 +428,8 @@ export interface RegisterSummary {
 export type ItemChange =
   | {
       type: "add";
-      /** The id the added item gets, so the write's other changes can name it; a new one when left out. */
-      id?: string;
+      /** The id the added item gets, given before the write so its other changes can name it. */
+      id: string;
       register: string;
       kind: string;
       content: ItemContent;
@@ -498,16 +497,6 @@ export function recordCompletions(root: IAnyStateTreeNode, scopes: () => readonl
     },
     false,
   );
-}
-
-/**
- * The item a write added by its change number `change`, counting its
- * changes from 1, given the items it added in the order of their changes;
- * undefined when that change adds no item.
- */
-export function addedByChange(changes: readonly ItemChange[], added: readonly string[], change: number): string | undefined {
-  if (!Number.isInteger(change) || changes[change - 1]?.type !== "add") return undefined;
-  return added[changes.slice(0, change - 1).filter(({ type }) => type === "add").length];
 }
 
 /**
@@ -614,11 +603,6 @@ function normalizedRecord(fields: readonly FieldDefinition[], content: RecordCon
       }
     }),
   );
-}
-
-/** A place in an item, as a problem names it: ", Given step 2, input 1", or "" at the top. */
-function placeLabel(path: readonly { entry: string; index: number }[]): string {
-  return path.map(({ entry, index }) => `, ${entry} ${index + 1}`).join("");
 }
 
 /**
@@ -2102,9 +2086,10 @@ export function workflowModuleModel(workflow: Workflow) {
       /**
        * Add the item an add change describes, holding its content and no
        * links yet, so that every change of the write can name it; its links
-       * are set once every item the write adds exists.
+       * are set once every item the write adds exists. Gives the item, or why
+       * it was not added.
        */
-      function createAdded(change: Extract<ItemChange, { type: "add" }>, outcome: ChangeOutcome, label: string, single: boolean): string[] {
+      function createAdded(change: Extract<ItemChange, { type: "add" }>, outcome: ChangeOutcome, label: string, single: boolean): Item | string[] {
         if (!workflow.isRegister(change.register)) return [`${label}: there is no register ${change.register}.`];
         const register = workflow.register(change.register);
         if (!register.kinds.some(({ kind }) => kind === change.kind)) {
@@ -2119,26 +2104,26 @@ export function workflowModuleModel(workflow: Workflow) {
           problems.push(`${name}: ${register.label} already has its ${definition.label.toLowerCase()}; change it instead.`);
         }
         if (self.isClosed(change.register)) problems.push(`${name}: ${register.label} is closed until the stages it builds on are complete.`);
-        if (change.id != null && self.findLinked(change.id) != null) problems.push(`${name}: another item already has the id ${change.id}.`);
+        if (self.findLinked(change.id) != null) problems.push(`${name}: another item already has the id ${change.id}.`);
         if (problems.length > 0) return problems;
-        const item = ItemModel.create({ id: change.id ?? uuid(), kind: change.kind, content: normalizedContent(change.kind, change.content), references: [], dependencies: [] });
+        const item = ItemModel.create({ id: change.id, kind: change.kind, content: normalizedContent(change.kind, change.content), references: [], dependencies: [] });
         const afresh = self.activeItems(change.register).length === 0;
         self.registerNode(change.register).items.push(item);
         takeIn(change.register, afresh);
         outcome.added.push(item.id);
+        return item;
+      }
+
+      /** Set the links of the item an add change added, `item`, or give why they cannot be set. */
+      function linkAdded(change: Extract<ItemChange, { type: "add" }>, item: Item, label: string, single: boolean): string[] {
+        const problems = linkProblems(change.register, change.kind, item.content, change.references, change.dependencies, new Set(), item.id, addedName(change, label, single));
+        if (problems.length > 0) return problems;
+        item.references = cast([...change.references]);
+        item.dependencies = cast([...change.dependencies]);
         return [];
       }
 
-      function applyChange(change: ItemChange, outcome: ChangeOutcome, label: string, single: boolean, addedId: string | undefined, heldBefore: (id: string) => ReadonlySet<string>): string[] {
-        if (change.type === "add") {
-          if (addedId == null) return [];
-          const item = self.locate(addedId)!.item;
-          const problems = linkProblems(change.register, change.kind, item.content, change.references, change.dependencies, new Set(), addedId, addedName(change, label, single));
-          if (problems.length > 0) return problems;
-          item.references = cast([...change.references]);
-          item.dependencies = cast([...change.dependencies]);
-          return [];
-        }
+      function applyChange(change: Exclude<ItemChange, { type: "add" }>, outcome: ChangeOutcome, label: string, single: boolean, heldBefore: (id: string) => ReadonlySet<string>): string[] {
         const located = self.locate(change.item);
         if (located == null) return [`${label}: there is no item ${change.item}.`];
         const { item, register } = located;
@@ -2190,15 +2175,18 @@ export function workflowModuleModel(workflow: Workflow) {
         );
         const heldBefore = (id: string): ReadonlySet<string> => held.get(id) ?? new Set();
         const single = changes.length === 1;
-        const addedIds = new Map<number, string>();
+        // Every item the write adds exists before any links are set, so that the write's changes can name each other; each add links only the item it added itself.
+        const added: { change: Extract<ItemChange, { type: "add" }>; item: Item; label: string }[] = [];
         const problems = changes.flatMap((change, index) => {
           if (change.type !== "add") return [];
-          const before = outcome.added.length;
-          const found = createAdded(change, outcome, `Change ${index + 1}`, single);
-          if (outcome.added.length > before) addedIds.set(index, outcome.added.at(-1)!);
-          return found;
+          const label = `Change ${index + 1}`;
+          const created = createAdded(change, outcome, label, single);
+          if (Array.isArray(created)) return created;
+          added.push({ change, item: created, label });
+          return [];
         });
-        problems.push(...changes.flatMap((change, index) => applyChange(change, outcome, `Change ${index + 1}`, single, addedIds.get(index), heldBefore)));
+        problems.push(...added.flatMap(({ change, item, label }) => linkAdded(change, item, label, single)));
+        problems.push(...changes.flatMap((change, index) => (change.type === "add" ? [] : applyChange(change, outcome, `Change ${index + 1}`, single, heldBefore))));
         for (const id of [...outcome.added, ...outcome.changed]) {
           const item = self.locate(id)!.item;
           item.basis = self.currentBasisOf(item);
@@ -2214,19 +2202,9 @@ export function workflowModuleModel(workflow: Workflow) {
         );
       }
 
-      /**
-       * Refuses a message, naming each one, when a marked mention is wrong:
-       * as `mentionProblems` finds it, or a mention of an added item,
-       * `[](change:N)`, that names no add among `changes`, those sent with the
-       * message.
-       */
-      function checkMentions(text: string, changes: readonly ItemChange[] = []): void {
-        const ofAdded = addedMentionsIn(text).flatMap(({ change }) => {
-          const markup = `[](change:${change})`;
-          if (change < 1 || change > changes.length) return [`${markup}: change ${change} is not among the item changes sent with this message.`];
-          return changes[change - 1]!.type === "add" ? [] : [`${markup}: change ${change} adds no item.`];
-        });
-        const problems = [...self.mentionProblems(text), ...ofAdded];
+      /** Refuses a message, naming each one, when a marked mention is wrong, as `mentionProblems` finds it. */
+      function checkMentions(text: string): void {
+        const problems = self.mentionProblems(text);
         if (problems.length > 0) throw new UserFacingError(problems.join("\n"));
       }
 
@@ -2236,20 +2214,15 @@ export function workflowModuleModel(workflow: Workflow) {
         return keptMessageText(text);
       }
 
-      /**
-       * Posts each answer, its marked mentions already checked, each mention
-       * of an added item tied to the item its change added, with the
-       * annotations its writer gives, kept and never read here.
-       */
-      function postAnswers(answers: readonly ThreadAnswer[], author: ThreadAuthor, changes: readonly ItemChange[] = [], added: readonly string[] = []) {
+      /** Posts each answer, its marked mentions already checked, with the annotations its writer gives, kept and never read here. */
+      function postAnswers(answers: readonly ThreadAnswer[], author: ThreadAuthor, withChanges: boolean) {
         for (const { threadId, text, annotations } of answers) {
-          const tied = replaceAddedMentions(text, ({ change }) => mentionMarkup("", addedByChange(changes, added, change)!));
           addMessage(threadId, {
             id: uuid(),
             author,
-            text: keptMessageText(tied),
+            text: keptMessageText(text),
             at: new Date().toISOString(),
-            ...(changes.length > 0 ? { withChanges: true as const } : {}),
+            ...(withChanges ? { withChanges: true as const } : {}),
             ...(annotations == null ? {} : { annotations }),
           });
         }
@@ -2347,8 +2320,8 @@ export function workflowModuleModel(workflow: Workflow) {
           const answering = replies?.answers ?? [];
           const answerProblem = self.answerProblem(answering);
           if (answerProblem != null) throw new UserFacingError(answerProblem);
-          // The answers' marked mentions name items as they are before the write.
-          for (const { text } of answering) checkMentions(text, changes);
+          // The answers' marked mentions name items as they are before the write, or, by id alone, items it adds.
+          for (const { text } of answering) checkMentions(text);
           // A write never builds on what it changes itself: a stage and a stage building on it change in separate writes.
           const touched = [
             ...new Set(changes.flatMap((change) => {
@@ -2377,7 +2350,7 @@ export function workflowModuleModel(workflow: Workflow) {
             );
           }
           const { outcome } = applyAll(changes);
-          if (replies != null) postAnswers(replies.answers, replies.author, changes, outcome.added);
+          if (replies != null) postAnswers(replies.answers, replies.author, changes.length > 0);
           letGo();
           return outcome;
         },
@@ -2553,7 +2526,7 @@ export function workflowModuleModel(workflow: Workflow) {
           const problem = self.answerProblem(answers);
           if (problem != null) throw new UserFacingError(problem);
           for (const { text } of answers) checkMentions(text);
-          postAnswers(answers, author);
+          postAnswers(answers, author, false);
         },
       };
     })

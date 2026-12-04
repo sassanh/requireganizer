@@ -54,7 +54,7 @@ export class FingerprintIndex {
   }
 
   /** The item a fingerprint names, among those in their registers or, from `kept`, the links the item written holds already; or why it names none. */
-  private linked(fingerprint: string, kept: readonly string[]): FoundItem | { problem: string } {
+  linked(fingerprint: string, kept: readonly string[]): FoundItem | { problem: string } {
     const found = this.stored(fingerprint);
     if ("problem" in found || kept.includes(found.id) || found.holder.store.locate(found.id) != null) return found;
     return { problem: `${fingerprint} names a removed item that has left its register, which is named only in a change of an item that links to it already.` };
@@ -65,13 +65,6 @@ export class FingerprintIndex {
     const found = this.linked(fingerprint, []);
     if ("problem" in found) throw new UserFacingError(`${label}: ${found.problem}`);
     return found;
-  }
-
-  /** The id of the item a link an agent wrote names, as `linked` finds it; refused, saying why, when it names none. */
-  linkOf(fingerprint: string, label: string, kept: readonly string[]): string {
-    const found = this.linked(fingerprint, kept);
-    if ("problem" in found) throw new UserFacingError(`${label}: ${found.problem}`);
-    return found.id;
   }
 
   /** A text as an agent reads it: each marked mention by its item named, as `nameOf` names it, or as plain words for an item the project no longer stores. */
@@ -85,10 +78,11 @@ export class FingerprintIndex {
   /**
    * A text an agent wrote, each marked mention by the id alone of the item
    * its fingerprint names, as `linked` finds it among `kept`, as a text
-   * keeps it. Refused, naming every problem, when a fingerprint names no
-   * item, or a mention gives a name the item is not shown by.
+   * keeps it; with every problem, labeled `label`: a fingerprint that names
+   * no item, which leaves its mention out, or a mention giving a name the item
+   * is not shown by.
    */
-  writtenText(text: string, label: string, kept: readonly string[] = []): string {
+  tiedText(text: string, label: string, kept: readonly string[] = []): { text: string; problems: string[] } {
     const problems: string[] = [];
     const tied = replaceMentions(text, ({ writtenAs, itemId: fingerprint }) => {
       const found = this.linked(fingerprint, kept);
@@ -103,7 +97,6 @@ export class FingerprintIndex {
       }
       return mentionMarkup("", found.id);
     });
-    if (problems.length > 0) throw new UserFacingError(problems.join("\n"));
-    return tied;
+    return { text: tied, problems };
   }
 }

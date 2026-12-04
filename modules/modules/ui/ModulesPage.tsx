@@ -18,12 +18,11 @@ import {
   Typography,
 } from "@mui/material";
 import { observer } from "mobx-react-lite";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { ActionTooltip } from "actions/ActionHint";
 import { NameField, RenameButton } from "components/RenameableName";
 import { VISUALLY_HIDDEN } from "components/visuallyHidden";
-import { ScopeWorkingSign } from "delegation/ui";
 import { isEditableTarget, isOverlayTarget, type ShortcutBinding, useShortcut } from "hooks/shortcuts";
 import { type ModuleSummary, PRODUCT_LEVEL_ID, PRODUCT_LEVEL_LABEL } from "modules";
 import { useProject } from "projectContext";
@@ -111,6 +110,24 @@ const RegisterStrip = observer(function RegisterStrip({ store, onOpenRegister }:
   );
 });
 
+/** What another module shows on each card of the list, given the card's module or product level by its id, such as its agent work sign. */
+export type CardSlot = (scopeId: string) => ReactNode;
+
+/**
+ * Where a card shows what its slot gives, hidden while that is nothing, and
+ * only as wide as what it holds, so a click beside it opens the card. A
+ * click in it, one in a dialog it opens included, does what the slot
+ * offers, never opening the card.
+ */
+function CardSlotArea({ slot, scopeId }: { slot: CardSlot | undefined; scopeId: string }) {
+  if (slot == null) return null;
+  return (
+    <Stack direction="row" onClick={(event) => event.stopPropagation()} sx={{ alignSelf: "flex-start", gap: 0.75, flexWrap: "wrap", alignItems: "center", "&:empty": { display: "none" } }}>
+      {slot(scopeId)}
+    </Stack>
+  );
+}
+
 /** What in a module waits for the spec owner: units to sign and threads; nothing shows when nothing does. */
 const WaitingBadges = observer(function WaitingBadges({ store }: { store: Store }) {
   const waitsForSpecOwner = useWaitsForSpecOwner();
@@ -126,7 +143,7 @@ const WaitingBadges = observer(function WaitingBadges({ store }: { store: Store 
 });
 
 /** A module of the list: its name, how far its spec has come and what waits; it opens the module, and the open one is framed. */
-function ModuleCard({ module, onOpen, onError }: { module: ModuleSummary; onOpen: (id: string, register?: string) => void; onError: (message: string) => void }) {
+function ModuleCard({ module, onOpen, onError, slot }: { module: ModuleSummary; onOpen: (id: string, register?: string) => void; onError: (message: string) => void; slot: CardSlot | undefined }) {
   const { moduleStore, renameModule, archiveModule } = useProject();
   const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null);
   const [renaming, setRenaming] = useState(false);
@@ -190,10 +207,7 @@ function ModuleCard({ module, onOpen, onError }: { module: ModuleSummary; onOpen
           <MoreVert fontSize="small" />
         </IconButton>
       </Stack>
-      {/* Hidden while empty: most modules are neither open nor worked on. */}
-      <Stack direction="row" sx={{ gap: 0.75, flexWrap: "wrap", alignItems: "center", "&:empty": { display: "none" } }}>
-        <ScopeWorkingSign moduleId={module.id} />
-      </Stack>
+      <CardSlotArea slot={slot} scopeId={module.id} />
       {store != null && <RegisterStrip store={store} onOpenRegister={(register) => onOpen(module.id, register)} />}
       {store != null && <WaitingBadges store={store} />}
       <Menu
@@ -233,7 +247,7 @@ function ModuleCard({ module, onOpen, onError }: { module: ModuleSummary; onOpen
  * it opens the product level, framed while it is open. It has no actions
  * and is never arranged.
  */
-const ProductLevelCard = observer(function ProductLevelCard({ onOpen }: { onOpen: (id: string, register?: string) => void }) {
+const ProductLevelCard = observer(function ProductLevelCard({ onOpen, slot }: { onOpen: (id: string, register?: string) => void; slot: CardSlot | undefined }) {
   const { moduleStore, shownId } = useProject();
   const store = moduleStore(PRODUCT_LEVEL_ID);
   const open = shownId === PRODUCT_LEVEL_ID;
@@ -268,6 +282,7 @@ const ProductLevelCard = observer(function ProductLevelCard({ onOpen }: { onOpen
       }}
     >
       <Typography variant="h6">{PRODUCT_LEVEL_LABEL}</Typography>
+      <CardSlotArea slot={slot} scopeId={PRODUCT_LEVEL_ID} />
       {store != null && <RegisterStrip store={store} onOpenRegister={(register) => onOpen(PRODUCT_LEVEL_ID, register)} />}
       {store != null && <WaitingBadges store={store} />}
     </Paper>
@@ -667,7 +682,7 @@ function ArchivedModules({ onError }: { onError: (message: string) => void }) {
  * each opening its module, with the archived ones on request; arranging
  * turns the cards into tiles to drag into another order.
  */
-export default function ModulesPage({ onOpen }: { onOpen: (id: string, register?: string) => void }) {
+export default function ModulesPage({ onOpen, cardSlot }: { onOpen: (id: string, register?: string) => void; cardSlot?: CardSlot }) {
   const { activeProject, modules, shownId } = useProject();
   const [error, setError] = useState<string | null>(null);
   const [arranging, setArranging] = useState(false);
@@ -813,7 +828,7 @@ export default function ModulesPage({ onOpen }: { onOpen: (id: string, register?
       )}
       {!arranging && (
         <Box sx={{ ...MODULE_GRID, pb: 3, borderBottom: 1, borderColor: "divider" }}>
-          <ProductLevelCard onOpen={onOpen} />
+          <ProductLevelCard onOpen={onOpen} slot={cardSlot} />
         </Box>
       )}
       {arranging && arrangeable ? (
@@ -822,7 +837,7 @@ export default function ModulesPage({ onOpen }: { onOpen: (id: string, register?
         <>
           <Box ref={grid} sx={MODULE_GRID}>
             {modules.map((module) => (
-              <ModuleCard key={module.id} module={module} onOpen={onOpen} onError={setError} />
+              <ModuleCard key={module.id} module={module} onOpen={onOpen} onError={setError} slot={cardSlot} />
             ))}
             <NewModuleCard onError={setError} />
           </Box>

@@ -7,7 +7,6 @@ import { isRecord } from "lib/json";
 import type { Store } from "store";
 import { uuid } from "utilities";
 import {
-  addedByChange,
   authorLabel,
   type ChangeOutcome,
   chosenItems,
@@ -20,6 +19,7 @@ import {
   mapNamingValues,
   NOT_APPROVED_REASON_LABELS,
   parseUnitId,
+  placeLabel,
   REGISTER_PROGRESS_LABELS,
   revisionOf,
   type Scope,
@@ -36,6 +36,7 @@ import type { Desk } from "../desk";
 import type { PointedPlace } from "../pointers";
 import type { ReplyChange } from "../record";
 import { asksForProposal, type HeldThread, type OpenScope, PROPOSAL_RULE, type ScopeName, scopeName, scopeText } from "../waiting";
+import { CallNames } from "./callNames";
 import { FINGERPRINT_RULE, FingerprintIndex, type FoundItem } from "./fingerprintIndex";
 import { replyRulesText } from "./replyRules";
 
@@ -121,18 +122,28 @@ function stringArgument(args: Arguments, name: string): string {
   return value;
 }
 
+/** Whether a value an agent sent is a list of texts, such as fingerprints. */
+function isStringList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((entry) => typeof entry === "string");
+}
+
+/** Why a list of fingerprints an agent sent is not one, as a refusal names it. */
+function notFingerprints(label: string, name: string): string {
+  return `${label}: ${name} must be a list of fingerprints.`;
+}
+
 function optionalStrings(args: Record<string, unknown>, name: string, label: string): string[] | undefined {
   const value = args[name];
   if (value == null) return undefined;
-  if (!Array.isArray(value) || !value.every((entry) => typeof entry === "string")) {
-    throw new UserFacingError(`${label}: ${name} must be a list of fingerprints.`);
-  }
-  return value as string[];
+  if (!isStringList(value)) throw new UserFacingError(notFingerprints(label, name));
+  return value;
 }
 
-function registerNamed(store: Store, name: unknown): string {
+/** The register an agent named; refused, listing the registers, when it names none, with `label` saying where it was named, if anywhere but the call itself. */
+function registerNamed(store: Store, name: unknown, label: string | null = null): string {
   if (!store.workflow.isRegister(name)) {
-    throw new UserFacingError(`There is no register ${JSON.stringify(name)}. The registers are ${store.workflow.registerIds.join(", ")}.`);
+    const problem = `no register ${JSON.stringify(name)}. The registers are ${store.workflow.registerIds.join(", ")}.`;
+    throw new UserFacingError(label == null ? `There is ${problem}` : `${label}: there is ${problem}`);
   }
   return name;
 }
@@ -319,35 +330,59 @@ function coverageAndImpactViews(store: Store, fingerprints: FingerprintIndex, re
   return { coverages, impacts };
 }
 
-/** The ids a write gives the items it adds, by the place of each add change among its changes, counting from 1. */
-type AddedIds = ReadonlyMap<number, string>;
-
-/** An item a link an agent writes names: by its fingerprint, one that is gone among `kept`, the links the item holds already, or as "change:N" for the item its write's add change N adds. */
-function resolveLink(fingerprints: FingerprintIndex, name: string, label: string, added: AddedIds, kept: readonly string[]): string {
-  const byChange = /^change:(\d+)$/.exec(name.trim());
-  if (byChange != null) {
-    const id = added.get(Number(byChange[1]));
-    if (id == null) throw new UserFacingError(`${label}: ${name} adds no item. Give "change:N", N being the place of an add change among the changes, counting from 1.`);
-    return id;
-  }
-  return fingerprints.linkOf(name, label, kept);
+/** A refusal's text, for a parse that goes on to find every problem; any other error is a fault, and is thrown on. */
+function refusal(error: unknown): string {
+  if (!(error instanceof UserFacingError)) throw error;
+  return error.message;
 }
 
-/** The fields an agent wrote, with the items its items fields choose and its text fields mention, at any depth, resolved to ids as `resolveLink` resolves them; the model checks the rest. */
-function parseFields(store: Store, fingerprints: FingerprintIndex, kind: string, value: unknown, label: string, added: AddedIds, kept: readonly string[]): ItemContent | undefined {
+/**
+ * What each parse of a call gives, each run whatever the others refuse, so
+ * that `names` refuses the call at once with every problem they find and
+ * every name that names no item.
+ */
+function parsedAll<Parsed extends unknown[]>(names: CallNames, parses: { [Index in keyof Parsed]: () => Parsed[Index] }): Parsed {
+  const problems: string[] = [];
+  const parsed = (parses as readonly (() => unknown)[]).map((parse) => {
+    try {
+      return parse();
+    } catch (error) {
+      problems.push(refusal(error));
+      return undefined;
+    }
+  });
+  names.refuse(problems);
+  return parsed as Parsed;
+}
+
+/** The ids of the items an agent's links name, as `names` resolves them, leaving out each that names none, which `names` notes. */
+function resolveLinks(names: CallNames, links: readonly string[], label: string, kept: readonly string[]): string[] {
+  return links.flatMap((link) => {
+    const id = names.link(link, label, kept);
+    return id == null ? [] : [id];
+  });
+}
+
+/** The fields an agent wrote, with the items its items fields choose and its text fields mention, at any depth, resolved to ids as `names` resolves them; the model checks the rest. Throws every problem of their shape at once. */
+function parseFields(store: Store, names: CallNames, kind: string, value: unknown, label: string, kept: readonly string[]): ItemContent | undefined {
   if (value == null) return undefined;
   if (!isRecord(value)) throw new UserFacingError(`${label}: fields must be an object mapping field names to values.`);
-  return mapNamingValues(store.workflow.kind(kind).fields, value as RecordContent, {
-    items: (written, field) => {
+  const problems: string[] = [];
+  const fieldLabel = (field: { name: string }, path: Parameters<typeof placeLabel>[0]) => `${label}${placeLabel(path)}, ${field.name}`;
+  const content = mapNamingValues(store.workflow.kind(kind).fields, value as RecordContent, {
+    items: (written, field, path) => {
       if (written == null) return [];
-      if (field.single && typeof written === "string") return [resolveLink(fingerprints, written, label, added, kept)];
+      if (field.single && typeof written === "string") return resolveLinks(names, [written], fieldLabel(field, path), kept);
       if (!Array.isArray(written) || !written.every((name) => typeof name === "string")) {
-        throw new UserFacingError(`${label}: ${field.name} must be ${field.single ? "one fingerprint" : "a list of fingerprints"} of a ${store.workflow.kind(field.of).label.toLowerCase()}.`);
+        problems.push(`${fieldLabel(field, path)} must be ${field.single ? "one fingerprint" : "a list of fingerprints"} of a ${store.workflow.kind(field.of).label.toLowerCase()}.`);
+        return [];
       }
-      return (written as string[]).map((name) => resolveLink(fingerprints, name, label, added, kept));
+      return resolveLinks(names, written as string[], fieldLabel(field, path), kept);
     },
-    text: (text) => fingerprints.writtenText(text, label, kept),
+    text: (text, field, path) => names.text(text, fieldLabel(field, path), kept),
   });
+  if (problems.length > 0) throw new UserFacingError(problems.join("\n"));
+  return content;
 }
 
 /** The item a change or a removal names, which the module or the product level a write works on holds. */
@@ -357,49 +392,90 @@ function itemOfScope(fingerprints: FingerprintIndex, scope: OpenScope, entry: Re
   return found;
 }
 
+/** A change as an agent sent it, its action told: an add, with the id its item gets, a change or a removal. */
+type SentChange = { label: string; entry: Record<string, unknown> } & ({ action: "add"; id: string } | { action: "change" | "remove" });
+
+/** The changes an agent sent, by place, each with its action, told here once; null at a place whose action is not told, with why among `problems`. */
+interface SentChanges {
+  sent: readonly (SentChange | null)[];
+  problems: readonly string[];
+}
+
+/** Tell each change's action, giving each add the id its item gets, before anything names an item one of them adds. */
+function sentChanges(value: unknown): SentChanges {
+  if (!Array.isArray(value)) return { sent: [], problems: ["changes must be a list of { action, … }."] };
+  const problems: string[] = [];
+  const sent = value.map((entry, index): SentChange | null => {
+    const label = `Change ${index + 1}`;
+    if (!isRecord(entry)) {
+      problems.push(`${label} must be an object.`);
+      return null;
+    }
+    switch (entry.action) {
+      case "add":
+        return { label, entry, action: "add", id: uuid() };
+      case "change":
+      case "remove":
+        return { label, entry, action: entry.action };
+      default:
+        problems.push(`${label}: action must be add, change or remove.`);
+        return null;
+    }
+  });
+  return { sent, problems };
+}
+
+/** How the items a call's changes add are named in it: the id of each, by the place of its change. */
+function addsOf({ sent }: SentChanges): (string | null)[] {
+  return sent.map((change) => (change?.action === "add" ? change.id : null));
+}
+
 /**
  * The changes an agent asked for, with every fingerprint resolved to the
- * item it names, and every "change:N" to the id the write gives the item its
- * add change N adds.
+ * item it names, and every "change:N" to the id the item add change N adds
+ * gets. Throws every problem at once.
  */
-function parseChanges(store: Store, fingerprints: FingerprintIndex, scope: OpenScope, value: unknown): ItemChange[] {
-  if (!Array.isArray(value)) throw new UserFacingError("changes must be a list.");
-  const added: AddedIds = new Map(value.flatMap((entry, index): [number, string][] => (isRecord(entry) && entry.action === "add" ? [[index + 1, uuid()]] : [])));
-  const problems: string[] = [];
-  const changes = value.flatMap((entry, index): ItemChange[] => {
-    const label = `Change ${index + 1}`;
+function parseChanges(store: Store, fingerprints: FingerprintIndex, scope: OpenScope, { sent, problems: told }: SentChanges, names: CallNames): ItemChange[] {
+  const problems = [...told];
+  const changes = sent.flatMap((change): ItemChange[] => {
+    if (change == null) return [];
+    const { label, entry } = change;
     try {
-      if (!isRecord(entry)) throw new UserFacingError(`${label} must be an object.`);
       // What a change or an add sends, its links resolved; a change may keep the links its item holds, to items that are there or gone.
-      const sent = (kept: readonly string[]) => ({
-        references: optionalStrings(entry, "references", label)?.map((name) => resolveLink(fingerprints, name, label, added, kept)),
-        dependencies: optionalStrings(entry, "dependencies", label)?.map((name) => resolveLink(fingerprints, name, label, added, kept)),
-        content: (kind: string) => parseFields(store, fingerprints, kind, entry.fields, label, added, kept),
-      });
-      switch (entry.action) {
+      // A list of links of the wrong shape is noted, and the change parsed on, so the call is refused with every problem.
+      const linksOf = (name: "references" | "dependencies", kept: readonly string[]) => {
+        const links = entry[name];
+        if (links == null) return undefined;
+        if (isStringList(links)) return resolveLinks(names, links, `${label}, ${name}`, kept);
+        problems.push(notFingerprints(label, name));
+        return undefined;
+      };
+      switch (change.action) {
         case "add": {
-          const register = registerNamed(store, entry.register);
+          // Its links need no register or kind, so they are checked even when those are wrong.
+          const references = linksOf("references", []) ?? [];
+          const dependencies = linksOf("dependencies", []) ?? [];
+          const register = registerNamed(store, entry.register, label);
           const kinds = store.workflow.register(register).kinds;
           const kind = entry.kind ?? (kinds.length === 1 ? kinds[0]!.kind : undefined);
           if (typeof kind !== "string") {
             throw new UserFacingError(`${label}: name the kind, one of ${kinds.map(({ kind: name }) => name).join(", ")}.`);
           }
           if (!store.workflow.isKind(kind)) throw new UserFacingError(`${label}: there is no kind ${kind}.`);
-          const { references, dependencies, content } = sent([]);
-          return [{ type: "add", id: added.get(index + 1)!, register, kind, content: content(kind) ?? {}, references: references ?? [], dependencies: dependencies ?? [] }];
+          return [{ type: "add", id: change.id, register, kind, content: parseFields(store, names, kind, entry.fields, label, []) ?? {}, references, dependencies }];
         }
         case "change": {
           const { item } = itemOfScope(fingerprints, scope, entry, label);
-          const { references, dependencies, content } = sent([...store.heldLinks(item)]);
-          return [{ type: "change", item: item.id, content: content(item.kind), references, dependencies }];
+          const kept = [...store.heldLinks(item)];
+          const references = linksOf("references", kept);
+          const dependencies = linksOf("dependencies", kept);
+          return [{ type: "change", item: item.id, content: parseFields(store, names, item.kind, entry.fields, label, kept), references, dependencies }];
         }
         case "remove":
           return [{ type: "remove", item: itemOfScope(fingerprints, scope, entry, label).id }];
-        default:
-          throw new UserFacingError(`${label}: action must be add, change or remove.`);
       }
     } catch (error) {
-      problems.push(error instanceof Error ? error.message : String(error));
+      problems.push(refusal(error));
       return [];
     }
   });
@@ -418,7 +494,7 @@ interface SentNotes {
 type SentAnswer = ThreadAnswer & SentNotes;
 
 /** The answers an agent sends with a write, each reply's marked mentions tied to the items their fingerprints name; the store checks the rest of each reply, as it checks every message. */
-function parseAnswers(store: Store, fingerprints: FingerprintIndex, scope: OpenScope, value: unknown): SentAnswer[] {
+function parseAnswers(store: Store, fingerprints: FingerprintIndex, scope: OpenScope, value: unknown, names: CallNames): SentAnswer[] {
   if (value == null) return [];
   if (
     !Array.isArray(value) ||
@@ -426,10 +502,18 @@ function parseAnswers(store: Store, fingerprints: FingerprintIndex, scope: OpenS
   ) {
     throw new UserFacingError("answers must be a list of { threadId, reply, findings, choices, proposal }.");
   }
-  return value.map((entry: { threadId: string; reply: string; findings?: unknown; choices?: unknown; proposal?: unknown }) => {
+  const problems: string[] = [];
+  const answers = value.flatMap((entry: { threadId: string; reply: string; findings?: unknown; choices?: unknown; proposal?: unknown }): SentAnswer[] => {
     const label = `The reply to thread ${entry.threadId}`;
-    return { threadId: entry.threadId, text: fingerprints.writtenText(entry.reply, label), ...parseNotes(store, fingerprints, scope, entry, label) };
+    try {
+      return [{ threadId: entry.threadId, text: names.text(entry.reply, label), ...parseNotes(store, fingerprints, scope, entry, label) }];
+    } catch (error) {
+      problems.push(refusal(error));
+      return [];
+    }
   });
+  if (problems.length > 0) throw new UserFacingError(problems.join("\n"));
+  return answers;
 }
 
 /** A noted unit an agent names: an item by its fingerprint, or its coverage or impact with the stage that holds it; with the module or the product level holding it. Throws what is wrong. */
@@ -474,7 +558,7 @@ function parseNotes(store: Store, fingerprints: FingerprintIndex, scope: OpenSco
         if (!isRecord(entry)) throw new UserFacingError(`${named} must be an object, ${shape}.`);
         return [parse(entry, named)];
       } catch (error) {
-        problems.push(error instanceof Error ? error.message : String(error));
+        problems.push(refusal(error));
         return [];
       }
     });
@@ -634,7 +718,7 @@ const POINTER_TEXT_LIMIT = 80;
 /** What a pointer names, before the write it comes with runs: a unit of any module or the product level, or an item the write adds by its change. */
 type PointerTarget =
   | { kind: "unit"; place: PointedPlace }
-  | { kind: "change"; change: number };
+  | { kind: "added"; itemId: string };
 
 interface Pointer {
   targets: PointerTarget[];
@@ -663,20 +747,17 @@ const POINTER_PROPERTY = {
   additionalProperties: false,
 };
 
-/** One member of a pointer's set, checked against the project as it is before the write and the changes it sends. */
-function parsePointerTarget(fingerprints: FingerprintIndex, value: unknown, changes: readonly ItemChange[], label: string): PointerTarget {
+/** One member of a pointer's set, checked against the project as it is before the write and the changes it sends; none for a change that adds no item, which `names` notes. */
+function parsePointerTarget(fingerprints: FingerprintIndex, value: unknown, names: CallNames, label: string): PointerTarget[] {
   if (!isRecord(value)) throw new UserFacingError(`${label} must be an object naming an item, coverage or impact.`);
   if (value.change == null) {
     const { noted, holder, register } = parseNotedUnit(fingerprints, value, label);
-    return { kind: "unit", place: { moduleId: holder.id, register, unitId: notedUnitId(noted) } };
+    return [{ kind: "unit", place: { moduleId: holder.id, register, unitId: notedUnitId(noted) } }];
   }
   if (value.item != null) throw new UserFacingError(`${label} names an item by item or by change, not both.`);
   if ((value.unit ?? "item") !== "item") throw new UserFacingError(`${label}: change names the item it adds; name a coverage or an impact by item and stage.`);
-  const change = value.change;
-  if (typeof change !== "number" || !Number.isInteger(change) || changes[change - 1]?.type !== "add") {
-    throw new UserFacingError(`${label}: change ${String(change)} adds no item. Give the place of an add change among the changes, counting from 1.`);
-  }
-  return { kind: "change", change };
+  const itemId = names.unit(value.change, label);
+  return itemId == null ? [] : [{ kind: "added", itemId }];
 }
 
 /**
@@ -684,21 +765,20 @@ function parsePointerTarget(fingerprints: FingerprintIndex, value: unknown, chan
  * the write and the changes it sends; null when it sent none. Throws what
  * is wrong with it, so the call changes nothing.
  */
-function parsePointer(fingerprints: FingerprintIndex, value: unknown, changes: readonly ItemChange[]): Pointer | null {
+function parsePointer(fingerprints: FingerprintIndex, value: unknown, names: CallNames): Pointer | null {
   if (value == null) return null;
   if (!isRecord(value)) throw new UserFacingError("pointTo must be an object with the units to point to and a text.");
-  const text = typeof value.text === "string" ? value.text.trim() : "";
-  if (text.length === 0) throw new UserFacingError(`pointTo gives no text. Say in at most ${POINTER_TEXT_LIMIT} characters why the set needs the spec owner.`);
-  if (text.length > POINTER_TEXT_LIMIT) {
-    throw new UserFacingError(`pointTo's text is ${text.length} characters long. Shorten it to at most ${POINTER_TEXT_LIMIT}.`);
-  }
-  if (!Array.isArray(value.units) || value.units.length === 0) throw new UserFacingError("pointTo names nothing. Give units, the items, coverages and impacts to point to.");
   const problems: string[] = [];
-  const targets = value.units.flatMap((entry, index): PointerTarget[] => {
+  const text = typeof value.text === "string" ? value.text.trim() : "";
+  if (text.length === 0) problems.push(`pointTo gives no text. Say in at most ${POINTER_TEXT_LIMIT} characters why the set needs the spec owner.`);
+  if (text.length > POINTER_TEXT_LIMIT) problems.push(`pointTo's text is ${text.length} characters long. Shorten it to at most ${POINTER_TEXT_LIMIT}.`);
+  const units: unknown[] = Array.isArray(value.units) ? value.units : [];
+  if (units.length === 0) problems.push("pointTo names nothing. Give units, the items, coverages and impacts to point to.");
+  const targets = units.flatMap((entry, index): PointerTarget[] => {
     try {
-      return [parsePointerTarget(fingerprints, entry, changes, `pointTo unit ${index + 1}`)];
+      return parsePointerTarget(fingerprints, entry, names, `pointTo unit ${index + 1}`);
     } catch (error) {
-      problems.push(error instanceof Error ? error.message : String(error));
+      problems.push(refusal(error));
       return [];
     }
   });
@@ -707,12 +787,10 @@ function parsePointer(fingerprints: FingerprintIndex, value: unknown, changes: r
 }
 
 /** Point the spec owner to what a pointer names, once its write ran; the line the reply says it with. */
-function pointOut(store: Store, work: AgentWork, scope: OpenScope, pointer: Pointer, changes: readonly ItemChange[], added: readonly string[]): string {
-  const places = pointer.targets.map((target): PointedPlace => {
-    if (target.kind === "unit") return target.place;
-    const itemId = addedByChange(changes, added, target.change)!;
-    return { moduleId: scope.id, register: store.locate(itemId)!.register, unitId: itemId };
-  });
+function pointOut(store: Store, work: AgentWork, scope: OpenScope, pointer: Pointer): string {
+  const places = pointer.targets.map((target): PointedPlace =>
+    target.kind === "unit" ? target.place : { moduleId: scope.id, register: store.locate(target.itemId)!.register, unitId: target.itemId },
+  );
   work.pointOut(places, pointer.text);
   return `The spec owner is offered a way to go to ${places.map(({ unitId }) => store.unitLabel(unitId)).join(", ")}.`;
 }
@@ -1071,7 +1149,7 @@ const writeTool: AgentTool = {
               item: { type: "string", description: "For change and remove: the item's fingerprint." },
               fields: {
                 type: "object",
-                description: "For add and change: the item's fields by name, as get_register_rules lists them: a text or choice field as text, a flag as true or false, a texts field as a list of texts, an items field as a list of fingerprints, or one fingerprint when single, each fingerprint or \"change:N\" for an item this write adds, a record field as an object of its fields, a records field as a list of such objects, items fields within them as fingerprints too; such as a user story's {\"targetUsers\": [\"<fingerprint>\"], \"outcome\": \"…\", \"reason\": \"…\", \"priority\": \"P1\"}. A text field marks an item as mentioned as [CODE](item:FINGERPRINT), as get_items gives it. get_register_rules gives an example of the fields of an operation and of an abstract test. null empties an optional field. A change replaces only the fields it names, a records field as a whole.",
+                description: "For add and change: the item's fields by name, as get_register_rules lists them: a text or choice field as text, a flag as true or false, a texts field as a list of texts, an items field as a list of fingerprints, or one fingerprint when single, each fingerprint or \"change:N\" for an item this write adds, a record field as an object of its fields, a records field as a list of such objects, items fields within them as fingerprints too; such as a user story's {\"targetUsers\": [\"<fingerprint>\"], \"outcome\": \"…\", \"reason\": \"…\", \"priority\": \"P1\"}. A text field marks an item as mentioned as [CODE](item:FINGERPRINT), as get_items gives it, or an item this write adds as [](change:N). get_register_rules gives an example of the fields of an operation and of an abstract test. null empties an optional field. A change replaces only the fields it names, a records field as a whole.",
               },
               references: { type: "array", items: { type: "string" }, description: "The fingerprints of the items it references, besides those its items fields choose, or \"change:N\" for an item this write adds; a change replaces them all." },
               dependencies: { type: "array", items: { type: "string" }, description: "The fingerprints of the items it depends on, or \"change:N\" for an item this write adds; a change replaces them all." },
@@ -1090,15 +1168,19 @@ const writeTool: AgentTool = {
   run: (args, { scope, fingerprints, work, agent }) => {
     const { store } = scope;
     const { desk } = work;
-    const changes = parseChanges(store, fingerprints, scope, args.changes);
-    const answers = parseAnswers(store, fingerprints, scope, args.answers);
+    const sent = sentChanges(args.changes);
+    const names = new CallNames(fingerprints, addsOf(sent));
+    const [changes, answers, pointer] = parsedAll<[ItemChange[], SentAnswer[], Pointer | null]>(names, [
+      () => parseChanges(store, fingerprints, scope, sent, names),
+      () => parseAnswers(store, fingerprints, scope, args.answers, names),
+      () => parsePointer(fingerprints, args.pointTo, names),
+    ]);
     const touched = touchedBy(store, changes);
     const notesProblemsFound = answers.flatMap((answer) => {
       const thread = store.threads.find(({ id }) => id === answer.threadId);
       return thread == null ? [] : notesProblems(store, thread, answer, touched);
     });
     if (notesProblemsFound.length > 0) throw new UserFacingError(notesProblemsFound.join("\n"));
-    const pointer = parsePointer(fingerprints, args.pointTo, changes);
     const othersHold = desk.held().some((waiting) => waiting.moduleId === scope.id && waiting.holder.agentId !== agent.id);
     const problems = desk.writeProblems(
       agent.id,
@@ -1123,7 +1205,7 @@ const writeTool: AgentTool = {
       ...(answers.length > 0
         ? [`Replied to ${answers.length === 1 ? "one thread, answering it" : `${answers.length} threads, answering them`}; your assignment to ${answers.length === 1 ? "it" : "them"} ended, and the spec owner reads the replies and resolves the threads.`]
         : []),
-      ...(pointer == null ? [] : [pointOut(store, work, scope, pointer, changes, outcome.added)]),
+      ...(pointer == null ? [] : [pointOut(store, work, scope, pointer)]),
       "The spec owner signs these in Requireganizer; get_workflow_state shows what is signable.",
     ].join("\n");
   },
@@ -1190,9 +1272,12 @@ const replyTool: AgentTool = {
   run: (args, { scope, fingerprints, work, agent }) => {
     const { store } = scope;
     const threadId = stringArgument(args, "threadId");
-    const text = fingerprints.writtenText(stringArgument(args, "text"), "The reply");
-    const notes = parseNotes(store, fingerprints, scope, args, "The reply");
-    const pointer = parsePointer(fingerprints, args.pointTo, []);
+    const names = new CallNames(fingerprints, [], "a reply sends no changes. Name an item that exists by its fingerprint, or add the item with write_items and give this reply in its answers.");
+    const [text, notes, pointer] = parsedAll<[string, SentNotes, Pointer | null]>(names, [
+      () => names.text(stringArgument(args, "text"), "The reply"),
+      () => parseNotes(store, fingerprints, scope, args, "The reply"),
+      () => parsePointer(fingerprints, args.pointTo, names),
+    ]);
     const thread = store.threads.find(({ id }) => id === threadId);
     // Only the agent the thread is assigned to answers it, and only it gives findings; any other agent's message leaves it waiting.
     const answering = thread == null ? null : heldByCaller(scope, work, agent, thread);
@@ -1208,7 +1293,7 @@ const replyTool: AgentTool = {
     else work.desk.agentMessaged({ moduleId: scope.id, threadId }, agent.id);
     return [
       answering == null ? "Replied. If the thread waits for an agent, it still does." : "Replied, answering the thread; your assignment to it ended, and the spec owner reads your reply.",
-      ...(pointer == null ? [] : [pointOut(store, work, scope, pointer, [], [])]),
+      ...(pointer == null ? [] : [pointOut(store, work, scope, pointer)]),
     ].join("\n");
   },
 };

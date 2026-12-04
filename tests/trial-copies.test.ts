@@ -5,6 +5,7 @@ import { getObserverTree, isComputedProp, isObservableArray, isObservableMap, is
 import { getMembers, type IAnyStateTreeNode, walk } from "mobx-state-tree";
 
 import { blankProjectState, createProjectStore, LEGACY_MODULE_ID, PRODUCT_LEVEL_ID } from "../modules/modules";
+import { uuid } from "../shared/utilities";
 
 /** How many derivations observe the observables of a project's whole tree directly: its properties, views, arrays and maps. */
 function observersOf(project: IAnyStateTreeNode): number {
@@ -31,15 +32,15 @@ describe("trial copies", () => {
     const [lending, catalog] = project.listedModules.map(({ content }) => content);
     const productLevel = project.productLevel;
     lending!.writeItems([
-      { type: "add", register: "module-overview", kind: "purpose", content: { text: "Start." }, references: [], dependencies: [] },
-      { type: "add", register: "domain-model", kind: "thing", content: { name: "Loan", description: "A book lent to a member." }, references: [], dependencies: [] },
+      { type: "add", id: uuid(), register: "module-overview", kind: "purpose", content: { text: "Start." }, references: [], dependencies: [] },
+      { type: "add", id: uuid(), register: "domain-model", kind: "thing", content: { name: "Loan", description: "A book lent to a member." }, references: [], dependencies: [] },
     ]);
     const purpose = lending!.itemsOf("module-overview")[0]!.id;
     const thing = lending!.itemsOf("domain-model")[0]!.id;
     /** A write, a try and a move round the product level and both modules, ending as it began. */
     const round = (count: number) => {
       lending!.writeItems([{ type: "change", item: purpose, content: { text: `Text ${count}.` } }]);
-      catalog!.registersClosedBy([{ type: "add", register: "module-overview", kind: "purpose", content: { text: `Other ${count}.` }, references: [], dependencies: [] }]);
+      catalog!.registersClosedBy([{ type: "add", id: uuid(), register: "module-overview", kind: "purpose", content: { text: `Other ${count}.` }, references: [], dependencies: [] }]);
       lending!.moveItems([thing], { scope: project.idOf(catalog!), register: "domain-model" });
       catalog!.moveItems([thing], { scope: PRODUCT_LEVEL_ID, register: "domain-model" });
       productLevel.moveItems([thing], { scope: project.idOf(lending!), register: "domain-model" });

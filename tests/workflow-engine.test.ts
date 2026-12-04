@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { Store } from "../shared/store";
+import { uuid } from "../shared/utilities";
 
 function itemOf(store: Store, register: string, code: string): string {
   const id = store.itemsOf(register).find(({ id: candidate }) => store.codeOf(candidate) === code)?.id;
@@ -19,20 +20,20 @@ function signAll(store: Store, register: string): void {
 
 function overview(store: Store): void {
   store.writeItems([
-    { type: "add", register: "module-overview", kind: "purpose", content: { text: "Owners get a trusted spec." }, references: [], dependencies: [] },
+    { type: "add", id: uuid(), register: "module-overview", kind: "purpose", content: { text: "Owners get a trusted spec." }, references: [], dependencies: [] },
   ]);
 }
 
 /** Writes a capability, then a feature under it and one target user, and signs every stage. */
 function scope(store: Store): void {
   store.writeItems([
-    { type: "add", register: "capabilities", kind: "capability", content: { name: "Staging", description: "Staged workflow." }, references: [], dependencies: [] },
+    { type: "add", id: uuid(), register: "capabilities", kind: "capability", content: { name: "Staging", description: "Staged workflow." }, references: [], dependencies: [] },
   ]);
   signAll(store, "capabilities");
   const capability = itemOf(store, "capabilities", "CAP-01");
   store.writeItems([
-    { type: "add", register: "features-and-target-users", kind: "feature", content: { name: "Order", description: "Stages in order.", capability: [capability] }, references: [], dependencies: [] },
-    { type: "add", register: "features-and-target-users", kind: "target-user", content: { name: "spec owner", description: "Decides." }, references: [], dependencies: [] },
+    { type: "add", id: uuid(), register: "features-and-target-users", kind: "feature", content: { name: "Order", description: "Stages in order.", capability: [capability] }, references: [], dependencies: [] },
+    { type: "add", id: uuid(), register: "features-and-target-users", kind: "target-user", content: { name: "spec owner", description: "Decides." }, references: [], dependencies: [] },
   ]);
   signAll(store, "features-and-target-users");
 }
@@ -80,7 +81,7 @@ describe("workflow engine", () => {
     const capability = itemOf(store, "capabilities", "CAP-01");
     const user = itemOf(store, "features-and-target-users", "USR-01");
     const feature = (content: Record<string, unknown>) => () =>
-      store.writeItems([{ type: "add", register: "features-and-target-users", kind: "feature", content: content as never, references: [], dependencies: [] }]);
+      store.writeItems([{ type: "add", id: uuid(), register: "features-and-target-users", kind: "feature", content: content as never, references: [], dependencies: [] }]);
 
     assert.throws(feature({ name: "Show", description: "Shows the stages." }), /missing Capability/);
     assert.throws(feature({ description: "Shows the stages.", capability: [capability] }), /missing Name/);
@@ -103,14 +104,15 @@ describe("workflow engine", () => {
     const feature = itemOf(store, "features-and-target-users", "FEA-01");
     const targetUser = itemOf(store, "features-and-target-users", "USR-01");
     store.writeItems([
-      { type: "add", register: "needs", kind: "user-story", content: { targetUsers: [targetUser], outcome: "to sign stages in order", reason: "work rests on settled work", priority: "P1" }, references: [feature], dependencies: [] },
-      { type: "add", register: "needs", kind: "constraint", content: { limit: "Runs in a browser", source: "the product's distribution" }, references: [], dependencies: [] },
+      { type: "add", id: uuid(), register: "needs", kind: "user-story", content: { targetUsers: [targetUser], outcome: "to sign stages in order", reason: "work rests on settled work", priority: "P1" }, references: [feature], dependencies: [] },
+      { type: "add", id: uuid(), register: "needs", kind: "constraint", content: { limit: "Runs in a browser", source: "the product's distribution" }, references: [], dependencies: [] },
     ]);
     signAll(store, "needs");
     const story = itemOf(store, "needs", "US-01");
     const constraint = itemOf(store, "needs", "CON-01");
     const requirement = (type: string, references: string[]) => ({
       type: "add" as const,
+      id: uuid(),
       register: "requirements",
       kind: "requirement",
       content: { obligation: "run in a browser.", type, priority: "P1" },
@@ -146,12 +148,13 @@ describe("workflow engine", () => {
     const feature = itemOf(store, "features-and-target-users", "FEA-01");
     const targetUser = itemOf(store, "features-and-target-users", "USR-01");
     store.writeItems([
-      { type: "add", register: "features-and-target-users", kind: "feature", content: { name: "Review", description: "Signing one by one.", capability: [capability] }, references: [], dependencies: [] },
+      { type: "add", id: uuid(), register: "features-and-target-users", kind: "feature", content: { name: "Review", description: "Signing one by one.", capability: [capability] }, references: [], dependencies: [] },
     ]);
     signAll(store, "features-and-target-users");
     const unreferenced = itemOf(store, "features-and-target-users", "FEA-02");
     const story = (outcome: string) => ({
       type: "add" as const,
+      id: uuid(),
       register: "needs",
       kind: "user-story",
       content: { targetUsers: [targetUser], outcome, reason: "work rests on settled work", priority: "P1" },
@@ -187,14 +190,14 @@ describe("workflow engine", () => {
     signAll(store, "module-overview");
     const purpose = itemOf(store, "module-overview", "PUR");
     assert.throws(
-      () => store.writeItems([{ type: "add", register: "capabilities", kind: "capability", content: { name: "Staging" }, references: [], dependencies: [] }]),
+      () => store.writeItems([{ type: "add", id: uuid(), register: "capabilities", kind: "capability", content: { name: "Staging" }, references: [], dependencies: [] }]),
       /missing Description/,
     );
     assert.throws(
-      () => store.writeItems([{ type: "add", register: "capabilities", kind: "capability", content: { name: "Staging", description: "Staged workflow." }, references: [purpose], dependencies: [] }]),
+      () => store.writeItems([{ type: "add", id: uuid(), register: "capabilities", kind: "capability", content: { name: "Staging", description: "Staged workflow." }, references: [purpose], dependencies: [] }]),
       /counts as referencing it already/,
     );
-    store.writeItems([{ type: "add", register: "capabilities", kind: "capability", content: { name: "Staging", description: "Staged workflow." }, references: [], dependencies: [] }]);
+    store.writeItems([{ type: "add", id: uuid(), register: "capabilities", kind: "capability", content: { name: "Staging", description: "Staged workflow." }, references: [], dependencies: [] }]);
     const capability = itemOf(store, "capabilities", "CAP-01");
     assert.equal(store.textOf(capability), "Staging: Staged workflow.");
     assert.deepEqual(store.referencesOf(store.locate(capability)!.item), [purpose]);

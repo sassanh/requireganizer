@@ -39,6 +39,9 @@ import { Factory } from "screens";
 import { OutsideChangeDialog } from "storage/ui";
 import { Store, useStore } from "store";
 
+/** Delegation's agent work sign, on each card of the list of modules. */
+const workingSignOf = (scopeId: string) => <ScopeWorkingSign moduleId={scopeId} />;
+
 /** A bar across the top of the page while what it shows is on its way. */
 function LoadingBar({ label }: { label: string }) {
   return <LinearProgress aria-label={label} sx={{ position: "fixed", top: 0, left: 0, right: 0, zIndex: (theme) => theme.zIndex.appBar + 1 }} />;
@@ -371,7 +374,7 @@ function Home() {
         >
           <Box sx={{ flexGrow: 1, minHeight: 0, minWidth: 0, display: "flex" }}>
             {showingModules ? (
-              <ModulesPage onOpen={openModule} />
+              <ModulesPage onOpen={openModule} cardSlot={workingSignOf} />
             ) : (
               <Suspense fallback={null}>
                 <Factory />

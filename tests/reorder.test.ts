@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { Store } from "../shared/store";
+import { uuid } from "../shared/utilities";
 
 function itemOf(store: Store, register: string, code: string): string {
   const id = store.itemsOf(register).find(({ id: candidate }) => store.codeOf(candidate) === code)?.id;
@@ -19,21 +20,21 @@ function signAll(store: Store, register: string): void {
 
 function overview(store: Store): void {
   store.writeItems([
-    { type: "add", register: "module-overview", kind: "purpose", content: { text: "Owners get a trusted spec." }, references: [], dependencies: [] },
+    { type: "add", id: uuid(), register: "module-overview", kind: "purpose", content: { text: "Owners get a trusted spec." }, references: [], dependencies: [] },
   ]);
 }
 
 /** Writes a capability, then a feature under it and two target users, each stage signed in turn. */
 function scope(store: Store): void {
   store.writeItems([
-    { type: "add", register: "capabilities", kind: "capability", content: { name: "Staging", description: "Staged workflow." }, references: [], dependencies: [] },
+    { type: "add", id: uuid(), register: "capabilities", kind: "capability", content: { name: "Staging", description: "Staged workflow." }, references: [], dependencies: [] },
   ]);
   signAll(store, "capabilities");
   const capability = itemOf(store, "capabilities", "CAP-01");
   store.writeItems([
-    { type: "add", register: "features-and-target-users", kind: "feature", content: { name: "Order", description: "Stages in order.", capability: [capability] }, references: [], dependencies: [] },
-    { type: "add", register: "features-and-target-users", kind: "target-user", content: { name: "owner", description: "Decides." }, references: [], dependencies: [] },
-    { type: "add", register: "features-and-target-users", kind: "target-user", content: { name: "agent", description: "Writes." }, references: [], dependencies: [] },
+    { type: "add", id: uuid(), register: "features-and-target-users", kind: "feature", content: { name: "Order", description: "Stages in order.", capability: [capability] }, references: [], dependencies: [] },
+    { type: "add", id: uuid(), register: "features-and-target-users", kind: "target-user", content: { name: "owner", description: "Decides." }, references: [], dependencies: [] },
+    { type: "add", id: uuid(), register: "features-and-target-users", kind: "target-user", content: { name: "agent", description: "Writes." }, references: [], dependencies: [] },
   ]);
   signAll(store, "features-and-target-users");
 }

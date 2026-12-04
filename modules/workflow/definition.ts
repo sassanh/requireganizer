@@ -189,32 +189,42 @@ export function itemsFields(fields: readonly FieldDefinition[]): ItemsFieldDefin
   });
 }
 
-/** How the values of a content that name items are replaced: each items field's value by a `Named`, and each text field's text, which may mark items as mentioned. */
+/** A place in an item, as a problem names it: ", Given step 2, input 1", or "" at the top. */
+export function placeLabel(path: readonly { entry: string; index: number }[]): string {
+  return path.map(({ entry, index }) => `, ${entry} ${index + 1}`).join("");
+}
+
+/** How the values of a content that name items are replaced: each items field's value by a `Named`, and each text field's text, which may mark items as mentioned; each given the records enclosing it. */
 export interface NamingValuesMap<Named> {
-  items(value: FieldValue, field: ItemsFieldDefinition): Named;
-  text(text: string): string;
+  items(value: FieldValue, field: ItemsFieldDefinition, path: FieldPlace["path"]): Named;
+  text(text: string, field: TextFieldDefinition, path: FieldPlace["path"]): string;
 }
 
 /** A content whose items fields' values are each a `Named`, at any depth. */
 export type NamedContent<Named> = { readonly [field: string]: FieldValue | Named | NamedContent<Named> | readonly NamedContent<Named>[] };
 
 /** The content with each value naming items, at any depth, replaced: such as each item's id by how an agent names it, or back. */
-export function mapNamingValues<Named>(fields: readonly FieldDefinition[], content: RecordContent, map: NamingValuesMap<Named>): NamedContent<Named> {
+export function mapNamingValues<Named>(fields: readonly FieldDefinition[], content: RecordContent, map: NamingValuesMap<Named>, path: FieldPlace["path"] = []): NamedContent<Named> {
   const known = new Map(fields.map((field) => [field.name, field] as const));
   return Object.fromEntries(
     Object.entries(content).map(([name, value]) => {
       const field = known.get(name);
       switch (field?.type) {
         case "items":
-          return [name, map.items(value, field)];
+          return [name, map.items(value, field, path)];
         case "text":
-          return [name, typeof value === "string" ? map.text(value) : value];
+          return [name, typeof value === "string" ? map.text(value, field, path) : value];
         case "record": {
           const record = recordValue(value);
-          return [name, record == null ? value : mapNamingValues(field.fields, record, map)];
+          return [name, record == null ? value : mapNamingValues(field.fields, record, map, path)];
         }
         case "records":
-          return [name, Array.isArray(value) && recordsValue(value).length === value.length ? recordsValue(value).map((record) => mapNamingValues(field.fields, record, map)) : value];
+          return [
+            name,
+            Array.isArray(value) && recordsValue(value).length === value.length
+              ? recordsValue(value).map((record, index) => mapNamingValues(field.fields, record, map, [...path, { field: field.name, entry: field.entry, index, record }]))
+              : value,
+          ];
         default:
           return [name, value];
       }

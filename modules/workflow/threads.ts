@@ -85,11 +85,43 @@ export function inListOrder<Entry>(entries: readonly Entry[], threadOf: (entry: 
 }
 
 /**
- * A marked mention in a thread message's or an item's text: the part of it
- * that names one item, tied to the item by its id. It is written as a Markdown link to
- * `item:<id>`, so the text stays plain and every reader of Markdown keeps it
- * apart from the text around it. A writer gives the item's code as the link's
- * text, to be checked against the id; a kept message holds the id alone.
+ * A marked link in a text: a part of it written as a Markdown link to
+ * `<scheme>:<value>`, so the text stays plain and every reader of Markdown
+ * keeps it apart from the text around it; its scheme says what the value
+ * names. `writtenAs` is the link's text, unescaped.
+ */
+export interface MarkedLink {
+  start: number;
+  end: number;
+  writtenAs: string;
+  value: string;
+}
+
+/** The one grammar of marked links: `[text](scheme:value)`, `]` and `\` escaped in the text. */
+const MARKED_LINK_PATTERN = /\[((?:\\.|[^\\\]\n])*)\]\(([a-z]+):([^\s()]+)\)/g;
+
+/** A marked link of a scheme, written as `[text](scheme:value)`. */
+export function markedLink(text: string, scheme: string, value: string): string {
+  return `[${text.replace(/[\\[\]]/g, "\\$&")}](${scheme}:${value})`;
+}
+
+/** Every marked link of a scheme a text holds, in order. */
+export function markedLinksIn(text: string, scheme: string): MarkedLink[] {
+  return [...text.matchAll(MARKED_LINK_PATTERN)].flatMap((match) =>
+    match[2] === scheme ? [{ start: match.index, end: match.index + match[0].length, writtenAs: match[1]!.replace(/\\(.)/g, "$1"), value: match[3]! }] : [],
+  );
+}
+
+/** The text with each marked link of a scheme replaced as `replace` gives it. */
+export function replaceMarkedLinks(text: string, scheme: string, replace: (link: MarkedLink) => string): string {
+  return replaceEach(text, markedLinksIn(text, scheme), replace);
+}
+
+/**
+ * A marked mention in a thread message's or an item's text: a marked link
+ * of the `item` scheme, naming one item, tied to it by its id. A writer
+ * gives the item's code as the link's text, to be checked against the id; a
+ * kept message holds the id alone.
  */
 export interface Mention {
   start: number;
@@ -98,40 +130,16 @@ export interface Mention {
   itemId: string;
 }
 
-const MENTION_SCHEME = "item:";
-const MENTION_PATTERN = /\[((?:\\.|[^\\\]\n])*)\]\(item:([^\s()]+)\)/g;
+const MENTION_SCHEME = "item";
 
 /** A marked mention of an item, written as `[name](item:<id>)`. */
 export function mentionMarkup(name: string, itemId: string): string {
-  return `[${name.replace(/[\\[\]]/g, "\\$&")}](${MENTION_SCHEME}${itemId})`;
+  return markedLink(name, MENTION_SCHEME, itemId);
 }
 
 /** Every marked mention a text holds, in order. */
 export function mentionsIn(text: string): Mention[] {
-  return [...text.matchAll(MENTION_PATTERN)].map((match) => ({
-    start: match.index,
-    end: match.index + match[0].length,
-    writtenAs: match[1]!.replace(/\\(.)/g, "$1"),
-    itemId: match[2]!,
-  }));
-}
-
-/**
- * A marked mention, in a reply sent with item changes, of an item those
- * changes add: it has no id before the write, so it names the add change by
- * its place among the changes, counting from 1, written `[](change:<place>)`.
- */
-export interface AddedMention {
-  start: number;
-  end: number;
-  change: number;
-}
-
-const ADDED_MENTION_PATTERN = /\[(?:\\.|[^\\\]\n])*\]\(change:(\d+)\)/g;
-
-/** Every marked mention of an added item a reply holds, in order. */
-export function addedMentionsIn(text: string): AddedMention[] {
-  return [...text.matchAll(ADDED_MENTION_PATTERN)].map((match) => ({ start: match.index, end: match.index + match[0].length, change: Number(match[1]) }));
+  return markedLinksIn(text, MENTION_SCHEME).map(({ value, ...link }) => ({ ...link, itemId: value }));
 }
 
 function replaceEach<Found extends { start: number; end: number }>(text: string, found: readonly Found[], replace: (each: Found) => string): string {
@@ -147,11 +155,6 @@ function replaceEach<Found extends { start: number; end: number }>(text: string,
 /** The text with each marked mention replaced as `replace` gives it. */
 export function replaceMentions(text: string, replace: (mention: Mention) => string): string {
   return replaceEach(text, mentionsIn(text), replace);
-}
-
-/** The text with each marked mention of an added item replaced as `replace` gives it. */
-export function replaceAddedMentions(text: string, replace: (mention: AddedMention) => string): string {
-  return replaceEach(text, addedMentionsIn(text), replace);
 }
 
 /**
@@ -171,7 +174,8 @@ export function keptMessageText(text: string): string {
 
 /** The item a link's address marks as mentioned, or null for any other link. */
 export function mentionedItem(href: string): string | null {
-  return href.startsWith(MENTION_SCHEME) && href.length > MENTION_SCHEME.length ? href.slice(MENTION_SCHEME.length) : null;
+  const prefix = `${MENTION_SCHEME}:`;
+  return href.startsWith(prefix) && href.length > prefix.length ? href.slice(prefix.length) : null;
 }
 
 function author(value: unknown, label: string): ThreadAuthor {
