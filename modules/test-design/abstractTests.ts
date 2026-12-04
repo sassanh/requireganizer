@@ -28,7 +28,6 @@ import {
   fitsType,
   holdsEntities,
   literalProblem,
-  parseType,
   typeOf,
   type ValueType,
 } from "./valueTypes";
@@ -80,7 +79,7 @@ function earlierNamedSteps(content: ItemContent, module: ModuleReader, section: 
 }
 
 function columnsOf(content: ItemContent): { name: string; type: ValueType | null }[] {
-  return recordsValue(content.columns).map((column) => ({ name: textValue(column.name), type: typeOf(recordValue(column.type)) }));
+  return recordsValue(content.columns).map((column) => ({ name: textValue(column.name), type: typeOf(column) }));
 }
 
 /** The type of what a Then step compares, or null where it compares nothing or its type is not known yet. */
@@ -408,10 +407,6 @@ export function checkAbstractTest(content: ItemContent, module: ModuleReader): s
   const columns = columnsOf(content);
   const columnNames = columns.map(({ name }) => name);
   for (const name of new Set(columnNames.filter((name, index) => columnNames.indexOf(name) !== index))) problems.push(`two columns are named ${name}.`);
-  recordsValue(content.columns).forEach((column, index) => {
-    const parsed = parseType(recordValue(column.type));
-    if ("problem" in parsed) problems.push(`column ${textValue(column.name) || index + 1}'s type ${parsed.problem}`);
-  });
   const usedColumns = new Set(values.flatMap((value) => uses(value, "column")));
   for (const name of columnNames) {
     if (!usedColumns.has(name)) problems.push(`no step uses the column ${name}.`);

@@ -14,16 +14,17 @@ import type {
 import { serializeCanonical } from "./canonicalJson";
 
 /**
- * Version of a stored or exported project. 10 holds the product level's
+ * Version of a stored or exported project. 11 holds the product level's
  * content beside each module's content whole, each as its registers and
  * its threads, each thread in its register, with no view state and no
  * description, thread resolutions and times that may be null, each thread
  * message with its id, and threads on registers themselves; each register
  * as its register kind holds it, each item with whether it is removed and
  * the versions it rests on, and each version with its scope and whether it
- * is removed.
+ * is removed; and each one-of field of an item holding its chosen
+ * alternative alone.
  */
-export const PROJECT_SCHEMA_VERSION = 10 as const;
+export const PROJECT_SCHEMA_VERSION = 11 as const;
 
 /** One item as a module stores it. */
 export interface StoredItem {

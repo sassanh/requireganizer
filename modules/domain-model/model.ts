@@ -1,6 +1,7 @@
-import { chosenItems, type ItemContent, markedName, mentionsIn, type ModuleReader, type ReadItem, REMOVED_ITEM, replaceMentions, ScopeLevel, textsValue, textValue } from "workflow";
+import { chosenItems, type FieldPlace, type ItemContent, markedName, mentionsIn, type ModuleReader, type Offer, type ReadItem, REMOVED_ITEM, replaceMentions, ScopeLevel, textsValue, textValue } from "workflow";
 
-import { FACT, KIND_OF_LINK, RELATIONSHIP, SET_OF_WORDS, THING, WORDS_VALUE } from "./identifiers";
+import { FACT, KIND_OF_LINK, RELATIONSHIP, SET_OF_WORDS, THING } from "./identifiers";
+import type { TypeOfValue } from "./typeOfValue";
 
 /** An entry of the model, with where it is held. */
 export interface Entry extends ReadItem {
@@ -176,12 +177,10 @@ export class ModelReading {
     return [...own, ...product].map(({ id }) => id);
   }
 
-  /** A fact's kind of value as the page reads it: a kind of value, or the name of its set of words. */
-  kindOfValueOf(fact: { content: ItemContent }): string {
-    const value = textValue(fact.content.value);
-    if (value !== WORDS_VALUE) return value;
-    const words = chosenOne(fact.content, "words");
-    return words == null ? "a set of words" : this.nameOf(words);
+  /** A type of value as the page reads it: a kind of value, or the name of a set of words; "none chosen" for none. */
+  typeName(type: TypeOfValue | null): string {
+    if (type == null) return NONE_CHOSEN;
+    return "value" in type ? type.value : this.nameOf(type.words);
   }
 
   /** The words of a set of words. */
@@ -198,4 +197,18 @@ export class ModelReading {
   get setsOfWords(): Entry[] {
     return this.entriesOf(SET_OF_WORDS);
   }
+}
+
+/** The entries of a kind of the model an items field offers where it sits, as `ModelReading.offered` gives them, named `label` in its rule. */
+export function offeredOf(kind: string, label: string): (place: FieldPlace) => Offer {
+  return (place) => {
+    const model = new ModelReading(place.module);
+    return {
+      values: model.offered(kind),
+      rule:
+        model.level === ScopeLevel.Module
+          ? `a ${label} of this module, or a product-wide one that no ${label} of this module shares a name with.`
+          : `a product-wide ${label}.`,
+    };
+  };
 }

@@ -2,7 +2,7 @@ import { capitalized } from "utilities";
 import { flagValue, type ItemContent, type ModuleReader, recordsValue, recordValue, type ShownParts, textValue } from "workflow";
 
 import { ACTION, DIRECT_SETUP, OBSERVATION, OPERATION, type OperationKind } from "./identifiers";
-import { describeWrittenType, parseType, typeOf, type ValueType } from "./valueTypes";
+import { describeWrittenType, typeOf, type ValueType } from "./valueTypes";
 
 /** An operation as abstract tests use it. */
 export interface Operation {
@@ -30,7 +30,7 @@ export function operationOf(module: ModuleReader, id: string | undefined): Opera
     kind: kind === "" ? null : (kind as OperationKind),
     name: textValue(content.name),
     phrase: textValue(content.phrase),
-    inputs: recordsValue(content.inputs).map((input) => ({ name: textValue(input.name), type: typeOf(recordValue(input.type)) })),
+    inputs: recordsValue(content.inputs).map((input) => ({ name: textValue(input.name), type: typeOf(input) })),
     result: typeOf(recordValue(content.result)),
     refusals: recordsValue(content.refusals).map((refusal) => textValue(refusal.name)),
     completesLater: flagValue(content.completesLater),
@@ -65,10 +65,6 @@ export function checkOperation(content: ItemContent, module: ModuleReader, itemI
   const inputs = recordsValue(content.inputs);
   const names = inputs.map((input) => textValue(input.name));
   for (const name of duplicates(names)) problems.push(`two inputs are named ${name}; each input's name is its own.`);
-  inputs.forEach((input, index) => {
-    const parsed = parseType(recordValue(input.type));
-    if ("problem" in parsed) problems.push(`input ${index + 1}'s type ${parsed.problem}`);
-  });
   const places = phrasePlaces(textValue(content.phrase));
   for (const name of names) {
     if (!places.includes(name)) problems.push(`its phrase holds no place for the input ${name}; write {${name}} where it goes.`);
@@ -76,13 +72,7 @@ export function checkOperation(content: ItemContent, module: ModuleReader, itemI
   for (const place of places) {
     if (!names.includes(place)) problems.push(`its phrase holds a place {${place}}, which names no input.`);
   }
-  const result = recordValue(content.result);
-  if (result != null) {
-    const parsed = parseType(result);
-    if ("problem" in parsed) problems.push(`its result ${parsed.problem}`);
-  } else if (kind === OBSERVATION) {
-    problems.push("an observation reports a value, so its result cannot be none.");
-  }
+  if (recordValue(content.result) == null && kind === OBSERVATION) problems.push("an observation reports a value, so its result cannot be none.");
   const refusals = recordsValue(content.refusals);
   if (refusals.length > 0 && kind !== ACTION) problems.push(`only an action declares refusals; this is a ${kind}.`);
   for (const name of duplicates(refusals.map((refusal) => textValue(refusal.name)))) {
@@ -110,7 +100,7 @@ export function displayOperation(parts: ShownParts): string {
   const refusals = recordsValue(content.refusals);
   return [
     `${capitalized(kind)} "${parts.text("name")}": ${parts.text("phrase")}`,
-    ...(inputs.length === 0 ? [] : [`Inputs: ${inputs.map((input) => `${textValue(input.name)}, ${describeWrittenType(recordValue(input.type), module)}`).join("; ")}`]),
+    ...(inputs.length === 0 ? [] : [`Inputs: ${inputs.map((input) => `${textValue(input.name)}, ${describeWrittenType(input, module)}`).join("; ")}`]),
     `Result: ${describeWrittenType(recordValue(content.result), module)}`,
     ...(refusals.length === 0 ? [] : [`Refusals: ${refusals.map((refusal) => `${textValue(refusal.name)}, meaning ${textValue(refusal.meaning)}`).join("; ")}`]),
     ...(flagValue(content.completesLater) ? ["Completes some time after it is called."] : []),

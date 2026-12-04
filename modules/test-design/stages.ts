@@ -69,7 +69,7 @@ export const TEST_DESIGN_STAGES: readonly StageDefinition[] = [
             type: "records",
             fields: [
               text("name", "Name", "The input's name, as its place in the phrase writes it."),
-              { name: "type", label: "Type", description: "The input's type.", type: "record", fields: TYPE_FIELDS, required: true },
+              ...TYPE_FIELDS,
             ],
             required: false,
           },
@@ -98,7 +98,7 @@ export const TEST_DESIGN_STAGES: readonly StageDefinition[] = [
             { name: "book", type: { thing: "<THG-01's fingerprint>" } },
             { name: "member", type: { thing: "<THG-02's fingerprint>" } },
           ],
-          result: { thing: "<THG-03's fingerprint>" },
+          result: { type: { thing: "<THG-03's fingerprint>" } },
           refusals: [{ name: "already lent", meaning: "another member holds the book" }],
           completesLater: false,
         },
@@ -154,7 +154,7 @@ export const TEST_DESIGN_STAGES: readonly StageDefinition[] = [
             type: "records",
             fields: [
               text("name", "Name", "The column's name, which steps use in place of a value."),
-              { name: "type", label: "Type", description: "The column's type: a kind of value or a set of words of the model, or a list of one of them.", type: "record", fields: COLUMN_TYPE_FIELDS, required: true },
+              ...COLUMN_TYPE_FIELDS,
             ],
             required: false,
           },

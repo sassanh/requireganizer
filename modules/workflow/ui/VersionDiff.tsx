@@ -71,6 +71,11 @@ function fieldText(field: FieldDefinition, value: FieldValue, name: (id: string)
       const record = recordValue(value);
       return record == null ? "none" : `\n${fieldsText(field.fields, record, indent)}`;
     }
+    case "one of": {
+      const record = recordValue(value);
+      const chosen = record == null ? undefined : field.alternatives.find((alternative) => record[alternative.name] != null);
+      return chosen == null || record == null ? "none" : `${chosen.label}: ${fieldText(chosen, record[chosen.name] ?? null, name, indent)}`;
+    }
     case "records":
       return recordsValue(value)
         .map((record, index) => `\n${indent}${field.entry} ${index + 1}\n${fieldsText(field.fields, record, `${indent}  `)}`)

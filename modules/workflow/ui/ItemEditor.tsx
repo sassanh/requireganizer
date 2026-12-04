@@ -234,6 +234,28 @@ const FieldsEditor = observer(function FieldsEditor({
               </Box>
             );
           }
+          case "one of": {
+            // The alternative chosen is the one the record holds, even before it holds a value.
+            const held = recordValue(value) ?? {};
+            const chosen = field.alternatives.find((alternative) => alternative.name in held) ?? null;
+            return (
+              <Stack key={field.name} direction="row" sx={{ gap: 1, alignItems: "flex-start", flexWrap: "wrap" }}>
+                <Select
+                  label={field.label}
+                  value={chosen?.name ?? ""}
+                  values={field.alternatives.map(({ name }) => name)}
+                  describe={(name) => field.alternatives.find((alternative) => alternative.name === name)?.label ?? name}
+                  required={field.required}
+                  onChange={(name) => set(field.name, name == null ? null : { [name]: field.alternatives.find((alternative) => alternative.name === name)?.type === "items" ? [] : null })}
+                />
+                {chosen != null && (
+                  <Box sx={{ flexGrow: 1 }}>
+                    <FieldsEditor fields={[chosen]} record={held} placement={placement} onChange={(changed) => set(field.name, { [chosen.name]: changed[chosen.name] ?? null })} />
+                  </Box>
+                )}
+              </Stack>
+            );
+          }
           case "records": {
             const records = recordsValue(value);
             return (

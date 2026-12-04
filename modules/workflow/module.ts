@@ -10,6 +10,7 @@ import {
   type ItemsFieldDefinition,
   itemsFields,
   type ModuleReader,
+  ownFieldValues,
   placedFields,
   placeLabel,
   type ReadItem,
@@ -589,6 +590,12 @@ function normalizedRecord(fields: readonly FieldDefinition[], content: RecordCon
         case "record": {
           const record = recordValue(value);
           return [field.name, record == null || isEmptyValue(record) ? null : normalizedRecord(field.fields, record)];
+        }
+        case "one of": {
+          // Only the chosen alternative is kept: a one-of holds one field or none.
+          const record = recordValue(value);
+          const chosen = record == null ? [] : Object.entries(normalizedRecord(field.alternatives, record)).filter(([, alternative]) => !isEmptyValue(alternative));
+          return [field.name, chosen.length === 0 ? null : Object.fromEntries(chosen)];
         }
         case "records":
           return [field.name, recordsValue(value).map((record) => normalizedRecord(field.fields, record))];
@@ -1219,14 +1226,13 @@ export function workflowModuleModel(workflow: Workflow) {
         };
       }
 
-      /** The items each of a kind's top-level items fields chooses, each by its code and its shown name. */
+      /** The items each of a kind's own items fields chooses, a one-of's alternative among them, each by its code and its shown name. */
       function chosenOf(kind: string, content: ItemContent): { label: string; items: { id: string; code: string | null; name: string }[] }[] {
-        return workflow
-          .kind(kind)
-          .fields.flatMap((field) => (field.type === "items" ? [field] : []))
-          .map((field) => ({
+        return ownFieldValues(workflow.kind(kind).fields, content)
+          .flatMap(({ field, value }) => (field.type === "items" ? [{ field, value }] : []))
+          .map(({ field, value }) => ({
             label: field.label,
-            items: chosenItems(content[field.name]).map((id) => ({ id, code: codeById(id), name: chosenName(field, id) })),
+            items: chosenItems(value).map((id) => ({ id, code: codeById(id), name: chosenName(field, id) })),
           }))
           .filter(({ items }) => items.length > 0);
       }
@@ -1962,6 +1968,19 @@ export function workflowModuleModel(workflow: Workflow) {
               else if (record == null || isEmptyValue(record)) {
                 if (field.required) problems.push(`${name} is missing ${field.label}.`);
               } else problems.push(...shapeProblems(field.fields, record, `${name}, ${field.label.toLowerCase()}`, field.label.toLowerCase()));
+              break;
+            }
+            case "one of": {
+              const record = recordValue(value);
+              const alternatives = field.alternatives.map(({ label: alternative }) => alternative.toLowerCase()).join(", ");
+              if (value != null && record == null) problems.push(`${label} must be an object holding one of ${alternatives}.`);
+              else if (record == null || isEmptyValue(record)) {
+                if (field.required) problems.push(`${name} is missing ${field.label}: give one of ${alternatives}.`);
+              } else {
+                const nested = shapeProblems(field.alternatives, record, `${name}, ${field.label.toLowerCase()}`, field.label.toLowerCase());
+                if (nested.length > 0) problems.push(...nested);
+                else if (field.alternatives.filter((alternative) => !isEmptyValue(record[alternative.name])).length > 1) problems.push(`${label} holds exactly one of ${alternatives}: keep the one meant.`);
+              }
               break;
             }
             case "records": {

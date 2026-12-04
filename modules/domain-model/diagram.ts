@@ -2,6 +2,7 @@ import { afterMark, markedName, textValue } from "workflow";
 
 import { KIND_OF_LINK, RELATIONSHIP, THING } from "./identifiers";
 import { chosenOne, counted, type Entry, type ModelReading, sidesOf } from "./model";
+import { typeNameIn } from "./typeOfValue";
 
 /** A box of the diagram: a thing with its facts, or a relationship with how many on each side. */
 export interface DiagramNode {
@@ -46,7 +47,7 @@ export function diagramOf(model: ModelReading): DiagramContent {
       id: thing.id,
       kind: THING,
       title: markedName(thing),
-      lines: model.factsOf(thing.id).map((fact) => `${afterMark(fact.mark, textValue(fact.content.name))}: ${model.kindOfValueOf(fact)}`),
+      lines: model.factsOf(thing.id).map((fact) => `${afterMark(fact.mark, textValue(fact.content.name))}: ${typeNameIn(model, fact.content)}`),
     })),
     ...relationships.map((relationship): DiagramNode => {
       const [firstSide, secondSide] = sidesOf(relationship);

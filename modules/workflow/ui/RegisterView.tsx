@@ -30,7 +30,7 @@ import { ActionTooltip } from "actions/ActionHint";
 import { returnShortcut, signShortcut, registerThreadShortcut, threadShortcut } from "actions/actions";
 import { autoScrollBehavior } from "lib/scroll";
 
-import { type FieldDefinition, itemsFields, referenceRuleCondition } from "../definition";
+import { type FieldDefinition, itemsFields, nestedFields, ownFieldValues, referenceRuleCondition } from "../definition";
 import { type CoverageState, type ImpactState, type ItemState, markedName, type OutOfDateCause, type UnitState, type WorkflowModule } from "../module";
 import { revisionOf, textValue, type ItemVersion } from "../records";
 import { inListOrder, mentionMarkup, type Thread } from "../threads";
@@ -59,12 +59,11 @@ interface CardControls {
 /** The colours that tell the options of a cued choice field apart, by the option's position. */
 const CUE_COLORS = ["info", "secondary", "warning", "success", "error", "primary"] as const;
 
-/** Each choice field's value of an item's version, such as its priority, as chips; an option of a cued field in a colour of its own. */
+/** Each choice field's value of an item's version, such as its priority, a one-of's chosen alternative among them, as chips; an option of a cued field in a colour of its own. */
 function ChoiceChips({ kind, version }: { kind: string; version: ItemVersion }) {
   const { workflow } = useWorkflowView();
-  const choices = workflow.kind(kind).fields.flatMap((field) => (field.type === "choice" && textValue(version.content[field.name]) !== "" ? [field] : []));
-  return choices.map((field) => {
-    const value = textValue(version.content[field.name]);
+  const choices = ownFieldValues(workflow.kind(kind).fields, version.content).flatMap(({ field, value }) => (field.type === "choice" && textValue(value) !== "" ? [{ field, value: textValue(value) }] : []));
+  return choices.map(({ field, value }) => {
     const position = field.options.indexOf(value);
     const cue = field.cued && position >= 0 ? CUE_COLORS[position % CUE_COLORS.length] : undefined;
     return <Chip key={field.name} size="small" label={value} color={cue} variant={cue == null ? "filled" : "outlined"} sx={{ alignSelf: "flex-start" }} />;
@@ -388,15 +387,16 @@ const ImpactCard = observer(function ImpactCard({ state, controls }: { state: Im
   );
 });
 
-function RuleFields({ fields, depth = 0 }: { fields: readonly FieldDefinition[]; depth?: number }) {
+/** A kind's fields as its rules list them; the alternatives of a one-of, of which it holds one, read as such. */
+function RuleFields({ fields, depth = 0, alternatives = false }: { fields: readonly FieldDefinition[]; depth?: number; alternatives?: boolean }) {
   return (
     <Stack spacing={0.5} sx={{ pl: depth === 0 ? 2 : 1 }}>
       {fields.map((field) => (
         <Box key={field.name}>
           <Typography variant="body2">
-            <Box component="span" sx={{ fontWeight: 600 }}>{field.label}</Box> ({field.required ? "required" : "optional"}): {field.description}
+            <Box component="span" sx={{ fontWeight: 600 }}>{field.label}</Box> ({alternatives ? "alternative" : field.required ? "required" : "optional"}): {field.description}
           </Typography>
-          {(field.type === "record" || field.type === "records") && <RuleFields fields={field.fields} depth={depth + 1} />}
+          {nestedFields(field).length > 0 && <RuleFields fields={nestedFields(field)} depth={depth + 1} alternatives={field.type === "one of"} />}
         </Box>
       ))}
     </Stack>

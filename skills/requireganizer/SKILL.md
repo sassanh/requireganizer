@@ -80,9 +80,11 @@ tool signs.
 - The Boundary holds one boundary statement and operations. An operation is
   a direct setup, an action or an observation, with a phrase holding each
   input's place as `{name}`, typed inputs, a result type or none, and the
-  acceptance criteria that need it as references. A type is a kind of value,
-  a set of words or a thing of the domain model the module sees, such as
-  `{"value": "whole number"}` or `{"thing": "<fingerprint>", "list": true}`.
+  acceptance criteria that need it as references. A type is exactly one of a
+  kind of value, a set of words or a thing of the domain model the module
+  sees, such as `"type": {"value": "whole number"}`, with `list` and
+  `possiblyEmpty` beside it: `"type": {"thing": "<fingerprint>"}, "list": true`.
+  A fact's type is written the same way, without a thing.
 - An abstract test chooses one acceptance criterion and holds Given, When and
   Then steps, and optionally a table of values. A step calls an operation and
   gives each input one value: written out (text in double quotes),

@@ -2,8 +2,9 @@ import type { AgentInterfaceAddition, AgentReading } from "delegation/interface/
 import type { Store } from "store";
 import { ScopeLevel, textsValue, textValue } from "workflow";
 
-import { DOMAIN_RULE, FACT, KIND_OF_LINK, RELATIONSHIP, SET_OF_WORDS, THING, WORDS_VALUE } from "./identifiers";
+import { DOMAIN_RULE, FACT, KIND_OF_LINK, RELATIONSHIP, SET_OF_WORDS, THING } from "./identifiers";
 import { chosenOne, type Entry, ModelReading } from "./model";
+import { typeNameIn, type TypeOfValue, typeOfValue, writtenType } from "./typeOfValue";
 
 /** Where an entry is held, as an agent reads it: the product level, null while the project has none, or the module read, each as agents name scopes. */
 function placeName(place: ScopeLevel, reading: AgentReading): AgentReading["productLevel"] {
@@ -15,7 +16,7 @@ function definitionOf(model: ModelReading, entry: Entry, reading: AgentReading):
   const common = { item: reading.fingerprints.nameOf(entry.id), kind: entry.kind, name: model.nameOf(entry.id), sentence: textValue(entry.content.description), place: placeName(entry.place, reading) };
   if (entry.kind !== FACT) return common;
   const thing = chosenOne(entry.content, "thing");
-  return { ...common, thing: thing == null ? null : model.nameOf(thing), kindOfValue: model.kindOfValueOf(entry) };
+  return { ...common, thing: thing == null ? null : model.nameOf(thing), type: typeNameIn(model, entry.content) };
 }
 
 /** The definitions of the things and facts an item's text mentions, as an agent reads them with the item; null for none. */
@@ -47,6 +48,7 @@ function modelAsData(store: Store, productWide: boolean, reading: AgentReading):
   if (read == null) return { model: reading.productLevel, things: [], facts: [], setsOfWords: [], relationships: [], kindOfLinks: [], domainRules: [] };
   const model = new ModelReading(read);
   const named = (id: string | null) => (id == null ? null : reading.fingerprints.nameOf(id));
+  const typeView = (type: TypeOfValue | null) => (type == null || "value" in type ? type : { words: named(type.words) });
   const side = (entry: Entry, thing: string, count: string) => ({ thing: named(chosenOne(entry.content, thing)), howMany: textValue(entry.content[count]) });
   return {
     model: placeName(model.level, reading),
@@ -55,7 +57,7 @@ function modelAsData(store: Store, productWide: boolean, reading: AgentReading):
       thing: named(chosenOne(entry.content, "thing")),
       name: textValue(entry.content.name),
       sentence: textValue(entry.content.description),
-      kindOfValue: textValue(entry.content.value) === WORDS_VALUE ? { setOfWords: named(chosenOne(entry.content, "words")) } : textValue(entry.content.value),
+      type: typeView(typeOfValue(writtenType(entry.content))),
     })),
     setsOfWords: entriesAsData(store, model, SET_OF_WORDS, reading, (entry) => ({ name: textValue(entry.content.name), sentence: textValue(entry.content.description), words: textsValue(entry.content.words) })),
     relationships: entriesAsData(store, model, RELATIONSHIP, reading, (entry) => ({
@@ -79,7 +81,7 @@ export const DOMAIN_MODEL_AGENT_ADDITION: AgentInterfaceAddition = {
       description: {
         name: "get_domain_model",
         description:
-          "Read the domain model as structured data, every entry, and every entry an entry names, with its code and fingerprint, where it is held (place: the id of the product level or of the module, with the module's name, null for the product level), and whether it is approved: things with their name and sentence; facts with their thing, name, sentence and kind of value (a kind of value, or a set of words); sets of words with their words; relationships with their name and, for each side, its thing and how many of that thing each thing of the other side is related to; kind-of links with the thing and the thing it is a kind of; and domain rules with their text and the things and facts they mention. Left out, productWide reads the model the module sees: its own entries and the product-wide ones; true reads the whole product's model alone. Pass scope to read another module's or the product level's.",
+          "Read the domain model as structured data, every entry, and every entry an entry names, with its code and fingerprint, where it is held (place: the id of the product level or of the module, with the module's name, null for the product level), and whether it is approved: things with their name and sentence; facts with their thing, name, sentence and type, as their fields write it: {\"value\": a kind of value} or {\"words\": a set of words}; sets of words with their words; relationships with their name and, for each side, its thing and how many of that thing each thing of the other side is related to; kind-of links with the thing and the thing it is a kind of; and domain rules with their text and the things and facts they mention. Left out, productWide reads the model the module sees: its own entries and the product-wide ones; true reads the whole product's model alone. Pass scope to read another module's or the product level's.",
         inputSchema: {
           type: "object",
           properties: { productWide: { type: "boolean", description: "True to read the whole product's model alone." } },

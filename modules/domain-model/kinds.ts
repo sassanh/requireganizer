@@ -1,8 +1,9 @@
-import type { FieldPlace, ItemContent, ItemKindDefinition, ModuleReader, Offer, ShownParts, TextFieldDefinition } from "workflow";
+import type { ItemContent, ItemKindDefinition, ModuleReader, ShownParts, TextFieldDefinition } from "workflow";
 import { ScopeLevel, textsValue, textValue } from "workflow";
 
-import { COUNTS, DOMAIN_RULE, FACT, KIND_OF_LINK, KINDS_OF_VALUE, MODULE_MARK, RELATIONSHIP, SET_OF_WORDS, THING, WORDS_VALUE } from "./identifiers";
-import { chosenOne, counted, ModelReading, NONE_CHOSEN, sameName, sidesOf } from "./model";
+import { COUNTS, DOMAIN_RULE, FACT, KIND_OF_LINK, MODULE_MARK, RELATIONSHIP, SET_OF_WORDS, THING } from "./identifiers";
+import { chosenOne, counted, ModelReading, NONE_CHOSEN, offeredOf, sameName, sidesOf } from "./model";
+import { typeField, typeNameIn } from "./typeOfValue";
 
 const text = (name: string, label: string, description: string): TextFieldDefinition => ({ name, label, description, type: "text", required: true });
 
@@ -10,20 +11,6 @@ const NAME_CASE = "letters of either case count as the same";
 
 /** Where a model is held, as a refusal names it. */
 const placeOf = (level: ScopeLevel) => (level === ScopeLevel.Module ? "this module" : "the product");
-
-/** The entries of a kind of the model an items field offers where it sits, as `ModelReading.offered` gives them, named `label` in its rule. */
-export function offeredOf(kind: string, label: string): (place: FieldPlace) => Offer {
-  return (place) => {
-    const model = new ModelReading(place.module);
-    return {
-      values: model.offered(kind),
-      rule:
-        model.level === ScopeLevel.Module
-          ? `a ${label} of this module, or a product-wide one that no ${label} of this module shares a name with.`
-          : `a product-wide ${label}.`,
-    };
-  };
-}
 
 /** The problem of a fact whose name another fact of the same thing has. */
 function factNameTaken(model: ModelReading, content: ItemContent, itemId: string): string[] {
@@ -102,36 +89,12 @@ export function modelKinds(level: ScopeLevel): ItemKindDefinition[] {
         { name: "thing", label: "Thing", description: `The thing of ${placeOf(level)} that holds the fact.`, type: "items", of: THING, shows: "name", single: true, required: true },
         text("name", "Name", "The word the domain uses for the fact; no other fact of the same thing has it."),
         text("description", "Sentence", "One sentence saying what the fact is."),
-        {
-          name: "value",
-          label: "Kind of value",
-          description: `The kind of value the fact takes: one of ${[...KINDS_OF_VALUE, WORDS_VALUE].join(", ")}.`,
-          type: "choice",
-          options: [...KINDS_OF_VALUE, WORDS_VALUE],
-          required: true,
-        },
-        {
-          name: "words",
-          label: "Set of words",
-          description: `For a kind of value of ${WORDS_VALUE}, the set of words whose words are its values.`,
-          type: "items",
-          of: SET_OF_WORDS,
-          shows: "name",
-          single: true,
-          required: false,
-          otherScopesToo: true,
-          offered: offeredOf(SET_OF_WORDS, "set of words"),
-        },
+        typeField("The kind of value the fact takes: a kind of value, or a set of words whose words are its values."),
       ],
-      example: { thing: "<THG-01's fingerprint>", name: "due date", description: "The last day the member may keep the book.", value: "date", words: null },
-      check: (content, reader, itemId) => {
-        const reading = new ModelReading(reader);
-        const words = chosenOne(content, "words");
-        if (textValue(content.value) === WORDS_VALUE && words == null) return ["Choose the set of words whose words are its values."];
-        if (textValue(content.value) !== WORDS_VALUE && words != null) return [`Choose a set of words only for a kind of value of ${WORDS_VALUE}.`];
-        return factNameTaken(reading, content, itemId);
-      },
-      display: (parts) => `${parts.names("thing")[0] ?? NONE_CHOSEN}'s ${parts.text("name")}, ${new ModelReading(parts.module).kindOfValueOf(parts)}: ${parts.text("description")}`,
+      example: { thing: "<THG-01's fingerprint>", name: "due date", description: "The last day the member may keep the book.", type: { value: "date" } },
+      check: (content, reader, itemId) => factNameTaken(new ModelReading(reader), content, itemId),
+      display: (parts) =>
+        `${parts.names("thing")[0] ?? NONE_CHOSEN}'s ${parts.text("name")}, ${typeNameIn(new ModelReading(parts.module), parts.content)}: ${parts.text("description")}`,
       names: {
         shownBy: (parts) => `${parts.names("thing")[0] ?? NONE_CHOSEN}'s ${parts.text("name")}`,
         foundBy: (parts) => [parts.text("name"), `${parts.names("thing")[0] ?? ""}'s ${parts.text("name")}`],

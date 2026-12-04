@@ -970,7 +970,7 @@ const workflowStateTool: AgentTool = {
   },
 };
 
-/** A field as get_register_rules describes it, a record's fields within it. */
+/** A field as get_register_rules describes it, a record's fields or a one-of's alternatives within it. */
 function fieldView(field: FieldDefinition): Record<string, unknown> {
   return {
     name: field.name,
@@ -982,6 +982,7 @@ function fieldView(field: FieldDefinition): Record<string, unknown> {
     ...(field.type === "items" ? { chooses: field.of, ...(field.single ? { single: true } : {}) } : {}),
     ...(field.type === "records" ? { entry: field.entry } : {}),
     ...(field.type === "record" || field.type === "records" ? { fields: field.fields.map(fieldView) } : {}),
+    ...(field.type === "one of" ? { alternatives: field.alternatives.map(fieldView) } : {}),
   };
 }
 
@@ -990,7 +991,7 @@ const registerRulesTool: AgentTool = {
   description: {
     name: "get_register_rules",
     description:
-      "Read the published rules of each kind of item one register holds, the same the spec owner reads and signs against, and the shared rules every kind follows. For each kind: the question its items answer, which decides what belongs in an item of it; its own rules; its code and fields; the kinds of the stages it builds on whose coverage its items give; what it must reference: for each entry, at least one item of any of its kinds, and with when only an item whose field holds that option, such as a requirement whose type is constraint; the kinds it never references; the single items it counts as referencing or depending on without listing them; an example of its fields where the shape is not plain; and examples: one item of the kind, then items of other kinds, or wrong items of the same kind, that could pass for one, each with why it is not. Each field has a type: text; choice, one of its options; flag, true or false; texts, a list of texts; items, a list of fingerprints of items of the kind it chooses, or one fingerprint, never a list, when single, which count as the item's references when that kind is in a stage this stage builds on, or as its dependencies when it is in this register or in a register whose items this register's items may depend on, and are never listed again in references or dependencies; record, an object of its own fields, or null for none; records, a list of such objects, one per entry. A field with shownAfter holds only what follows those words. A refused write names the field by its place, such as \"AT-01, Then step 2: Comparison\". Read them before writing a register. Pass scope for a register of another module or the product level.",
+      "Read the published rules of each kind of item one register holds, the same the spec owner reads and signs against, and the shared rules every kind follows. For each kind: the question its items answer, which decides what belongs in an item of it; its own rules; its code and fields; the kinds of the stages it builds on whose coverage its items give; what it must reference: for each entry, at least one item of any of its kinds, and with when only an item whose field holds that option, such as a requirement whose type is constraint; the kinds it never references; the single items it counts as referencing or depending on without listing them; an example of its fields where the shape is not plain; and examples: one item of the kind, then items of other kinds, or wrong items of the same kind, that could pass for one, each with why it is not. Each field has a type: text; choice, one of its options; flag, true or false; texts, a list of texts; items, a list of fingerprints of items of the kind it chooses, or one fingerprint, never a list, when single, which count as the item's references when that kind is in a stage this stage builds on, or as its dependencies when it is in this register or in a register whose items this register's items may depend on, and are never listed again in references or dependencies; record, an object of its own fields, or null for none; one of, an object holding exactly one of its alternatives under that alternative's name, or null for none; records, a list of such objects, one per entry. A field with shownAfter holds only what follows those words. A refused write names the field by its place, such as \"AT-01, Then step 2: Comparison\". Read them before writing a register. Pass scope for a register of another module or the product level.",
     inputSchema: { type: "object", properties: { register: REGISTER_PROPERTY }, required: ["register"], additionalProperties: false },
   },
   takesScope: true,

@@ -133,6 +133,18 @@ export interface RecordFieldDefinition extends FieldBase {
   fields: readonly FieldDefinition[];
 }
 
+/** A field a one-of may hold: a text, a choice, or one item, optional since only the one chosen holds a value. */
+export type AlternativeFieldDefinition = (TextFieldDefinition | ChoiceFieldDefinition | (ItemsFieldDefinition & { single: true })) & { required: false };
+
+/**
+ * Exactly one of its alternatives, or none: a record holding the chosen
+ * alternative's field alone, under that alternative's name.
+ */
+export interface OneOfFieldDefinition extends FieldBase {
+  type: "one of";
+  alternatives: readonly AlternativeFieldDefinition[];
+}
+
 /** A list of records, each with the same fields of its own. */
 export interface RecordsFieldDefinition extends FieldBase {
   type: "records";
@@ -149,7 +161,35 @@ export type FieldDefinition =
   | TextsFieldDefinition
   | ItemsFieldDefinition
   | RecordFieldDefinition
+  | OneOfFieldDefinition
   | RecordsFieldDefinition;
+
+/** The fields a record of a field holds: a record's fields, or a one-of's alternatives; none for a field holding no record. */
+export function nestedFields(field: FieldDefinition): readonly FieldDefinition[] {
+  switch (field.type) {
+    case "record":
+    case "records":
+      return field.fields;
+    case "one of":
+      return field.alternatives;
+    default:
+      return [];
+  }
+}
+
+/**
+ * A content's own fields with their values, each one-of as the alternative
+ * it holds, so that an alternative reads as the same field would at the top;
+ * a one-of holding none is left out.
+ */
+export function ownFieldValues(fields: readonly FieldDefinition[], content: RecordContent): { field: FieldDefinition; value: FieldValue }[] {
+  return fields.flatMap((field) => {
+    const value = content[field.name] ?? null;
+    if (field.type !== "one of") return [{ field, value }];
+    const record = recordValue(value);
+    return field.alternatives.flatMap((alternative) => (record == null || record[alternative.name] == null ? [] : [{ field: alternative, value: record[alternative.name]! }]));
+  });
+}
 
 /** A field as it sits in an item's content: its definition, its value, and the records enclosing it. */
 export interface PlacedField {
@@ -165,9 +205,10 @@ export function placedFields(fields: readonly FieldDefinition[], content: Record
     const value = content[field.name] ?? null;
     const placed: PlacedField = { field, value, path, record: content };
     switch (field.type) {
-      case "record": {
+      case "record":
+      case "one of": {
         const record = recordValue(value);
-        return [placed, ...(record == null ? [] : placedFields(field.fields, record, path))];
+        return [placed, ...(record == null ? [] : placedFields(nestedFields(field), record, path))];
       }
       case "records":
         return [
@@ -184,8 +225,7 @@ export function placedFields(fields: readonly FieldDefinition[], content: Record
 export function itemsFields(fields: readonly FieldDefinition[]): ItemsFieldDefinition[] {
   return fields.flatMap((field) => {
     if (field.type === "items") return [field];
-    if (field.type === "record" || field.type === "records") return itemsFields(field.fields);
-    return [];
+    return itemsFields(nestedFields(field));
   });
 }
 
@@ -214,9 +254,10 @@ export function mapNamingValues<Named>(fields: readonly FieldDefinition[], conte
           return [name, map.items(value, field, path)];
         case "text":
           return [name, typeof value === "string" ? map.text(value, field, path) : value];
-        case "record": {
+        case "record":
+        case "one of": {
           const record = recordValue(value);
-          return [name, record == null ? value : mapNamingValues(field.fields, record, map, path)];
+          return [name, record == null ? value : mapNamingValues(nestedFields(field), record, map, path)];
         }
         case "records":
           return [

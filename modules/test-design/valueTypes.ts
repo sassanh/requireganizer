@@ -1,44 +1,30 @@
-import { KINDS_OF_VALUE, ModelReading, offeredOf, SET_OF_WORDS, THING } from "domain-model";
-import { chosenItems, type FieldDefinition, flagValue, type ItemsFieldDefinition, type ModuleReader, type RecordContent, textValue } from "workflow";
-
-/** A kind of value a fact of the model can take, other than a set of words. */
-export type KindOfValue = (typeof KINDS_OF_VALUE)[number];
+import { type KindOfValue, ModelReading, offeredOf, THING, typeField, type TypeOfValue, typeOfValue, writtenType } from "domain-model";
+import { type AlternativeFieldDefinition, chosenItems, type FieldDefinition, flagValue, type ModuleReader, type RecordContent } from "workflow";
 
 /** The units a duration is written with: milliseconds, seconds, minutes, hours or days. */
 export const DURATION_UNITS = ["ms", "s", "min", "h", "d"] as const;
 
-/** A value's type: a kind of value, a thing or a set of words of the model the module sees, or a list of one of them. */
+/** A value's type: a type of value of the model, or a thing of the model the module sees, by its id; or a list of one of them. */
 export interface ValueType {
-  base: { value: KindOfValue } | { thing: string } | { words: string };
+  base: TypeOfValue | { thing: string };
   list: boolean;
   possiblyEmpty: boolean;
 }
 
 export const DURATION: ValueType = { base: { value: "duration" }, list: false, possiblyEmpty: false };
 
-/** An items field choosing a thing or a set of words of the model, offering those the module sees. */
-function modelField(name: string, label: string, kind: string, what: string): ItemsFieldDefinition {
-  return {
-    name,
-    label,
-    description: `A ${what} of the model, instead of a kind of value.`,
-    type: "items",
-    of: kind,
-    shows: "name",
-    single: true,
-    required: false,
-    otherScopesToo: true,
-    offered: offeredOf(kind, what),
-  };
-}
-
-const KIND_OF_VALUE_FIELD: FieldDefinition = {
-  name: "value",
-  label: "Kind of value",
-  description: `One of ${KINDS_OF_VALUE.join(", ")}; or leave it empty and choose a set of words or a thing of the model.`,
-  type: "choice",
-  options: KINDS_OF_VALUE,
+/** The alternative of a type that only Test design writes: a thing of the model, whose values are entities. */
+const THING_ALTERNATIVE: AlternativeFieldDefinition = {
+  name: "thing",
+  label: "Thing",
+  description: "A thing of the model, whose values are its entities.",
+  type: "items",
+  of: THING,
+  shows: "name",
+  single: true,
   required: false,
+  otherScopesToo: true,
+  offered: offeredOf(THING, "thing"),
 };
 
 const LIST_AND_EMPTY_FIELDS: readonly FieldDefinition[] = [
@@ -52,33 +38,19 @@ const LIST_AND_EMPTY_FIELDS: readonly FieldDefinition[] = [
   },
 ];
 
-/** The fields a type of an input or a result is written in. */
-export const TYPE_FIELDS: readonly FieldDefinition[] = [
-  KIND_OF_VALUE_FIELD,
-  modelField("words", "Set of words", SET_OF_WORDS, "set of words"),
-  modelField("thing", "Thing", THING, "thing"),
-  ...LIST_AND_EMPTY_FIELDS,
-];
+/** The fields an input's or a result's type is written in, beside an input's name. */
+export const TYPE_FIELDS: readonly FieldDefinition[] = [typeField("A kind of value, a set of words or a thing of the model.", [THING_ALTERNATIVE]), ...LIST_AND_EMPTY_FIELDS];
 
-/** The fields a table column's type is written in: any type but a thing or a list of things. */
-export const COLUMN_TYPE_FIELDS: readonly FieldDefinition[] = [KIND_OF_VALUE_FIELD, modelField("words", "Set of words", SET_OF_WORDS, "set of words"), ...LIST_AND_EMPTY_FIELDS];
+/** The fields a table column's type is written in, beside its name: any type but a thing or a list of things. */
+export const COLUMN_TYPE_FIELDS: readonly FieldDefinition[] = [typeField("A kind of value or a set of words of the model."), ...LIST_AND_EMPTY_FIELDS];
 
-/** A written type as a type, or why it is not one. */
-export function parseType(record: RecordContent | null): { type: ValueType } | { problem: string } {
-  if (record == null) return { problem: "has no type." };
-  const value = textValue(record.value);
-  const thing = chosenItems(record.thing)[0];
-  const words = chosenItems(record.words)[0];
-  const chosen = [value !== "", thing != null, words != null].filter(Boolean).length;
-  if (chosen !== 1) return { problem: "must have exactly one of a kind of value, a set of words or a thing." };
-  const base = value !== "" ? { value: value as KindOfValue } : thing != null ? { thing } : { words: words! };
-  return { type: { base, list: flagValue(record.list), possiblyEmpty: flagValue(record.possiblyEmpty) } };
-}
-
-/** A written type as a type, or null when it is none or not one. */
+/** The type a record written in `TYPE_FIELDS` or `COLUMN_TYPE_FIELDS` holds, or null for none. */
 export function typeOf(record: RecordContent | null): ValueType | null {
-  const parsed = parseType(record);
-  return "type" in parsed ? parsed.type : null;
+  if (record == null) return null;
+  const written = writtenType(record);
+  const thing = chosenItems(written?.thing)[0];
+  const base = thing != null ? { thing } : typeOfValue(written);
+  return base == null ? null : { base, list: flagValue(record.list), possiblyEmpty: flagValue(record.possiblyEmpty) };
 }
 
 /** Whether a value of type `value` fits a place of type `place`: their base and list agree, and either the place may be empty or the value never is. */
@@ -98,7 +70,8 @@ export function holdsEntities(type: ValueType): boolean {
 
 /** A type as the spec owner reads it, such as "possibly empty list of Order". */
 export function describeType(type: ValueType, module: ModuleReader): string {
-  const base = "value" in type.base ? type.base.value : new ModelReading(module).nameOf("thing" in type.base ? type.base.thing : type.base.words);
+  const model = new ModelReading(module);
+  const base = "thing" in type.base ? model.nameOf(type.base.thing) : model.typeName(type.base);
   return `${type.possiblyEmpty ? "possibly empty " : ""}${type.list ? "list of " : ""}${base}`;
 }
 
