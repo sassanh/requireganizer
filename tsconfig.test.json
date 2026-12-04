@@ -1,21 +1,10 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
-    "allowJs": false,
     "incremental": false,
-    "isolatedModules": false,
-    "module": "commonjs",
-    "moduleResolution": "node",
-    "noEmit": false,
-    "sourceMap": true,
-    "outDir": ".test-dist",
-    "plugins": [],
-    "rootDir": "."
+    "plugins": []
   },
   "include": [
-    "shared/lib/json.ts",
-    "shared/lib/projectStorage.ts",
-    "shared/utilities.ts",
     "types/**/*.d.ts",
     "tests/**/*.ts"
   ],

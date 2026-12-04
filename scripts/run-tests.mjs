@@ -1,45 +1,56 @@
 import { spawnSync } from "node:child_process";
 import { readdirSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
-import { delimiter, resolve } from "node:path";
+import { resolve } from "node:path";
+
+import { build } from "esbuild";
 
 const require = createRequire(import.meta.url);
 const outputDirectory = resolve(".test-dist");
 
-rmSync(outputDirectory, { force: true, recursive: true });
-
-const compiler = spawnSync(
-  process.execPath,
-  [require.resolve("typescript/bin/tsc"), "--project", "tsconfig.test.json"],
-  { stdio: "inherit" },
-);
-if (compiler.status !== 0) {
-  process.exit(compiler.status ?? 1);
+// The tests are checked as the app is: module resolution of a bundler, no emit.
+const checker = spawnSync(process.execPath, [require.resolve("typescript/bin/tsc"), "--project", "tsconfig.test.json"], { stdio: "inherit" });
+if (checker.status !== 0) {
+  process.exit(checker.status ?? 1);
 }
 
-const testDirectory = resolve(outputDirectory, "tests");
-const testFiles = readdirSync(testDirectory)
-  .filter((file) => file.endsWith(".test.js"))
+const testFiles = readdirSync("tests")
+  .filter((file) => file.endsWith(".test.ts"))
   .sort()
-  .map((file) => resolve(testDirectory, file));
+  .map((file) => resolve("tests", file));
 
 if (testFiles.length === 0) {
-  throw new Error("The test build did not produce any test files.");
+  throw new Error("There are no test files in tests/.");
 }
 
-const existingNodePath = process.env.NODE_PATH;
-const tests = spawnSync(
-  process.execPath,
-  ["--test", "--test-force-exit", ...testFiles],
-  {
-    env: {
-      ...process.env,
-      NODE_PATH: [resolve(outputDirectory, "modules"), resolve(outputDirectory, "shared"), existingNodePath]
-        .filter(Boolean)
-        .join(delimiter),
-    },
-    stdio: "inherit",
-  },
-);
+// Each test file is bundled as the app is, its path aliases resolved from
+// tsconfig.json, with every package left to node_modules so that each loads
+// once. Chunks keep a dynamic import lazy, so a test loads what it imports
+// that way, such as react-dom, only once it has set up what that needs.
+rmSync(outputDirectory, { force: true, recursive: true });
+await build({
+  entryPoints: testFiles,
+  outdir: outputDirectory,
+  outExtension: { ".js": ".mjs" },
+  bundle: true,
+  splitting: true,
+  platform: "node",
+  format: "esm",
+  target: "node22",
+  packages: "external",
+  // The icons are bundled, as the page's build bundles them, so a test loads
+  // only the icons it uses: their index imports every icon there is, which
+  // takes a minute to load. What the icons import stays in node_modules.
+  alias: { "@mui/icons-material": "./node_modules/@mui/icons-material/index.mjs" },
+  tsconfig: "tsconfig.json",
+  sourcemap: "inline",
+  logLevel: "warning",
+  // The page's "use client" marks mean nothing outside Next.
+  logOverride: { "module-level-directive": "silent" },
+});
+
+const builtFiles = testFiles.map((file) => resolve(outputDirectory, file.slice(resolve("tests").length + 1).replace(/\.ts$/, ".mjs")));
+
+const tests = spawnSync(process.execPath, ["--enable-source-maps", "--test", "--test-force-exit", ...builtFiles], { stdio: "inherit" });
 
 process.exit(tests.status ?? 1);

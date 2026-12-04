@@ -13,10 +13,11 @@
   },
   "homepage": "https://sassanh.github.io/requireganizer/",
   "c8": {
+    "exclude-after-remap": true,
     "exclude": [
       "tests/**",
-      ".test-dist/tests/**",
-      "docs/**"
+      "docs/**",
+      "node_modules/**"
     ]
   },
   "packageManager": "pnpm@12.21.0",
