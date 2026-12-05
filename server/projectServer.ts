@@ -7,8 +7,8 @@ import { fileSessions } from "agents/internal/fileSessions";
 import { fileTemplates } from "agents/internal/fileTemplates";
 import { ProjectHost } from "project-host";
 import { ProjectSession } from "project-session";
+import { FilePersistenceAdapter } from "storage/persistence/fileAdapter";
 
-import { FilePersistenceAdapter } from "./fileAdapter";
 import { type ProjectSocket, projectSocket, tokenCookie } from "./projectSocket";
 import { ownHosts } from "./requestTarget";
 import {
