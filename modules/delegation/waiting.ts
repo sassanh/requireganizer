@@ -18,7 +18,7 @@ export interface WaitingThread {
   /** What it asks: what the first message of its thread asked. */
   kind: AskKind;
   /** The module's or the product level's id. */
-  moduleId: string;
+  scopeId: string;
   register: string;
   /** Its thread, the unit the thread is on or null for its register itself, and the message that set it waiting. */
   thread: { id: string; unitId: string | null; messageId: string };
@@ -71,15 +71,15 @@ export function scopeText({ id, name }: OpenScope): string {
 export function waitingThreads(scopes: readonly OpenScope[], record: DelegationRecord): WaitingThread[] {
   return record.waits.flatMap((wait): WaitingThread[] => {
     if (wait.ended != null) return [];
-    const found = scopes.find(({ id }) => id === wait.moduleId);
+    const found = scopes.find(({ id }) => id === wait.scopeId);
     const thread = found?.store.threads.find(({ id }) => id === wait.threadId);
     if (found == null || thread == null) return [];
-    const assignment = record.assignments.find((candidate) => candidate.until == null && candidate.moduleId === wait.moduleId && candidate.threadId === wait.threadId);
+    const assignment = record.assignments.find((candidate) => candidate.until == null && candidate.scopeId === wait.scopeId && candidate.threadId === wait.threadId);
     return [
       {
         key: wait.id,
         kind: threadAsks(thread),
-        moduleId: found.id,
+        scopeId: found.id,
         register: thread.register,
         thread: { id: thread.id, unitId: thread.unitId, messageId: wait.messageId },
         since: wait.since,
@@ -99,8 +99,8 @@ export const makesReadOnly = (waiting: WaitingThread): boolean => waiting.thread
  * register of a module read-only to all agents but its own: one on that register
  * or on a stage it builds on, directly or through other stages.
  */
-export function readOnlyThread<Held extends HeldThread>(held: readonly Held[], store: Store, moduleId: string, register: string): Held | null {
-  return held.find((waiting) => waiting.moduleId === moduleId && makesReadOnly(waiting) && (waiting.register === register || store.workflow.buildsOn(register, waiting.register))) ?? null;
+export function readOnlyThread<Held extends HeldThread>(held: readonly Held[], store: Store, scopeId: string, register: string): Held | null {
+  return held.find((waiting) => waiting.scopeId === scopeId && makesReadOnly(waiting) && (waiting.register === register || store.workflow.buildsOn(register, waiting.register))) ?? null;
 }
 
 /** Whether a thread asking for a register's update or review waits for an agent. */
@@ -124,7 +124,7 @@ export function stagesToUpdateAfter(scope: OpenScope, record: DelegationRecord, 
     if (store.isClosed(later) || store.registerComplete(later) || updateOrReviewWaits(scope, record, later)) return false;
     // When the complete register became complete is unknown, as after an import without signature times, no answer is known to have come after it.
     if (completedAt == null) return true;
-    return !record.waits.some((wait) => wait.moduleId === scope.id && wait.ended?.how === "answered" && updateThreads.get(wait.threadId) === later && wait.ended.at > completedAt);
+    return !record.waits.some((wait) => wait.scopeId === scope.id && wait.ended?.how === "answered" && updateThreads.get(wait.threadId) === later && wait.ended.at > completedAt);
   });
 }
 

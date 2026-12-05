@@ -752,7 +752,7 @@ function parsePointerTarget(fingerprints: FingerprintIndex, value: unknown, name
   if (!isRecord(value)) throw new UserFacingError(`${label} must be an object naming an item, coverage or impact.`);
   if (value.change == null) {
     const { noted, holder, register } = parseNotedUnit(fingerprints, value, label);
-    return [{ kind: "unit", place: { moduleId: holder.id, register, unitId: notedUnitId(noted) } }];
+    return [{ kind: "unit", place: { scopeId: holder.id, register, unitId: notedUnitId(noted) } }];
   }
   if (value.item != null) throw new UserFacingError(`${label} names an item by item or by change, not both.`);
   if ((value.unit ?? "item") !== "item") throw new UserFacingError(`${label}: change names the item it adds; name a coverage or an impact by item and stage.`);
@@ -789,7 +789,7 @@ function parsePointer(fingerprints: FingerprintIndex, value: unknown, names: Cal
 /** Point the spec owner to what a pointer names, once its write ran; the line the reply says it with. */
 function pointOut(store: Store, work: AgentWork, scope: OpenScope, pointer: Pointer): string {
   const places = pointer.targets.map((target): PointedPlace =>
-    target.kind === "unit" ? target.place : { moduleId: scope.id, register: store.locate(target.itemId)!.register, unitId: target.itemId },
+    target.kind === "unit" ? target.place : { scopeId: scope.id, register: store.locate(target.itemId)!.register, unitId: target.itemId },
   );
   work.pointOut(places, pointer.text);
   return `The spec owner is offered a way to go to ${places.map(({ unitId }) => store.unitLabel(unitId)).join(", ")}.`;
@@ -868,7 +868,7 @@ function readingOf(scope: OpenScope, work: AgentWork, agent: CallingAgent): Thre
 function assignedToCaller(scope: OpenScope, work: AgentWork, agent: CallingAgent): { thread: Thread; waiting: HeldThread }[] {
   return work.desk
     .held()
-    .filter((waiting) => waiting.moduleId === scope.id && waiting.holder.agentId === agent.id)
+    .filter((waiting) => waiting.scopeId === scope.id && waiting.holder.agentId === agent.id)
     .flatMap((waiting) => {
       const thread = scope.store.threads.find(({ id }) => id === waiting.thread.id);
       return thread == null ? [] : [{ thread, waiting }];
@@ -1182,10 +1182,10 @@ const writeTool: AgentTool = {
       return thread == null ? [] : notesProblems(store, thread, answer, touched);
     });
     if (notesProblemsFound.length > 0) throw new UserFacingError(notesProblemsFound.join("\n"));
-    const othersHold = desk.held().some((waiting) => waiting.moduleId === scope.id && waiting.holder.agentId !== agent.id);
+    const othersHold = desk.held().some((waiting) => waiting.scopeId === scope.id && waiting.holder.agentId !== agent.id);
     const problems = desk.writeProblems(
       agent.id,
-      { moduleId: scope.id, registers: registersChangedBy(store, changes), closes: othersHold && changes.length > 0 ? store.registersClosedBy(changes) : [], answers: answers.map(({ threadId }) => threadId) },
+      { scopeId: scope.id, registers: registersChangedBy(store, changes), closes: othersHold && changes.length > 0 ? store.registersClosedBy(changes) : [], answers: answers.map(({ threadId }) => threadId) },
       work.labelOf,
     );
     if (problems.length > 0) throw new UserFacingError(problems.join("\n"));
@@ -1236,7 +1236,7 @@ const reorderTool: AgentTool = {
   run: (args, { scope, fingerprints, work, agent }) => {
     const { store } = scope;
     const register = registerNamed(store, args.register);
-    const problems = work.desk.writeProblems(agent.id, { moduleId: scope.id, registers: [register], closes: [], answers: [] }, work.labelOf);
+    const problems = work.desk.writeProblems(agent.id, { scopeId: scope.id, registers: [register], closes: [], answers: [] }, work.labelOf);
     if (problems.length > 0) throw new UserFacingError(problems.join("\n"));
     const order = optionalStrings(args, "order", "reorder_items");
     if (order == null) throw new UserFacingError("order must be a list of fingerprints.");
@@ -1291,7 +1291,7 @@ const replyTool: AgentTool = {
     }
     store.answerThreads([{ threadId, text, annotations: replyAnnotation({ agentId: agent.id, ...markOwnWork(store, work.desk, agent.id, notes) }) }], { kind: "agent", name: agent.label });
     if (answering != null) work.desk.answered(scope.id, threadId);
-    else work.desk.agentMessaged({ moduleId: scope.id, threadId }, agent.id);
+    else work.desk.agentMessaged({ scopeId: scope.id, threadId }, agent.id);
     return [
       answering == null ? "Replied. If the thread waits for an agent, it still does." : "Replied, answering the thread; your assignment to it ended, and the spec owner reads your reply.",
       ...(pointer == null ? [] : [pointOut(store, work, scope, pointer)]),
@@ -1403,7 +1403,7 @@ function describedTool(tool: AgentTool): AgentToolDescription {
 function scopeOfCall(tool: AgentTool, named: unknown, work: AgentWork, assigned: HeldThread | null): OpenScope {
   if (named != null && typeof named !== "string") throw new UserFacingError("scope must be the id of a module or of the product level.");
   if (assigned != null) {
-    const held = work.desk.scope(assigned.moduleId);
+    const held = work.desk.scope(assigned.scopeId);
     if (named != null && named !== held.id) throw new UserFacingError(`The thread this call is about is in ${scopeText(held)}, not in scope ${JSON.stringify(named)}.`);
     return held;
   }

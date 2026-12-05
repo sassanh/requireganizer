@@ -11,9 +11,9 @@ import { useDelegation } from "./context";
 
 /** Where an agent work sign shows: a unit, a register, or a module or the product level as a whole. */
 export type WorkingPlace =
-  | { kind: "unit"; moduleId: string; unitId: string }
-  | { kind: "register"; moduleId: string; register: string }
-  | { kind: "scope"; moduleId: string };
+  | { kind: "unit"; scopeId: string; unitId: string }
+  | { kind: "register"; scopeId: string; register: string }
+  | { kind: "scope"; scopeId: string };
 
 /**
  * The threads agents have that a sign stands for: on a unit, its thread; on
@@ -22,7 +22,7 @@ export type WorkingPlace =
  */
 export function heldAt(view: DelegationView, place: WorkingPlace): WaitingView[] {
   return view.waiting.filter((waiting) => {
-    if (waiting.holder == null || waiting.moduleId !== place.moduleId) return false;
+    if (waiting.holder == null || waiting.scopeId !== place.scopeId) return false;
     switch (place.kind) {
       case "unit":
         return waiting.thread.unitId === place.unitId;
@@ -72,6 +72,6 @@ export default function WorkingSign({ place }: { place: WorkingPlace }) {
 }
 
 /** The agent work sign of a module or the product level, in the list of modules or beside its name. */
-export function ScopeWorkingSign({ moduleId }: { moduleId: string }) {
-  return <WorkingSign place={{ kind: "scope", moduleId }} />;
+export function ScopeWorkingSign({ scopeId }: { scopeId: string }) {
+  return <WorkingSign place={{ kind: "scope", scopeId }} />;
 }

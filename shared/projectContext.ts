@@ -61,7 +61,7 @@ export interface ProjectContextValue {
   /** Make a change that sends `move` with it; resolves to the unit the change moved the spec owner's focus to, null for none. */
   withFocusMove: (move: SignatureFocusMove, run: () => unknown) => Promise<string | null>;
   /** The model of a module, or of the product level by `PRODUCT_LEVEL_ID`, of what the page shows; null for one it holds none of. */
-  moduleStore: (moduleId: string) => Store | null;
+  moduleStore: (scopeId: string) => Store | null;
   /** Rejects when the name is empty. */
   makeRestorePoint: (name: string) => Promise<void>;
   /** Restore the project to a restore point; itself a step undo takes back. */

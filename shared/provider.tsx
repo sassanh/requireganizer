@@ -279,10 +279,10 @@ export default observer(function Providers({ children }: { children: React.React
       offers,
       dismissOffer: client.dismissOffer,
       placeLabel: (place: PointedPlace) => {
-        const label = client.moduleStore(place.moduleId)?.unitLabel(place.unitId) ?? REMOVED_ITEM;
-        const workflow = workflowOf(place.moduleId);
+        const label = client.moduleStore(place.scopeId)?.unitLabel(place.unitId) ?? REMOVED_ITEM;
+        const workflow = workflowOf(place.scopeId);
         const register = workflow.isRegister(place.register) ? workflow.register(place.register).label : null;
-        return [label, scopeDisplayName(project, place.moduleId), register].filter((part) => part != null).join(", ");
+        return [label, scopeDisplayName(project, place.scopeId), register].filter((part) => part != null).join(", ");
       },
     };
   }, [client, delegation, offers, store, shownId, modules, modulesEnabled]);

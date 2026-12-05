@@ -39,7 +39,7 @@ export const ScopeAgentsTab = observer(function ScopeAgentsTab() {
               select
               size="small"
               aria-label={`Agent of ${scope.name ?? "the module"}`}
-              value={view.moduleAgents[scope.id] ?? ""}
+              value={view.scopeAgents[scope.id] ?? ""}
               onChange={(event) => attempt(() => client.setScopeAgent(scope.id, event.target.value === "" ? null : event.target.value), "The agent could not be set.")}
               sx={{ width: 240, flexShrink: 0 }}
               slotProps={{ select: { displayEmpty: true } }}

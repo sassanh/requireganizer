@@ -78,7 +78,7 @@ const Factory = observer(function Factory() {
       subscribePlaceRequests(({ place, leavePreview, message }) => {
         const query = new URLSearchParams(window.location.search);
         if (leavePreview) query.delete("preview");
-        if (modulesEnabled) query.set("module", place.moduleId);
+        if (modulesEnabled) query.set("module", place.scopeId);
         if (place.unitId == null) {
           router.push(stepHref(pathname, query.toString(), place.register), { scroll: false });
           setRevealRequest(null);
@@ -95,7 +95,7 @@ const Factory = observer(function Factory() {
   const reported = useRef<string | null>(null);
   const focused = useMemo(
     () => (unitId: string | null) => {
-      const place = { moduleId: shownId, register, unitId };
+      const place = { scopeId: shownId, register, unitId };
       noteShownFocus(place);
       if (modulesEnabled && moduleParam === shownId) rememberUnit(projectId, shownId, unitId);
       const key = JSON.stringify(place);

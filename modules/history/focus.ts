@@ -3,7 +3,7 @@ import { workflowOf } from "modules";
 
 /** Where the spec owner's focus is: a unit of a register of a module or of the product level, by `PRODUCT_LEVEL_ID`, or, with no unit, the register itself. */
 export interface FocusPlace {
-  moduleId: string;
+  scopeId: string;
   register: string;
   unitId: string | null;
 }
@@ -14,7 +14,7 @@ export type UnitPlace = FocusPlace & { unitId: string };
 export function isFocusPlace(value: unknown): value is FocusPlace {
   return (
     isRecord(value) &&
-    typeof value.moduleId === "string" &&
+    typeof value.scopeId === "string" &&
     typeof value.register === "string" &&
     (value.unitId === null || typeof value.unitId === "string")
   );
@@ -25,7 +25,7 @@ export function isUnitPlace(value: unknown): value is UnitPlace {
 }
 
 export function sameFocusPlace(left: FocusPlace | null, right: FocusPlace | null): boolean {
-  return left === right || (left != null && right != null && left.moduleId === right.moduleId && left.register === right.register && left.unitId === right.unitId);
+  return left === right || (left != null && right != null && left.scopeId === right.scopeId && left.register === right.register && left.unitId === right.unitId);
 }
 
 /** The place of the product level or of a module, by its id, in the order the page shows them; lower comes first. */
@@ -44,7 +44,7 @@ export function scopeRankOf(scopes: readonly string[]): ScopeRank {
  * comes before its units.
  */
 export function placeKey<Place extends FocusPlace>(place: Place, rankOf: ScopeRank, positionOf: (place: Place & { unitId: string }) => number): number[] {
-  const key = [rankOf(place.moduleId), workflowOf(place.moduleId).registerIds.indexOf(place.register)];
+  const key = [rankOf(place.scopeId), workflowOf(place.scopeId).registerIds.indexOf(place.register)];
   return place.unitId == null ? key : [...key, positionOf({ ...place, unitId: place.unitId })];
 }
 

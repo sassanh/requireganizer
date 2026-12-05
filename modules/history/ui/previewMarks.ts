@@ -3,13 +3,13 @@ import type { PreviewMarks, RemovedUnitMark, ThreadMark, UnitMark } from "workfl
 export { shownWithRemoved } from "workflow/ui";
 
 /** What a preview marks in one of its modules, or in the product level by `PRODUCT_LEVEL_ID`, from how its state differs from the project now. */
-export function previewMarksOf(difference: StateDifference, moduleId: string): PreviewMarks {
-  const units = difference.units.filter((unit) => unit.moduleId === moduleId);
+export function previewMarksOf(difference: StateDifference, scopeId: string): PreviewMarks {
+  const units = difference.units.filter((unit) => unit.scopeId === scopeId);
   const marks = new Map<string, UnitMark>();
   const removed = new Map<string, RemovedUnitMark[]>();
   const threads = new Map<string, (ThreadMark & { threadId: string })[]>();
   const counts = new Map<string, number>();
-  for (const thread of difference.threads.filter((entry) => entry.moduleId === moduleId)) {
+  for (const thread of difference.threads.filter((entry) => entry.scopeId === scopeId)) {
     counts.set(thread.register, (counts.get(thread.register) ?? 0) + 1);
     threads.set(thread.register, [
       ...(threads.get(thread.register) ?? []),
@@ -73,7 +73,7 @@ export function adjacentMark(
   positionOf: (place: UnitPlace) => number,
 ): UnitPlace | null {
   const marks = inPageOrder<UnitPlace>(
-    [...difference.units, ...difference.threads].map(({ moduleId, register, unitId }) => ({ moduleId, register, unitId })),
+    [...difference.units, ...difference.threads].map(({ scopeId, register, unitId }) => ({ scopeId, register, unitId })),
     rankOf,
     positionOf,
   );

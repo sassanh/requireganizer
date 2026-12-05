@@ -50,10 +50,10 @@ export function differingParts(unit: Extract<UnitDifference, { change: "change" 
  */
 function ChangedThread({ thread, reading }: { thread: ThreadDifference; reading: Reading }) {
   const { moduleStore } = useProject();
-  const store = moduleStore(thread.moduleId);
+  const store = moduleStore(thread.scopeId);
   // A thread on the register itself keeps no text of a unit.
   const onRegister = thread.text === "";
-  const registerLabel = workflowOf(thread.moduleId).register(thread.register).label;
+  const registerLabel = workflowOf(thread.scopeId).register(thread.register).label;
   const changed = `${onRegister ? `The thread on ${registerLabel}` : `The thread on the removed item “${thread.text}”`} ${CHANGE_SIGNS.change.name[reading]}`;
   return (
     <Box component="span" aria-label={changed} sx={{ display: "inline-flex", alignItems: "center", gap: 0.5, minWidth: 0, maxWidth: "100%", color: "warning.main" }}>
@@ -63,7 +63,7 @@ function ChangedThread({ thread, reading }: { thread: ThreadDifference; reading:
           {onRegister ? registerLabel : `“${thread.text}”`}
         </Typography>
       ) : (
-        <InModule store={store} moduleId={thread.moduleId}>
+        <InModule store={store} scopeId={thread.scopeId}>
           <ItemPreviewProvider>
             <ThreadOwner
               thread={{ id: thread.threadId, register: thread.register, unitId: onRegister ? null : thread.unitId, removedUnit: onRegister ? null : { name: thread.label, text: thread.text } }}
@@ -102,16 +102,16 @@ export default function DifferenceList({
     );
   }
   const groups: { module: string; moduleName: string | null; register: string; units: UnitDifference[]; threads: ThreadDifference[] }[] = [];
-  const groupOf = (moduleId: string, moduleName: string | null, register: string) => {
-    let group = groups.find((entry) => entry.module === moduleId && entry.register === register);
+  const groupOf = (scopeId: string, moduleName: string | null, register: string) => {
+    let group = groups.find((entry) => entry.module === scopeId && entry.register === register);
     if (group == null) {
-      group = { module: moduleId, moduleName, register, units: [], threads: [] };
+      group = { module: scopeId, moduleName, register, units: [], threads: [] };
       groups.push(group);
     }
     return group;
   };
-  for (const unit of difference.units) groupOf(unit.moduleId, unit.module, unit.register).units.push(unit);
-  for (const thread of difference.threads) groupOf(thread.moduleId, thread.module, thread.register).threads.push(thread);
+  for (const unit of difference.units) groupOf(unit.scopeId, unit.module, unit.register).units.push(unit);
+  for (const thread of difference.threads) groupOf(thread.scopeId, thread.module, thread.register).threads.push(thread);
   const turned = difference.modulesEnabled == null ? null : `modules ${difference.modulesEnabled ? "on" : "off"}`;
   return (
     <Box sx={{ display: "grid", gridTemplateColumns: "auto 1fr", columnGap: 1.5, rowGap: 0.25, mt: 0.5, pl: 1, borderLeft: 2, borderColor: "divider" }}>
@@ -129,7 +129,7 @@ export default function DifferenceList({
             {difference.modules.map((module) => {
               const { sign, color, name } = MODULE_SIGNS[module.change];
               return (
-                <Typography key={`${module.moduleId} ${module.change}`} variant="caption" sx={{ color, whiteSpace: "nowrap" }} aria-label={`${moduleLabel(module)} ${name[reading]}`}>
+                <Typography key={`${module.scopeId} ${module.change}`} variant="caption" sx={{ color, whiteSpace: "nowrap" }} aria-label={`${moduleLabel(module)} ${name[reading]}`}>
                   {sign} {moduleLabel(module)}
                   {module.change === "archive" || module.change === "bring back" ? ` (${name.step})` : ""}
                 </Typography>

@@ -643,7 +643,7 @@ export class ProjectSession {
   /** The models of the open project's product level and modules now, by id, which name its units and items. */
   private modelsNow(): ModelNowOf {
     const store = this.readyState()?.store;
-    return (moduleId) => store?.scopeWithId(moduleId) ?? null;
+    return (scopeId) => store?.scopeWithId(scopeId) ?? null;
   }
 
   /**

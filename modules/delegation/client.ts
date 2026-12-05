@@ -86,13 +86,13 @@ export class DelegationClient {
 
   withdrawThread = (key: string): Promise<void> => this.request("withdrawThread", key);
 
-  askToUpdate = (moduleId: string, registers: string[], target: AssignTarget | null): Promise<void> =>
-    this.confirmed("ask for the update", (confirmed) => this.request("askToUpdate", moduleId, registers, target, confirmed));
+  askToUpdate = (scopeId: string, registers: string[], target: AssignTarget | null): Promise<void> =>
+    this.confirmed("ask for the update", (confirmed) => this.request("askToUpdate", scopeId, registers, target, confirmed));
 
-  askToReview = (moduleId: string, register: string, target: AssignTarget | null): Promise<void> =>
-    this.confirmed("ask for the review", (confirmed) => this.request("askToReview", moduleId, register, target, confirmed));
+  askToReview = (scopeId: string, register: string, target: AssignTarget | null): Promise<void> =>
+    this.confirmed("ask for the review", (confirmed) => this.request("askToReview", scopeId, register, target, confirmed));
 
-  setScopeAgent = (moduleId: string, agentId: string | null): Promise<void> => this.request("setScopeAgent", moduleId, agentId);
+  setScopeAgent = (scopeId: string, agentId: string | null): Promise<void> => this.request("setScopeAgent", scopeId, agentId);
 
   readReplyChanges = (messageId: string): Promise<ReplyChange[]> => this.request("readReplyChanges", messageId);
 }

@@ -210,7 +210,7 @@ export class HistoryKeeper {
     const { step } = move;
     const madeOn = () => (changesWholeProject(step.kind) ? [] : this.comparer.unitsChanged(step.before, step.after, rankOf));
     const exists = (place: FocusPlace) =>
-      place.unitId == null || this.comparer.shownUnits(move.state, place.moduleId, place.register, live)?.includes(place.unitId) === true;
+      place.unitId == null || this.comparer.shownUnits(move.state, place.scopeId, place.register, live)?.includes(place.unitId) === true;
     let target: FocusPlace | null;
     if (move.direction === "undo") {
       target = madeOn().find(exists) ?? step.focus;
@@ -218,12 +218,12 @@ export class HistoryKeeper {
       target = step.by.movedFocusTo ?? madeOn()[0] ?? null;
     } else {
       // The units an agent pointed to are those its change left, so the state it brings back shows each.
-      const positionOf = (place: UnitPlace) => this.comparer.shownUnits(move.state, place.moduleId, place.register, live)!.indexOf(place.unitId);
+      const positionOf = (place: UnitPlace) => this.comparer.shownUnits(move.state, place.scopeId, place.register, live)!.indexOf(place.unitId);
       target = inPageOrder(step.by.pointed, rankOf, positionOf)[0] ?? null;
     }
     if (target == null || target.unitId == null || exists(target)) return target;
-    const shownBefore = left == null ? null : this.comparer.shownUnits(left, target.moduleId, target.register, live);
-    if (this.comparer.shownUnits(move.state, target.moduleId, target.register, live) == null) return null;
+    const shownBefore = left == null ? null : this.comparer.shownUnits(left, target.scopeId, target.register, live);
+    if (this.comparer.shownUnits(move.state, target.scopeId, target.register, live) == null) return null;
     return { ...target, unitId: unitInPlaceOf(target.unitId, shownBefore ?? [], (unitId) => exists({ ...target, unitId })) };
   }
 

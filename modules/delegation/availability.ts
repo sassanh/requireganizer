@@ -30,7 +30,7 @@ export function whyCannotTake(agent: AgentView, context: TakeContext): string | 
   if (agent.name == null) {
     if (agent.kind === "coding") return "It has no name yet.";
     const started = context.startedIn[agent.id];
-    if (context.thread == null || started == null || started.moduleId !== context.thread.moduleId || started.threadId !== context.thread.threadId) {
+    if (context.thread == null || started == null || started.scopeId !== context.thread.scopeId || started.threadId !== context.thread.threadId) {
       return "It was started for another thread and has no name.";
     }
   }

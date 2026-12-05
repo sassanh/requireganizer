@@ -72,7 +72,7 @@ export type ConnectionStatus =
   | { state: "failed"; message: string };
 
 /** Modules as sent, each left out content taken from what the client holds, `heldContent`. */
-function receivedModules(sent: readonly SentModuleEntry[], heldContent: (moduleId: string) => ModuleContent | null): ModuleState[] {
+function receivedModules(sent: readonly SentModuleEntry[], heldContent: (scopeId: string) => ModuleContent | null): ModuleState[] {
   return sent.map((entry): ModuleState => {
     if (entry.content != null) return { ...entry, content: entry.content };
     const content = heldContent(entry.id);
@@ -505,7 +505,7 @@ export class ProjectClient {
   };
 
   /** The model of a module, or of the product level by `PRODUCT_LEVEL_ID`, of what the client shows, the shown one included; null for one it holds none of. */
-  moduleStore = (moduleId: string): Store | null => (this.preview?.store ?? this.replica).scopeWithId(moduleId);
+  moduleStore = (scopeId: string): Store | null => (this.preview?.store ?? this.replica).scopeWithId(scopeId);
 
   makeRestorePoint = (name: string): Promise<void> => this.request("makeRestorePoint", name);
 
@@ -664,8 +664,8 @@ export class ProjectClient {
   private receivedPreviewState(sent: SentPreviewState): ProjectState {
     return {
       ...sent,
-      modules: receivedModules(sent.modules, (moduleId) => {
-        const held = this.replica.modules.find((module) => module.id === moduleId);
+      modules: receivedModules(sent.modules, (scopeId) => {
+        const held = this.replica.modules.find((module) => module.id === scopeId);
         return held == null ? null : moduleContentOf(held.content);
       }),
     };

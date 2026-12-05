@@ -189,17 +189,17 @@ export class ProjectHost implements HostEndpoint {
         const { name } = call;
         if (!isPageAction(name)) throw new Error(`${name} is not an action the page takes.`);
         const assignTo = call.assignTo ?? null;
-        const { scope, moduleId } = this.scopeOf(call);
-        this.delegation.clearStoreAction(scope, moduleId, name, call.args, call.confirmed ?? [], assignTo);
+        const { scope, scopeId } = this.scopeOf(call);
+        this.delegation.clearStoreAction(scope, scopeId, name, call.args, call.confirmed ?? [], assignTo);
         // The register is read before the action, which may remove the unit it starts from, such as a signed removal.
         const register = call.focusMove == null ? null : (scope.unitState(call.focusMove.from)?.register ?? null);
         let focusMovedTo: FocusPlace | null = null;
         // The arguments come as the page sent them; the action refuses what it cannot take.
         const result: unknown = session.change(PAGE_ACTION_KINDS[name], () => Reflect.apply(scope[name], scope, call.args), "spec owner", () => {
-          focusMovedTo = this.focusAfter(call, scope, moduleId, register);
+          focusMovedTo = this.focusAfter(call, scope, scopeId, register);
           return focusMovedTo;
         });
-        this.delegation.storeActionDone(scope, moduleId, name, call.args, result, assignTo);
+        this.delegation.storeActionDone(scope, scopeId, name, call.args, result, assignTo);
         return { result, focusMovedTo };
       },
       runPersistence: (call) => this.runPersistence(call),
@@ -314,7 +314,7 @@ export class ProjectHost implements HostEndpoint {
   }
 
   /** The product level or the module a store action is addressed to, with its id. */
-  private scopeOf(call: StoreActionCall): { scope: Store; moduleId: string } {
+  private scopeOf(call: StoreActionCall): { scope: Store; scopeId: string } {
     const observed = this.observed;
     if (observed == null || observed.id !== call.store) {
       throw new Error("The project changed before the action reached it.");
@@ -324,15 +324,15 @@ export class ProjectHost implements HostEndpoint {
     if (scope == null) {
       throw new Error("What the action was meant for no longer exists.");
     }
-    return { scope, moduleId: observed.store.idOf(scope) };
+    return { scope, scopeId: observed.store.idOf(scope) };
   }
 
   /** Where a store action on `scope` that moves the focus within `register` moved it, read once it ran; null for one that does not. */
-  private focusAfter(call: StoreActionCall, scope: Store, moduleId: string, register: string | null): FocusPlace | null {
+  private focusAfter(call: StoreActionCall, scope: Store, scopeId: string, register: string | null): FocusPlace | null {
     const { focusMove } = call;
     if (focusMove == null) return null;
     const unitId = scope.unitAfterSigning(focusMove);
-    return register == null || unitId == null ? null : { moduleId, register, unitId };
+    return register == null || unitId == null ? null : { scopeId, register, unitId };
   }
 
   private runPersistence(call: PersistenceCall): unknown {

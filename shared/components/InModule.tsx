@@ -12,14 +12,14 @@ import { type OpenUnit, unitOpenerContext, workflowViewContext } from "workflow/
  * thread there shows it in its module and register in the project now, after
  * `onLeave`.
  */
-export default function InModule({ store, moduleId, onLeave, children }: { store: Store; moduleId: string; onLeave?: () => void; children: ReactNode }) {
+export default function InModule({ store, scopeId, onLeave, children }: { store: Store; scopeId: string; onLeave?: () => void; children: ReactNode }) {
   const view = useMemo(() => ({ module: store, workflow: store.workflow, preview: null }), [store]);
   const openUnit = useCallback<OpenUnit>(
     (place) => {
       onLeave?.();
-      requestPlace({ moduleId: place.module ?? moduleId, register: place.register, unitId: place.unitId }, { leavePreview: true, message: place.message ?? null });
+      requestPlace({ scopeId: place.module ?? scopeId, register: place.register, unitId: place.unitId }, { leavePreview: true, message: place.message ?? null });
     },
-    [moduleId, onLeave],
+    [scopeId, onLeave],
   );
   return (
     <workflowViewContext.Provider value={view}>

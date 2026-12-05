@@ -29,8 +29,8 @@ import SendChoice from "./SendChoice";
 function WaitActions({ waiting }: { waiting: WaitingView }) {
   const { client, view, scopeStore } = useDelegation();
   const agents = useAgents().view;
-  const store = scopeStore(waiting.moduleId);
-  const failure = view.failures[threadKey({ moduleId: waiting.moduleId, threadId: waiting.thread.id })];
+  const store = scopeStore(waiting.scopeId);
+  const failure = view.failures[threadKey({ scopeId: waiting.scopeId, threadId: waiting.thread.id })];
   const free = waiting.holder == null;
   return (
     <Stack direction="row" sx={{ alignItems: "center", columnGap: 1, flexWrap: "wrap" }}>
@@ -38,7 +38,7 @@ function WaitActions({ waiting }: { waiting: WaitingView }) {
         <SendChoice
           label="Assign"
           variant="text"
-          choices={choicesFor(agents, view, store, { moduleId: waiting.moduleId, register: waiting.register, threadId: waiting.thread.id })}
+          choices={choicesFor(agents, view, store, { scopeId: waiting.scopeId, register: waiting.register, threadId: waiting.thread.id })}
           onSend={(to) => {
             if (to != null) attempt(() => client.assignThread(waiting.key, to), "The thread could not be assigned.");
           }}
@@ -97,7 +97,7 @@ interface ListedThread {
   thread: Thread;
   /** Where the thread is, as `threadPlace` names it. */
   place: string;
-  moduleId: string;
+  scopeId: string;
   scopeName: string | null;
   store: Store;
 }
@@ -108,7 +108,7 @@ function useEveryThread(): ListedThread[] {
   return scopes.flatMap(({ id, name }) => {
     const store = scopeStore(id);
     if (store == null) return [];
-    return store.threads.map((thread) => ({ key: `${id} ${thread.id}`, thread, place: threadPlace(thread), moduleId: id, scopeName: name, store }));
+    return store.threads.map((thread) => ({ key: `${id} ${thread.id}`, thread, place: threadPlace(thread), scopeId: id, scopeName: name, store }));
   });
 }
 
@@ -139,8 +139,8 @@ export function useThreadGroups(): Map<Group, ListedThread[]> {
 const Listed = observer(function Listed({ listed, onGo }: { listed: ListedThread; onGo: () => void }) {
   const { view } = useDelegation();
   const agents = useAgents().view.agents;
-  const { thread, place, moduleId, scopeName, store } = listed;
-  const waiting = view.waiting.find((each) => each.moduleId === moduleId && each.thread.id === thread.id) ?? null;
+  const { thread, place, scopeId, scopeName, store } = listed;
+  const waiting = view.waiting.find((each) => each.scopeId === scopeId && each.thread.id === thread.id) ?? null;
   const labelOf = (agentId: string) => labelOfId(agents, agentId) ?? "An agent";
   const where = [scopeName, store.registerLabel(thread.register), ...(waiting == null ? [] : [waitText(waiting, labelOf)])].filter((part) => part != null).join(" · ");
   const context = (
@@ -149,7 +149,7 @@ const Listed = observer(function Listed({ listed, onGo }: { listed: ListedThread
     </Typography>
   );
   return (
-    <InModule store={store} moduleId={moduleId} onLeave={onGo}>
+    <InModule store={store} scopeId={scopeId} onLeave={onGo}>
       {thread.resolution == null ? (
         <ThreadRow
           register={thread.register}

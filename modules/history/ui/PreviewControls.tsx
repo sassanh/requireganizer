@@ -47,20 +47,20 @@ export default function PreviewControls() {
       const rankOf = scopeRankOf(scopeIdsInPageOrder(modules.map(({ id }) => id)));
       // Each mark and the focus by where the preview shows it: one register's units, with those it would remove, then its threads on removed units.
       const registerOrders = new Map<string, string[]>();
-      const registerOrder = (moduleId: string, register: string) => {
-        const key = `${moduleId} ${register}`;
+      const registerOrder = (scopeId: string, register: string) => {
+        const key = `${scopeId} ${register}`;
         let order = registerOrders.get(key);
         if (order == null) {
-          const marks = previewMarksOf(preview.difference, moduleId);
-          const shown = moduleStore(moduleId)?.unitsInShownOrder(register).map(({ unitId }) => unitId) ?? [];
+          const marks = previewMarksOf(preview.difference, scopeId);
+          const shown = moduleStore(scopeId)?.unitsInShownOrder(register).map(({ unitId }) => unitId) ?? [];
           order = [...shownWithRemoved(shown, marks.removed(register)), ...marks.threads(register).map(({ unitId }) => unitId)];
           registerOrders.set(key, order);
         }
         return order;
       };
-      const positionOf = (place: UnitPlace) => registerOrder(place.moduleId, place.register).indexOf(place.unitId);
+      const positionOf = (place: UnitPlace) => registerOrder(place.scopeId, place.register).indexOf(place.unitId);
       const mark = adjacentMark(preview.difference, shownFocus(), direction, rankOf, positionOf);
-      if (mark != null) requestPlace({ moduleId: mark.moduleId, register: mark.register, unitId: mark.unitId });
+      if (mark != null) requestPlace({ scopeId: mark.scopeId, register: mark.register, unitId: mark.unitId });
     },
     [preview, modules, moduleStore],
   );

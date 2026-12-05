@@ -60,15 +60,15 @@ export class ConfirmationNeededError extends UserFacingError {
  * checked before it is carried out.
  */
 export type SpecOwnerAction =
-  | { kind: "resolve thread"; moduleId: string; threadId: string }
+  | { kind: "resolve thread"; scopeId: string; threadId: string }
   /**
    * A message in a thread, or one opening a thread, on a unit or on the
    * register itself; it sets the thread waiting anew, assigned to `to`, or to
    * none. `asksReview` for a message asking for the register's review.
    */
-  | { kind: "send message"; moduleId: string; register: string; unitId: string | null; threadId: string | null; to: AgentId | null; asksReview: boolean }
+  | { kind: "send message"; scopeId: string; register: string; unitId: string | null; threadId: string | null; to: AgentId | null; asksReview: boolean }
   /** A change of items, each register it changes by its module or the product level. */
-  | { kind: "change items"; changed: readonly { moduleId: string; register: string }[] }
+  | { kind: "change items"; changed: readonly { scopeId: string; register: string }[] }
   | { kind: "assign"; key: string; agentId: AgentId }
   /** Undo, redo, going to a step or another state shown in place of the project: its modules as the move would leave them. */
   | { kind: "move in history"; after: readonly OpenScope[] }
@@ -77,7 +77,7 @@ export type SpecOwnerAction =
 
 /** An agent's write of items, as the threads other agents have may refuse it. */
 export interface AgentWrite {
-  moduleId: string;
+  scopeId: string;
   /** The registers its changes change. */
   registers: readonly string[];
   /** The registers it would close. */
@@ -157,8 +157,8 @@ export class Desk {
     return this.scopes().find(({ id }) => id === PRODUCT_LEVEL_ID) ?? null;
   }
 
-  scope(moduleId: string): OpenScope {
-    const found = this.scopes().find(({ id }) => id === moduleId);
+  scope(scopeId: string): OpenScope {
+    const found = this.scopes().find(({ id }) => id === scopeId);
     if (found == null) throw new UserFacingError("That module or the product level is no longer open.");
     return found;
   }
@@ -178,8 +178,8 @@ export class Desk {
   }
 
   /** The wait of a thread, if it waits for an agent. */
-  waitingIn(moduleId: string, threadId: string): WaitingThread | null {
-    return this.waiting().find((waiting) => waiting.moduleId === moduleId && waiting.thread.id === threadId) ?? null;
+  waitingIn(scopeId: string, threadId: string): WaitingThread | null {
+    return this.waiting().find((waiting) => waiting.scopeId === scopeId && waiting.thread.id === threadId) ?? null;
   }
 
   /** The waiting thread an assignment is for, while the assignment goes on; refused when it ended or is another agent's. */
@@ -191,23 +191,23 @@ export class Desk {
 
   summary(waiting: WaitingThread): string {
     const project = this.project();
-    return threadSummary(waiting, this.scope(waiting.moduleId).store, project == null ? null : scopeDisplayName(project, waiting.moduleId));
+    return threadSummary(waiting, this.scope(waiting.scopeId).store, project == null ? null : scopeDisplayName(project, waiting.scopeId));
   }
 
   state(waiting: WaitingThread): WaitingThreadState {
-    return { ...waiting, summary: this.summary(waiting), registerClosed: this.scope(waiting.moduleId).store.isClosed(waiting.register) };
+    return { ...waiting, summary: this.summary(waiting), registerClosed: this.scope(waiting.scopeId).store.isClosed(waiting.register) };
   }
 
   /** The thread on a register itself that makes a register read-only to all but the agent that has it: one on that register or on a stage it builds on. */
-  readOnlyBy(moduleId: string, register: string, held: readonly HeldThread[] = this.held()): HeldThread | null {
-    return readOnlyThread(held, this.scope(moduleId).store, moduleId, register);
+  readOnlyBy(scopeId: string, register: string, held: readonly HeldThread[] = this.held()): HeldThread | null {
+    return readOnlyThread(held, this.scope(scopeId).store, scopeId, register);
   }
 
   // What the record says of agents and threads.
 
   /** The agent the spec owner last assigned a thread to; null for a thread never assigned. */
   lastAssigned(place: ThreadPlace): AgentId | null {
-    return this.record.assignments.findLast((assignment) => assignment.moduleId === place.moduleId && assignment.threadId === place.threadId)?.agentId ?? null;
+    return this.record.assignments.findLast((assignment) => assignment.scopeId === place.scopeId && assignment.threadId === place.threadId)?.agentId ?? null;
   }
 
   /** The agent that wrote an item version, if an agent did. */
@@ -240,27 +240,27 @@ export class Desk {
   // Changes of state.
 
   /** The spec owner's message in a thread set it waiting; whatever waited in the thread before ends. Returns the wait. */
-  setWaiting(moduleId: string, threadId: string, messageId: string): Wait {
+  setWaiting(scopeId: string, threadId: string, messageId: string): Wait {
     const at = now();
-    const wait: Wait = { id: uuid(), moduleId, threadId, messageId, since: at, ended: null };
+    const wait: Wait = { id: uuid(), scopeId, threadId, messageId, since: at, ended: null };
     this.save({
       ...this.record,
-      waits: [...this.record.waits.map((kept) => (kept.ended == null && kept.moduleId === moduleId && kept.threadId === threadId ? { ...kept, ended: { how: "set waiting anew" as const, at } } : kept)), wait],
+      waits: [...this.record.waits.map((kept) => (kept.ended == null && kept.scopeId === scopeId && kept.threadId === threadId ? { ...kept, ended: { how: "set waiting anew" as const, at } } : kept)), wait],
     });
     return wait;
   }
 
-  private endWait(moduleId: string, threadId: string, how: WaitEnd): void {
+  private endWait(scopeId: string, threadId: string, how: WaitEnd): void {
     const at = now();
-    this.save({ ...this.record, waits: this.record.waits.map((wait) => (wait.ended == null && wait.moduleId === moduleId && wait.threadId === threadId ? { ...wait, ended: { how, at } } : wait)) });
+    this.save({ ...this.record, waits: this.record.waits.map((wait) => (wait.ended == null && wait.scopeId === scopeId && wait.threadId === threadId ? { ...wait, ended: { how, at } } : wait)) });
   }
 
   /** Hand a waiting thread no agent has to an agent; what it failed with before is no longer shown. */
   assign(key: string, agentId: AgentId): Assignment {
     const waiting = this.waitingThread(key);
     if (waiting.holder != null) throw new UserFacingError("An agent has that thread. Stop it first.");
-    const assignment: Assignment = { id: uuid(), moduleId: waiting.moduleId, threadId: waiting.thread.id, agentId, since: now(), until: null, end: null };
-    const { [threadKey({ moduleId: waiting.moduleId, threadId: waiting.thread.id })]: _shown, ...failures } = this.record.failures;
+    const assignment: Assignment = { id: uuid(), scopeId: waiting.scopeId, threadId: waiting.thread.id, agentId, since: now(), until: null, end: null };
+    const { [threadKey({ scopeId: waiting.scopeId, threadId: waiting.thread.id })]: _shown, ...failures } = this.record.failures;
     this.save({ ...this.record, assignments: [...this.record.assignments, assignment], failures });
     return assignment;
   }
@@ -275,34 +275,34 @@ export class Desk {
   }
 
   /** The agent that has a thread replied in it: the assignment ends, and the thread no longer waits. */
-  answered(moduleId: string, threadId: string): void {
-    const held = this.waitingIn(moduleId, threadId);
+  answered(scopeId: string, threadId: string): void {
+    const held = this.waitingIn(scopeId, threadId);
     if (held?.holder == null) return;
     this.endAssignment(held.holder.assignmentId, "replied");
-    this.endWait(moduleId, threadId, "answered");
+    this.endWait(scopeId, threadId, "answered");
   }
 
   /** The spec owner resolved a thread: it no longer waits. */
-  resolved(moduleId: string, threadId: string): void {
-    this.endWait(moduleId, threadId, "resolved");
+  resolved(scopeId: string, threadId: string): void {
+    this.endWait(scopeId, threadId, "resolved");
   }
 
   /** Withdraw a thread no agent has from waiting; it shows that it was withdrawn and when. */
   withdraw(key: string): void {
     const waiting = this.waitingThread(key);
     if (waiting.holder != null) throw new UserFacingError("An agent has that thread. Stop it before withdrawing the thread.");
-    this.endWait(waiting.moduleId, waiting.thread.id, "withdrawn");
+    this.endWait(waiting.scopeId, waiting.thread.id, "withdrawn");
   }
 
-  setScopeAgent(moduleId: string, agentId: AgentId | null): void {
-    const { [moduleId]: _cleared, ...moduleAgents } = this.record.moduleAgents;
-    this.save({ ...this.record, moduleAgents: agentId == null ? moduleAgents : { ...moduleAgents, [moduleId]: agentId } });
+  setScopeAgent(scopeId: string, agentId: AgentId | null): void {
+    const { [scopeId]: _cleared, ...scopeAgents } = this.record.scopeAgents;
+    this.save({ ...this.record, scopeAgents: agentId == null ? scopeAgents : { ...scopeAgents, [scopeId]: agentId } });
   }
 
   /** An agent was archived: no module has it as its agent any more. */
   clearScopeAgent(agentId: AgentId): void {
-    if (!Object.values(this.record.moduleAgents).includes(agentId)) return;
-    this.save({ ...this.record, moduleAgents: Object.fromEntries(Object.entries(this.record.moduleAgents).filter(([, kept]) => kept !== agentId)) });
+    if (!Object.values(this.record.scopeAgents).includes(agentId)) return;
+    this.save({ ...this.record, scopeAgents: Object.fromEntries(Object.entries(this.record.scopeAgents).filter(([, kept]) => kept !== agentId)) });
   }
 
   startedIn(agentId: AgentId, place: ThreadPlace): void {
@@ -341,8 +341,8 @@ export class Desk {
   }
 
   /** An agent read a thread, such as with get_thread: an assignment of it to that thread counts it read now. */
-  noteRead(agentId: AgentId, moduleId: string, threadId: string): void {
-    const held = this.waitingIn(moduleId, threadId);
+  noteRead(agentId: AgentId, scopeId: string, threadId: string): void {
+    const held = this.waitingIn(scopeId, threadId);
     if (held?.holder?.agentId === agentId) this.read.set(held.holder.assignmentId, now());
   }
 
@@ -357,36 +357,36 @@ export class Desk {
 
   /** Why the threads other agents have refuse an agent's write; empty when they do not. */
   writeProblems(agentId: AgentId, write: AgentWrite, labelOf: (agentId: AgentId) => string): string[] {
-    const { store } = this.scope(write.moduleId);
+    const { store } = this.scope(write.scopeId);
     const label = (register: string) => store.workflow.register(register).label;
     const held = this.held();
     const problems: string[] = [];
     for (const register of write.registers) {
-      const readOnly = this.readOnlyBy(write.moduleId, register, held);
+      const readOnly = this.readOnlyBy(write.scopeId, register, held);
       if (readOnly != null && readOnly.holder.agentId !== agentId) {
         problems.push(`${label(register)} takes changes only from ${labelOf(readOnly.holder.agentId)} while it has “${this.summary(readOnly)}”.`);
       }
     }
     for (const waiting of held) {
-      if (waiting.moduleId !== write.moduleId || waiting.holder.agentId === agentId || !write.closes.includes(waiting.register)) continue;
+      if (waiting.scopeId !== write.scopeId || waiting.holder.agentId === agentId || !write.closes.includes(waiting.register)) continue;
       problems.push(`This write closes ${label(waiting.register)}, where ${labelOf(waiting.holder.agentId)} has “${this.summary(waiting)}”.`);
     }
     for (const threadId of write.answers) {
-      const waiting = this.waitingIn(write.moduleId, threadId);
+      const waiting = this.waitingIn(write.scopeId, threadId);
       if (waiting?.holder?.agentId !== agentId) problems.push(`Thread ${threadId} is not assigned to you now, so you may add a message to it but not answer it with changes.`);
     }
     return problems;
   }
 
   /** The threads other agents have in a register or in a stage building on it, which a thread on that register itself, assigned to `agentId`, would make read-only. */
-  private madeReadOnly(held: readonly HeldThread[], moduleId: string, register: string, agentId: AgentId): HeldThread[] {
-    const { workflow } = this.scope(moduleId).store;
-    return held.filter((waiting) => waiting.moduleId === moduleId && waiting.holder.agentId !== agentId && (waiting.register === register || workflow.buildsOn(waiting.register, register)));
+  private madeReadOnly(held: readonly HeldThread[], scopeId: string, register: string, agentId: AgentId): HeldThread[] {
+    const { workflow } = this.scope(scopeId).store;
+    return held.filter((waiting) => waiting.scopeId === scopeId && waiting.holder.agentId !== agentId && (waiting.register === register || workflow.buildsOn(waiting.register, register)));
   }
 
   /** The note on an agent reviewing a register it took part in a unit of; none otherwise. */
-  private ownWorkNotes(moduleId: string, register: string, agentId: AgentId | null, labelOf: (agentId: AgentId) => string): ConfirmationNote[] {
-    if (agentId == null || !this.tookPartInAnyOf(agentId, this.scope(moduleId).store, register)) return [];
+  private ownWorkNotes(scopeId: string, register: string, agentId: AgentId | null, labelOf: (agentId: AgentId) => string): ConfirmationNote[] {
+    if (agentId == null || !this.tookPartInAnyOf(agentId, this.scope(scopeId).store, register)) return [];
     return [{ key: OWN_WORK, text: `${labelOf(agentId)} took part in items, coverages or impacts of this register, so it would review its own work.` }];
   }
 
@@ -401,23 +401,23 @@ export class Desk {
     const held = this.held();
     switch (action.kind) {
       case "resolve thread":
-        return { threads: held.filter((waiting) => waiting.moduleId === action.moduleId && waiting.thread.id === action.threadId), notes: [] };
+        return { threads: held.filter((waiting) => waiting.scopeId === action.scopeId && waiting.thread.id === action.threadId), notes: [] };
       case "send message": {
-        const ended = held.filter((waiting) => waiting.moduleId === action.moduleId && action.threadId != null && waiting.thread.id === action.threadId && waiting.holder.agentId !== action.to);
+        const ended = held.filter((waiting) => waiting.scopeId === action.scopeId && action.threadId != null && waiting.thread.id === action.threadId && waiting.holder.agentId !== action.to);
         const readOnly =
           action.to == null || action.unitId != null
             ? []
-            : this.madeReadOnly(held, action.moduleId, action.register, action.to).filter((waiting) => !ended.includes(waiting) && waiting.thread.id !== action.threadId);
-        const thread = action.threadId == null ? null : this.scope(action.moduleId).store.threads.find(({ id }) => id === action.threadId);
+            : this.madeReadOnly(held, action.scopeId, action.register, action.to).filter((waiting) => !ended.includes(waiting) && waiting.thread.id !== action.threadId);
+        const thread = action.threadId == null ? null : this.scope(action.scopeId).store.threads.find(({ id }) => id === action.threadId);
         const review = action.asksReview || (thread != null && thread.unitId == null && threadAsks(thread) === "review");
-        return { threads: [...ended, ...readOnly], notes: review ? this.ownWorkNotes(action.moduleId, action.register, action.to, labelOf) : [] };
+        return { threads: [...ended, ...readOnly], notes: review ? this.ownWorkNotes(action.scopeId, action.register, action.to, labelOf) : [] };
       }
       case "change items":
         return {
           threads: held.filter((waiting) =>
-            action.changed.some(({ moduleId, register }) => {
-              if (waiting.moduleId !== moduleId) return false;
-              const { store } = this.scope(moduleId);
+            action.changed.some(({ scopeId, register }) => {
+              if (waiting.scopeId !== scopeId) return false;
+              const { store } = this.scope(scopeId);
               const readOnlyHere = makesReadOnly(waiting) && (register === waiting.register || store.workflow.buildsOn(register, waiting.register));
               const closes = store.registerComplete(register) && store.workflow.buildsOn(waiting.register, register);
               return readOnlyHere || closes;
@@ -428,15 +428,15 @@ export class Desk {
       case "assign": {
         const assigned = this.waitingThread(action.key);
         return {
-          threads: makesReadOnly(assigned) ? this.madeReadOnly(held, assigned.moduleId, assigned.register, action.agentId) : [],
-          notes: assigned.kind === "review" ? this.ownWorkNotes(assigned.moduleId, assigned.register, action.agentId, labelOf) : [],
+          threads: makesReadOnly(assigned) ? this.madeReadOnly(held, assigned.scopeId, assigned.register, action.agentId) : [],
+          notes: assigned.kind === "review" ? this.ownWorkNotes(assigned.scopeId, assigned.register, action.agentId, labelOf) : [],
         };
       }
       case "move in history":
         return {
           threads: held.filter((waiting) => {
-            const before = this.scope(waiting.moduleId).store;
-            const after = action.after.find(({ id }) => id === waiting.moduleId)?.store;
+            const before = this.scope(waiting.scopeId).store;
+            const after = action.after.find(({ id }) => id === waiting.scopeId)?.store;
             // The step that set the thread waiting would be taken back.
             const thread = after?.threads.find(({ id }) => id === waiting.thread.id);
             if (after == null || thread == null || !thread.messages.some(({ id }) => id === waiting.thread.messageId)) return true;

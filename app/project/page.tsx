@@ -40,7 +40,7 @@ import { OutsideChangeDialog } from "storage/ui";
 import { Store, useStore } from "store";
 
 /** Delegation's agent work sign, on each card of the list of modules. */
-const workingSignOf = (scopeId: string) => <ScopeWorkingSign moduleId={scopeId} />;
+const workingSignOf = (scopeId: string) => <ScopeWorkingSign scopeId={scopeId} />;
 
 /** A bar across the top of the page while what it shows is on its way. */
 function LoadingBar({ label }: { label: string }) {
@@ -158,20 +158,20 @@ function Home() {
   // The module this page last showed comes back once when the project
   // opens here without a module in the address. Until that switch lands,
   // the pointer effects wait, so they never undo it.
-  const restoringRef = useRef<{ projectId: string; moduleId: string | null } | null>(null);
+  const restoringRef = useRef<{ projectId: string; scopeId: string | null } | null>(null);
   useEffect(() => {
     if (activeProject?.id !== projectId || !modulesEnabled) return;
     if (restoringRef.current?.projectId === projectId) return;
     const remembered = rememberedModule(projectId);
     const wanted = searchParams.get("module") == null && remembered != null && remembered !== shownId ? remembered : null;
-    restoringRef.current = { projectId, moduleId: wanted };
+    restoringRef.current = { projectId, scopeId: wanted };
     if (wanted == null) return;
     void switchModule(wanted).finally(() => {
-      if (restoringRef.current?.moduleId === wanted) restoringRef.current = { projectId, moduleId: null };
+      if (restoringRef.current?.scopeId === wanted) restoringRef.current = { projectId, scopeId: null };
       noteRefusedUrlModule();
     });
   }, [activeProject, projectId, modulesEnabled, searchParams, shownId, switchModule]);
-  const restoring = () => restoringRef.current?.moduleId != null;
+  const restoring = () => restoringRef.current?.scopeId != null;
   useEffect(() => {
     if (activeProject?.id !== projectId || !modulesEnabled || restoring()) return;
     rememberModule(projectId, shownId);
@@ -340,7 +340,7 @@ function Home() {
               </Button>
             </ActionTooltip>
           ) : null}
-          <ScopeWorkingSign moduleId={shownId} />
+          <ScopeWorkingSign scopeId={shownId} />
         </Stack>
         <PreviewControls />
         <ThreadsControls />
