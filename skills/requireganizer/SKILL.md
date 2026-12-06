@@ -39,7 +39,10 @@ tool signs.
   giving `findings`: each names the rule exactly as `get_register_rules`
   publishes it, how it is broken, and every unit that breaks it that way;
   give none when no unit breaks a rule. Where the register lets its units be
-  signed in a set, the thread asks for `choices` and a `proposal` too.
+  signed in a set, also give `choices`: on each unit that makes a choice the
+  items it rests on leave open, that choice. Every other unit that can be
+  signed in a set, and that your reply's changes do not touch, is proposed
+  for the person to sign in one act.
 - When you cannot answer a thread assigned to you, pass its `id`, which
   names its scope, to `report_cannot_answer` with why.
 - Before writing a register, read the rules of each kind of item it holds with

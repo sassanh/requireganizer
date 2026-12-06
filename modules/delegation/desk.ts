@@ -7,7 +7,6 @@ import type { Store } from "store";
 import { uuid } from "utilities";
 import { revisionOf, type Scope } from "workflow";
 
-import { threadAsks } from "./annotations";
 import {
   type Assignment,
   type AssignmentEnd,
@@ -408,9 +407,7 @@ export class Desk {
           action.to == null || action.unitId != null
             ? []
             : this.madeReadOnly(held, action.scopeId, action.register, action.to).filter((waiting) => !ended.includes(waiting) && waiting.thread.id !== action.threadId);
-        const thread = action.threadId == null ? null : this.scope(action.scopeId).store.threads.find(({ id }) => id === action.threadId);
-        const review = action.asksReview || (thread != null && thread.unitId == null && threadAsks(thread) === "review");
-        return { threads: [...ended, ...readOnly], notes: review ? this.ownWorkNotes(action.scopeId, action.register, action.to, labelOf) : [] };
+        return { threads: [...ended, ...readOnly], notes: action.asksReview ? this.ownWorkNotes(action.scopeId, action.register, action.to, labelOf) : [] };
       }
       case "change items":
         return {

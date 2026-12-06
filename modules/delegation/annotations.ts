@@ -63,10 +63,16 @@ export function asksAnnotation(kind: "update" | "review"): Readonly<Record<strin
   return { [OWN]: { asks: kind } };
 }
 
-/** What a thread asks: what its first message asked, for a thread opened by asking for its register to be updated or reviewed, else an answer to the spec owner's message. */
-export function threadAsks(thread: Thread): AskKind {
-  const asks = own(thread.messages[0]!)?.asks;
+/** What a message from the spec owner asks: the update or a review of its thread's register, as the message asking for it says, else an answer to it. */
+export function messageAsks(message: Pick<ThreadMessage, "annotations">): AskKind {
+  const asks = own(message)?.asks;
   return asks === "update" || asks === "review" ? asks : "message";
+}
+
+/** What a thread asks now: what the spec owner's latest message in it asks, which the next reply of the agent that has the thread answers. */
+export function threadAsks(thread: Thread): AskKind {
+  const latest = thread.messages.findLast((message) => message.author.kind === "person");
+  return latest == null ? "message" : messageAsks(latest);
 }
 
 /** The annotation of an agent's reply. */

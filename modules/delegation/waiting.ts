@@ -3,7 +3,7 @@ import { PRODUCT_LEVEL_ID, type ProjectStore } from "modules";
 import type { Store } from "store";
 import type { Thread } from "workflow";
 
-import { type AskKind, threadAsks } from "./annotations";
+import { type AskKind, messageAsks, threadAsks } from "./annotations";
 import type { DelegationRecord } from "./record";
 
 /**
@@ -15,7 +15,7 @@ import type { DelegationRecord } from "./record";
 export interface WaitingThread {
   /** Names this wait and no other: another message of the spec owner's sets the thread waiting anew, under another key. */
   key: string;
-  /** What it asks: what the first message of its thread asked. */
+  /** What it asks: what the spec owner's latest message in its thread asks. */
   kind: AskKind;
   /** The module's or the product level's id. */
   scopeId: string;
@@ -119,12 +119,17 @@ export function stagesToUpdateAfter(scope: OpenScope, record: DelegationRecord, 
   const { store } = scope;
   if (!store.registerComplete(register)) return [];
   const completedAt = store.registerCompletedAt(register);
-  const updateThreads = new Map(store.threads.filter((thread) => thread.unitId == null && threadAsks(thread) === "update").map((thread) => [thread.id, thread.register]));
+  // The register each answered wait asked to be updated, by the spec owner's message that set it waiting.
+  const updated = (wait: DelegationRecord["waits"][number]): string | null => {
+    const thread = store.threads.find(({ id }) => id === wait.threadId);
+    const message = thread?.messages.find(({ id }) => id === wait.messageId);
+    return thread != null && thread.unitId == null && message != null && messageAsks(message) === "update" ? thread.register : null;
+  };
   return store.workflow.stagesBuildingOn(register).filter((later) => {
     if (store.isClosed(later) || store.registerComplete(later) || updateOrReviewWaits(scope, record, later)) return false;
     // When the complete register became complete is unknown, as after an import without signature times, no answer is known to have come after it.
     if (completedAt == null) return true;
-    return !record.waits.some((wait) => wait.scopeId === scope.id && wait.ended?.how === "answered" && updateThreads.get(wait.threadId) === later && wait.ended.at > completedAt);
+    return !record.waits.some((wait) => wait.scopeId === scope.id && wait.ended?.how === "answered" && wait.ended.at > completedAt && updated(wait) === later);
   });
 }
 
@@ -157,9 +162,9 @@ export function asksForProposal(store: Store, thread: Thread): boolean {
   return thread.unitId == null && threadAsks(thread) === "review" && reviewProposes(store, thread.register);
 }
 
-/** The rule every agent preparing a proposal follows. */
+/** The rule every agent answering a review that proposes follows. */
 export const PROPOSAL_RULE =
-  "Leave out of the proposal every unit that breaks a published rule that applies to it, giving a finding on it, and every unit that makes a choice the items it rests on leave open to more than one reasonable answer, naming that choice on it; propose every other unit that can be signed in a set.";
+  "Give a finding on every unit that breaks a published rule that applies to it, and a choice on every unit that makes a choice the items it rests on leave open to more than one reasonable answer, naming that choice; every other unit that can be signed in a set, and that your reply's changes do not touch, is proposed for the spec owner to sign in one act.";
 
 /** What the spec owner's message asking for a register to be updated or reviewed says, a review of a register whose review proposes asking for a proposal too. */
 export function askText(kind: "update" | "review", registerLabel: string, proposes: boolean): string {
@@ -167,7 +172,7 @@ export function askText(kind: "update" | "review", registerLabel: string, propos
     return `Update ${registerLabel}: write it from scratch, carry into it what changed in the stages it builds on, or make the change I ask for in this thread, following the published rules of each kind of item it holds.`;
   }
   return proposes
-    ? `Review ${registerLabel}: check each of its units against the published rules that apply to it, give a finding for each rule a unit breaks, and propose the units I can sign in one act, naming on each unit you leave out for another reason the choice that is mine to decide.`
+    ? `Review ${registerLabel}: check each of its units against the published rules that apply to it, give a finding for each rule a unit breaks, and name on each unit the choice that is mine to decide, so that I can sign the rest in one act.`
     : `Review ${registerLabel}: check each of its units against the published rules that apply to it, and give a finding for each rule a unit breaks.`;
 }
 
@@ -207,7 +212,7 @@ export function assignmentPrompt(waiting: HeldThread, summary: string, scope: Op
     case "review": {
       const read = `The spec owner assigned you a thread asking to review a register${where}: ${summary}. Read thread ${thread} with get_thread${scopeArgument}, the rules of the register's kinds of item with get_register_rules (register ${waiting.register})${scopeArgument} and its units with get_items${scopeArgument}.`;
       return reviewProposes(store, waiting.register)
-        ? `${read} Answer the thread with reply_to_thread${scopeArgument}, giving findings, choices and a proposal. ${PROPOSAL_RULE} ${cannot}`
+        ? `${read} Answer the thread with reply_to_thread${scopeArgument}, giving findings and choices. ${PROPOSAL_RULE} ${cannot}`
         : `${read} Answer the thread with reply_to_thread${scopeArgument}, giving a finding for each unit that breaks a published rule that applies to it: the unit, the rule as published, and how the unit breaks it. ${cannot}`;
     }
   }

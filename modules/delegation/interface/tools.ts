@@ -280,7 +280,7 @@ function threadView(store: Store, fingerprints: FingerprintIndex, thread: Thread
     ...threadUnit(fingerprints, thread),
     register: thread.register,
     ...(thread.unitId == null && threadAsks(thread) !== "message"
-      ? { asks: asksForProposal(store, thread) ? `review the register, with a proposal. ${PROPOSAL_RULE}` : `${threadAsks(thread)} the register` }
+      ? { asks: asksForProposal(store, thread) ? `review the register. ${PROPOSAL_RULE}` : `${threadAsks(thread)} the register` }
       : {}),
     status: reading.status(thread),
     messages: thread.messages.map((message) => {
@@ -485,10 +485,14 @@ function parseChanges(store: Store, fingerprints: FingerprintIndex, scope: OpenS
   return changes;
 }
 
-/** What a reply gives besides its text: its findings, the choices it names and the proposal it gives, if any. */
+/** What an agent's reply gives besides its text: its findings and the choices it names. */
 interface SentNotes {
   findings: Finding[];
   choices: Choice[];
+}
+
+/** What a reply records besides its text: what the agent gave, and the proposal the system works out from it, if the thread asks for one. */
+interface ReplyNotes extends SentNotes {
   proposal: ProposedUnit[] | null;
 }
 
@@ -496,19 +500,19 @@ interface SentNotes {
 type SentAnswer = ThreadAnswer & SentNotes;
 
 /** The answers an agent sends with a write, each reply's marked mentions tied to the items their fingerprints name; the store checks the rest of each reply, as it checks every message. */
-function parseAnswers(store: Store, fingerprints: FingerprintIndex, scope: OpenScope, value: unknown, names: CallNames): SentAnswer[] {
+function parseAnswers(fingerprints: FingerprintIndex, value: unknown, names: CallNames): SentAnswer[] {
   if (value == null) return [];
   if (
     !Array.isArray(value) ||
     !value.every((entry) => isRecord(entry) && typeof entry.threadId === "string" && typeof entry.reply === "string")
   ) {
-    throw new UserFacingError("answers must be a list of { threadId, reply, findings, choices, proposal }.");
+    throw new UserFacingError("answers must be a list of { threadId, reply, findings, choices }.");
   }
   const problems: string[] = [];
-  const answers = value.flatMap((entry: { threadId: string; reply: string; findings?: unknown; choices?: unknown; proposal?: unknown }): SentAnswer[] => {
+  const answers = value.flatMap((entry: { threadId: string; reply: string; findings?: unknown; choices?: unknown }): SentAnswer[] => {
     const label = `The reply to thread ${entry.threadId}`;
     try {
-      return [{ threadId: entry.threadId, text: names.text(entry.reply, label), ...parseNotes(store, fingerprints, scope, entry, label) }];
+      return [{ threadId: entry.threadId, text: names.text(entry.reply, label), ...parseNotes(fingerprints, entry, label) }];
     } catch (error) {
       problems.push(refusal(error));
       return [];
@@ -542,11 +546,10 @@ function revisionOfNoted(holder: Scope, noted: Omit<NotedUnit, "revision">): str
 /**
  * What a reply gives besides its text: findings, each naming a unit of any
  * module or the product level, a published rule that applies to it and how
- * the unit breaks it; choices, each naming a unit and what the choice is; and
- * a proposal, the units of the thread's register proposed for signing in one
- * act. Throws every problem at once, so the call changes nothing.
+ * the unit breaks it; and choices, each naming a unit and what the choice is.
+ * Throws every problem at once, so the call changes nothing.
  */
-function parseNotes(store: Store, fingerprints: FingerprintIndex, scope: OpenScope, value: { findings?: unknown; choices?: unknown; proposal?: unknown }, label: string): SentNotes {
+function parseNotes(fingerprints: FingerprintIndex, value: { findings?: unknown; choices?: unknown }, label: string): SentNotes {
   const problems: string[] = [];
   const each = <Entry,>(list: unknown, name: string, shape: string, parse: (entry: Record<string, unknown>, named: string) => Entry): Entry[] => {
     if (list == null) return [];
@@ -590,21 +593,29 @@ function parseNotes(store: Store, fingerprints: FingerprintIndex, scope: OpenSco
     if (choice.length === 0) throw new UserFacingError(`${named}: say what the choice is.`);
     return { ...noted, revision: revisionOfNoted(holder.store, noted), choice };
   });
-  const proposal =
-    value.proposal == null
-      ? null
-      : each(value.proposal, "proposal", "{ item, unit, stage }", (entry, named): ProposedUnit => {
-          const { noted, holder } = parseNotedUnit(fingerprints, entry, named);
-          if (holder.id !== scope.id) throw new UserFacingError(`${named}: a proposal holds only units of the module or the product level the thread is in.`);
-          const unitId = notedUnitId(noted);
-          return { unitId, covers: store.signingCovers(unitId)! };
-        });
   if (problems.length > 0) throw new UserFacingError(problems.join("\n"));
-  return { findings, choices, proposal };
+  return { findings, choices };
 }
 
-/** What a reply gives, each note and proposed unit marked when the agent giving it has taken part in its unit now, as it gives it. */
-function markOwnWork(store: Store, desk: Desk, agentId: AgentId, notes: SentNotes): SentNotes {
+/**
+ * What a reply records besides its text. In a thread asking for a proposal,
+ * the proposal is every unit of the thread's register that can be signed in
+ * a set and that the reply neither touches nor gives a finding or choice on,
+ * at what a signature on it covers now; the agent vouches for those units by
+ * giving nothing on them, and never lists them.
+ */
+function withProposal(store: Store, thread: Thread, notes: SentNotes, touched: ReadonlySet<string>): ReplyNotes {
+  if (!asksForProposal(store, thread)) return { ...notes, proposal: null };
+  const noted = new Set([...notes.findings, ...notes.choices].map(notedUnitId));
+  const proposal = store
+    .registerUnits(thread.register)
+    .filter(({ unitId }) => store.signableInSet(unitId) && !noted.has(unitId) && !touched.has(unitId))
+    .map(({ unitId }) => ({ unitId, covers: store.signingCovers(unitId)! }));
+  return { ...notes, proposal };
+}
+
+/** What a reply records, each note and proposed unit marked when the agent giving it has taken part in its unit now, as it gives it. */
+function markOwnWork(store: Store, desk: Desk, agentId: AgentId, notes: ReplyNotes): ReplyNotes {
   const own = (noted: Pick<NotedUnit, "itemId" | "unit">) => {
     const holder = holderOf(store, noted);
     return holder != null && desk.tookPartIn(agentId, holder, notedUnitId(noted)) ? { ownWork: true as const } : {};
@@ -638,39 +649,20 @@ function touchedBy(store: Store, changes: readonly ItemChange[]): Set<string> {
 
 /**
  * Check what a reply gives besides its text against the thread it answers
- * and the units its own changes touch: a proposal and choices only in a
- * thread asking for a proposal, which a reply always answers with one; no
- * note on what the reply's changes touch; each proposed unit signable in a
- * set, of the thread's register, with no finding or choice; each choice on such
- * a unit; and each such unit left out with a finding or a choice.
+ * and the units its own changes touch: choices only in a thread asking for a
+ * proposal, each on a unit of the thread's register that can be signed in a
+ * set; and no note on what the reply's changes touch.
  */
 function notesProblems(store: Store, thread: Thread, notes: SentNotes, touched: ReadonlySet<string>): string[] {
   const problems: string[] = [];
   const label = (unitId: string) => store.unitLabel(unitId);
-  const asks = asksForProposal(store, thread);
-  if (!asks && (notes.proposal != null || notes.choices.length > 0)) problems.push(`Thread ${thread.id} asks for no proposal, so its reply gives no proposal and no choices.`);
-  if (asks && notes.proposal == null) problems.push(`Thread ${thread.id} asks for a review with a proposal: give proposal, an empty list if every unit is left out. ${PROPOSAL_RULE}`);
-  const noted = new Set([...notes.findings, ...notes.choices].map(notedUnitId));
+  if (!asksForProposal(store, thread) && notes.choices.length > 0) problems.push(`Thread ${thread.id} asks for no proposal, so its reply gives no choices.`);
   for (const unitId of [...notes.findings, ...notes.choices].map(notedUnitId)) {
     if (touched.has(unitId)) problems.push(`${label(unitId)} is changed by this reply's own changes, so the reply gives no finding or choice on it.`);
   }
   for (const choice of notes.choices) {
     const unitId = notedUnitId(choice);
     if (store.unitState(unitId)?.register !== thread.register || !store.signableInSet(unitId)) problems.push(`${label(unitId)} is not a unit of this register that can be signed in a set, so no choice is named on it.`);
-  }
-  const proposed = new Set<string>();
-  for (const { unitId } of notes.proposal ?? []) {
-    proposed.add(unitId);
-    if (store.unitState(unitId)?.register !== thread.register) problems.push(`${label(unitId)} is not of the register the thread is on, so it is not proposed.`);
-    else if (!store.signableInSet(unitId)) problems.push(`${label(unitId)} is not signable in a set, so it is not proposed.`);
-    if (noted.has(unitId)) problems.push(`${label(unitId)} has a finding or a choice in this reply, so it is left out of the proposal.`);
-    if (touched.has(unitId)) problems.push(`${label(unitId)} is changed by this reply's own changes, so it is not proposed.`);
-  }
-  if (asks && notes.proposal != null) {
-    const missing = store.registerUnits(thread.register).filter(({ unitId }) => store.signableInSet(unitId) && !proposed.has(unitId) && !noted.has(unitId) && !touched.has(unitId));
-    if (missing.length > 0) {
-      problems.push(`Each signable unit of the register left out of the proposal needs a finding or a choice: ${missing.map(({ unitId }) => label(unitId)).join(", ")}.`);
-    }
   }
   return problems;
 }
@@ -699,19 +691,13 @@ const FINDINGS_PROPERTY = {
 
 const CHOICES_PROPERTY = {
   type: "array",
-  description: `Only in a reply to a thread asking for a proposal: for each unit of the register that can be signed in a set and that you leave out because it makes a choice the items it rests on leave open to more than one reasonable answer, that choice. The spec owner sees it on the unit while the unit is unchanged. ${PROPOSAL_RULE}`,
+  description: `Only in a reply to a thread asking for a proposal: for each unit of the register that can be signed in a set and makes a choice the items it rests on leave open to more than one reasonable answer, that choice, which leaves the unit out of the proposal. The spec owner sees it on the unit while the unit is unchanged. ${PROPOSAL_RULE}`,
   items: {
     type: "object",
     properties: { ...NOTED_UNIT_PROPERTIES, choice: { type: "string", minLength: 1, description: "The choice the unit makes, which is the spec owner's to decide." } },
     required: ["item", "choice"],
     additionalProperties: false,
   },
-};
-
-const PROPOSAL_PROPERTY = {
-  type: "array",
-  description: `Required in a reply to a thread asking for a proposal, and refused in any other: the units of the thread's register, each signable and of what its register lets be signed in a set, that the spec owner can sign in one act as you reviewed them; an empty list when you leave every unit out. Every such unit you leave out needs a finding or a choice, unless this reply's own changes touch it. ${PROPOSAL_RULE}`,
-  items: { type: "object", properties: NOTED_UNIT_PROPERTIES, required: ["item"], additionalProperties: false },
 };
 
 /** The longest text a pointer may give with what it names. */
@@ -959,7 +945,7 @@ const workflowStateTool: AgentTool = {
             : waiting.kind === "update"
               ? "the update of the register"
               : asksForProposal(store, thread)
-                ? `a review of the register, with a proposal: answer with findings, choices and proposal. ${PROPOSAL_RULE}`
+                ? `a review of the register: answer with findings and choices. ${PROPOSAL_RULE}`
                 : "a review of the register",
         threadId: thread.id,
         ...threadUnit(fingerprints, thread),
@@ -1119,10 +1105,10 @@ const threadsTool: AgentTool = {
 const ANSWERS_PROPERTY = {
   type: "array",
   description:
-    `The open threads assigned to you that these changes answer, each with a reply telling the spec owner what changed, and the findings, choices and proposal it gives. get_workflow_state lists them. Your reply ends your assignment to the thread. A thread in a stage these changes close is answered once that stage is open again. The fingerprints of marked mentions are those of the items before this write. ${replyRulesText()}`,
+    `The open threads assigned to you that these changes answer, each with a reply telling the spec owner what changed, and the findings and choices it gives. get_workflow_state lists them. Your reply ends your assignment to the thread. A thread in a stage these changes close is answered once that stage is open again. The fingerprints of marked mentions are those of the items before this write. ${replyRulesText()}`,
   items: {
     type: "object",
-    properties: { threadId: { type: "string" }, reply: { type: "string", minLength: 1 }, findings: FINDINGS_PROPERTY, choices: CHOICES_PROPERTY, proposal: PROPOSAL_PROPERTY },
+    properties: { threadId: { type: "string" }, reply: { type: "string", minLength: 1 }, findings: FINDINGS_PROPERTY, choices: CHOICES_PROPERTY },
     required: ["threadId", "reply"],
     additionalProperties: false,
   },
@@ -1172,7 +1158,7 @@ const writeTool: AgentTool = {
     const names = new CallNames(fingerprints, addsOf(sent));
     const [changes, answers, pointer] = parsedAll<[ItemChange[], SentAnswer[], Pointer | null]>(names, [
       () => parseChanges(store, fingerprints, scope, sent, names),
-      () => parseAnswers(store, fingerprints, scope, args.answers, names),
+      () => parseAnswers(fingerprints, args.answers, names),
       () => parsePointer(fingerprints, args.pointTo, names),
     ]);
     const touched = touchedBy(store, changes);
@@ -1190,7 +1176,11 @@ const writeTool: AgentTool = {
     if (problems.length > 0) throw new UserFacingError(problems.join("\n"));
     const codesBefore = codesNow(store);
     const before = versionsBefore(store, changes);
-    const replies = answers.map(({ findings, choices, proposal, ...answer }) => ({ ...answer, annotations: replyAnnotation(markOwnWork(store, desk, agent.id, { findings, choices, proposal })) }));
+    const replies = answers.map(({ findings, choices, ...answer }) => {
+      const thread = store.threads.find(({ id }) => id === answer.threadId);
+      const notes = thread == null ? { findings, choices, proposal: null } : withProposal(store, thread, { findings, choices }, touched);
+      return { ...answer, annotations: replyAnnotation(markOwnWork(store, desk, agent.id, notes)) };
+    });
     const outcome = store.writeItems(changes, replies.length === 0 ? null : { answers: replies, author: { kind: "agent", agentId: agent.id } });
     const made = changesMade(store, outcome, before);
     desk.noteWritten(agent.id, made.map(({ itemId, after }) => ({ itemId, revision: revisionOf(after) })));
@@ -1254,7 +1244,7 @@ const replyTool: AgentTool = {
   description: {
     name: "reply_to_thread",
     description:
-      `Add a message to an open thread of a register that is not a closed stage, on a unit or on the register itself, without changing items, such as to ask what the spec owner means, to say why the unit should stay as it is, or to answer a thread asking to review a register with findings and, where it asks for one, choices and a proposal. A message of the agent the thread is assigned to answers it, which ends the assignment; any other agent's leaves it waiting with the agent it is assigned to, who is told of it, and may give no findings. To answer with changes, use write_items with answers. Pass pointTo to point the spec owner to a set of items, coverages and impacts that need them. Only the spec owner resolves a thread. ${replyRulesText()}`,
+      `Add a message to an open thread of a register that is not a closed stage, on a unit or on the register itself, without changing items, such as to ask what the spec owner means, to say why the unit should stay as it is, or to answer a thread asking to review a register with findings and, where it asks for a proposal, choices. A message of the agent the thread is assigned to answers it, which ends the assignment; any other agent's leaves it waiting with the agent it is assigned to, who is told of it, and may give no findings. To answer with changes, use write_items with answers. Pass pointTo to point the spec owner to a set of items, coverages and impacts that need them. Only the spec owner resolves a thread. ${replyRulesText()}`,
     inputSchema: {
       type: "object",
       properties: {
@@ -1262,7 +1252,6 @@ const replyTool: AgentTool = {
         text: { type: "string", minLength: 1, description: "The reply the spec owner reads." },
         findings: FINDINGS_PROPERTY,
         choices: CHOICES_PROPERTY,
-        proposal: PROPOSAL_PROPERTY,
         pointTo: POINTER_PROPERTY,
       },
       required: ["threadId", "text"],
@@ -1275,20 +1264,21 @@ const replyTool: AgentTool = {
     const names = new CallNames(fingerprints, [], "a reply sends no changes. Name an item that exists by its fingerprint, or add the item with write_items and give this reply in its answers.");
     const [text, notes, pointer] = parsedAll<[string, SentNotes, Pointer | null]>(names, [
       () => names.text(stringArgument(args, "text"), "The reply"),
-      () => parseNotes(store, fingerprints, scope, args, "The reply"),
+      () => parseNotes(fingerprints, args, "The reply"),
       () => parsePointer(fingerprints, args.pointTo, names),
     ]);
     const thread = store.threads.find(({ id }) => id === threadId);
     // Only the agent the thread is assigned to answers it, and only it gives findings; any other agent's message leaves it waiting.
     const answering = thread == null ? null : heldByCaller(scope, work, agent, thread);
-    if ((notes.findings.length > 0 || notes.choices.length > 0 || notes.proposal != null) && answering == null) {
-      throw new UserFacingError(`Thread ${threadId} is not assigned to you now, so you may add a message to it but give no findings, choices or proposal.`);
+    if ((notes.findings.length > 0 || notes.choices.length > 0) && answering == null) {
+      throw new UserFacingError(`Thread ${threadId} is not assigned to you now, so you may add a message to it but give no findings or choices.`);
     }
     if (answering != null && thread != null) {
       const problems = notesProblems(store, thread, notes, new Set());
       if (problems.length > 0) throw new UserFacingError(problems.join("\n"));
     }
-    store.answerThreads([{ threadId, text, annotations: replyAnnotation(markOwnWork(store, work.desk, agent.id, notes)) }], { kind: "agent", agentId: agent.id });
+    const recorded = answering != null && thread != null ? withProposal(store, thread, notes, new Set()) : { ...notes, proposal: null };
+    store.answerThreads([{ threadId, text, annotations: replyAnnotation(markOwnWork(store, work.desk, agent.id, recorded)) }], { kind: "agent", agentId: agent.id });
     if (answering != null) work.desk.answered(scope.id, threadId);
     else work.desk.agentMessaged({ scopeId: scope.id, threadId }, agent.id);
     return [
