@@ -5,7 +5,7 @@ import type { ReactElement, ReactNode } from "react";
 
 /**
  * An offer to go to each unit of the set an agent pointed the spec owner
- * to, in turn, with the one text the agent gave. It stays until the spec
+ * to, in turn, headed by the agent's name, with the one text the agent gave. It stays until the spec
  * owner dismisses it, whatever they do meanwhile, and never takes the focus.
  */
 export default function PointerOffer({
@@ -43,10 +43,16 @@ export default function PointerOffer({
   );
   return (
     <Paper elevation={4} sx={{ p: 1.5 }}>
+      <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
+        From{" "}
+        <Box component="strong" sx={{ color: "text.primary", fontWeight: 600 }}>
+          {from}
+        </Box>
+      </Typography>
       <Typography variant="body2">{text}</Typography>
       <Typography variant="caption" color="text.secondary" sx={{ display: "block", "&::first-letter": { textTransform: "uppercase" } }}>
         {units[index]}
-        {units.length > 1 ? ` (${index + 1} of ${units.length})` : ""} · {from}
+        {units.length > 1 ? ` (${index + 1} of ${units.length})` : ""}
       </Typography>
       <Box sx={{ display: "flex", gap: 1, mt: 1 }}>
         {goButton == null ? go : goButton(go)}

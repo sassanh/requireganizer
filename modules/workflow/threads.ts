@@ -2,8 +2,8 @@ import { InvalidJsonError, isRecord } from "lib/json";
 
 import type { Signer } from "./records";
 
-/** Who wrote a thread message: the spec owner, a model, or an agent by its name. */
-export type ThreadAuthor = Signer | { kind: "agent"; name: string };
+/** Who wrote a thread message: the spec owner, a model, or an agent by the id another module gives it. */
+export type ThreadAuthor = Signer | { kind: "agent"; agentId: string };
 
 export interface ThreadMessage {
   /** Names this message and no other, in every state of the project. */
@@ -48,14 +48,15 @@ export interface ThreadAnswer {
   annotations?: Readonly<Record<string, unknown>>;
 }
 
-export function authorLabel(author: ThreadAuthor): string {
+/** Who wrote a message, as the spec owner reads it; an agent as `agentLabel` names it. */
+export function authorLabel(author: ThreadAuthor, agentLabel: (agentId: string) => string): string {
   switch (author.kind) {
     case "person":
       return "You";
     case "model":
       return author.model;
     case "agent":
-      return author.name;
+      return agentLabel(author.agentId);
   }
 }
 
@@ -182,7 +183,7 @@ function author(value: unknown, label: string): ThreadAuthor {
   if (isRecord(value)) {
     if (value.kind === "person") return { kind: "person" };
     if (value.kind === "model" && typeof value.model === "string") return { kind: "model", model: value.model };
-    if (value.kind === "agent" && typeof value.name === "string") return { kind: "agent", name: value.name };
+    if (value.kind === "agent" && typeof value.agentId === "string") return { kind: "agent", agentId: value.agentId };
   }
   throw new InvalidJsonError(`${label} author must be a person, a model, or an agent.`);
 }

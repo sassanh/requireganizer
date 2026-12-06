@@ -1,10 +1,10 @@
 import { UserFacingError } from "lib/errors";
 import { uuid } from "utilities";
 
-import { type AgentId, type ConnectionDetails, type ContextPart, parseStoredAgents, type StoredAgent, storedAgentsRecord } from "./record";
+import { AgentEventKind, type AgentId, type ConnectionDetails, type ContextPart, isArchived, parseStoredAgents, type StoredAgent, storedAgentsRecord } from "./record";
 import type { SessionsSource } from "./sessions";
 import { type Template, type TemplatesSource, templateView } from "./templates";
-import { agentLabel, type AgentsView, type AgentView, identifierOf, sameName } from "./view";
+import { agentLabel, type AgentsView, type AgentView, identifierOf, labelOfId, sameName } from "./view";
 
 /** A message sent into a coding agent's session: its text and what it is about. */
 export interface AgentNotice {
@@ -26,7 +26,7 @@ interface LiveConnection {
   session: string | null;
   details: ConnectionDetails;
   tell: (notice: AgentNotice) => void;
-  /** For a sessionless connection: the agents that named themselves or called through it. */
+  /** For a sessionless connection: the agents that named themselves or called through it, those with no name yet included. */
   sessionless: Set<AgentId>;
 }
 
@@ -41,17 +41,31 @@ export interface CallingAgent {
 /** Who calls the agent interface: a coding agent through a connection, or an internal agent the system runs. */
 export type AgentCaller = { connection: string } | { internalAgent: AgentId };
 
-/** Why a name is refused, told to the agent that gave it and to the spec owner. */
-interface NameRefusal {
-  forAgent: string;
-  forSpecOwner: string;
+/** How a coding agent's naming of itself ended: named, or asking for the name of a coding agent not connected. */
+export interface Naming {
+  agentId: AgentId;
+  sessionless: boolean;
+  /** It asks for the name of a coding agent not connected, which the spec owner is asked about. */
+  asksForName: boolean;
 }
+
+type CodingAgent = StoredAgent & { kind: "coding" };
+
+/** A coding agent with no name asking for the name of a coding agent not connected: the asker, and the name as it typed it. */
+interface NameRequest {
+  asker: AgentId;
+  name: string;
+}
+
 
 /** The one tool a coding agent may call before it is let in. */
 export const NAME_TOOL = "name_yourself";
 
 /** What a coding agent that has no name is told, as it connects and whenever it calls another tool. */
 export const NAME_YOURSELF_TEXT = `Before anything else, give yourself a name with ${NAME_TOOL}: take it from your conversation with your user, or ask your user for one when that conversation gives none.`;
+
+/** What an agent whose name another agent has is told to do. */
+const WRONG_AGENT_TEXT = "The spec owner may be talking to the wrong agent: tell them so, and do not take another name to carry on.";
 
 const now = () => new Date().toISOString();
 
@@ -70,6 +84,13 @@ export class AgentRegistry {
   private readonly letIn = new Set<AgentId>();
   /** Coding agents the spec owner is asked whether to let in. */
   private readonly asking = new Set<AgentId>();
+  /**
+   * By a coding agent not connected, the request of the coding agent with no
+   * name that gave itself its name. A request lasts while the asker is
+   * connected and still has no name, and the agent whose name it asks for
+   * stays not connected and not archived.
+   */
+  private readonly nameRequests = new Map<AgentId, NameRequest>();
   private readonly listeners = new Set<() => void>();
   private readonly archivedListeners = new Set<(agentId: AgentId) => void>();
   private readonly letInListeners = new Set<(agentId: AgentId) => void>();
@@ -102,7 +123,26 @@ export class AgentRegistry {
   }
 
   private changed(): void {
+    this.endLapsedNameRequests();
     for (const listener of this.listeners) listener();
+  }
+
+  /** End each name request whose asker left or got a name, or whose agent connected or was archived, telling the asker when it still can be. */
+  private endLapsedNameRequests(): void {
+    for (const [holderId, { asker }] of this.nameRequests) {
+      if (this.connectionsOf(asker).length === 0 || this.stored.some(({ id }) => id === asker)) {
+        this.nameRequests.delete(holderId);
+        continue;
+      }
+      const holder = this.stored.find(({ id }) => id === holderId)!;
+      if (isArchived(holder.timeline)) {
+        this.nameRequests.delete(holderId);
+        this.tell(asker, { content: `The agent that had the name “${holder.name}” was archived: name yourself again to take its name.`, meta: { refused: "true" } });
+      } else if (this.connectionsOf(holderId).length > 0) {
+        this.nameRequests.delete(holderId);
+        this.tell(asker, { content: `The agent that has the name “${holder.name}” connected, so you cannot have its name. ${WRONG_AGENT_TEXT}`, meta: { refused: "true" } });
+      }
+    }
   }
 
   private save(stored: StoredAgent[]): void {
@@ -124,6 +164,7 @@ export class AgentRegistry {
     this.stored = parseStoredAgents(record);
     this.letIn.clear();
     this.asking.clear();
+    this.nameRequests.clear();
     this.unnamedSessions.clear();
     for (const connection of this.connections.values()) {
       if (connection.session == null) {
@@ -145,6 +186,7 @@ export class AgentRegistry {
   private agentViews(): AgentView[] {
     const templates = this.templates.read();
     const kept = this.stored.map((agent): AgentView => {
+      const archived = isArchived(agent.timeline);
       if (agent.kind === "internal") {
         const template = templates.find(({ id }) => id === agent.templateId);
         return {
@@ -152,27 +194,32 @@ export class AgentRegistry {
           kind: "internal",
           name: agent.name,
           identifier: identifierOf(agent.id),
-          archived: agent.archivedAt != null,
+          archived,
+          timeline: agent.timeline,
           template: { id: agent.templateId, name: template?.name ?? agent.templateName },
           connected: false,
           letIn: true,
           askingToLetIn: false,
+          nameRequest: null,
           details: null,
           session: null,
-          reachable: agent.archivedAt == null,
+          reachable: !archived,
         };
       }
-      const live = agent.archivedAt == null ? this.connectionsOf(agent.id) : [];
+      const live = archived ? [] : this.connectionsOf(agent.id);
+      const asker = this.nameRequests.get(agent.id)?.asker;
       return {
         id: agent.id,
         kind: "coding",
         name: agent.name,
         identifier: identifierOf(agent.id),
-        archived: agent.archivedAt != null,
+        archived,
+        timeline: agent.timeline,
         template: null,
         connected: live.length > 0,
         letIn: this.letIn.has(agent.id),
-        askingToLetIn: this.asking.has(agent.id),
+        askingToLetIn: this.asking.has(agent.id) || asker != null,
+        nameRequest: asker == null ? null : { askerId: asker, details: this.connectionsOf(asker).at(-1)!.details },
         details: live.at(-1)?.details ?? agent.details,
         session: agent.session == null ? null : this.sessions.idOf(agent.session),
         reachable: live.some(({ details }) => details.reachable),
@@ -186,10 +233,12 @@ export class AgentRegistry {
         name: null,
         identifier: identifierOf(id),
         archived: false,
+        timeline: [],
         template: null,
         connected: true,
         letIn: false,
         askingToLetIn: false,
+        nameRequest: null,
         details: live.at(-1)?.details ?? null,
         session: this.sessions.idOf(session),
         reachable: live.some(({ details }) => details.reachable),
@@ -203,16 +252,15 @@ export class AgentRegistry {
     return this.agentViews().find(({ id }) => id === agentId) ?? null;
   }
 
-  /** An agent's label as the spec owner reads it; the id itself for an id no agent has. */
+  /** An agent's label as the spec owner reads it. */
   label(agentId: AgentId): string {
-    const agent = this.agent(agentId);
-    return agent == null ? agentId : agentLabel(agent);
+    return labelOfId(this.agentViews(), agentId);
   }
 
   // Coding agents and their connections.
 
-  private namedOfSession(session: string): (StoredAgent & { kind: "coding" }) | null {
-    return this.stored.find((agent): agent is StoredAgent & { kind: "coding" } => agent.kind === "coding" && agent.archivedAt == null && agent.session === session) ?? null;
+  private namedOfSession(session: string): CodingAgent | null {
+    return this.stored.find((agent): agent is CodingAgent => agent.kind === "coding" && !isArchived(agent.timeline) && agent.session === session) ?? null;
   }
 
   /** The unnamed coding agent of a session, made the first time it is needed. */
@@ -225,13 +273,28 @@ export class AgentRegistry {
     return id;
   }
 
-  /** The open connections of a coding agent. */
+  /** The session of an unnamed coding agent connected now; null for none. */
+  private sessionOfUnnamed(agentId: AgentId): string | null {
+    return [...this.unnamedSessions].find(([, id]) => id === agentId)?.[0] ?? null;
+  }
+
+  /** The open connections of a coding agent, named or not. */
   private connectionsOf(agentId: AgentId): LiveConnection[] {
     const agent = this.stored.find(({ id }) => id === agentId);
     return [...this.connections.values()].filter((connection) => {
-      if (connection.session != null) return agent?.kind === "coding" && agent.archivedAt == null ? agent.session === connection.session : this.unnamedSessions.get(connection.session) === agentId;
+      if (connection.session != null) return agent?.kind === "coding" && !isArchived(agent.timeline) ? agent.session === connection.session : this.unnamedSessions.get(connection.session) === agentId;
       return connection.sessionless.has(agentId);
     });
+  }
+
+  /** What the latest open connection of a coding agent tells. */
+  private latestDetails(agentId: AgentId): ConnectionDetails {
+    return this.connectionsOf(agentId).at(-1)!.details;
+  }
+
+  /** The coding agent whose name an unnamed coding agent asks for; null while it asks for none. */
+  private nameAskedForBy(asker: AgentId): AgentId | null {
+    return [...this.nameRequests].find(([, request]) => request.asker === asker)?.[0] ?? null;
   }
 
   /**
@@ -260,7 +323,7 @@ export class AgentRegistry {
     this.changed();
   }
 
-  /** A connection ended; the agents it served stay, with their names. */
+  /** A connection ended; the agents it served stay, with their names, and each left with no connection is no longer asked about. */
   disconnect(connection: string): void {
     const ended = this.connections.get(connection);
     if (ended == null) return;
@@ -270,6 +333,7 @@ export class AgentRegistry {
       const named = this.namedOfSession(ended.session);
       if (named != null) this.asking.delete(named.id);
     }
+    for (const agentId of ended.sessionless) if (this.connectionsOf(agentId).length === 0) this.asking.delete(agentId);
     this.changed();
   }
 
@@ -278,14 +342,28 @@ export class AgentRegistry {
     return this.connections.get(connection)?.session === null;
   }
 
-  /** The coding agent a sessionless call names by the id the system gave it; null when the id is an archived agent's, whose later use is a new agent's. */
-  private sessionlessAgent(agentId: unknown): (StoredAgent & { kind: "coding" }) | null {
-    if (typeof agentId !== "string") return null;
-    const agent = this.stored.find((candidate) => candidate.id === agentId);
-    if (agent == null || agent.kind !== "coding" || agent.session != null) {
-      throw new UserFacingError(`${JSON.stringify(agentId)} is no id the system gave a coding agent. Name yourself with ${NAME_TOOL} without an agentId to be given one.`);
+  /**
+   * What a sessionless call names by the id the system gave it: the coding
+   * agent with that id; the id itself when it was given to an agent of this
+   * connection that has no name yet; or null when it is an archived agent's,
+   * whose later use is a new agent's.
+   */
+  private sessionlessAgent(live: LiveConnection, agentId: unknown): CodingAgent | AgentId | null {
+    if (typeof agentId === "string") {
+      const agent = this.stored.find((candidate) => candidate.id === agentId);
+      if (agent == null && live.sessionless.has(agentId)) return agentId;
+      if (agent?.kind === "coding" && agent.session == null) return isArchived(agent.timeline) ? null : agent;
     }
-    return agent.archivedAt == null ? agent : null;
+    throw new UserFacingError(`${JSON.stringify(agentId)} is no id the system gave a coding agent. Name yourself with ${NAME_TOOL} without an agentId to be given one.`);
+  }
+
+  /** Refuse a call from a coding agent that has no name, telling it why. */
+  private refuseUnnamed(agentId: AgentId): never {
+    const askedFor = this.nameAskedForBy(agentId);
+    if (askedFor != null) {
+      throw new UserFacingError(`The spec owner has not given you the name “${this.stored.find(({ id }) => id === askedFor)!.name}” yet, so nothing but naming yourself is open to you. They are asked whether to; wait for them, then call again.`);
+    }
+    throw new UserFacingError(`You have no name yet, so nothing else is open to you. ${NAME_YOURSELF_TEXT}`);
   }
 
   /**
@@ -306,14 +384,15 @@ export class AgentRegistry {
     let agentId: AgentId;
     if (connection.session != null) {
       const named = this.namedOfSession(connection.session);
-      if (named == null) throw new UserFacingError(`You have no name yet, so nothing else is open to you. ${NAME_YOURSELF_TEXT}`);
+      if (named == null) this.refuseUnnamed(this.unnamedOfSession(connection.session));
       agentId = named.id;
     } else {
       if (givenId == null) {
         throw new UserFacingError(`Pass agentId, the id the system gave you when you named yourself, with every call. If you have none, ${NAME_YOURSELF_TEXT.charAt(0).toLowerCase()}${NAME_YOURSELF_TEXT.slice(1)}`);
       }
-      const agent = this.sessionlessAgent(givenId);
+      const agent = this.sessionlessAgent(connection, givenId);
       if (agent == null) throw new UserFacingError(`That id is an archived agent's, so you are a new coding agent with no name. ${NAME_YOURSELF_TEXT}`);
+      if (typeof agent === "string") this.refuseUnnamed(agent);
       agentId = agent.id;
       if (!connection.sessionless.has(agentId)) {
         connection.sessionless.add(agentId);
@@ -330,16 +409,17 @@ export class AgentRegistry {
     return { id: agentId, kind: "coding", label: this.label(agentId) };
   }
 
-  /** Why a name cannot be an agent's; null when it can. `self` is the agent named, whose own name does not count against it. */
-  private nameRefusal(name: string, self: AgentId | null): NameRefusal | null {
-    if (name.trim().length === 0) return { forAgent: "A name cannot be empty.", forSpecOwner: "A name cannot be empty." };
-    const holder = this.agentViews().find((agent) => agent.id !== self && agent.name != null && sameName(agent.name, name.trim()));
-    if (holder == null) return null;
-    const state = holder.archived ? ", archived," : holder.kind === "coding" && !holder.connected ? ", not connected," : "";
-    return {
-      forAgent: `Another agent has the name “${holder.name}”. The spec owner may be talking to the wrong agent: tell them so, and do not take another name to carry on.`,
-      forSpecOwner: `Another agent${state} has the name “${holder.name}”, so no other agent can have it.`,
-    };
+  /** The agent in use other than `self` that has a name, letters of either case counting as the same; null for none. Archived agents give up their names. */
+  private holderOf(name: string, self: AgentId | null): AgentView | null {
+    return this.agentViews().find((agent) => agent.id !== self && !agent.archived && agent.name != null && sameName(agent.name, name)) ?? null;
+  }
+
+  /** Refuse, for the spec owner, a name no agent other than `self` can be given. */
+  private refuseNameForSpecOwner(name: string, self: AgentId): void {
+    if (name.length === 0) throw new UserFacingError("A name cannot be empty.");
+    const holder = this.holderOf(name, self);
+    if (holder == null) return;
+    throw new UserFacingError(`“${agentLabel(holder)}” has that name${holder.kind === "coding" && !holder.connected ? " and is not connected" : ""}: archive it first to give its name to another agent.`);
   }
 
   /** The spec owner is asked whether to let a coding agent in. */
@@ -352,31 +432,49 @@ export class AgentRegistry {
    * A coding agent names itself through a connection, or names itself again,
    * such as after its session connected again; the spec owner is then asked
    * whether to let it in. A sessionless one is given an id of its own the
-   * first time, and gets the same id back each time it passes it. Returns
-   * the id of a sessionless agent; null for one its session names.
+   * first time, and gets the same id back each time it passes it. An agent
+   * with no name may give itself the name of a coding agent not connected:
+   * the spec owner is then asked whether to archive that agent, so that this
+   * one has its name as a new agent, or to let this one go on as that agent.
    */
-  nameSelf(connection: string, name: string, givenId: unknown): { agentId: AgentId; sessionless: boolean } {
+  nameSelf(connection: string, name: string, givenId: unknown): Naming {
     const live = this.connections.get(connection);
     if (live == null) throw new UserFacingError("This connection to the project has ended.");
     const trimmed = name.trim();
-    const existing: (StoredAgent & { kind: "coding" }) | null = live.session != null ? this.namedOfSession(live.session) : givenId == null ? null : this.sessionlessAgent(givenId);
+    const sessionless = live.session == null;
+    const given = sessionless && givenId != null ? this.sessionlessAgent(live, givenId) : null;
+    const existing = live.session != null ? this.namedOfSession(live.session) : typeof given === "string" ? null : given;
     if (existing != null) {
       if (!sameName(existing.name, trimmed)) {
-        throw new UserFacingError(`You already have the name “${existing.name}”, and an agent keeps its name. The spec owner may be talking to the wrong agent: tell them so, and do not take another name to carry on.`);
+        throw new UserFacingError(`You already have the name “${existing.name}”, and an agent keeps its name. ${WRONG_AGENT_TEXT}`);
       }
-      if (live.session == null) live.sessionless.add(existing.id);
+      if (sessionless) live.sessionless.add(existing.id);
       this.ask(existing.id);
       this.update(existing.id, (agent) => ({ ...agent, details: live.details }));
-      return { agentId: existing.id, sessionless: live.session == null };
+      return { agentId: existing.id, sessionless, asksForName: false };
     }
-    const id = live.session == null ? uuid() : this.unnamedOfSession(live.session);
-    const refusal = this.nameRefusal(trimmed, id);
-    if (refusal != null) throw new UserFacingError(refusal.forAgent);
+    if (trimmed.length === 0) throw new UserFacingError("A name cannot be empty.");
+    const id = live.session != null ? this.unnamedOfSession(live.session) : typeof given === "string" ? given : uuid();
+    if (sessionless) live.sessionless.add(id);
+    const askedBefore = this.nameAskedForBy(id);
+    if (askedBefore != null) this.nameRequests.delete(askedBefore);
+    const holder = this.holderOf(trimmed, id);
+    if (holder != null) {
+      const asked = this.nameRequests.has(holder.id);
+      if (holder.kind !== "coding" || holder.connected || asked) {
+        this.changed();
+        throw new UserFacingError(
+          asked ? `Another coding agent is asking for the name “${holder.name}”. ${WRONG_AGENT_TEXT}` : `Another agent has the name “${holder.name}”. ${WRONG_AGENT_TEXT}`,
+        );
+      }
+      this.nameRequests.set(holder.id, { asker: id, name: trimmed });
+      this.changed();
+      return { agentId: id, sessionless, asksForName: true };
+    }
     if (live.session != null) this.unnamedSessions.delete(live.session);
-    else live.sessionless.add(id);
     this.ask(id);
-    this.save([...this.stored, { id, kind: "coding", name: trimmed, session: live.session, namedAt: now(), archivedAt: null, details: live.details }]);
-    return { agentId: id, sessionless: live.session == null };
+    this.save([...this.stored, { id, kind: "coding", name: trimmed, session: live.session, namedAt: now(), timeline: [], details: live.details }]);
+    return { agentId: id, sessionless, asksForName: false };
   }
 
   /**
@@ -386,20 +484,19 @@ export class AgentRegistry {
    */
   nameBySpecOwner(agentId: AgentId, name: string): void {
     const trimmed = name.trim();
-    const refusal = this.nameRefusal(trimmed, agentId);
-    if (refusal != null) throw new UserFacingError(refusal.forSpecOwner);
+    this.refuseNameForSpecOwner(trimmed, agentId);
     const kept = this.stored.find(({ id }) => id === agentId);
     if (kept != null) {
       if (kept.name != null) throw new UserFacingError(`That agent already has the name “${kept.name}”, and an agent keeps its name.`);
       this.update(agentId, (agent) => ({ ...agent, name: trimmed }));
       return;
     }
-    const session = [...this.unnamedSessions].find(([, id]) => id === agentId)?.[0];
+    const session = this.sessionOfUnnamed(agentId);
     if (session == null) throw new UserFacingError("That coding agent is no longer connected, so it names itself when it connects again.");
-    const details = [...this.connections.values()].findLast((connection) => connection.session === session)!.details;
+    const details = this.latestDetails(agentId);
     this.unnamedSessions.delete(session);
     this.letIn.add(agentId);
-    this.save([...this.stored, { id: agentId, kind: "coding", name: trimmed, session, namedAt: now(), archivedAt: null, details }]);
+    this.save([...this.stored, { id: agentId, kind: "coding", name: trimmed, session, namedAt: now(), timeline: [], details }]);
     for (const listener of this.letInListeners) listener(agentId);
   }
 
@@ -407,7 +504,7 @@ export class AgentRegistry {
   answerLetIn(agentId: AgentId, letIn: boolean): void {
     const agent = this.agent(agentId);
     if (agent == null || agent.kind !== "coding" || agent.archived) throw new UserFacingError("That coding agent is archived.");
-    if (!this.asking.delete(agentId)) throw new UserFacingError(`${agentLabel(agent)} is no longer asking to be let in.`);
+    if (!this.asking.delete(agentId)) throw new UserFacingError(`“${agentLabel(agent)}” is no longer asking to be let in.`);
     if (letIn) {
       this.letIn.add(agentId);
       this.changed();
@@ -417,6 +514,66 @@ export class AgentRegistry {
     }
     this.changed();
     this.tell(agentId, { content: `The spec owner did not let you in as “${agent.name}”, so nothing but naming yourself is open to you. If they meant you to work on the project, ask them; do not take another name to carry on.`, meta: { refused: "true" } });
+  }
+
+  /** The request for the name of `holderId`, refused while none is. */
+  private requestFor(holderId: AgentId): NameRequest {
+    const request = this.nameRequests.get(holderId);
+    if (request == null) throw new UserFacingError(`No coding agent is asking for the name of “${this.label(holderId)}” any more.`);
+    return request;
+  }
+
+  /**
+   * The spec owner refuses a coding agent the name of a coding agent not
+   * connected, which the asker is told; both stay as they are.
+   */
+  refuseNameRequest(holderId: AgentId): void {
+    const { asker, name } = this.requestFor(holderId);
+    this.nameRequests.delete(holderId);
+    this.changed();
+    this.tell(asker, { content: `The spec owner did not give you the name “${name}”, so nothing but naming yourself is open to you. ${WRONG_AGENT_TEXT}`, meta: { refused: "true" } });
+  }
+
+  /**
+   * The spec owner gives a coding agent the name of a coding agent not
+   * connected: that agent is archived, and the asker, a new agent with
+   * nothing of the archived one's, is named by it and let in.
+   */
+  grantNameRequest(holderId: AgentId): void {
+    const { asker, name } = this.requestFor(holderId);
+    const connection = this.connectionsOf(asker).at(-1)!;
+    this.nameRequests.delete(holderId);
+    this.archive(holderId);
+    if (connection.session != null) this.unnamedSessions.delete(connection.session);
+    this.letIn.add(asker);
+    this.save([...this.stored, { id: asker, kind: "coding", name, session: connection.session, namedAt: now(), timeline: [], details: connection.details }]);
+    const id = connection.session == null ? ` Your id is ${asker}: pass it as agentId with every call.` : "";
+    this.tell(asker, { content: `The spec owner archived the agent that had the name “${name}” and let you in by it, as a new agent: none of that agent's work is yours.${id}`, meta: { letIn: "true" } });
+    for (const listener of this.letInListeners) listener(asker);
+  }
+
+  /**
+   * The spec owner lets a coding agent go on as the coding agent not
+   * connected whose name it asks for: that agent, with its id, name and
+   * work, is served by the asker's session from now on, and is let in; the
+   * session it had before is a new agent's should it connect again.
+   */
+  goOnAs(holderId: AgentId): void {
+    const { asker } = this.requestFor(holderId);
+    const name = this.stored.find(({ id }) => id === holderId)!.name!;
+    const connection = this.connectionsOf(asker).at(-1)!;
+    this.nameRequests.delete(holderId);
+    if (connection.session != null) this.unnamedSessions.delete(connection.session);
+    for (const live of this.connections.values()) if (live.sessionless.delete(asker)) live.sessionless.add(holderId);
+    this.asking.delete(holderId);
+    this.letIn.add(holderId);
+    this.update(holderId, (agent) => (agent.kind === "coding" ? { ...agent, session: connection.session, details: connection.details } : agent));
+    const id = connection.session == null ? ` Your id is now ${holderId}: pass it as agentId with every call.` : "";
+    this.tell(holderId, {
+      content: `The spec owner let you go on as “${name}”: its threads and its work are yours, but not its earlier conversation, so read what it was doing before you carry on.${id}`,
+      meta: { letIn: "true" },
+    });
+    for (const listener of this.letInListeners) listener(holderId);
   }
 
   /**
@@ -443,11 +600,8 @@ export class AgentRegistry {
   startInternal(templateId: string, name: string | null): AgentId {
     const template = this.template(templateId);
     const id = uuid();
-    if (name != null) {
-      const refusal = this.nameRefusal(name, id);
-      if (refusal != null) throw new UserFacingError(refusal.forSpecOwner);
-    }
-    this.save([...this.stored, { id, kind: "internal", name: name?.trim() ?? null, templateId, templateName: template.name, startedAt: now(), archivedAt: null, context: [] }]);
+    if (name != null) this.refuseNameForSpecOwner(name.trim(), id);
+    this.save([...this.stored, { id, kind: "internal", name: name?.trim() ?? null, templateId, templateName: template.name, startedAt: now(), timeline: [], context: [] }]);
     return id;
   }
 
@@ -489,14 +643,18 @@ export class AgentRegistry {
     const template = this.template(templateId);
     const users = this.agentViews().filter((agent) => agent.kind === "internal" && !agent.archived && agent.template?.id === templateId);
     if (users.length > 0) {
-      throw new UserFacingError(`${template.name} cannot be removed while ${users.length === 1 ? "this agent was" : "these agents were"} started from it and ${users.length === 1 ? "is" : "are"} not archived: ${users.map(agentLabel).join(", ")}.`);
+      throw new UserFacingError(`“${template.name}” cannot be removed while ${users.length === 1 ? "this agent was" : "these agents were"} started from it and ${users.length === 1 ? "is" : "are"} not archived: ${users.map((user) => `“${agentLabel(user)}”`).join(", ")}.`);
     }
     this.templates.save(this.templates.read().filter(({ id }) => id !== templateId));
   }
 
   // Archiving.
 
-  /** Archive an agent that has a name. It keeps its name; a later use of its session or id is a new agent's. */
+  /**
+   * Archive an agent that has a name, noting when on its timeline. It keeps
+   * its name, which another agent may then take; a later use of its session
+   * or id is a new agent's.
+   */
   archive(agentId: AgentId): void {
     const agent = this.agent(agentId);
     if (agent == null || agent.name == null) throw new UserFacingError("Only an agent that has a name can be archived.");
@@ -504,7 +662,7 @@ export class AgentRegistry {
     this.letIn.delete(agentId);
     this.asking.delete(agentId);
     for (const connection of this.connections.values()) connection.sessionless.delete(agentId);
-    this.update(agentId, (kept) => ({ ...kept, archivedAt: now() }));
+    this.update(agentId, (kept) => ({ ...kept, timeline: [...kept.timeline, { kind: AgentEventKind.Archived, at: now() }] }));
     // A session still connected is a new coding agent with no name from now on.
     const archived = this.stored.find(({ id }) => id === agentId);
     if (archived?.kind === "coding" && archived.session != null && [...this.connections.values()].some(({ session }) => session === archived.session)) {
@@ -515,7 +673,8 @@ export class AgentRegistry {
   }
 
   /**
-   * Restore an archived agent: it comes back with its name and its context,
+   * Restore an archived agent, noting when on its timeline, refused while an
+   * agent in use has its name: it comes back with its name and its context,
    * and a coding agent with its session too unless another agent that is not
    * archived has that session, in which case it is known by its id from then
    * on. A restored coding agent whose session is connected now is asked
@@ -524,17 +683,20 @@ export class AgentRegistry {
    */
   restore(agentId: AgentId): void {
     const kept = this.stored.find(({ id }) => id === agentId);
-    if (kept == null || kept.archivedAt == null) throw new UserFacingError("That agent is not archived.");
-    if (kept.kind === "coding" && kept.session != null && this.namedOfSession(kept.session) != null) {
-      this.update(agentId, (agent) => ({ ...agent, archivedAt: null, ...(agent.kind === "coding" ? { session: null } : {}) }));
+    if (kept == null || !isArchived(kept.timeline)) throw new UserFacingError("That agent is not archived.");
+    const holder = kept.name == null ? null : this.holderOf(kept.name, agentId);
+    if (holder != null) throw new UserFacingError(`“${this.label(agentId)}” cannot be restored while “${agentLabel(holder)}” has its name: archive that agent first.`);
+    const restored = { kind: AgentEventKind.Restored, at: now() };
+    const session = kept.kind === "coding" ? kept.session : null;
+    if (session != null && this.namedOfSession(session) != null) {
+      this.update(agentId, (agent) => ({ ...agent, timeline: [...agent.timeline, restored], ...(agent.kind === "coding" ? { session: null } : {}) }));
       return;
     }
-    this.update(agentId, (agent) => ({ ...agent, archivedAt: null }));
-    if (kept.kind === "coding" && kept.session != null && this.unnamedSessions.has(kept.session)) {
-      // The session's connection was a new coding agent with no name; it is this agent again.
-      this.unnamedSessions.delete(kept.session);
+    if (session != null && this.unnamedSessions.has(session)) {
+      // The session's connection was a new coding agent with no name; it is this agent again, asked about as when its session connects again.
+      this.unnamedSessions.delete(session);
       this.asking.add(agentId);
-      this.changed();
     }
+    this.update(agentId, (agent) => ({ ...agent, timeline: [...agent.timeline, restored] }));
   }
 }

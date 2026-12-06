@@ -5,7 +5,7 @@ import { observer } from "mobx-react-lite";
 import { useCallback, useMemo, useState } from "react";
 
 import { ActionTooltip } from "actions/ActionHint";
-import { labelOfName } from "agents";
+import { labelOfId } from "agents";
 import { useAgents } from "agents/ui";
 import { notify } from "components/notices";
 import { isEditableTarget, isOverlayTarget, type ShortcutBinding, useShortcut } from "hooks/shortcuts";
@@ -70,7 +70,7 @@ const AttentionOffers = observer(function AttentionOffers() {
           <PointerOffer
             key={offer.id}
             text={offer.text}
-            from={labelOfName(agents, offer.from)}
+            from={labelOfId(agents, offer.from)}
             units={offer.places.map(placeLabel)}
             index={indexOf(offer)}
             onGo={() => take(offer)}

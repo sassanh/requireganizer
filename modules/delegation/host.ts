@@ -7,7 +7,7 @@ import type { ProjectState } from "storage";
 import type { Store } from "store";
 import { type ItemChange, parseUnitId, revisionOf } from "workflow";
 
-import { asksAnnotation, choicesOf, findingsOf, notedUnitId, proposalOf, replyAgent } from "./annotations";
+import { asksAnnotation, choicesOf, findingsOf, notedUnitId, proposalOf } from "./annotations";
 import { type TakeContext, whyCannotTake } from "./availability";
 import { type ConfirmationNote, ConfirmationNeededError, Desk, type SpecOwnerAction, type WaitingThreadState } from "./desk";
 import { FINGERPRINT_RULE } from "./interface/fingerprintIndex";
@@ -58,10 +58,8 @@ export interface ReplyPlace {
   scopeId: string;
   threadId: string;
   messageId: string;
-  /** The agent that gave it; null for a reply Delegation did not annotate. */
-  agentId: AgentId | null;
-  /** The name the reply was written with. */
-  writtenBy: string;
+  /** The agent that gave it. */
+  agentId: AgentId;
   at: string | null;
 }
 
@@ -226,7 +224,7 @@ export class DelegationHost {
         const work = this.work(await this.openProject(), agent);
         const makes = agentToolChange(name, work);
         const run = () => callAgentTool(name, args, work, agent);
-        return makes == null ? session.read(run) : session.change(makes, run, { agent: agent.label });
+        return makes == null ? session.read(run) : session.change(makes, run, { agentId: agent.id });
       },
       instructions: workInstructions,
     });
@@ -252,7 +250,7 @@ export class DelegationHost {
     this.api = {
       assignThread: (key, target, confirmed = []) => {
         const waiting = desk.waitingThread(key);
-        if (waiting.holder != null) throw new UserFacingError(`${this.labelOf(waiting.holder.agentId)} has that thread. Stop it first.`);
+        if (waiting.holder != null) throw new UserFacingError(`“${this.labelOf(waiting.holder.agentId)}” has that thread. Stop it first.`);
         const agentId = this.requireTarget(target, waiting.scopeId, waiting.register, { scopeId: waiting.scopeId, threadId: waiting.thread.id });
         if (agentId != null) this.stop(desk.check({ kind: "assign", key, agentId }, confirmed, this.labelOf));
         this.assign(key, target);
@@ -308,7 +306,7 @@ export class DelegationHost {
     const agent = this.agents.registry.agent(target.agent);
     if (agent == null) throw new UserFacingError("That agent is no longer there.");
     const why = whyCannotTake(agent, this.takeContext(scopeId, register, thread));
-    if (why != null) throw new UserFacingError(`${this.labelOf(agent.id)} cannot take this thread. ${why}`);
+    if (why != null) throw new UserFacingError(`“${this.labelOf(agent.id)}” cannot take this thread. ${why}`);
     return agent.id;
   }
 
@@ -366,7 +364,7 @@ export class DelegationHost {
     const said: Record<typeof why, string> = {
       assigned: prompt,
       continue: `The spec owner asks you to continue your work on a thread assigned to you: ${summary}. ${prompt}`,
-      message: `${by == null ? "The spec owner" : this.labelOf(by)} added a message to a thread assigned to you: ${summary}. Read it with get_thread before you go on.`,
+      message: `${by == null ? "The spec owner" : `“${this.labelOf(by)}”`} added a message to a thread assigned to you: ${summary}. Read it with get_thread before you go on.`,
       "let in": `You have a thread assigned to you: ${summary}. ${prompt}`,
     };
     if (agent.kind === "internal") {
@@ -578,8 +576,7 @@ export class DelegationHost {
       for (const thread of openScope.store.threads) {
         for (const message of thread.messages) {
           if (message.author.kind !== "agent") continue;
-          const agentId = replyAgent(message);
-          const place: ReplyPlace = { scopeId: openScope.id, threadId: thread.id, messageId: message.id, agentId, writtenBy: message.author.name, at: message.at };
+          const place: ReplyPlace = { scopeId: openScope.id, threadId: thread.id, messageId: message.id, agentId: message.author.agentId, at: message.at };
           const noted = [
             ...findingsOf(message).map(({ rule, how, ...unit }) => ({ unit, note: { kind: "finding", rule, how } as const })),
             ...choicesOf(message).map(({ choice, ...unit }) => ({ unit, note: { kind: "choice", choice } as const })),
@@ -641,7 +638,7 @@ export class DelegationHost {
       ...this.toolSet(),
       shownId: snapshot.shownId,
       labelOf: this.labelOf,
-      pointOut: (places, text) => this.session.pointOut(places, text, agent.label),
+      pointOut: (places, text) => this.session.pointOut(places, text, agent.id),
     };
   }
 

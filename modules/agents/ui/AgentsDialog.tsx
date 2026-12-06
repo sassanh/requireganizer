@@ -32,7 +32,7 @@ import { getUserFacingErrorMessage } from "lib/errors";
 
 import type { ConnectionDetails } from "../record";
 import type { TemplateDraft, TemplateView } from "../templates";
-import { agentLabel, type AgentView } from "../view";
+import { agentLabel, type AgentView, eventLabel } from "../view";
 import { useAgents } from "./context";
 import ContextDialog from "./ContextDialog";
 
@@ -61,8 +61,9 @@ function findingId(agent: AgentView): { label: string; value: string } | null {
 }
 
 /**
- * An info icon on a coding agent that opens, on click, what finds it again,
- * with a way to copy it, and what its connection tells, one fact per line.
+ * An info icon on an agent that opens, on click, for a coding agent what
+ * finds it again, with a way to copy it, and what its connection tells, one
+ * fact per line; and for any agent each time it was archived or restored.
  */
 function DetailsInfo({ agent }: { agent: AgentView }) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
@@ -74,12 +75,12 @@ function DetailsInfo({ agent }: { agent: AgentView }) {
     );
   return (
     <>
-      <IconButton size="small" aria-label={`About ${agentLabel(agent)}`} aria-expanded={anchor != null} onClick={(event) => setAnchor(event.currentTarget)}>
+      <IconButton size="small" aria-label={`About “${agentLabel(agent)}”`} aria-expanded={anchor != null} onClick={(event) => setAnchor(event.currentTarget)}>
         <InfoOutlined fontSize="small" />
       </IconButton>
       <Popover open={anchor != null} anchorEl={anchor} onClose={() => setAnchor(null)} anchorOrigin={{ vertical: "bottom", horizontal: "right" }} transformOrigin={{ vertical: "top", horizontal: "right" }}>
         <Stack spacing={1} sx={{ p: 1.5, maxWidth: 380 }}>
-          {found == null ? (
+          {agent.kind === "internal" ? null : found == null ? (
             <Typography variant="body2" color="text.secondary">
               This computer has not kept its session.
             </Typography>
@@ -100,13 +101,29 @@ function DetailsInfo({ agent }: { agent: AgentView }) {
               </Stack>
             </Stack>
           )}
-          <Stack component="ul" sx={{ m: 0, pl: 2 }}>
-            {detailLines(agent.details).map((line) => (
-              <Typography key={line} component="li" variant="body2">
-                {line}
+          {agent.kind === "coding" && (
+            <Stack component="ul" sx={{ m: 0, pl: 2 }}>
+              {detailLines(agent.details).map((line) => (
+                <Typography key={line} component="li" variant="body2">
+                  {line}
+                </Typography>
+              ))}
+            </Stack>
+          )}
+          {agent.timeline.length > 0 && (
+            <Stack>
+              <Typography variant="caption" color="text.secondary">
+                Timeline
               </Typography>
-            ))}
-          </Stack>
+              <Stack component="ol" sx={{ m: 0, pl: 2 }}>
+                {agent.timeline.map((event) => (
+                  <Typography key={`${event.kind} ${event.at}`} component="li" variant="body2" sx={{ "&::first-letter": { textTransform: "uppercase" } }}>
+                    {eventLabel(event)}
+                  </Typography>
+                ))}
+              </Stack>
+            </Stack>
+          )}
         </Stack>
       </Popover>
     </>
@@ -210,6 +227,7 @@ function AgentCard({ agent, onProblem }: { agent: AgentView; onProblem: (problem
         </Typography>
         <Typography variant="caption" color="text.secondary" noWrap>
           {agent.kind === "internal" ? `Internal agent · ${agent.template?.name ?? "no template"}` : "Coding agent"}
+          {agent.timeline.length > 0 && ` · ${eventLabel(agent.timeline.at(-1)!)}`}
         </Typography>
       </Stack>
       {canLetIn && (
@@ -219,15 +237,15 @@ function AgentCard({ agent, onProblem }: { agent: AgentView; onProblem: (problem
       )}
       {agent.name == null && <NameButton agent={agent} />}
       <Stack direction="row" sx={{ flexShrink: 0 }}>
-        {agent.kind === "coding" && <DetailsInfo agent={agent} />}
+        {(agent.kind === "coding" || agent.timeline.length > 0) && <DetailsInfo agent={agent} />}
         {agent.kind === "internal" && (
           <Button size="small" onClick={() => setShowingContext(true)}>
             Context
           </Button>
         )}
         {agent.name != null && (
-          <Tooltip title={`Archive ${agent.name}`}>
-            <IconButton size="small" aria-label={`Archive ${agent.name}`} onClick={() => client.archiveAgent(agent.id).then(() => onProblem(null), (error: unknown) => onProblem(errorText(error)))}>
+          <Tooltip title={`Archive “${agent.name}”`}>
+            <IconButton size="small" aria-label={`Archive “${agent.name}”`} onClick={() => client.archiveAgent(agent.id).then(() => onProblem(null), (error: unknown) => onProblem(errorText(error)))}>
               <ArchiveOutlined fontSize="small" />
             </IconButton>
           </Tooltip>
@@ -341,10 +359,10 @@ function TemplateList() {
             disableGutters
             secondaryAction={
               <>
-                <IconButton size="small" aria-label={`Change ${template.name}`} onClick={() => setEditing(template)}>
+                <IconButton size="small" aria-label={`Change “${template.name}”`} onClick={() => setEditing(template)}>
                   <Edit fontSize="small" />
                 </IconButton>
-                <IconButton size="small" aria-label={`Remove ${template.name}`} onClick={() => client.removeTemplate(template.id).then(() => setProblem(null), (error: unknown) => setProblem(errorText(error)))}>
+                <IconButton size="small" aria-label={`Remove “${template.name}”`} onClick={() => client.removeTemplate(template.id).then(() => setProblem(null), (error: unknown) => setProblem(errorText(error)))}>
                   <Delete fontSize="small" />
                 </IconButton>
               </>
@@ -388,14 +406,17 @@ function ArchivedAgents({ onProblem }: { onProblem: (problem: string | null) => 
               key={agent.id}
               disableGutters
               secondaryAction={
-                <Tooltip title={`Restore ${agent.name}`}>
-                  <IconButton size="small" aria-label={`Restore ${agent.name}`} onClick={() => client.restoreAgent(agent.id).then(() => onProblem(null), (error: unknown) => onProblem(errorText(error)))}>
-                    <Unarchive fontSize="small" />
-                  </IconButton>
-                </Tooltip>
+                <Stack direction="row">
+                  <DetailsInfo agent={agent} />
+                  <Tooltip title={`Restore “${agentLabel(agent)}”`}>
+                    <IconButton size="small" aria-label={`Restore “${agentLabel(agent)}”`} onClick={() => client.restoreAgent(agent.id).then(() => onProblem(null), (error: unknown) => onProblem(errorText(error)))}>
+                      <Unarchive fontSize="small" />
+                    </IconButton>
+                  </Tooltip>
+                </Stack>
               }
             >
-              <ListItemText primary={agent.name} secondary={agent.kind === "internal" ? `Internal agent · ${agent.template?.name}` : "Coding agent"} />
+              <ListItemText primary={agent.name} secondary={`${agent.kind === "internal" ? `Internal agent · ${agent.template?.name}` : "Coding agent"} · ${eventLabel(agent.timeline.at(-1)!)}`} />
             </ListItem>
           ))}
         </List>

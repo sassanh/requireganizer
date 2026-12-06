@@ -17,7 +17,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { ActionTooltip } from "actions/ActionHint";
 import { redoAlternateShortcut, redoShortcut, stepsShortcut, undoShortcut } from "actions/actions";
-import { labelOfName } from "agents";
+import { labelOfId } from "agents";
 import { useAgents } from "agents/ui";
 import { notify } from "components/notices";
 import type { FocusPlace, ListedStep, ListedSteps, StepListTarget, StepPlace } from "history";
@@ -147,7 +147,7 @@ function HistoryPanel({ onClose }: { onClose: () => void }) {
             <ListItem key={step.id} sx={{ display: "block", px: 2, opacity: ledToNow ? 1 : 0.6 }}>
               <ListedStateHead label={step.description ?? capitalized(step.kind)} place={step.place} target={{ kind: "step", id: step.id }} onPreview={onClose} />
               <Typography variant="caption" sx={{ display: "block", color: "text.secondary" }}>
-                {step.by.kind === "agent" ? labelOfName(agents, step.by.name) : "You"}, {new Date(step.at).toLocaleString()}
+                {step.by.kind === "agent" ? labelOfId(agents, step.by.agentId) : "You"}, {new Date(step.at).toLocaleString()}
               </Typography>
               {step.change != null && <DifferenceList difference={step.change} withModules={modulesEnabled} reading="step" />}
             </ListItem>

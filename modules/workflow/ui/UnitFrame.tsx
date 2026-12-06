@@ -13,17 +13,18 @@ import { NOT_APPROVED_REASON_LABELS, type NotApprovedReason } from "../units";
 import { useWorkflowView } from "./context";
 import { FRAME_PLACEHOLDER_HEIGHT, useFrameContentShown } from "./frameSchedule";
 import { SIGNATURE_STATE_CHIP_VARIANT, SIGNATURE_STATE_EDGE, SIGNATURE_STATE_PALETTE, signatureStateOf } from "./signatureState";
-import { Slot, useWaitsForSpecOwner } from "./slots";
+import { Slot, useAgentLabel, useWaitsForSpecOwner } from "./slots";
 import { THREAD_BUTTON } from "./ThreadView";
 
 /** Who gave a signature and when, and whether it still counts. */
 export function SignatureLine({ signature, counts, what = "Signed" }: { signature: SignatureRecord | null; counts: boolean; what?: string }) {
+  const agentLabel = useAgentLabel();
   if (signature == null) {
     return <Typography variant="caption" color="text.secondary">Never signed</Typography>;
   }
   return (
     <Typography variant="caption" color={counts ? "text.secondary" : "warning.main"}>
-      {what} by {signerLabel(signature.signer)}{signature.set == null ? "" : ` in a set ${signature.set.agent} proposed`}{signature.at == null ? "" : ` on ${new Date(signature.at).toLocaleString()}`}
+      {what} by {signerLabel(signature.signer)}{signature.set == null ? "" : ` in a set “${agentLabel(signature.set.agentId)}” proposed`}{signature.at == null ? "" : ` on ${new Date(signature.at).toLocaleString()}`}
       {counts ? "" : " · no longer counts: what it covered has changed"}
     </Typography>
   );

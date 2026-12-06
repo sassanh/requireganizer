@@ -36,6 +36,18 @@ export interface ContextPart {
   messages: unknown[];
 }
 
+/** What happens to an agent's use: the spec owner archives it or restores it. */
+export enum AgentEventKind {
+  Archived = "archived",
+  Restored = "restored",
+}
+
+/** One archiving or restoring of an agent, and when. */
+export interface AgentEvent {
+  kind: AgentEventKind;
+  at: string;
+}
+
 /** An agent as the project keeps it. A coding agent is kept once it has a name. */
 export type StoredAgent =
   | {
@@ -46,7 +58,8 @@ export type StoredAgent =
       /** The template's name when the agent was started, shown should the template be removed once the agent is archived. */
       templateName: string;
       startedAt: string;
-      archivedAt: string | null;
+      /** Each time it was archived or restored, oldest first. */
+      timeline: AgentEvent[];
       context: ContextPart[];
     }
   | {
@@ -56,10 +69,14 @@ export type StoredAgent =
       /** The hash of the session its coding tool tells; null for a sessionless coding agent, known by its id. */
       session: string | null;
       namedAt: string;
-      archivedAt: string | null;
+      /** Each time it was archived or restored, oldest first. */
+      timeline: AgentEvent[];
       /** What its connection last told of it. */
       details: ConnectionDetails | null;
     };
+
+/** An agent is archived from the time it was last archived until it is restored. */
+export const isArchived = (timeline: readonly AgentEvent[]): boolean => timeline.at(-1)?.kind === AgentEventKind.Archived;
 
 const text = (value: unknown): value is string => typeof value === "string";
 const textOrNull = (value: unknown): value is string | null => value === null || typeof value === "string";
@@ -76,8 +93,22 @@ function partOf(value: unknown): ContextPart | null {
   return { topic: { key: value.topic.key, label: value.topic.label }, from: value.from, until: value.until, messages: value.messages };
 }
 
+function eventOf(value: unknown): AgentEvent | null {
+  if (!isRecord(value) || !text(value.at)) return null;
+  if (value.kind === AgentEventKind.Archived) return { kind: AgentEventKind.Archived, at: value.at };
+  if (value.kind === AgentEventKind.Restored) return { kind: AgentEventKind.Restored, at: value.at };
+  return null;
+}
+
+function timelineOf(value: unknown): AgentEvent[] | null {
+  if (!Array.isArray(value)) return null;
+  const events = value.map(eventOf);
+  return events.every((event) => event != null) ? events : null;
+}
+
 function agentOf(value: unknown): StoredAgent | null {
-  if (!isRecord(value) || !text(value.id) || !textOrNull(value.archivedAt)) return null;
+  const timeline = isRecord(value) ? timelineOf(value.timeline) : null;
+  if (!isRecord(value) || !text(value.id) || timeline == null) return null;
   if (value.kind === "internal") {
     if (!textOrNull(value.name) || !text(value.templateId) || !text(value.templateName) || !text(value.startedAt) || !Array.isArray(value.context)) return null;
     return {
@@ -87,13 +118,13 @@ function agentOf(value: unknown): StoredAgent | null {
       templateId: value.templateId,
       templateName: value.templateName,
       startedAt: value.startedAt,
-      archivedAt: value.archivedAt,
+      timeline,
       context: value.context.flatMap((part) => partOf(part) ?? []),
     };
   }
   if (value.kind === "coding") {
     if (!text(value.name) || !textOrNull(value.session) || !text(value.namedAt)) return null;
-    return { id: value.id, kind: "coding", name: value.name, session: value.session, namedAt: value.namedAt, archivedAt: value.archivedAt, details: detailsOf(value.details) };
+    return { id: value.id, kind: "coding", name: value.name, session: value.session, namedAt: value.namedAt, timeline, details: detailsOf(value.details) };
   }
   return null;
 }

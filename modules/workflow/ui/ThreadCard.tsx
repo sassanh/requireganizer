@@ -105,7 +105,7 @@ const ThreadCard = observer(function ThreadCard({
       )}
       {latest != null && (
         <Typography variant="caption" color="text.secondary" sx={{ mt: "auto" }}>
-          {shown.messages.length} {shown.messages.length === 1 ? "message" : "messages"} · last by {labelOf(latest)}
+          {shown.messages.length} {shown.messages.length === 1 ? "message" : "messages"} · last by {latest.author.kind === "person" ? labelOf(latest) : `“${labelOf(latest)}”`}
           {latest.at == null ? "" : `, ${new Date(latest.at).toLocaleString()}`}
         </Typography>
       )}

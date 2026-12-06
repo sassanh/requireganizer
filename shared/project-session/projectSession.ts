@@ -323,10 +323,10 @@ function offersOf(record: ProjectRecord | null): AttentionOffer[] {
   return parseOffers(record?.offers);
 }
 
-/** Who makes a change: the spec owner, or an agent by its name. */
-export type ChangeAuthor = "spec owner" | { agent: string };
+/** Who makes a change: the spec owner, or an agent by its id. */
+export type ChangeAuthor = "spec owner" | { agentId: string };
 
-/** What an agent pointed the spec owner to within the change running. */
+/** What an agent pointed the spec owner to within the change running, and the agent, by its id. */
 interface Pointed {
   places: PointedPlace[];
   text: string;
@@ -552,7 +552,7 @@ export class ProjectSession {
           this.keeper.record({
             kind,
             description: description ?? this.innerDescription,
-            by: author === "spec owner" ? { kind: "spec owner", movedFocusTo } : { kind: "agent", name: author.agent, pointed: made ? (pointed?.places ?? []) : [] },
+            by: author === "spec owner" ? { kind: "spec owner", movedFocusTo } : { kind: "agent", agentId: author.agentId, pointed: made ? (pointed?.places ?? []) : [] },
             focus,
             before,
             after: address,

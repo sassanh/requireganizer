@@ -7,7 +7,7 @@ import type { AgentId, ContextPart } from "./record";
 import { type AgentCaller, type AgentNotice, AgentRegistry, NAME_TOOL, NAME_YOURSELF_TEXT, type Registration } from "./registry";
 import type { SessionsSource } from "./sessions";
 import { type TemplateDraft, templateProblems, type TemplatesSource } from "./templates";
-import type { AgentsView } from "./view";
+import { type AgentsView, NameRequestAnswer } from "./view";
 
 /** What a project host serves of the Agents module; the project protocol's host API extends it. */
 export interface AgentsHostApi {
@@ -33,6 +33,12 @@ export interface AgentsHostApi {
   restoreAgent(agentId: AgentId): void;
   /** Let a coding agent in, or refuse to. */
   answerLetIn(agentId: AgentId, letIn: boolean): void;
+  /**
+   * Answer a coding agent that asks for the name of a coding agent not
+   * connected; archiving that agent is refused while what the archiving
+   * concerns is not in `confirmed`.
+   */
+  answerNameRequest(holderId: AgentId, answer: NameRequestAnswer, confirmed?: string[]): void;
   /** An internal agent's context, oldest part first. */
   readContext(agentId: AgentId): ContextPart[];
 }
@@ -131,15 +137,31 @@ export class AgentsHost {
       },
       nameAgent: (agentId, name) => registry.nameBySpecOwner(agentId, name),
       archiveAgent: (agentId, confirmed = []) => {
-        const asks: ConfirmationAsk[] = [{ key: `archive:${agentId}`, text: `${registry.label(agentId)} is taken out of use until you restore it: nothing can be assigned to it, and each thread it has is taken from it.` }];
-        for (const guard of this.guards) guard(agentId, confirmed, asks);
-        if (asks.some(({ key }) => !confirmed.includes(key))) throw new UserFacingError(asks.map(({ text }) => text).join(" "));
+        this.checkArchiving(agentId, confirmed);
         registry.archive(agentId);
       },
       restoreAgent: (agentId) => registry.restore(agentId),
       answerLetIn: (agentId, letIn) => registry.answerLetIn(agentId, letIn),
+      answerNameRequest: (holderId, answer, confirmed = []) => {
+        switch (answer) {
+          case NameRequestAnswer.Refuse:
+            return registry.refuseNameRequest(holderId);
+          case NameRequestAnswer.Archive:
+            this.checkArchiving(holderId, confirmed);
+            return registry.grantNameRequest(holderId);
+          case NameRequestAnswer.GoOnAs:
+            return registry.goOnAs(holderId);
+        }
+      },
       readContext: (agentId) => registry.context(agentId),
     };
+  }
+
+  /** Refuse an archiving, asking for a confirmation of what it concerns, while `confirmed` does not name it all. */
+  private checkArchiving(agentId: AgentId, confirmed: readonly string[]): void {
+    const asks: ConfirmationAsk[] = [{ key: `archive:${agentId}`, text: `“${this.registry.label(agentId)}” is taken out of use until you restore it: nothing can be assigned to it, and threads still waiting for its answer come back to you to assign again.` }];
+    for (const guard of this.guards) guard(agentId, confirmed, asks);
+    if (asks.some(({ key }) => !confirmed.includes(key))) throw new UserFacingError(asks.map(({ text }) => text).join(" "));
   }
 
   /** Let a module provide the work agents do through the agent interface. */
@@ -175,7 +197,7 @@ export class AgentsHost {
     const sessionless = this.registry.isSessionless(connection);
     const nameTool: AgentToolDescription = {
       name: NAME_TOOL,
-      description: `Give yourself the name the spec owner assigns you work by. ${NAME_YOURSELF_TEXT} A name is refused when it is empty, when another agent has it, letters of either case counting as the same, even an agent not connected or archived, or when you already have a different name. Each time you name yourself, the spec owner is asked whether to let you in.${sessionless ? " Your coding tool tells the project no session, so the first time you name yourself you are given an id: pass it as agentId here and with every other call." : ""}`,
+      description: `Give yourself the name the spec owner assigns you work by. ${NAME_YOURSELF_TEXT} A name is refused when it is empty, when you already have a different name, or when another agent that is not archived has it, letters of either case counting as the same, unless that agent is a coding agent not connected: then the spec owner is asked whether to archive it and give you its name as a new agent with none of its work, or to let you go on as that agent. Each time you name yourself, the spec owner is asked whether to let you in.${sessionless ? " Your coding tool tells the project no session, so the first time you name yourself you are given an id: pass it as agentId here and with every other call." : ""}`,
       inputSchema: {
         type: "object",
         properties: {
@@ -211,10 +233,11 @@ export class AgentsHost {
       if (!("connection" in caller)) throw new UserFacingError("Only a coding agent names itself.");
       if (typeof args.name !== "string") throw new UserFacingError("name must be a string.");
       const named = this.registry.nameSelf(caller.connection, args.name, args.agentId);
-      const asked = "The spec owner is asked whether to let you in; until they do, nothing else is open to you.";
-      return named.sessionless
-        ? `You are “${args.name.trim()}”, and your id is ${named.agentId}: pass it as agentId with every call. ${asked}`
-        : `You are “${args.name.trim()}”. ${asked}`;
+      const id = named.sessionless ? ` Your id is ${named.agentId}: pass it as agentId with every call.` : "";
+      if (named.asksForName) {
+        return `A coding agent not connected now has the name “${args.name.trim()}”. The spec owner is asked whether to archive it and give you its name as a new agent with none of its work, or to let you go on as that agent; until they answer, nothing else is open to you.${id}`;
+      }
+      return `You are “${args.name.trim()}”.${id} The spec owner is asked whether to let you in; until they do, nothing else is open to you.`;
     }
     const { agentId: givenId, ...rest } = args;
     const sessionless = "connection" in caller && this.registry.isSessionless(caller.connection);

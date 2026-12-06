@@ -31,7 +31,7 @@ import {
   waitsForSpecOwner,
 } from "workflow";
 
-import { type Choice, choicesOf, type Finding, findingsOf, type NotedUnit, notedUnitId, proposalOf, type ProposedUnit, replyAgent, replyAnnotation, threadAsks } from "../annotations";
+import { type Choice, choicesOf, type Finding, findingsOf, type NotedUnit, notedUnitId, proposalOf, type ProposedUnit, replyAnnotation, threadAsks } from "../annotations";
 import type { Desk } from "../desk";
 import type { PointedPlace } from "../pointers";
 import type { ReplyChange } from "../record";
@@ -171,7 +171,7 @@ function versionView(store: Store, fingerprints: FingerprintIndex, kind: string 
 }
 
 /** One item as an agent works with it: its code and fingerprint, state, fields and links, and what changed since it was signed. */
-function itemView(store: Store, fingerprints: FingerprintIndex, id: string): Record<string, unknown> {
+function itemView(store: Store, fingerprints: FingerprintIndex, id: string, labelOf: (agentId: AgentId) => string): Record<string, unknown> {
   const state = store.itemState(id)!;
   const now = versionView(store, fingerprints, state.itemKind, state.version);
   const sinceSigned: Record<string, unknown> = {};
@@ -203,7 +203,7 @@ function itemView(store: Store, fingerprints: FingerprintIndex, id: string): Rec
     ...(dependents.length === 0 ? {} : { makesOutOfDate: dependents.map(({ id: dependent }) => fingerprints.nameOf(dependent)) }),
     ...(state.signature == null
       ? { signature: "never signed" }
-      : { signedBy: signerLabel(state.signature.signer), ...(state.signature.set == null ? {} : { signedInSetProposedBy: state.signature.set.agent }), signatureCounts: state.signatureCounts }),
+      : { signedBy: signerLabel(state.signature.signer), ...(state.signature.set == null ? {} : { signedInSetProposedBy: labelOf(state.signature.set.agentId) }), signatureCounts: state.signatureCounts }),
     ...(Object.keys(sinceSigned).length === 0 ? {} : { sinceSigned }),
     ...(state.openThread == null ? {} : { openThreadId: state.openThread.id }),
   };
@@ -230,6 +230,8 @@ function threadUnit(fingerprints: FingerprintIndex, thread: Thread): Record<stri
 /** How the calling agent reads threads: whom each waits for and who wrote each message; each thread read is noted. */
 interface ThreadReading {
   status(thread: Thread): string;
+  /** An agent, by its id, as the spec owner reads it. */
+  labelOf(agentId: AgentId): string;
   author(message: ThreadMessage): string;
   read(thread: Thread): void;
 }
@@ -304,7 +306,7 @@ function threadWithUnit(store: Store, fingerprints: FingerprintIndex, thread: Th
   const isItem = address?.kind === "item" && store.itemState(address.itemId) != null;
   return {
     ...threadView(store, fingerprints, thread, reading),
-    ...(isItem ? { item: itemView(store, fingerprints, address.itemId) } : {}),
+    ...(isItem ? { item: itemView(store, fingerprints, address.itemId, reading.labelOf) } : {}),
   };
 }
 
@@ -855,11 +857,8 @@ function readingOf(scope: OpenScope, work: AgentWork, agent: CallingAgent): Thre
       if (waiting.holder == null) return "waiting for the spec owner to assign it to an agent";
       return waiting.holder.agentId === agent.id ? "waiting for you" : "assigned to another agent";
     },
-    author: (message: ThreadMessage) => {
-      if (message.author.kind === "person") return "spec owner";
-      const agentId = replyAgent(message);
-      return agentId == null ? authorLabel(message.author) : work.labelOf(agentId);
-    },
+    labelOf: work.labelOf,
+    author: (message: ThreadMessage) => (message.author.kind === "person" ? "spec owner" : authorLabel(message.author, work.labelOf)),
     read: (thread) => work.desk.noteRead(agent.id, scope.id, thread.id),
   };
 }
@@ -1072,7 +1071,7 @@ const itemsTool: AgentTool = {
         });
     return JSON.stringify({
       register,
-      items: chosen.map((id) => ({ ...itemView(store, fingerprints, id), ...itemDetails(call, id) })),
+      items: chosen.map((id) => ({ ...itemView(store, fingerprints, id, call.work.labelOf), ...itemDetails(call, id) })),
       ...(wanted == null ? coverageAndImpactViews(store, fingerprints, register) : {}),
     });
   },
@@ -1191,8 +1190,8 @@ const writeTool: AgentTool = {
     if (problems.length > 0) throw new UserFacingError(problems.join("\n"));
     const codesBefore = codesNow(store);
     const before = versionsBefore(store, changes);
-    const replies = answers.map(({ findings, choices, proposal, ...answer }) => ({ ...answer, annotations: replyAnnotation({ agentId: agent.id, ...markOwnWork(store, desk, agent.id, { findings, choices, proposal }) }) }));
-    const outcome = store.writeItems(changes, replies.length === 0 ? null : { answers: replies, author: { kind: "agent", name: agent.label } });
+    const replies = answers.map(({ findings, choices, proposal, ...answer }) => ({ ...answer, annotations: replyAnnotation(markOwnWork(store, desk, agent.id, { findings, choices, proposal })) }));
+    const outcome = store.writeItems(changes, replies.length === 0 ? null : { answers: replies, author: { kind: "agent", agentId: agent.id } });
     const made = changesMade(store, outcome, before);
     desk.noteWritten(agent.id, made.map(({ itemId, after }) => ({ itemId, revision: revisionOf(after) })));
     for (const { threadId } of answers) {
@@ -1289,7 +1288,7 @@ const replyTool: AgentTool = {
       const problems = notesProblems(store, thread, notes, new Set());
       if (problems.length > 0) throw new UserFacingError(problems.join("\n"));
     }
-    store.answerThreads([{ threadId, text, annotations: replyAnnotation({ agentId: agent.id, ...markOwnWork(store, work.desk, agent.id, notes) }) }], { kind: "agent", name: agent.label });
+    store.answerThreads([{ threadId, text, annotations: replyAnnotation(markOwnWork(store, work.desk, agent.id, notes)) }], { kind: "agent", agentId: agent.id });
     if (answering != null) work.desk.answered(scope.id, threadId);
     else work.desk.agentMessaged({ scopeId: scope.id, threadId }, agent.id);
     return [

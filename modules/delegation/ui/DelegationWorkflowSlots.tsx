@@ -4,7 +4,7 @@ import { Alert, AlertTitle, Button, Stack, Typography } from "@mui/material";
 import { observer } from "mobx-react-lite";
 import { type ReactNode, useMemo, useState } from "react";
 
-import { labelOfId, labelOfName } from "agents";
+import { labelOfId } from "agents";
 import { ContextDialog, NameField, useAgents } from "agents/ui";
 import { attempt, notify } from "components/notices";
 import { howLongAgo } from "lib/elapsed";
@@ -14,7 +14,6 @@ import { capitalized } from "utilities";
 import { authorLabel, parseUnitId, REMOVED_ITEM, threadPlace, type ThreadMessage, type UnsignedReason } from "workflow";
 import { type ThreadSendProps, type UnitFilter, type WorkflowSlots, workflowSlotsContext } from "workflow/ui";
 
-import { replyAgent } from "../annotations";
 import type { NoteView, ProposalView, ReplyPlace } from "../host";
 import { threadKey } from "../record";
 import { choicesFor } from "./choices";
@@ -30,7 +29,7 @@ const UNSIGNED_REASONS: Record<UnsignedReason, string> = { changed: "changed sin
 /** Who gave a note or a proposal, as the spec owner reads it now. */
 function useReplyAgent(): (place: ReplyPlace) => string {
   const agents = useAgents().view.agents;
-  return (place) => (place.agentId == null ? null : labelOfId(agents, place.agentId)) ?? labelOfName(agents, place.writtenBy);
+  return (place) => labelOfId(agents, place.agentId);
 }
 
 /**
@@ -112,7 +111,7 @@ const UnitNotes = observer(function UnitNotes({ unitId }: { unitId: string }) {
           }
         >
           <AlertTitle>
-            {note.note.kind === "finding" ? "Finding by" : "Yours to decide, named by"} {agentOf(note)}
+            {note.note.kind === "finding" ? "Finding by" : "Yours to decide, named by"} “{agentOf(note)}”
             {note.ownWork ? ", on its own work" : ""}
             {note.at == null ? "" : ` · ${howLongAgo(note.at)}`}
           </AlertTitle>
@@ -211,7 +210,7 @@ const ReplySummary = observer(function ReplySummary({ scopeId, threadId, notes, 
     attempt(async () => {
       if (store == null) return;
       const outcome = await store.signSet({
-        basis: { proposal: shown.messageId, agent: agentOf(shown) },
+        basis: { proposal: shown.messageId, agentId: shown.agentId },
         units: shown.units.map(({ unitId, covers }) => ({ unitId, covers })),
       });
       const unsigned = outcome.unsigned.map(({ unitId, reason }) => `${store.unitLabel(unitId)} (${UNSIGNED_REASONS[reason]})`);
@@ -280,7 +279,7 @@ const ThreadWaiting = observer(function ThreadWaiting({ threadId }: { threadId: 
         <Stack direction="row" sx={{ gap: 0.5, flexWrap: "wrap" }}>
           {internal.map((agent) => (
             <Button key={agent.id} size="small" onClick={() => setContext(agent.id)}>
-              Context of {labelOfId(agents, agent.id)}
+              Context of “{labelOfId(agents, agent.id)}”
             </Button>
           ))}
         </Stack>
@@ -352,18 +351,18 @@ const ThreadSend = observer(function ThreadSend({ label, disabled, ...props }: T
  */
 function reviewFilters(delegation: DelegationPageValue, labelOf: (agentId: string) => string, register: string): UnitFilter[] {
   const { view, shownScopeId } = delegation;
-  const replies = [...view.notes.map(({ messageId, at, agentId, writtenBy, scopeId }) => ({ messageId, at, agentId, writtenBy, scopeId })), ...view.proposals]
+  const replies = [...view.notes.map(({ messageId, at, agentId, scopeId }) => ({ messageId, at, agentId, scopeId })), ...view.proposals]
     .filter(({ scopeId }) => scopeId === shownScopeId)
     .filter(({ messageId }) => delegation.scopeStore(shownScopeId)?.threads.some((thread) => thread.register === register && thread.unitId == null && thread.messages.some(({ id }) => id === messageId)) === true);
   const latest = replies.sort((left, right) => (left.at ?? "").localeCompare(right.at ?? "")).at(-1);
   if (latest == null) return [];
-  const by = latest.agentId == null ? latest.writtenBy : labelOf(latest.agentId);
+  const by = labelOf(latest.agentId);
   const notes = view.notes.filter(({ messageId }) => messageId === latest.messageId);
   const proposal = view.proposals.find(({ messageId }) => messageId === latest.messageId);
   const sets: UnitFilter[] = [
-    { id: `${latest.messageId}:findings`, label: `Findings by ${by}`, unitIds: new Set(notes.filter(({ note }) => note.kind === "finding").map(({ unitId }) => unitId)) },
+    { id: `${latest.messageId}:findings`, label: `Findings by “${by}”`, unitIds: new Set(notes.filter(({ note }) => note.kind === "finding").map(({ unitId }) => unitId)) },
     { id: `${latest.messageId}:choices`, label: "Yours to decide", unitIds: new Set(notes.filter(({ note }) => note.kind === "choice").map(({ unitId }) => unitId)) },
-    { id: `${latest.messageId}:proposal`, label: `Proposed by ${by}`, unitIds: new Set((proposal?.units ?? []).filter(({ signable }) => signable).map(({ unitId }) => unitId)) },
+    { id: `${latest.messageId}:proposal`, label: `Proposed by “${by}”`, unitIds: new Set((proposal?.units ?? []).filter(({ signable }) => signable).map(({ unitId }) => unitId)) },
   ];
   return sets.filter(({ unitIds }) => unitIds.size > 0);
 }
@@ -378,7 +377,7 @@ export default function DelegationWorkflowSlots({ children }: { children: ReactN
   const delegation = useDelegation();
   const agents = useAgents().view.agents;
   const slots = useMemo<WorkflowSlots>(() => {
-    const labelOf = (agentId: string) => labelOfId(agents, agentId) ?? "An agent";
+    const labelOf = (agentId: string) => labelOfId(agents, agentId);
     // Whom each open thread waits for: the agent that has it; else the spec owner, whatever its last message.
     const threadWaits = new Map<string, { forSpecOwner: boolean; who: string }>();
     for (const { id } of delegation.scopes) {
@@ -387,7 +386,7 @@ export default function DelegationWorkflowSlots({ children }: { children: ReactN
       }
     }
     for (const { thread, holder } of delegation.view.waiting) {
-      threadWaits.set(thread.id, holder == null ? { forSpecOwner: true, who: "Waits for you to assign it" } : { forSpecOwner: false, who: `${labelOf(holder.agentId)} has it` });
+      threadWaits.set(thread.id, holder == null ? { forSpecOwner: true, who: "Waits for you to assign it" } : { forSpecOwner: false, who: `“${labelOf(holder.agentId)}” has it` });
     }
     return {
       register: ({ register, preview }) => (preview ? null : <RegisterAsks register={register} />),
@@ -397,11 +396,7 @@ export default function DelegationWorkflowSlots({ children }: { children: ReactN
       message: ({ threadId, messageId, preview }) => (preview ? null : <MessageNotes threadId={threadId} messageId={messageId} />),
       threadWaits,
       unitFilters: ({ register }) => reviewFilters(delegation, labelOf, register),
-      messageAuthor: (message: ThreadMessage) => {
-        if (message.author.kind !== "agent") return authorLabel(message.author);
-        const agentId = replyAgent(message);
-        return (agentId == null ? null : labelOfId(agents, agentId)) ?? labelOfName(agents, message.author.name);
-      },
+      agentLabel: labelOf,
       send: {
         render: (props) => <ThreadSend {...props} />,
         // The send key opens the choice of whom to send to, as the button does: the system never picks an agent.

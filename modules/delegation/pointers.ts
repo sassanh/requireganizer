@@ -12,7 +12,7 @@ export interface AttentionOffer {
   id: string;
   places: PointedPlace[];
   text: string;
-  /** The agent's name. */
+  /** The agent, by its id. */
   from: string;
 }
 

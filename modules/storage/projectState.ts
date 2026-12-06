@@ -24,7 +24,7 @@ import { serializeCanonical } from "./canonicalJson";
  * is removed; and each one-of field of an item holding its chosen
  * alternative alone.
  */
-export const PROJECT_SCHEMA_VERSION = 11 as const;
+export const PROJECT_SCHEMA_VERSION = 12 as const;
 
 /** One item as a module stores it. */
 export interface StoredItem {

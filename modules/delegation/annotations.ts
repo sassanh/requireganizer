@@ -46,9 +46,8 @@ export function notedUnitId(noted: Pick<NotedUnit, "itemId" | "unit">): string {
 /** What a thread asks of the agent it is assigned to: an answer to the spec owner's message, or the update or a review of the thread's register. */
 export type AskKind = "message" | "update" | "review";
 
-/** What Delegation says of an agent's reply: the agent that wrote it, its findings and choices, and the proposal it gives, if any. */
+/** What Delegation says of an agent's reply: its findings and choices, and the proposal it gives, if any. */
 export interface ReplyNotes {
-  agentId: AgentId;
   findings: Finding[];
   choices: Choice[];
   proposal: ProposedUnit[] | null;
@@ -74,18 +73,11 @@ export function threadAsks(thread: Thread): AskKind {
 export function replyAnnotation(notes: ReplyNotes): Readonly<Record<string, unknown>> {
   return {
     [OWN]: {
-      agentId: notes.agentId,
       ...(notes.findings.length === 0 ? {} : { findings: notes.findings }),
       ...(notes.choices.length === 0 ? {} : { choices: notes.choices }),
       ...(notes.proposal == null ? {} : { proposal: notes.proposal }),
     },
   };
-}
-
-/** The agent that wrote a reply, as its annotation says; null for a message Delegation did not annotate. */
-export function replyAgent(message: Pick<ThreadMessage, "annotations">): AgentId | null {
-  const agentId = own(message)?.agentId;
-  return typeof agentId === "string" ? agentId : null;
 }
 
 /** The mark of own work an entry carries, as a note keeps it. */

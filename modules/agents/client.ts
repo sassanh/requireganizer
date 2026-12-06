@@ -3,7 +3,7 @@ import type { AgentToolDescription } from "./interface";
 import type { AgentId, ContextPart } from "./record";
 import type { AgentNotice, Registration } from "./registry";
 import type { TemplateDraft } from "./templates";
-import { type AgentsView, EMPTY_AGENTS_VIEW } from "./view";
+import { type AgentsView, EMPTY_AGENTS_VIEW, NameRequestAnswer } from "./view";
 
 /** How a client sends one of the Agents module's calls to its host. */
 export type AgentsRequest = <Name extends keyof AgentsHostApi>(
@@ -98,6 +98,12 @@ export class AgentsClient {
   restoreAgent = (agentId: AgentId): Promise<void> => this.request("restoreAgent", agentId);
 
   answerLetIn = (agentId: AgentId, letIn: boolean): Promise<void> => this.request("answerLetIn", agentId, letIn);
+
+  /** Answer a coding agent that asks for the name of `holderId`; archiving it goes on as the spec owner confirms what that concerns. */
+  answerNameRequest = (holderId: AgentId, answer: NameRequestAnswer): Promise<void> =>
+    answer === NameRequestAnswer.Archive
+      ? this.gate("archive the agent", (confirmed) => this.request("answerNameRequest", holderId, answer, confirmed))
+      : this.request("answerNameRequest", holderId, answer);
 
   readContext = (agentId: AgentId): Promise<ContextPart[]> => this.request("readContext", agentId);
 }

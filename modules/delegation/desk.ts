@@ -364,12 +364,12 @@ export class Desk {
     for (const register of write.registers) {
       const readOnly = this.readOnlyBy(write.scopeId, register, held);
       if (readOnly != null && readOnly.holder.agentId !== agentId) {
-        problems.push(`${label(register)} takes changes only from ${labelOf(readOnly.holder.agentId)} while it has “${this.summary(readOnly)}”.`);
+        problems.push(`${label(register)} takes changes only from “${labelOf(readOnly.holder.agentId)}” while it has “${this.summary(readOnly)}”.`);
       }
     }
     for (const waiting of held) {
       if (waiting.scopeId !== write.scopeId || waiting.holder.agentId === agentId || !write.closes.includes(waiting.register)) continue;
-      problems.push(`This write closes ${label(waiting.register)}, where ${labelOf(waiting.holder.agentId)} has “${this.summary(waiting)}”.`);
+      problems.push(`This write closes ${label(waiting.register)}, where “${labelOf(waiting.holder.agentId)}” has “${this.summary(waiting)}”.`);
     }
     for (const threadId of write.answers) {
       const waiting = this.waitingIn(write.scopeId, threadId);
@@ -387,7 +387,7 @@ export class Desk {
   /** The note on an agent reviewing a register it took part in a unit of; none otherwise. */
   private ownWorkNotes(scopeId: string, register: string, agentId: AgentId | null, labelOf: (agentId: AgentId) => string): ConfirmationNote[] {
     if (agentId == null || !this.tookPartInAnyOf(agentId, this.scope(scopeId).store, register)) return [];
-    return [{ key: OWN_WORK, text: `${labelOf(agentId)} took part in items, coverages or impacts of this register, so it would review its own work.` }];
+    return [{ key: OWN_WORK, text: `“${labelOf(agentId)}” took part in items, coverages or impacts of this register, so it would review its own work.` }];
   }
 
   /**

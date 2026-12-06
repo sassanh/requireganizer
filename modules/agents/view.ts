@@ -1,4 +1,4 @@
-import type { AgentId, ConnectionDetails } from "./record";
+import { type AgentEvent, AgentEventKind, type AgentId, type ConnectionDetails } from "./record";
 import type { TemplateView } from "./templates";
 
 /** An agent as the page and other modules see it. */
@@ -9,20 +9,34 @@ export interface AgentView {
   /** Tells the agent apart from every other agent, shown while it has no name. */
   identifier: string;
   archived: boolean;
+  /** Each time it was archived or restored, oldest first. */
+  timeline: AgentEvent[];
   /** For an internal agent: the template it was started from. */
   template: { id: string; name: string } | null;
   /** For a coding agent: whether a connection of it is open now. */
   connected: boolean;
   /** For a coding agent: whether the spec owner let it in since it last named itself or its session last connected. */
   letIn: boolean;
-  /** For a coding agent: whether the spec owner is asked now whether to let it in. */
+  /** For a coding agent: whether the spec owner is asked now whether to let it in, or to archive it so that another coding agent has its name. */
   askingToLetIn: boolean;
+  /** For a coding agent not connected: the coding agent that gave itself this agent's name and asks for it, and what its connection tells; null while none asks. */
+  nameRequest: { askerId: AgentId; details: ConnectionDetails } | null;
   /** For a coding agent: what its connection tells, or last told, of it. */
   details: ConnectionDetails | null;
   /** For a coding agent: the id of its session, to resume it, when this computer kept it; null otherwise. */
   session: string | null;
   /** The project can send a message into its session: always for an internal agent; for a coding agent, while it is connected through a coding tool that lets it. */
   reachable: boolean;
+}
+
+/** How the spec owner answers a coding agent that asks for the name of a coding agent not connected. */
+export enum NameRequestAnswer {
+  /** Both stay as they are. */
+  Refuse = "refuse",
+  /** The agent not connected is archived; the asker takes its name as a new agent. */
+  Archive = "archive",
+  /** The asker goes on as the agent not connected: its id, its name and its work, from the asker's session. */
+  GoOnAs = "go on as",
 }
 
 /** The agents and the spec owner's templates, as the page sees them. */
@@ -36,32 +50,33 @@ export const EMPTY_AGENTS_VIEW: AgentsView = { agents: [], templates: [] };
 /** The part of an agent's id that tells it apart from every other agent. */
 export const identifierOf = (id: AgentId): string => id.replace(/-/g, "").slice(0, 8);
 
+/** A time as an agent's timeline shows it: the local date and time, to the second. */
+export function eventTime(at: string): string {
+  const time = new Date(at);
+  const two = (value: number) => String(value).padStart(2, "0");
+  return `${time.getFullYear()}-${two(time.getMonth() + 1)}-${two(time.getDate())} ${two(time.getHours())}:${two(time.getMinutes())}:${two(time.getSeconds())}`;
+}
+
+/** An event of an agent's timeline as the spec owner reads it, such as "archived 2026-12-06 14:02:03". */
+export const eventLabel = (event: AgentEvent): string => `${event.kind === AgentEventKind.Archived ? "archived" : "restored"} ${eventTime(event.at)}`;
+
 /**
  * An agent as the spec owner reads it wherever it appears: by its name,
- * marked once archived; or, while it has no name, marked as unnamed, with
- * its identifier and, for an internal agent, its template's name.
+ * with when it was archived while it is; or, while it has no name, marked
+ * as unnamed, with its identifier and, for an internal agent, its
+ * template's name. Agents in use never share a name, and archived agents
+ * that share one were archived at different times.
  */
 export function agentLabel(agent: AgentView): string {
-  if (agent.name != null) return agent.archived ? `${agent.name} (archived)` : agent.name;
+  if (agent.name != null) return agent.archived ? `${agent.name} (${eventLabel(agent.timeline.at(-1)!)})` : agent.name;
   return `Unnamed agent ${agent.identifier}${agent.template == null ? "" : ` · ${agent.template.name}`}`;
 }
 
 /** Names that differ only by the case of their letters count as the same. */
 export const sameName = (left: string, right: string): boolean => left.toLocaleLowerCase() === right.toLocaleLowerCase();
 
-/**
- * What a name written down for an agent, such as on a step of the history,
- * reads as now. A name is never another agent's, so it names one agent for
- * good; a name no agent has, such as a label written while an agent had no
- * name, reads as written.
- */
-export function labelOfName(agents: readonly AgentView[], name: string): string {
-  const agent = agents.find((candidate) => candidate.name != null && candidate.name === name);
-  return agent == null ? name : agentLabel(agent);
-}
-
-/** The agent with an id, labelled as the spec owner reads it; null for none. */
-export function labelOfId(agents: readonly AgentView[], id: AgentId): string | null {
+/** The agent with an id, labelled as the spec owner reads it; "An agent" for an id no agent of the open project has. */
+export function labelOfId(agents: readonly AgentView[], id: AgentId): string {
   const agent = agents.find((candidate) => candidate.id === id);
-  return agent == null ? null : agentLabel(agent);
+  return agent == null ? "An agent" : agentLabel(agent);
 }

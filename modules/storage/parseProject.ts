@@ -34,7 +34,7 @@ function checkSigner(value: unknown, label: string): void {
 
 function checkAuthor(value: unknown, label: string): void {
   if (isRecord(value) && value.kind === "agent") {
-    readText(exactRecord(value, label, ["kind", "name"]).name, `${label} name`);
+    readText(exactRecord(value, label, ["kind", "agentId"]).agentId, `${label} agent id`);
     return;
   }
   checkSigner(value, label);
@@ -68,9 +68,9 @@ function signatureRecord(value: unknown, label: string, keys: readonly string[])
   checkTime(signature.at, `${label} time`);
   readText(signature.covers, `${label} covers`);
   if (Object.hasOwn(signature, "set")) {
-    const set = exactRecord(signature.set, `${label} set`, ["proposal", "agent"]);
+    const set = exactRecord(signature.set, `${label} set`, ["proposal", "agentId"]);
     readText(set.proposal, `${label} set proposal`);
-    readText(set.agent, `${label} set agent`);
+    readText(set.agentId, `${label} set agent id`);
   }
   return signature;
 }

@@ -109,10 +109,10 @@ export type Signer = { kind: "person" } | { kind: "model"; model: string };
 
 export const SPEC_OWNER: Signer = { kind: "person" };
 
-/** What a signature given in a set rests on: the proposal, by the id of the reply that gave it, and the agent that made it, by its name. */
+/** What a signature given in a set rests on: the proposal, by the id of the reply that gave it, and the agent that made it, by the id another module gives it. */
 export interface SetBasis {
   proposal: string;
-  agent: string;
+  agentId: string;
 }
 
 /** What every signature records: who gave it, when, the hash of what it covers, and for one given in a set, what that set rests on. */

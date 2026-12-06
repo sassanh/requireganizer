@@ -65,7 +65,7 @@ function WaitActions({ waiting }: { waiting: WaitingView }) {
       )}
       {free && failure != null && (
         <Typography variant="caption" color="error" sx={{ flexBasis: "100%" }}>
-          {labelOfId(agents.agents, failure.agentId) ?? "The agent"} failed to answer it: {failure.why}
+          “{labelOfId(agents.agents, failure.agentId)}” failed to answer it: {failure.why}
         </Typography>
       )}
     </Stack>
@@ -84,7 +84,7 @@ export function WaitControls({ waiting }: { waiting: WaitingView }) {
   return (
     <Stack direction="row" sx={{ alignItems: "center", columnGap: 1, flexWrap: "wrap" }}>
       <Typography variant="caption" color="text.secondary" sx={{ flexGrow: 1, minWidth: 0 }}>
-        {waitText(waiting, (agentId) => labelOfId(agents, agentId) ?? "An agent")}
+        {waitText(waiting, (agentId) => labelOfId(agents, agentId))}
       </Typography>
       <WaitActions waiting={waiting} />
     </Stack>
@@ -141,7 +141,7 @@ const Listed = observer(function Listed({ listed, onGo }: { listed: ListedThread
   const agents = useAgents().view.agents;
   const { thread, place, scopeId, scopeName, store } = listed;
   const waiting = view.waiting.find((each) => each.scopeId === scopeId && each.thread.id === thread.id) ?? null;
-  const labelOf = (agentId: string) => labelOfId(agents, agentId) ?? "An agent";
+  const labelOf = (agentId: string) => labelOfId(agents, agentId);
   const where = [scopeName, store.registerLabel(thread.register), ...(waiting == null ? [] : [waitText(waiting, labelOf)])].filter((part) => part != null).join(" · ");
   const context = (
     <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: "nowrap" }}>
@@ -155,7 +155,7 @@ const Listed = observer(function Listed({ listed, onGo }: { listed: ListedThread
           register={thread.register}
           place={place}
           moduleName={scopeName}
-          who={waiting?.holder == null ? undefined : `${labelOf(waiting.holder.agentId)} has it`}
+          who={waiting?.holder == null ? undefined : `“${labelOf(waiting.holder.agentId)}” has it`}
           context={context}
           actions={waiting == null ? null : <WaitActions waiting={waiting} />}
         />

@@ -51,12 +51,12 @@ export function changesWholeProject(kind: ChangeKind): boolean {
 /**
  * Who made a change, with where it sent the spec owner: the spec owner,
  * with where the change moved their focus, or null when it did not move
- * it; or an agent, by its name, with every unit it pointed the spec owner
+ * it; or an agent, by its id, with every unit it pointed the spec owner
  * to, none when it pointed to nothing.
  */
 export type StepAuthor =
   | { kind: "spec owner"; movedFocusTo: FocusPlace | null }
-  | { kind: "agent"; name: string; pointed: readonly UnitPlace[] };
+  | { kind: "agent"; agentId: string; pointed: readonly UnitPlace[] };
 
 /**
  * One change to the project: the states before and after it, who made it,
@@ -318,8 +318,8 @@ export interface ListedStep {
   at: string;
   kind: ChangeKind;
   description: string | null;
-  /** The spec owner, or an agent by its name. */
-  by: { kind: "spec owner" } | { kind: "agent"; name: string };
+  /** The spec owner, or an agent by its id. */
+  by: { kind: "spec owner" } | { kind: "agent"; agentId: string };
   place: StepPlace;
   /** What the step added, changed or removed; null when its states cannot be read. */
   change: StateDifference | null;
@@ -354,7 +354,7 @@ export function listedSteps(history: ProjectHistory, changeOf: (step: HistorySte
         at: step.at,
         kind: step.kind,
         description: step.description,
-        by: step.by.kind === "agent" ? { kind: "agent" as const, name: step.by.name } : { kind: "spec owner" as const },
+        by: step.by.kind === "agent" ? { kind: "agent" as const, agentId: step.by.agentId } : { kind: "spec owner" as const },
         place: places.get(step.id) ?? "other branch",
         change: changeOf(step),
       })),
@@ -384,8 +384,8 @@ function parseStepAuthor(value: unknown): StepAuthor | null {
     case "spec owner":
       return Object.keys(value).length === 2 && isFocusPlaceOrNull(value.movedFocusTo) ? { kind: "spec owner", movedFocusTo: value.movedFocusTo } : null;
     case "agent":
-      return Object.keys(value).length === 3 && typeof value.name === "string" && Array.isArray(value.pointed) && value.pointed.every(isUnitPlace)
-        ? { kind: "agent", name: value.name, pointed: value.pointed }
+      return Object.keys(value).length === 3 && typeof value.agentId === "string" && Array.isArray(value.pointed) && value.pointed.every(isUnitPlace)
+        ? { kind: "agent", agentId: value.agentId, pointed: value.pointed }
         : null;
     default:
       return null;

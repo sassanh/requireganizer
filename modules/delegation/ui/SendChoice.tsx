@@ -64,12 +64,12 @@ export default function SendChoice({
   const firstMore = [...choices.others, ...choices.templates].find(({ problem }) => problem == null)?.id;
   const agentItem = (choice: AgentChoice) => (
     <MenuItem key={choice.id} autoFocus={more && choice.id === firstMore} disabled={choice.problem != null} onClick={() => send({ agent: choice.id })}>
-      <ListItemText primary={`${label} to ${choice.label}`} secondary={choice.problem} />
+      <ListItemText primary={`${label} to “${choice.label}”`} secondary={choice.problem} />
     </MenuItem>
   );
   const templateItem = (choice: TemplateChoice) => (
     <MenuItem key={choice.id} autoFocus={more && choice.id === firstMore} disabled={choice.problem != null} onClick={() => send({ template: choice.id })}>
-      <ListItemText primary={`${label} to a new agent from ${choice.name}`} secondary={choice.problem} />
+      <ListItemText primary={`${label} to a new agent from “${choice.name}”`} secondary={choice.problem} />
     </MenuItem>
   );
   const hasMore = choices.others.length > 0 || choices.templates.length > 0;

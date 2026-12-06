@@ -37,8 +37,8 @@ export interface WorkflowSlots {
   threadWaits?: ReadonlyMap<string, ThreadWait>;
   /** The sets of a register's units another module offers to show alone, such as those an agent's review proposes. */
   unitFilters?: (props: { register: string }) => readonly UnitFilter[];
-  /** Who wrote a message, as another module names its authors, in place of the name it was written with. */
-  messageAuthor?: (message: ThreadMessage) => string;
+  /** An agent, by the id another module gives it, as that module names it. */
+  agentLabel?: (agentId: string) => string;
   /** In place of a thread's send button, and what its send key does. */
   send?: {
     render: (props: ThreadSendProps & { label: string; disabled: boolean }) => ReactNode;
@@ -100,8 +100,16 @@ export function useWaitsForSpecOwner(): (thread: Thread) => boolean {
   return useCallback((thread: Thread) => waitOf(thread).forSpecOwner, [waitOf]);
 }
 
-/** Who wrote a message, as `messageAuthor` names it, or by the name it was written with. */
+/** An agent, by its id, as `agentLabel` names it. */
+export function useAgentLabel(): (agentId: string) => string {
+  return useContext(workflowSlotsContext).agentLabel ?? UNNAMED_AGENT;
+}
+
+/** While no module names agents. */
+const UNNAMED_AGENT = () => "An agent";
+
+/** Who wrote a message, an agent as `agentLabel` names it. */
 export function useAuthorLabel(): (message: ThreadMessage) => string {
-  const named = useContext(workflowSlotsContext).messageAuthor;
-  return useCallback((message: ThreadMessage) => named?.(message) ?? authorLabel(message.author), [named]);
+  const agentLabel = useAgentLabel();
+  return useCallback((message: ThreadMessage) => authorLabel(message.author, agentLabel), [agentLabel]);
 }

@@ -62,7 +62,7 @@ export default function Confirmation({
                 <ListItem key={waiting.key} disableGutters>
                   <ListItemText
                     primary={waiting.summary}
-                    secondary={`${labelOfId(view.agents, waiting.holder!.agentId) ?? "An agent"} has had it ${howLongSince(waiting.holder!.since)}, assigned ${howLongAgo(waiting.holder!.since)}`}
+                    secondary={`“${labelOfId(view.agents, waiting.holder!.agentId)}” has had it ${howLongSince(waiting.holder!.since)}, assigned ${howLongAgo(waiting.holder!.since)}`}
                   />
                 </ListItem>
               ))}
