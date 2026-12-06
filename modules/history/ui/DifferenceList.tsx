@@ -30,7 +30,7 @@ const MODULE_SIGNS: Record<ModuleChange, { sign: string; color: string; name: Re
 
 /**
  * A module as a change to it names it. A renamed one reads from its name in
- * the state compared with, before a step or now, to the other one's.
+ * the state compared with, before a step or now, to its name in the other state.
  */
 function moduleLabel(module: ModuleDifference): string {
   return module.change === "rename" ? `${module.nameNow} → ${module.nameThen}` : module.nameThen;

@@ -22,7 +22,7 @@ const ThreadOwner = observer(function ThreadOwner({
 }: {
   /** The thread, of the module the view shows; with no messages, as a list of changes keeps it, opening it focuses its first. */
   thread: Pick<Thread, "id" | "unitId" | "register" | "removedUnit"> & { messages?: readonly unknown[] };
-  /** The module's name, shown with a register's while the project has modules turned on. */
+  /** The module's name, shown with a register's name while the project has modules turned on. */
   moduleName?: string | null;
 }) {
   const { module, workflow } = useWorkflowView();

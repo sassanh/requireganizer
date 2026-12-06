@@ -7,7 +7,7 @@ import { type AskKind, messageAsks, threadAsks } from "./annotations";
 import type { DelegationRecord } from "./record";
 
 /**
- * A thread waiting for an agent: from a message of the spec owner's in a
+ * A thread waiting for an agent: from a message from the spec owner in a
  * thread on a unit or on a register until the agent that has it replies there,
  * or the spec owner withdraws it or resolves the thread. Asking for a register
  * to be updated or reviewed opens a thread of its own on that register.

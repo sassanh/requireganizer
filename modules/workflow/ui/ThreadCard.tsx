@@ -49,7 +49,7 @@ const ThreadCard = observer(function ThreadCard({
   onOpen,
 }: {
   thread: Thread;
-  /** The module's name, shown with a register's while the project has modules turned on. */
+  /** The module's name, shown with a register's name while the project has modules turned on. */
   moduleName?: string | null;
   marks?: readonly (ThreadMark & { threadId: string })[];
   footer?: ReactNode;

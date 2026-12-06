@@ -33,7 +33,7 @@ const ThreadRow = observer(function ThreadRow({
   place: string;
   /** Whom it waits for, in place of what the page's modules say, such as with since when. */
   who?: string;
-  /** The module's name, shown with a register's while the project has modules turned on. */
+  /** The module's name, shown with a register's name while the project has modules turned on. */
   moduleName?: string | null;
   /** Shown before what the thread is on, such as its module and register. */
   context?: ReactNode;

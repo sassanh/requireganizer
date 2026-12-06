@@ -116,7 +116,7 @@ export const EMPTY_DELEGATION_VIEW: DelegationView = { waiting: [], withdrawn: [
 /** What a host sends its clients of Delegation. */
 export type DelegationHostEvent = { type: "delegation"; view: DelegationView };
 
-/** An action of the spec owner's that shows another state of the project, as the session tells what it would leave. */
+/** An action by the spec owner that shows another state of the project, as the session tells what it would leave. */
 export type ReplacingAction = Parameters<ProjectSession["stateAfter"]>[0];
 
 /** The modules of a state of the project, such as one undo would bring back. */
@@ -132,11 +132,11 @@ const NEW_AGENT = "a new internal agent";
 
 /** The instructions every agent gets of the work on the spec. */
 function workInstructions(): string {
-  return `Requireganizer holds the spec the spec owner signs for this project, register by register, each item traced to what it builds on. Read it before building: get_workflow_state shows which registers there are and which stages are open; get_register_rules gives the published rules of each kind of item a register holds, and get_items reads a register's items. ${FINGERPRINT_RULE} Write, change and remove items with write_items; the spec owner signs them, and no tool signs. The spec owner assigns you threads by your name; a message telling you of one names it by its thread_id and gives the id of its assignment, which you pass to report_cannot_answer, its register, what it asks (kind: message, an answer to the spec owner's message; update or review, the update or a review of the register), and its scope, the id of the module or of the product level it is in, with a module's name as scope_name: pass that scope to each tool that takes one. Read the thread with get_thread. Answer a thread with a reply in it, with reply_to_thread, or with write_items and its answers; a reply of yours to a thread assigned to you may give findings, each naming an item, a published rule of its kind that it breaks, and how. Your reply ends your assignment to the thread. When you cannot answer a thread assigned to you, pass the id of its assignment to report_cannot_answer. To point the spec owner to a set of items, coverages and impacts that need them, pass pointTo with write_items or reply_to_thread, with one text of at most 80 characters saying why. ${replyRulesText()}`;
+  return `Requireganizer holds the spec the spec owner signs for this project, register by register, each item traced to what it builds on. Read it before building: get_workflow_state shows which registers there are and which stages are open; get_register_rules gives the published rules of each kind of item a register holds, and get_items reads a register's items. ${FINGERPRINT_RULE} Write, change and remove items with write_items; the spec owner signs them, and no tool signs. The spec owner assigns you threads by your name; a message telling you of one names it by its thread_id and gives the id of its assignment, which you pass to report_cannot_answer, its register, what it asks (kind: message, an answer to the spec owner's message; update or review, the update or a review of the register), and its scope, the id of the module or of the product level it is in, with a module's name as scope_name: pass that scope to each tool that takes one. Read the thread with get_thread. Answer a thread with a reply in it, with reply_to_thread, or with write_items and its answers; your reply to a thread assigned to you may give findings, each naming an item, a published rule of its kind that it breaks, and how. Your reply ends your assignment to the thread. When you cannot answer a thread assigned to you, pass the id of its assignment to report_cannot_answer. To point the spec owner to a set of items, coverages and impacts that need them, pass pointTo with write_items or reply_to_thread, with one text of at most 80 characters saying why. ${replyRulesText()}`;
 }
 
 /**
- * A store action of the spec owner's as the threads agents have may concern
+ * A store action by the spec owner as the threads agents have may concern
  * it; null for one that concerns none, such as a signature.
  */
 function storeAction(store: Store, scopeId: string, name: string, args: readonly unknown[], to: AgentId | null): SpecOwnerAction | null {
@@ -189,7 +189,7 @@ const targetAgent = (target: AssignTarget | null): AgentId | null => (target == 
  * Delegation as a project host holds it: the threads waiting for an agent
  * and the agents that have them, the work agents do on the spec through the
  * agent interface, the notices agents get of their threads, and the gates
- * every action of the spec owner's that concerns those threads goes
+ * every action by the spec owner that concerns those threads goes
  * through.
  */
 export class DelegationHost {
@@ -409,7 +409,7 @@ export class DelegationHost {
     return null;
   }
 
-  /** Refuse an action of the spec owner's while it concerns what `confirmed` does not name; stop the agents it concerns. */
+  /** Refuse an action by the spec owner while it concerns what `confirmed` does not name; stop the agents it concerns. */
   private clearAction(action: SpecOwnerAction, confirmed: readonly string[]): void {
     this.stop(this.desk.check(action, confirmed, this.labelOf));
   }
@@ -473,7 +473,7 @@ export class DelegationHost {
   }
 
   /**
-   * Refuse a store action of the spec owner's on `store`, the module or the
+   * Refuse a store action by the spec owner on `store`, the module or the
    * product level `scopeId` names, while it concerns threads agents have
    * that `confirmed` does not name, or while it would assign its thread to an
    * agent that cannot take it; stop the agents it concerns.
@@ -491,7 +491,7 @@ export class DelegationHost {
     this.clearAction(action, confirmed);
   }
 
-  /** A store action of the spec owner's was carried out: a message of theirs set its thread waiting, assigned to the target, if any; a resolution ended its wait. */
+  /** A store action by the spec owner was carried out: their message set its thread waiting, assigned to the target, if any; a resolution ended its wait. */
   storeActionDone(store: Store, scopeId: string, name: string, args: readonly unknown[], result: unknown, target: AssignTarget | null): void {
     if (name === "resolveThread" && typeof args[0] === "string") {
       this.desk.resolved(scopeId, args[0]);
@@ -502,7 +502,7 @@ export class DelegationHost {
   }
 
   /**
-   * Refuse an action of the spec owner's that shows another state of the
+   * Refuse an action by the spec owner that shows another state of the
    * project, such as undo or an import, while it concerns threads agents
    * have that `confirmed` does not name; stop the agents it names. Whether
    * each thread waits, and which agent has it, stays as it is.

@@ -1680,7 +1680,7 @@ export function workflowModuleModel(workflow: Workflow) {
         itemTextMentionCandidates(register: string, itemId: string | null): MentionCandidate[] {
           return itemTextMentionCandidates(JSON.stringify([register, itemId]));
         },
-        /** How the page and agents read an item of this module or another named, by its code, "Module/CODE" for another's; null once it no longer exists. */
+        /** How the page and agents read an item of this module or another named, by its code, "Module/CODE" for an item of another module; null once it no longer exists. */
         itemNameOf(id: string): string | null {
           const holder = self.holderOf(id);
           return holder == null ? null : itemName(holder.scope.codeOf(id)!, self.otherScopeEntry(holder.scope)?.name ?? null);
@@ -1723,7 +1723,7 @@ export function workflowModuleModel(workflow: Workflow) {
       },
     }))
     .views((self) => ({
-      /** How refusals and agents name an item a link holds: by its code, "Module/CODE" for another scope's; once it is gone, by what it said, or by the code it had. */
+      /** How refusals and agents name an item a link holds: by its code, "Module/CODE" for an item of another scope; once it is gone, by what it said, or by the code it had. */
       linkName(id: string): string {
         const said = [self, ...self.otherScopes.map(({ scope }) => scope)].map((scope) => scope.removedItemText(id)).find((text) => text != null);
         return self.itemNameOf(id) ?? said ?? self.unitLabel(id);

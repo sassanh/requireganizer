@@ -160,7 +160,7 @@ export class PieceStore {
     return this.walk([address]).whole;
   }
 
-  /** The held pieces the given states consist of, and whether none of theirs is missing. */
+  /** The held pieces the given states consist of, and whether none of their pieces is missing. */
   private walk(roots: Iterable<Address>): { reached: Set<Address>; whole: boolean } {
     const reached = new Set<Address>();
     const pending = [...roots];
@@ -220,7 +220,7 @@ export class PieceStore {
     return this.contentPiecesAt(productLevelAddress, this.read(productLevelAddress));
   }
 
-  /** The addresses of the pieces of the product level's or a module's piece, read. */
+  /** The addresses of the pieces inside the piece of the product level or of a module, read. */
   private contentPiecesAt(address: Address, node: Record<string, unknown>): ContentPieces {
     const content = node.content as Record<string, unknown>;
     return { address, registers: content.registers as Record<string, Address>, threads: textsOf(content.threads) };

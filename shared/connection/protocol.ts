@@ -58,7 +58,7 @@ export interface StoreActionCall {
   focusMove?: SignatureFocusMove;
   /** What the spec owner confirmed to carry the action out, such as the threads whose agents it stops. */
   confirmed?: string[];
-  /** For a message of the spec owner's in a thread: whom the thread is assigned to as it is sent. */
+  /** For a message from the spec owner in a thread: whom the thread is assigned to as it is sent. */
   assignTo?: AssignTarget;
 }
 

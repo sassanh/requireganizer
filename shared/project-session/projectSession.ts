@@ -1575,7 +1575,7 @@ export class ProjectSession {
   };
 
   /**
-   * The project as an action of the spec owner's that shows another state
+   * The project as an action by the spec owner that shows another state
    * would leave it, changing nothing: undo, redo, going to a step, importing
    * a file in place of the project, restoring a restore point, or opening
    * the project as it changed outside Requireganizer. Null when the action

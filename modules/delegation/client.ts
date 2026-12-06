@@ -20,7 +20,7 @@ export interface ConfirmationRequest {
 /** Asks the spec owner to confirm; resolves to the keys of what they confirmed, or null to give the action up. */
 export type Confirmer = (request: ConfirmationRequest) => Promise<string[] | null>;
 
-/** What a store action of the spec owner's does, as a confirmation names it. */
+/** What a store action by the spec owner does, as a confirmation names it. */
 const STORE_ACTION_NAMES: Partial<Record<string, string>> = {
   writeItems: "make the change",
   restoreSigned: "return to the signed version",

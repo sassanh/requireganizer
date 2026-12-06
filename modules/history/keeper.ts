@@ -197,7 +197,7 @@ export class HistoryKeeper {
    *   else where the focus was when the change was made;
    * - redo of the spec owner's change: where it moved the focus, else the
    *   first unit it was made on, else the focus stays;
-   * - redo of an agent's: the first unit it pointed to, else the focus stays.
+   * - redo of an agent's change: the first unit it pointed to, else the focus stays.
    * A unit that does not exist after the move gives way to the one in its
    * place, else to its register. Null leaves the focus where it is. "First"
    * is in the order the page shows units once the move is made, the product

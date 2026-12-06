@@ -537,7 +537,7 @@ export class AgentRegistry {
   /**
    * The spec owner gives a coding agent the name of a coding agent not
    * connected: that agent is archived, and the asker, a new agent with
-   * nothing of the archived one's, is named by it and let in.
+   * nothing from the archived agent, is named by it and let in.
    */
   grantNameRequest(holderId: AgentId): void {
     const { asker, name } = this.requestFor(holderId);

@@ -115,7 +115,7 @@ const ThreadsControls = observer(function ThreadsControls() {
 export default ThreadsControls;
 
 /**
- * Asks the spec owner, before an action of theirs that concerns threads
+ * Asks the spec owner, before an action they take that concerns threads
  * agents have or may be a mistake, whether to give it up or carry it out.
  * The list follows the threads live: one no agent has any more drops out.
  */

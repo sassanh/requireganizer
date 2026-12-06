@@ -52,4 +52,4 @@ A coverage is one signature per item of a covered kind: the items referencing it
 
 ## Threads
 
-The spec owner opens a thread with a message on a register, an item, a coverage or an impact, with at most one open thread per unit and any number on a register. Each message of theirs sets the thread waiting for an agent, which they assign it to as they send it or later. The agent that has it replies alone or with changes to any items, and only the spec owner resolves a thread.
+The spec owner opens a thread with a message on a register, an item, a coverage or an impact, with at most one open thread per unit and any number on a register. Each of their messages sets the thread waiting for an agent, which they assign it to as they send it or later. The agent that has it replies alone or with changes to any items, and only the spec owner resolves a thread.

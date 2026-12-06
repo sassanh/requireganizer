@@ -55,7 +55,7 @@ export class ConfirmationNeededError extends UserFacingError {
 }
 
 /**
- * An action of the spec owner's that may concern threads agents have,
+ * An action by the spec owner that may concern threads agents have,
  * checked before it is carried out.
  */
 export type SpecOwnerAction =

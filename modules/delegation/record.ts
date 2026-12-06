@@ -5,11 +5,11 @@ import type { ItemVersion } from "workflow";
 /**
  * How a thread stopped waiting for an agent: answered by the agent that had
  * it, withdrawn by the spec owner, resolved by them, or set waiting anew by
- * a later message of theirs.
+ * a later message from them.
  */
 export type WaitEnd = "answered" | "withdrawn" | "resolved" | "set waiting anew";
 
-/** One wait of a thread for an agent: from a message of the spec owner's in it until it ends. */
+/** One wait of a thread for an agent: from a message from the spec owner in it until it ends. */
 export interface Wait {
   id: string;
   scopeId: string;

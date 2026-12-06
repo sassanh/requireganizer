@@ -3,7 +3,7 @@ import type { FocusPlace } from "history";
 /**
  * A request to show a place of the project in its module and register with the
  * focus on it, from wherever the page is: after undo or redo, at a mark of a
- * preview, for an offer of the coding agent's, or for a thread waiting for
+ * preview, for an offer from the coding agent, or for a thread waiting for
  * an agent. With `leavePreview`, the page shows the project now first. With
  * `message`, the thread at the place opens with the focus on that message.
  */

@@ -10,7 +10,7 @@ import { capitalized } from "utilities";
 import type { ConfirmationNote, WaitingThreadState } from "../desk";
 
 /**
- * Asks the spec owner, before an action of theirs that may be a mistake,
+ * Asks the spec owner, before an action they take that may be a mistake,
  * whether to give it up or carry it out: each thread it concerns that an
  * agent has, with what it asks and since when the agent has it, whose agent
  * carrying it out stops; and each note, such as an agent reviewing its own

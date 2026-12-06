@@ -23,7 +23,7 @@ export interface DelegationPageValue {
   scopes: readonly { id: string; name: string | null }[];
   /** The model of a module or of the product level the page holds, by its id; null for one it holds none of. */
   scopeStore: (scopeId: string) => Store | null;
-  /** Run `run`, assigning the thread of each message of the spec owner's it sends to `to`, or to none. */
+  /** Run `run`, assigning the thread of each message from the spec owner it sends to `to`, or to none. */
   withAssignment: <Value>(to: AssignTarget | null, run: () => Value) => Value;
 }
 

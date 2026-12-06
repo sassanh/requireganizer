@@ -94,7 +94,7 @@ tool signs.
   `"empty": true` where its type is possibly empty, a table column, or an
   earlier named step's result. A Then step expects an
   observation, a result, a duration or a refusal. `get_register_rules` gives an
-  example of an operation's fields and of an abstract test's.
+  example of the fields of an operation and of an abstract test.
 - Write, change and remove items with `write_items`. Check what it reports it
   added, changed and removed against what you meant to do, before telling
   the person.
