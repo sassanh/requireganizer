@@ -10,23 +10,22 @@ import { memo, useCallback, useEffect, useMemo, useState, useSyncExternalStore }
 
 import { browserTemplates, memorySessions } from "agents";
 import { agentsContext, type AgentsPageValue } from "agents/ui";
+import { cascadesContext, type CascadesPageValue, CascadesWorkflowSlots } from "cascades/ui";
 import Link from "components/Link";
 import { NoticeHost } from "components/NoticeHost";
 import PersistentAlert from "components/PersistentAlert";
 import { connectWebSocket, linkInProcess, linkUrlFor } from "connection";
-import type { AttentionOffer, PointedPlace } from "delegation";
-import { delegationContext, type DelegationPageValue, DelegationWorkflowSlots } from "delegation/ui";
+import { AskToUnpark, delegationContext, type DelegationPageValue, DelegationWorkflowSlots, SendInThread } from "delegation/ui";
 import { PROJECT_HOST_LOCATION } from "deployment";
 import { DomainModelWorkflowSlots } from "domain-model/ui";
 import type { ListedRestorePoint } from "history";
-import { archivedModuleSummaries, isOpenable, type ModuleSummary, moduleSummaries, scopeDisplayName, scopeIdsInPageOrder, workflowOf } from "modules";
+import { archivedModuleSummaries, isOpenable, type ModuleSummary, moduleSummaries, scopeDisplayName, scopeIdsInPageOrder } from "modules";
 import { type ConnectionStatus, ProjectClient } from "project-client";
 import { ProjectHost } from "project-host";
 import { ProjectSession } from "project-session";
 import { type ExportOptions, webProjectAuthority } from "storage";
 import { webPersistence } from "storage/persistence";
 import { storeContext } from "store";
-import { REMOVED_ITEM } from "workflow";
 
 import { projectContext, type ProjectContextValue } from "./projectContext";
 import { theme } from "./theme";
@@ -75,8 +74,6 @@ function exportFileName(projectName: string, restorePoint?: ListedRestorePoint):
 }
 
 let isStoreReloadNeeded = true;
-
-const NO_OFFERS: AttentionOffer[] = [];
 
 /** What the page lists of modules while no project is open. */
 const NO_MODULES = { modules: [] as ModuleSummary[], archivedModules: [] as ModuleSummary[], modulesEnabled: false };
@@ -159,9 +156,9 @@ export default observer(function Providers({ children }: { children: React.React
   const bringingState = useSyncExternalStore(client.subscribe, client.getBringingState, client.getBringingState);
   // A preview is no place in the history, so it has nothing to undo or redo.
   const history = sessionState.status === "ready" && preview == null ? sessionState.history : null;
-  const offers = sessionState.status === "ready" ? sessionState.offers : NO_OFFERS;
   const agents = useSyncExternalStore(client.subscribe, client.agents.getView, client.agents.getView);
   const delegation = useSyncExternalStore(client.subscribe, client.delegation.getView, client.delegation.getView);
+  const cascades = useSyncExternalStore(client.subscribe, client.cascades.getView, client.cascades.getView);
   const { storage } = useSyncExternalStore(
     client.subscribe,
     client.getHostInfo,
@@ -276,28 +273,37 @@ export default observer(function Providers({ children }: { children: React.React
       withAssignment: client.withAssignment,
       client: client.delegation,
       view: delegation,
-      offers,
-      dismissOffer: client.dismissOffer,
-      placeLabel: (place: PointedPlace) => {
-        const label = client.moduleStore(place.scopeId)?.unitLabel(place.unitId) ?? REMOVED_ITEM;
-        const workflow = workflowOf(place.scopeId);
-        const register = workflow.isRegister(place.register) ? workflow.register(place.register).label : null;
-        return [label, scopeDisplayName(project, place.scopeId), register].filter((part) => part != null).join(", ");
-      },
     };
-  }, [client, delegation, offers, store, shownId, modules, modulesEnabled]);
+  }, [client, delegation, store, shownId, modules, modulesEnabled]);
+
+  // Delegation gives Cascades the ways to choose the agent a thread goes to.
+  const cascadesValue = useMemo(
+    (): CascadesPageValue => ({
+      client: client.cascades,
+      view: cascades,
+      scopes: delegationValue.scopes,
+      scopeStore: client.moduleStore,
+      askToUnpark: (place) => <AskToUnpark place={place} />,
+      sendInThread: (props) => <SendInThread {...props} />,
+    }),
+    [client, cascades, delegationValue.scopes],
+  );
 
   return (
     <projectContext.Provider value={contextValue}>
       <agentsContext.Provider value={agentsValue}>
         <delegationContext.Provider value={delegationValue}>
-          <DelegationWorkflowSlots>
-            <DomainModelWorkflowSlots>
-              <storeContext.Provider value={shown}>
-                <PageShell connection={connection}>{children}</PageShell>
-              </storeContext.Provider>
-            </DomainModelWorkflowSlots>
-          </DelegationWorkflowSlots>
+          <cascadesContext.Provider value={cascadesValue}>
+            <DelegationWorkflowSlots>
+              <CascadesWorkflowSlots>
+                <DomainModelWorkflowSlots>
+                  <storeContext.Provider value={shown}>
+                    <PageShell connection={connection}>{children}</PageShell>
+                  </storeContext.Provider>
+                </DomainModelWorkflowSlots>
+              </CascadesWorkflowSlots>
+            </DelegationWorkflowSlots>
+          </cascadesContext.Provider>
         </delegationContext.Provider>
       </agentsContext.Provider>
     </projectContext.Provider>

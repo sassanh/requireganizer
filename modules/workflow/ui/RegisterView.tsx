@@ -41,7 +41,7 @@ import { FrameSchedule, FrameScheduleProvider } from "./frameSchedule";
 import ItemChip, { ItemOption, useItemLabel } from "./ItemChip";
 import ItemEditor, { type EditorTarget } from "./ItemEditor";
 import { SIGNATURE_STATE_PALETTE, signatureStateOf, registerSignatureState } from "./signatureState";
-import { Slot, useWaitsForSpecOwner, useWorkflowSlots } from "./slots";
+import { Slot, useCanSign, useWaitsForSpecOwner, useWorkflowSlots } from "./slots";
 import ThreadCard, { THREAD_GRID, ThreadMarkNote } from "./ThreadCard";
 import ThreadRow from "./ThreadRow";
 import ThreadView, { THREAD_BUTTON, threadsAt, useThreadForm } from "./ThreadView";
@@ -54,6 +54,10 @@ interface CardControls {
   edit: (itemId: string) => void;
   sign: (unitId: string) => void;
   editable: boolean;
+  /** Whether an item can be edited now: by the stage rule, or as the thread rules say of an item a thread's own work holds. */
+  editsItem: (itemId: string) => boolean;
+  /** Whether a thread can be opened on a unit now. */
+  opensThreads: boolean;
 }
 
 /** The colours that tell the options of a cued choice field apart, by the option's position. */
@@ -136,7 +140,7 @@ function CauseLines({ causes }: { causes: readonly OutOfDateCause[] }) {
 
 const ItemCard = observer(function ItemCard({ state, controls }: { state: ItemState; controls: CardControls }) {
   const { module, workflow, preview } = useWorkflowView();
-  const signable = module.signable(state.unitId);
+  const signable = useCanSign()(state.unitId);
   const cardState = signatureStateOf(state.approved, signable);
   const mark = preview?.of(state.unitId) ?? null;
   const definition = workflow.kind(state.itemKind);
@@ -160,11 +164,11 @@ const ItemCard = observer(function ItemCard({ state, controls }: { state: ItemSt
       reasons={state.reasons}
       reasonNotes={state.outOfDateCauses.length === 0 ? {} : { [NotApprovedReason.OutOfDate]: <CauseLines causes={state.outOfDateCauses} /> }}
       signLabel={state.removed ? "Sign removal" : state.outOfDate && state.signatureCounts ? "Sign as it is" : "Sign"}
-      editable={controls.editable}
+      opensThreads={controls.opensThreads}
       onOpenThread={(anchor) => controls.openThread(state.unitId, anchor)}
       onSign={() => controls.sign(state.unitId)}
       actions={
-        controls.editable && (
+        controls.editsItem(state.itemId) && (
           <>
             {!state.removed && (
               <ActionTooltip name="Edit">
@@ -272,7 +276,7 @@ const CoverageCard = observer(function CoverageCard({ state, controls }: { state
       approved={state.approved}
       reasons={state.reasons}
       signLabel="Sign: fully covered"
-      editable={controls.editable}
+      opensThreads={controls.opensThreads}
       onOpenThread={(anchor) => controls.openThread(state.unitId, anchor)}
       onSign={() => controls.sign(state.unitId)}
     >
@@ -304,7 +308,7 @@ const ImpactCard = observer(function ImpactCard({ state, controls }: { state: Im
   const change = state.after.removed ? "removal" : "change";
   const candidates = module.activeItems(state.register);
   const ask = async () => {
-    if (target == null) return;
+    if (target == null || !controls.editable) return;
     const changed = named == null ? label : mentionMarkup(named.name, named.id);
     const sent = await perform(
       () => module.messageUnit(target, `Reference ${changed}: this item relies on its ${change} without referencing it.`),
@@ -327,7 +331,7 @@ const ImpactCard = observer(function ImpactCard({ state, controls }: { state: Im
       approved={state.approved}
       reasons={state.reasons}
       signLabel="Sign: nothing relies on it unreferenced"
-      editable={controls.editable}
+      opensThreads={controls.opensThreads}
       onOpenThread={(anchor) => controls.openThread(state.unitId, anchor)}
       onSign={() => controls.sign(state.unitId)}
       actions={
@@ -362,7 +366,7 @@ const ImpactCard = observer(function ImpactCard({ state, controls }: { state: Im
         </Box>
       </Stack>
       {kind != null && <Box sx={{ mt: 1 }}><VersionDiff kind={kind} signed={state.before} current={state.after} /></Box>}
-      {asking && (
+      {asking && controls.editable && (
         <Stack direction="row" sx={{ gap: 1, mt: 1, alignItems: "center" }}>
           <Autocomplete
             size="small"
@@ -577,8 +581,12 @@ const RegisterView = observer(function RegisterView({ register }: { register: st
   const { module, workflow, preview } = useWorkflowView();
   const definition = workflow.register(register);
   const summary = module.registerSummary(register);
-  /** Whether the register's work can be changed: it is not a closed stage, and not an earlier state of it a preview shows. */
-  const editable = summary.open !== false && preview == null;
+  const slots = useWorkflowSlots();
+  const canSign = useCanSign();
+  /** Whether the register's work can be changed: it is not a closed stage, not an earlier state of it a preview shows, and no other module locks the project. */
+  const editable = summary.open !== false && preview == null && slots.lock == null;
+  /** Whether a thread can be opened in the register: what the project's thread rules say of a new thread, or the stage rule, outside a preview and a lock. */
+  const opensThreads = preview == null && slots.lock == null && module.threadClosed(null, register, "new threads") == null;
   const stage = workflow.asStage(register);
   /** The stages a closed stage waits for to be complete. */
   const waitingFor = module.waitingFor(register);
@@ -586,12 +594,7 @@ const RegisterView = observer(function RegisterView({ register }: { register: st
   const removedMarks = (preview?.removed(register) ?? []).map((mark) => ({ mark, tab: tabOf({ kind: mark.unitKind, itemKind: mark.itemKind }) }));
   const firstKind = definition.kinds[0]!.kind;
   const [shownTab, setShownTab] = useState(firstKind);
-  /** The sets of units other modules offer to show alone, and the one shown, if any. */
-  const filters = useWorkflowSlots().unitFilters?.({ register }) ?? [];
-  const [filterId, setFilterId] = useState<string | null>(null);
-  const filter = filters.find(({ id }) => id === filterId) ?? null;
-  const inFilter = (unitId: string) => filter == null || filter.unitIds.has(unitId);
-  const allUnits = module.registerUnits(register).filter(({ unitId }) => inFilter(unitId));
+  const allUnits = module.registerUnits(register);
   const coverages = allUnits.filter((unit): unit is CoverageState => unit.kind === "coverage");
   const impacts = allUnits.filter((unit): unit is ImpactState => unit.kind === "impact");
   const waitsForSpecOwner = useWaitsForSpecOwner();
@@ -620,7 +623,7 @@ const RegisterView = observer(function RegisterView({ register }: { register: st
   const kindShown = kindTabs.includes(activeTab);
   const units = allUnits.filter((unit) => tabOf(unit) === activeTab);
   /** Every unit the register shows, in the order its tabs show them: each kind's items, then its coverages and impacts; only those of the set shown alone, if one is. */
-  const orderedUnits = (): UnitState[] => module.unitsInShownOrder(register).filter(({ unitId }) => inFilter(unitId));
+  const orderedUnits = (): UnitState[] => module.unitsInShownOrder(register);
   /** Where the threads open are, as `threadPlace` names it, or null for the box that opens a thread on the register; where the overlay shows; and whether its box takes the focus. */
   const [thread, setThread] = useState<{ place: string | null; anchor: HTMLElement | null; autoFocus: boolean; message?: MessagePlace } | null>(null);
   const [chosenForm, setChosenForm] = useThreadForm();
@@ -736,7 +739,7 @@ const RegisterView = observer(function RegisterView({ register }: { register: st
 
   /** Sign a signable unit, then move to the next unit that is not approved, or with `toSignable` the next that is signable. */
   const sign = async (unitId: string, toSignable = false) => {
-    if (!module.signable(unitId)) return;
+    if (!canSign(unitId)) return;
     const actionsAt = actionsTopOf(unitId);
     // The order the person saw, across the register's tabs: a signature can move its own unit, such as a removed item to the end of its kind's tab.
     // The move goes with the signature: the project works out once where it moves the focus, the step records that for redo, and the page goes there.
@@ -765,7 +768,7 @@ const RegisterView = observer(function RegisterView({ register }: { register: st
     const all = orderedUnits();
     const index = all.findIndex(({ unitId }) => unitId === focusedUnit());
     const ordered = direction === 1 ? [...all.slice(index + 1), ...all.slice(0, index + 1)] : [...all.slice(0, Math.max(index, 0)).reverse(), ...all.slice(Math.max(index, 0)).reverse()];
-    const next = ordered.find((unit) => module.signable(unit.unitId));
+    const next = ordered.find((unit) => canSign(unit.unitId));
     if (next != null) showUnit(next.unitId);
   };
 
@@ -844,7 +847,7 @@ const RegisterView = observer(function RegisterView({ register }: { register: st
         return;
       case signShortcut.key:
       case signShortcut.key.toUpperCase():
-        if (unit != null && module.signable(unit)) {
+        if (unit != null && canSign(unit)) {
           event.preventDefault();
           void sign(unit, !event.shiftKey);
         }
@@ -856,13 +859,13 @@ const RegisterView = observer(function RegisterView({ register }: { register: st
         }
         return;
       case registerThreadShortcut.key.toUpperCase():
-        if (editable) {
+        if (opensThreads) {
           event.preventDefault();
           openNewThread();
         }
         return;
       case threadShortcut.key:
-        if (unit != null && ((editable && module.unitState(unit) != null) || threadsAt(module, register, unit).length > 0)) {
+        if (unit != null && ((opensThreads && module.unitState(unit) != null) || threadsAt(module, register, unit).length > 0)) {
           event.preventDefault();
           const card = cards().find((candidate) => candidate.dataset.unitCard === unit);
           openThread(unit, card?.querySelector<HTMLElement>("[data-unit-actions]") ?? card ?? null);
@@ -981,8 +984,10 @@ const RegisterView = observer(function RegisterView({ register }: { register: st
       edit: (itemId) => handlers.current.requestEditor({ register, kind: module.itemState(itemId)!.itemKind, itemId }),
       sign: (unitId) => void handlers.current.sign(unitId),
       editable,
+      editsItem: (itemId) => preview == null && slots.lock == null && module.writeClosed(register, itemId, null) == null,
+      opensThreads,
     }),
-    [register, module, editable],
+    [register, module, editable, opensThreads, preview, slots.lock],
   );
   const signableParts = (Object.entries(SIGNABLE_CATEGORY_LABELS) as [keyof typeof SIGNABLE_CATEGORY_LABELS, string][])
     .filter(([category]) => summary.signable[category] > 0)
@@ -1018,7 +1023,7 @@ const RegisterView = observer(function RegisterView({ register }: { register: st
     </Button>
   );
   /** The tabs holding a signable unit. */
-  const tabsHoldingSignable = new Set(allUnits.filter((unit) => module.signable(unit.unitId)).map((unit) => tabOf(unit)));
+  const tabsHoldingSignable = new Set(allUnits.filter((unit) => canSign(unit.unitId)).map((unit) => tabOf(unit)));
   /** A tab of units, counting them, marked while it holds something signable. */
   const unitsTab = (tab: string, label: string) => {
     const count = allUnits.filter((unit) => tabOf(unit) === tab).length;
@@ -1085,7 +1090,7 @@ const RegisterView = observer(function RegisterView({ register }: { register: st
                   {...{ [THREAD_BUTTON]: true }}
                   startIcon={<AddComment />}
                   variant={thread != null && thread.place == null ? "contained" : "outlined"}
-                  disabled={!editable}
+                  disabled={!opensThreads}
                   onClick={openNewThread}
                 >
                   New thread
@@ -1135,14 +1140,6 @@ const RegisterView = observer(function RegisterView({ register }: { register: st
               />
             </Tabs>
           </Stack>
-          {filters.length > 0 && (
-            <Stack direction="row" sx={{ alignItems: "center", gap: 0.5, flexWrap: "wrap" }} aria-label="Show alone">
-              <Chip size="small" label="All units" variant={filter == null ? "filled" : "outlined"} onClick={() => setFilterId(null)} />
-              {filters.map((each) => (
-                <Chip key={each.id} size="small" label={`${each.label} · ${each.unitIds.size}`} variant={filter?.id === each.id ? "filled" : "outlined"} onClick={() => setFilterId(filter?.id === each.id ? null : each.id)} />
-              ))}
-            </Stack>
-          )}
         </Stack>
         <Box ref={containerRef} tabIndex={-1} aria-label={definition.label} onScroll={onScroll} sx={{ flexGrow: 1, minHeight: 0, minWidth: 0, overflowY: "auto", px: 2, pb: 2, outline: "none" }}>
           <FrameScheduleProvider value={frames}>
@@ -1207,7 +1204,7 @@ const RegisterView = observer(function RegisterView({ register }: { register: st
           place={thread.place}
           form={threadForm}
           anchor={thread.anchor}
-          editable={editable}
+          editable={opensThreads}
           autoFocus={thread.autoFocus}
           focusMessage={messageToFocus ?? thread.message ?? null}
           onMessageFocused={messageFocused}

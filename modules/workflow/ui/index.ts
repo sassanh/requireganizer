@@ -25,4 +25,6 @@ export { default as RegisterView } from "./RegisterView";
 export { default as ThreadCard, THREAD_GRID } from "./ThreadCard";
 export { default as ThreadOwner } from "./ThreadOwner";
 export { default as ThreadRow } from "./ThreadRow";
-export { type ThreadSendProps, type UnitFilter, useAuthorLabel, useWaitsForSpecOwner, useWorkflowSlots, type WorkflowSlots, workflowSlotsContext } from "./slots";
+export { THREAD_BUTTON, default as ThreadView } from "./ThreadView";
+export { default as WrittenText } from "./WrittenText";
+export { type ThreadSendProps, useAuthorLabel, threadAllowed, useCanSign, useThreadAllowed, useWaitsForSpecOwner, useWorkflowSlots, type WorkflowSlots, workflowSlotsContext } from "./slots";

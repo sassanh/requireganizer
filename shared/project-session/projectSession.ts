@@ -1,6 +1,6 @@
 import { getSnapshot, onSnapshot } from "mobx-state-tree";
 
-import { type AttentionOffer, parseOffers, type PointedPlace } from "delegation/pointers";
+import type { PointedPlace } from "cascades";
 import {
   type ChangeKind,
   EMPTY_HISTORY,
@@ -34,6 +34,7 @@ import {
   parseModuleArrangement,
   type ProjectStore,
   takeState,
+  type ThreadRulesOf,
 } from "modules";
 import {
   type Address,
@@ -115,8 +116,6 @@ export type ProjectSessionSnapshot = ShownProject & { shownId: string } & (
         persistenceError: string | null;
         outsideChange: OutsideChange | null;
         history: HistoryPosition;
-        /** Oldest first. */
-        offers: AttentionOffer[];
       }
   );
 
@@ -126,8 +125,8 @@ type ReadStoredProject =
   | { kind: "readable"; address: Address; state: ProjectState };
 
 /** A project store of `state`, its modules in `arrangement`, showing what `shownId` names where the state can show it, else its first listed module. */
-function shownProject(state: ProjectState, arrangement: readonly string[], shownId: string | null): ShownProject {
-  const store = createProjectStore(state, arrangement);
+function shownProject(state: ProjectState, arrangement: readonly string[], shownId: string | null, threadRules: ThreadRulesOf | null = null): ShownProject {
+  const store = createProjectStore(state, arrangement, { threadRules });
   return { store, shown: store.shownScope(shownId) };
 }
 
@@ -229,7 +228,6 @@ function snapshotOf(
   state: SessionState,
   outsideChange: OutsideChange | null,
   history: HistoryPosition,
-  offers: AttentionOffer[],
 ): ProjectSessionSnapshot {
   const shown = { ...shownOf(state), shownId: state.store.idOf(state.shown) };
   switch (state.status) {
@@ -248,7 +246,6 @@ function snapshotOf(
         persistenceError: shownNotice(state.persistenceNotices),
         outsideChange,
         history,
-        offers,
       };
   }
 }
@@ -261,7 +258,6 @@ function snapshotOf(
 interface IssuedWrite {
   address: Address;
   history: ProjectHistory;
-  offers: readonly AttentionOffer[];
   beside: KeptBeside;
   arrangement: readonly string[];
   name: string;
@@ -270,12 +266,11 @@ interface IssuedWrite {
 function issuedWriteOf(
   address: Address,
   history: ProjectHistory,
-  offers: readonly AttentionOffer[],
   beside: KeptBeside,
   arrangement: readonly string[],
   project: ProjectIdentity,
 ): IssuedWrite {
-  return { address, history, offers, beside, arrangement, name: project.name };
+  return { address, history, beside, arrangement, name: project.name };
 }
 
 function sameIssuedWrite(left: IssuedWrite | null, right: IssuedWrite): boolean {
@@ -283,7 +278,6 @@ function sameIssuedWrite(left: IssuedWrite | null, right: IssuedWrite): boolean 
     left == null ||
     left.address !== right.address ||
     left.name !== right.name ||
-    left.offers !== right.offers ||
     left.beside !== right.beside ||
     left.arrangement !== right.arrangement
   )
@@ -318,19 +312,12 @@ function historyOf(record: ProjectRecord | null): ProjectHistory | null {
   }
 }
 
-/** The offers the record keeps, oldest first. */
-function offersOf(record: ProjectRecord | null): AttentionOffer[] {
-  return parseOffers(record?.offers);
-}
-
 /** Who makes a change: the spec owner, or an agent by its id. */
 export type ChangeAuthor = "spec owner" | { agentId: string };
 
-/** What an agent pointed the spec owner to within the change running, and the agent, by its id. */
+/** What an agent pointed the spec owner to within the change running. */
 interface Pointed {
   places: PointedPlace[];
-  text: string;
-  from: string;
 }
 
 /** The pieces storage keeps for restore points, and the restore points' states they were found from. */
@@ -397,9 +384,10 @@ export class ProjectSession {
   private pointed: Pointed | null = null;
   /** What a change within the one running says it was, for a step its outer change does not describe. */
   private innerDescription: string | null = null;
-  private offers: AttentionOffer[] = [];
   /** What modules keep beside the open project, each under its own key; never undone. */
   private beside: KeptBeside = NOTHING_BESIDE;
+  /** What another module decides of the threads of every project store the session makes, in place of parts of the stage rule. */
+  private threadRules: ThreadRulesOf | null = null;
 
   private unsubscribeStore: (() => void) | null = null;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -430,7 +418,7 @@ export class ProjectSession {
     this.outsideChanges = options.outsideChanges ?? null;
     this.authority = options.authority ?? null;
     this.state = { status: "idle", ...shownProject(blankProjectState(), [], null) };
-    this.snapshot = snapshotOf(this.state, this.outsideChange, this.keeper.position, this.offers);
+    this.snapshot = snapshotOf(this.state, this.outsideChange, this.keeper.position);
   }
 
   // Public operations are arrow properties: React context passes them to
@@ -454,7 +442,7 @@ export class ProjectSession {
   }
 
   private publish(): void {
-    this.snapshot = snapshotOf(this.state, this.outsideChange, this.keeper.position, this.offers);
+    this.snapshot = snapshotOf(this.state, this.outsideChange, this.keeper.position);
     this.listeners.forEach((listener) => listener());
   }
 
@@ -561,11 +549,7 @@ export class ProjectSession {
           this.cleanUpDue ||= this.keeper.takeGaveWay();
           this.scheduleWrite();
         }
-        if (made && pointed != null) {
-          this.offers = [...this.offers, { id: uuid(), ...pointed }];
-          this.scheduleWrite();
-        }
-        if (address !== before || (made && pointed != null)) this.publish();
+        if (address !== before) this.publish();
       }
       if (this.writeAfterChange) {
         this.writeAfterChange = false;
@@ -590,13 +574,19 @@ export class ProjectSession {
   };
 
   /**
-   * Point the spec owner to a set of items, coverages and impacts, with an
-   * agent's one text; offered once the agent's change running now is made.
+   * Name, in the step the change running now makes, the items, coverages
+   * and impacts an agent points the spec owner to, so that undoing or
+   * redoing the step shows them.
    */
-  pointOut = (places: readonly PointedPlace[], text: string, from: string): void => {
+  pointOut = (places: readonly PointedPlace[]): void => {
     if (!this.changing) throw new Error("Something is named for the spec owner's attention only within a change.");
     if (places.length === 0) throw new Error("A pointer names at least one unit.");
-    this.pointed = { places: [...places], text, from };
+    this.pointed = { places: [...places] };
+  };
+
+  /** Let a module decide of the threads of each project store made from now on, in place of parts of the stage rule; given before any project opens. */
+  provideThreadRules = (rules: ThreadRulesOf): void => {
+    this.threadRules = rules;
   };
 
   /** What a module keeps beside the open project, as it last kept it; null for nothing. */
@@ -610,14 +600,6 @@ export class ProjectSession {
     if (this.readyState() == null || value === this.beside[key]) return;
     this.beside = { ...this.beside, [key]: value };
     this.scheduleWrite();
-  };
-
-  /** Take an offer away, once the spec owner took or dismissed it. */
-  dismissOffer = (id: string): void => {
-    if (!this.offers.some((offer) => offer.id === id)) return;
-    this.offers = this.offers.filter((offer) => offer.id !== id);
-    this.persistProject();
-    this.publish();
   };
 
   /** Where the spec owner's focus is now, as their page reports it. */
@@ -669,10 +651,9 @@ export class ProjectSession {
     const current = state.store.state;
     const address = this.pieces.addressOf(current);
     const history = this.keeper.history;
-    const offers = this.offers;
     const beside = this.beside;
     const { arrangement } = getSnapshot(state.store);
-    const issued = issuedWriteOf(address, history, offers, beside, arrangement, state.project);
+    const issued = issuedWriteOf(address, history, beside, arrangement, state.project);
     if (sameIssuedWrite(this.issued, issued)) return;
     this.issued = issued;
     const pieces = [...this.pieces.reachable([address, ...this.keeper.roots()])]
@@ -692,8 +673,8 @@ export class ProjectSession {
         state: current,
         address,
         pieces,
-        writing: { lastWritten, writing: address, history, offers, ...beside, modules: arrangement },
-        written: { lastWritten: address, writing: null, history, offers, ...beside, modules: arrangement },
+        writing: { lastWritten, writing: address, history, ...beside, modules: arrangement },
+        written: { lastWritten: address, writing: null, history, ...beside, modules: arrangement },
         overOutsideChange: over != null,
       })
       .then(
@@ -989,7 +970,7 @@ export class ProjectSession {
     const arranged = arrangement ?? (same == null ? [] : getSnapshot(same.store).arrangement);
     this.beginOperation();
     if (same == null || !isOpenable(shown, same.store.idOf(same.shown))) {
-      this.showStore(project, shownProject(shown, arranged, null));
+      this.showStore(project, shownProject(shown, arranged, null, this.threadRules));
       return;
     }
     // What is shown stays shown in the project's store, which takes only
@@ -1076,8 +1057,7 @@ export class ProjectSession {
     }
     // Starting, the stored project becomes the one last written, with no steps.
     const kept = opening.kind === "start" || history == null ? EMPTY_HISTORY : history;
-    this.offers = opening.kind === "start" ? [] : offersOf(record);
-    this.beside = opening.kind === "start" || record == null ? NOTHING_BESIDE : { agents: record.agents, delegation: record.delegation };
+    this.beside = opening.kind === "start" || record == null ? NOTHING_BESIDE : { agents: record.agents, delegation: record.delegation, cascades: record.cascades };
     const arrangement = opening.kind === "start" || record == null ? [] : parseModuleArrangement(record.modules);
     this.written = opening.kind === "start" || record == null ? NOTHING_WRITTEN : { lastWritten: record.lastWritten, writing: record.writing };
     this.outsideChange = opening.kind === "outside change" ? opening.change : null;
@@ -1088,7 +1068,7 @@ export class ProjectSession {
     // opening, unless opening changes its history.
     this.issued =
       opening.kind === "open stored" && this.written.writing == null && this.written.lastWritten != null
-        ? issuedWriteOf(this.written.lastWritten, kept, this.offers, this.beside, arrangement, project)
+        ? issuedWriteOf(this.written.lastWritten, kept, this.beside, arrangement, project)
         : null;
     this.focus = null;
     this.showState(project, shown, arrangement);
@@ -1182,7 +1162,7 @@ export class ProjectSession {
   /** Rebuild the store from its own snapshot, e.g. after a code reload. */
   reloadStore = (): void => {
     const state = this.state;
-    const rebuilt = shownProject(state.store.state, getSnapshot(state.store).arrangement, state.store.idOf(state.shown));
+    const rebuilt = shownProject(state.store.state, getSnapshot(state.store).arrangement, state.store.idOf(state.shown), this.threadRules);
     if (state.status !== "ready") {
       this.state = { ...state, ...rebuilt };
       this.publish();
@@ -1276,7 +1256,7 @@ export class ProjectSession {
     }
     if (stored.kind !== "readable") {
       // It changed again meanwhile, into one that cannot be opened.
-      this.outsideChange = storedProjectChange(stored, { ...this.written, history: null, offers: null, ...NOTHING_BESIDE });
+      this.outsideChange = storedProjectChange(stored, { ...this.written, history: null, ...NOTHING_BESIDE });
       this.publish();
       throw new UserFacingError(stored.kind === "missing" ? `${this.persistence.traits.name} was removed.` : stored.problem);
     }
@@ -1324,7 +1304,6 @@ export class ProjectSession {
     this.pieces = new PieceStore();
     this.keeper = new HistoryKeeper(this.pieces);
     this.written = NOTHING_WRITTEN;
-    this.offers = [];
     this.beside = NOTHING_BESIDE;
     this.storedPieces = new Set();
     this.restorePointPieces = null;
@@ -1720,8 +1699,8 @@ export class ProjectSession {
       state,
       address,
       pieces: [...pieces.reachable([address])].map((piece) => [piece, pieces.get(piece)!.bytes] as const),
-      writing: { lastWritten: null, writing: address, history, offers: [], ...NOTHING_BESIDE },
-      written: { lastWritten: address, writing: null, history, offers: [], ...NOTHING_BESIDE },
+      writing: { lastWritten: null, writing: address, history, ...NOTHING_BESIDE },
+      written: { lastWritten: address, writing: null, history, ...NOTHING_BESIDE },
       overOutsideChange: false,
     });
   }

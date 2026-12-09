@@ -6,6 +6,8 @@ import { useState } from "react";
 
 import { labelOfId } from "agents";
 import { useAgents } from "agents/ui";
+import { threadKey } from "cascades";
+import { useCascade } from "cascades/ui";
 import InModule from "components/InModule";
 import { attempt } from "components/notices";
 import { howLongSince } from "lib/elapsed";
@@ -14,7 +16,6 @@ import { inListOrder, type Thread, threadPlace } from "workflow";
 import { CountedLabel, ItemPreviewProvider, THREAD_GRID, ThreadCard, ThreadRow, useWaitsForSpecOwner } from "workflow/ui";
 
 import type { WaitingView } from "../host";
-import { threadKey } from "../record";
 import { choicesFor } from "./choices";
 import { useDelegation } from "./context";
 import SendChoice from "./SendChoice";
@@ -132,17 +133,26 @@ export function useThreadGroups(): Map<Group, ListedThread[]> {
 
 /**
  * One thread of the lists: what it is on, the way there; its module and
- * register, and its unit when it is on one; and, while it waits for an agent,
+ * register, and its unit when it is on one; while it waits for an agent,
  * since when, which agent has it and since when, or that no agent has it,
- * with the ways to act on it.
+ * with the ways to act on it; and, once resolved, whether it was resolved
+ * while its cascade was parked.
  */
 const Listed = observer(function Listed({ listed, onGo }: { listed: ListedThread; onGo: () => void }) {
   const { view } = useDelegation();
   const agents = useAgents().view.agents;
   const { thread, place, scopeId, scopeName, store } = listed;
+  const cascade = useCascade({ scopeId, threadId: thread.id });
   const waiting = view.waiting.find((each) => each.scopeId === scopeId && each.thread.id === thread.id) ?? null;
   const labelOf = (agentId: string) => labelOfId(agents, agentId);
-  const where = [scopeName, store.registerLabel(thread.register), ...(waiting == null ? [] : [waitText(waiting, labelOf)])].filter((part) => part != null).join(" · ");
+  const where = [
+    scopeName,
+    store.registerLabel(thread.register),
+    ...(waiting == null ? [] : [waitText(waiting, labelOf)]),
+    ...(cascade?.resolvedWhileParked === true ? ["resolved while parked, its parked changes dropped"] : []),
+  ]
+    .filter((part) => part != null)
+    .join(" · ");
   const context = (
     <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: "nowrap" }}>
       {where}

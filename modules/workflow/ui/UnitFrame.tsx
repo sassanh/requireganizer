@@ -13,7 +13,7 @@ import { NOT_APPROVED_REASON_LABELS, type NotApprovedReason } from "../units";
 import { useWorkflowView } from "./context";
 import { FRAME_PLACEHOLDER_HEIGHT, useFrameContentShown } from "./frameSchedule";
 import { SIGNATURE_STATE_CHIP_VARIANT, SIGNATURE_STATE_EDGE, SIGNATURE_STATE_PALETTE, signatureStateOf } from "./signatureState";
-import { Slot, useAgentLabel, useWaitsForSpecOwner } from "./slots";
+import { Slot, useAgentLabel, useCanSign, useWaitsForSpecOwner } from "./slots";
 import { THREAD_BUTTON } from "./ThreadView";
 
 /** Who gave a signature and when, and whether it still counts. */
@@ -53,7 +53,7 @@ const UnitFrame = observer(function UnitFrame({
   reasons,
   reasonNotes = {},
   signLabel = "Sign",
-  editable,
+  opensThreads,
   onOpenThread,
   onSign,
   actions,
@@ -67,7 +67,8 @@ const UnitFrame = observer(function UnitFrame({
   reasons: readonly NotApprovedReason[];
   reasonNotes?: Partial<Record<NotApprovedReason, ReactNode>>;
   signLabel?: string;
-  editable: boolean;
+  /** Whether a thread can be opened on the unit now. */
+  opensThreads: boolean;
   /** Opens the unit's threads beside the given element. */
   onOpenThread: (anchor: HTMLElement) => void;
   onSign: () => void;
@@ -78,7 +79,7 @@ const UnitFrame = observer(function UnitFrame({
   const frame = useRef<HTMLDivElement>(null);
   const contentShown = useFrameContentShown(unitId, frame);
   const mark = preview?.of(unitId) ?? null;
-  const signable = module.signable(unitId);
+  const signable = useCanSign()(unitId);
   const state = signatureStateOf(approved, signable);
   /** The reasons a signature would settle, so their chips show orange while the others stay neutral. */
   const settles = new Set(signable ? module.signatureSettles(unitId) : []);
@@ -143,7 +144,7 @@ const UnitFrame = observer(function UnitFrame({
       <Stack data-unit-actions direction="row" sx={{ alignItems: "center", gap: 0.5, justifyContent: "flex-end", mt: 0.5 }}>
         {actions}
         <Slot name="unit" props={{ unitId, preview: preview != null }} />
-        {(editable || threads.length > 0) && (
+        {(opensThreads || threads.length > 0) && (
           <ActionTooltip name={threadTitle === "" ? threadLabel : threadTitle} shortcut={threadShortcut}>
             <Button
               {...{ [THREAD_BUTTON]: true }}

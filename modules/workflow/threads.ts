@@ -39,6 +39,8 @@ export interface Thread {
   messages: ThreadMessage[];
   /** Set once the spec owner resolved it; its time is null in an export made without thread times. */
   resolution: { at: string | null } | null;
+  /** What other modules keep with the thread, each under its own key; kept with it, and so in the project's history, and never read here. */
+  annotations?: Readonly<Record<string, unknown>>;
 }
 
 /** A reply to a thread, as an agent gives it, with what another module says of it, kept with the message and never read here. */
@@ -215,6 +217,7 @@ export function parseThreads(value: unknown): Thread[] {
       register: entry.register,
       removedUnit: removedUnit == null ? null : { name: removedUnit.name as string, text: removedUnit.text as string },
       resolution: resolution == null ? null : { at: resolution.at as string | null },
+      ...(isRecord(entry.annotations) ? { annotations: entry.annotations } : {}),
       messages: entry.messages.map((message, messageIndex) => {
         const messageLabel = `${label} message ${messageIndex + 1}`;
         if (!isRecord(message) || typeof message.id !== "string" || typeof message.text !== "string" || (message.at !== null && typeof message.at !== "string")) {

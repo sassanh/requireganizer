@@ -72,7 +72,7 @@ const ThreadRow = observer(function ThreadRow({
       ) : (
         <ThreadOwner thread={thread} moduleName={moduleName} />
       )}
-      {thread.unitId == null && (
+      {thread.unitId == null && module.blocksWhatItIsOn(thread) && (
         <Typography variant="caption" color="warning.main" sx={{ whiteSpace: "nowrap" }}>
           keeps it from being complete
         </Typography>

@@ -21,7 +21,7 @@ import { switchModuleShortcut } from "actions/actions";
 import { AgentsButton, LetInPrompt } from "agents/ui";
 import { PersistentAlert, ProjectActionsMenu } from "components";
 import { notify } from "components/notices";
-import { AttentionOffers, ConfirmationHost, ScopeAgentsTab, ScopeWorkingSign, ThreadsControls } from "delegation/ui";
+import { ConfirmationHost, ScopeAgentsTab, ScopeWorkingSign, ThreadsControls } from "delegation/ui";
 import { HistoryControls, PreviewControls, RestorePointsControls } from "history/ui";
 import {
   isEditableTarget,
@@ -383,7 +383,6 @@ function Home() {
           </Box>
         </Box>
       </Stack>
-      <AttentionOffers />
       <ConfirmationHost />
       <LetInPrompt />
       <OutsideChangeDialog />

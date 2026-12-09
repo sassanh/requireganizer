@@ -1,0 +1,371 @@
+import type { AgentId } from "agents/record";
+import type { ProjectStore } from "modules";
+import type { Store } from "store";
+import { type ItemVersion, type Scope, type Thread, type ThreadWorkRules, viewsOf } from "workflow";
+
+import { type ChangedItem, changedItems, isParked, type ParkedChange, parkedChangesOf, sameVersion } from "./cascade";
+import { cascadeIn, type CascadesRecord, type ThreadPlace, threadKey } from "./record";
+
+/** An open thread of the project, with what its cascade has changed now and, while it is parked, its parked changes. */
+export interface OpenCascade {
+  place: ThreadPlace;
+  key: string;
+  thread: Thread;
+  /** The module or the product level holding the thread. */
+  store: Store;
+  parked: ParkedChange[] | null;
+  changed: ChangedItem[];
+  /** Those of `changed` whose change is not signed: what its Hold starts from, a signed change being the spec's. */
+  unsigned: ChangedItem[];
+  /** When its first write was made; null for a cascade with none. */
+  firstAt: string | null;
+}
+
+/** What one cascade holds: its thread, the items under its Hold, and every unit under it, each with the module or the product level holding it. */
+export interface Hold {
+  cascade: OpenCascade;
+  items: Set<string>;
+  units: Map<string, Store>;
+}
+
+/** How many unit labels a refusal names before it counts the rest. */
+const NAMED_UNITS = 3;
+
+/** Units named in a sentence, the first few by label and the rest counted. */
+function namedUnits(labels: readonly string[]): string {
+  const named = labels.slice(0, NAMED_UNITS);
+  const rest = labels.length - named.length;
+  const list = rest > 0 ? [...named, `${rest} more`] : named;
+  return list.length <= 1 ? list.join("") : `${list.slice(0, -1).join(", ")} and ${list.at(-1)}`;
+}
+
+/** Every item reached from `roots` through the items that rest on each, directly or through other items, `roots` included, each once; an item `admits` refuses is neither reached nor gone through. */
+export function restingClosure(roots: Iterable<string>, linkersOf: (itemId: string) => readonly string[], admits: (itemId: string) => boolean = () => true): string[] {
+  const reached = new Set<string>();
+  const waiting = [...roots];
+  while (waiting.length > 0) {
+    const itemId = waiting.pop()!;
+    if (reached.has(itemId) || !admits(itemId)) continue;
+    reached.add(itemId);
+    waiting.push(...linkersOf(itemId));
+  }
+  return [...reached];
+}
+
+/** The coverages and impacts of a module or the product level whose signatures would cover an item `covered` says it covers, each with the first such item it covers. */
+export function coveringUnits(scope: Pick<Scope, "workflow" | "coverageStates" | "impactStates">, covered: (itemId: string) => boolean): { unitId: string; itemId: string }[] {
+  return scope.workflow.registerIds.flatMap((register) => {
+    if (!scope.workflow.isStage(register)) return [];
+    return [
+      ...scope.coverageStates(register).flatMap(({ unitId, itemId, referencing }) => {
+        const first = [itemId, ...referencing].find(covered);
+        return first == null ? [] : [{ unitId, itemId: first }];
+      }),
+      ...scope.impactStates(register).flatMap(({ unitId, itemId }) => (covered(itemId) ? [{ unitId, itemId }] : [])),
+    ];
+  });
+}
+
+/** Whether a unit is signed as its scope holds it now: an item whose signature covers its version and the versions it rests on, a coverage or an impact whose signature counts; a unit gone counts as signed. */
+export function unitSigned(store: Pick<Scope, "unitState">, unitId: string): boolean {
+  const state = store.unitState(unitId);
+  if (state == null) return true;
+  return state.kind === "item" ? state.signsAs == null : state.signatureCounts;
+}
+
+/**
+ * The cascades of one project store, as the record of `record` keeps them
+ * beside it: each open thread's changes, what each open cascade that is not
+ * parked holds, and the rules the workflow follows for them. Everything is
+ * derived from the project and the record, and worked out again when either
+ * changes.
+ */
+export class ProjectCascades implements ThreadWorkRules {
+  private readonly scopeIndex: () => { byItem: Map<string, Store>; byId: Map<string, Store> };
+  private readonly openCascades: () => Map<string, OpenCascade>;
+  private readonly heldUnits: () => { byUnit: Map<string, Hold>; byThread: Map<string, Hold> };
+  private readonly keptByOpen: () => ReadonlySet<string>;
+
+  constructor(
+    readonly project: ProjectStore,
+    /** The record of the project's cascades; observable, so that what is derived from it follows it. */
+    private readonly record: () => CascadesRecord,
+  ) {
+    // Cached as the project's own views are, and ended with the project store.
+    const views = viewsOf(project);
+    this.scopeIndex = views.cachedView(() => {
+        const byItem = new Map<string, Store>();
+        const byId = new Map<string, Store>();
+        for (const store of project.allScopes) {
+          byId.set(project.idOf(store), store);
+          for (const id of store.storedIndex.keys()) byItem.set(id, store);
+        }
+        return { byItem, byId };
+    });
+    this.openCascades = views.cachedView(() => {
+        const cascades = new Map<string, OpenCascade>();
+        const kept = this.record();
+        for (const store of project.allScopes) {
+          const scopeId = project.idOf(store);
+          for (const thread of store.threads) {
+            if (thread.resolution != null) continue;
+            const place = { scopeId, threadId: thread.id };
+            const cascade = cascadeIn(kept, place);
+            const changed = changedItems(cascade, (itemId) => this.versionOf(itemId));
+            cascades.set(thread.id, {
+              place,
+              key: threadKey(place),
+              thread,
+              store,
+              parked: parkedChangesOf(thread),
+              changed,
+              unsigned: changed.filter(({ itemId }) => !this.versionSigned(itemId)),
+              firstAt: cascade.writes[0]?.at ?? null,
+            });
+          }
+        }
+        return cascades;
+    });
+    this.heldUnits = views.cachedView(() => this.workOutHolds());
+    this.keptByOpen = views.cachedView(() => new Set(this.allOpen().flatMap(({ changed }) => changed.map(({ itemId }) => itemId))));
+  }
+
+  /** The module or the product level storing an item; null for an item none stores. */
+  storeOfItem(itemId: string): Store | null {
+    return this.scopeIndex().byItem.get(itemId) ?? null;
+  }
+
+  /** The module or the product level the project holds under an id; null for none. */
+  storeWithId(scopeId: string): Store | null {
+    return this.scopeIndex().byId.get(scopeId) ?? null;
+  }
+
+  /** An item's version now, wherever the project stores it; null for one it stores nowhere. */
+  versionOf(itemId: string): ItemVersion | null {
+    return this.storeOfItem(itemId)?.versionOf(itemId) ?? null;
+  }
+
+  /** The open thread with this id, with its cascade; null for one that is resolved or gone. */
+  open(threadId: string): OpenCascade | null {
+    return this.openCascades().get(threadId) ?? null;
+  }
+
+  /** Every open thread, with its cascade. */
+  allOpen(): OpenCascade[] {
+    return [...this.openCascades().values()];
+  }
+
+  /** What an open cascade that is not parked holds; null for none. */
+  holdOf(threadId: string): Hold | null {
+    const open = this.open(threadId);
+    return open == null ? null : (this.heldUnits().byThread.get(open.key) ?? null);
+  }
+
+  /** Every open cascade's Hold, the oldest cascade first. */
+  holds(): Hold[] {
+    return [...this.heldUnits().byThread.values()];
+  }
+
+  /** The Hold a unit is under; null for one under none. */
+  holdOfUnit(unitId: string): Hold | null {
+    return this.heldUnits().byUnit.get(unitId) ?? null;
+  }
+
+  /**
+   * Each open cascade's Hold: the items its unsigned changes added, changed
+   * or removed, every item resting on one of them, directly or through other
+   * items, and every coverage and impact whose signature would cover any of
+   * these items. Holds never overlap: a unit two cascades would hold, as
+   * only the spec owner's own edits can make one, is held by the cascade
+   * whose first write is the oldest.
+   */
+  private workOutHolds(): { byUnit: Map<string, Hold>; byThread: Map<string, Hold> } {
+    const byUnit = new Map<string, Hold>();
+    const byThread = new Map<string, Hold>();
+    const byItem = new Map<string, Hold>();
+    const linkers = new Map<string, string[]>();
+    for (const store of this.project.allScopes) {
+      for (const [linked, linking] of store.linkingItems()) linkers.set(linked, [...(linkers.get(linked) ?? []), ...linking]);
+    }
+    const holding = this.allOpen()
+      .filter(({ parked, unsigned }) => parked == null && unsigned.length > 0)
+      .sort((left, right) => (left.firstAt ?? "").localeCompare(right.firstAt ?? ""));
+    for (const cascade of holding) {
+      const hold: Hold = { cascade, items: new Set(), units: new Map() };
+      // An item an older cascade holds is neither held again nor gone through.
+      for (const itemId of restingClosure(cascade.unsigned.map(({ itemId: changed }) => changed), (itemId) => linkers.get(itemId) ?? [], (itemId) => !byItem.has(itemId))) {
+        byItem.set(itemId, hold);
+        hold.items.add(itemId);
+        const store = this.storeOfItem(itemId);
+        if (store != null) {
+          hold.units.set(itemId, store);
+          byUnit.set(itemId, hold);
+        }
+      }
+      byThread.set(cascade.key, hold);
+    }
+    if (byItem.size === 0) return { byUnit, byThread };
+    for (const store of this.project.allScopes) {
+      for (const { unitId, itemId } of coveringUnits(store, (covered) => byItem.has(covered))) {
+        const hold = byItem.get(itemId)!;
+        hold.units.set(unitId, store);
+        byUnit.set(unitId, hold);
+      }
+    }
+    return { byUnit, byThread };
+  }
+
+  // The rules the workflow follows for threads and the units cascades hold.
+
+  blocksWhatItIsOn(threadId: string): boolean {
+    const open = this.open(threadId);
+    return open == null || (open.parked == null && open.changed.length === 0);
+  }
+
+  holdingThread(unitId: string): string | null {
+    return this.holdOfUnit(unitId)?.cascade.thread.id ?? null;
+  }
+
+  /**
+   * For each unit a cascade holds that it did not change itself, the items
+   * the cascade changed through which it holds the unit: those the unit
+   * rests on, directly or through other items under the Hold; for a
+   * coverage or an impact, those of the items it covers.
+   */
+  heldThrough(threadId: string): Map<string, string[]> {
+    const hold = this.holdOf(threadId);
+    const through = new Map<string, Set<string>>();
+    if (hold == null) return new Map();
+    const linkers = new Map<string, string[]>();
+    for (const store of this.project.allScopes) {
+      for (const [linked, linking] of store.linkingItems()) linkers.set(linked, [...(linkers.get(linked) ?? []), ...linking]);
+    }
+    const changed = new Set(hold.cascade.unsigned.map(({ itemId }) => itemId));
+    for (const root of changed) {
+      for (const itemId of restingClosure([root], (linked) => linkers.get(linked) ?? [], (linked) => hold.items.has(linked))) {
+        if (!changed.has(itemId)) through.set(itemId, new Set([...(through.get(itemId) ?? []), root]));
+      }
+    }
+    const roots = (itemId: string) => (changed.has(itemId) ? [itemId] : [...(through.get(itemId) ?? [])]);
+    for (const [unitId, store] of hold.units) {
+      const state = store.unitState(unitId);
+      if (state == null || state.kind === "item") continue;
+      through.set(unitId, new Set((state.kind === "coverage" ? [state.itemId, ...state.referencing] : [state.itemId]).filter((itemId) => hold.items.has(itemId)).flatMap(roots)));
+    }
+    return new Map([...through].map(([unitId, items]) => [unitId, [...items]]));
+  }
+
+  /** The units a Hold has in a register's basis: in the stages that register of `store` builds on, directly or through other stages, not signed yet. */
+  private unsignedBelow(hold: Hold, store: Store, register: string): string[] {
+    const stage = store.workflow.asStage(register);
+    if (stage == null) return [];
+    const below = new Set(store.workflow.upstreamStages(stage));
+    return [...hold.units].flatMap(([unitId, holder]) => {
+      if (holder !== store) return [];
+      const state = holder.unitState(unitId);
+      return state != null && below.has(state.register) && !unitSigned(holder, unitId) ? [unitId] : [];
+    });
+  }
+
+  /** A thread's messages are never held up: a thread takes them whether or not its stage is closed, as a parked thread's are refused apart from its own rules. */
+  closedToMessages(): string | null {
+    return null;
+  }
+
+  /**
+   * A stage is open to the writes made for a thread while every unit its
+   * cascade holds in the stages that stage builds on is signed; nothing
+   * outside the cascade closes it. A thread with no Hold, such as a parked
+   * one, is open everywhere.
+   */
+  closedToWrites(scopeId: string | null, threadId: string, register: string): string | null {
+    const hold = this.holdOf(threadId);
+    const store = scopeId == null ? null : this.storeWithId(scopeId);
+    if (hold == null || store == null || !store.workflow.isRegister(register)) return null;
+    const unsigned = this.unsignedBelow(hold, store, register);
+    if (unsigned.length === 0) return null;
+    return `${store.workflow.register(register).label} is closed to this thread's writes until what its cascade holds in the stages it builds on is signed: ${namedUnits(unsigned.map((unitId) => store.unitLabel(unitId)))}.`;
+  }
+
+  /** A unit a cascade holds can be signed as soon as every item it rests on is signed, whatever else is unsigned. */
+  closedToSigning(unitId: string): string | null {
+    const store = this.holdOfUnit(unitId)?.units.get(unitId);
+    if (store == null || store.unitState(unitId) == null) return null;
+    const unsigned = this.restsOn(store, unitId).filter((itemId) => {
+      const holder = this.storeOfItem(itemId);
+      return holder != null && !unitSigned(holder, itemId);
+    });
+    if (unsigned.length === 0) return null;
+    return `${store.unitLabel(unitId)} can be signed once what it rests on is signed: ${namedUnits(unsigned.map((itemId) => store.linkName(itemId)))}.`;
+  }
+
+  /** The items a unit rests on: an item's references and dependencies; a coverage's item and the items referencing it; an impact's item. */
+  private restsOn(store: Store, unitId: string): string[] {
+    const state = store.unitState(unitId);
+    switch (state?.kind) {
+      case "item": {
+        const located = store.locate(state.itemId);
+        return located == null ? [] : [...store.heldLinks(located.item)];
+      }
+      case "coverage":
+        return [state.itemId, ...state.referencing];
+      case "impact":
+        return [state.itemId];
+      default:
+        return [];
+    }
+  }
+
+  /** The items an open thread's own work changed, kept after they leave their registers while that work may still bring them back. */
+  keptItems(): ReadonlySet<string> {
+    return this.keptByOpen();
+  }
+
+  /**
+   * The unsigned changes of an open cascade, each as the pair parking keeps:
+   * an item whose current version its signature does not cover, from the
+   * version its signature covers, where that is one the cascade's change
+   * reached, since a signed change stays, or else from its version before
+   * the cascade's change; to its version now.
+   */
+  unsignedChanges(threadId: string): ParkedChange[] {
+    return (this.open(threadId)?.changed ?? []).flatMap(({ itemId, kind, before, reached }): ParkedChange[] => {
+      const store = this.storeOfItem(itemId);
+      const stored = store?.storedIndex.get(itemId);
+      const after = store?.versionOf(itemId);
+      if (store == null || stored == null || after == null || this.versionSigned(itemId)) return [];
+      const { signature } = stored.item;
+      const signedStep = signature == null ? undefined : reached.find((version) => sameVersion(version, signature.version));
+      return [{ itemId, kind, before: signedStep ?? before, after }];
+    });
+  }
+
+  /** Whether an item's version now is the one its signature covers, or the project no longer stores it: a change of it so signed is the spec's, whichever cascade made it. */
+  private versionSigned(itemId: string): boolean {
+    const store = this.storeOfItem(itemId);
+    const stored = store?.storedIndex.get(itemId);
+    if (store == null || stored == null) return true;
+    const { signature } = stored.item;
+    return signature != null && signature.covers === store.revisionOf(itemId);
+  }
+
+  /** Whether a thread is open and parked. */
+  isParked(threadId: string): boolean {
+    const open = this.open(threadId);
+    return open != null && isParked(open.thread);
+  }
+
+  /**
+   * The open threads whose cascade is not parked and has an item at a
+   * version an unsigned change of this agent's for it made: an agent makes
+   * changes for one such thread at a time.
+   */
+  workOf(agentId: AgentId): OpenCascade[] {
+    const kept = this.record();
+    const madeBy = (open: OpenCascade, { itemId, reached }: ChangedItem) =>
+      cascadeIn(kept, open.place).writes.some(
+        ({ by, changes }) => by.kind === "agent" && by.agentId === agentId && changes.some((change) => change.itemId === itemId && reached.some((version) => sameVersion(version, change.after))),
+      );
+    return this.allOpen().filter((open) => open.parked == null && open.unsigned.some((item) => madeBy(open, item)));
+  }
+}

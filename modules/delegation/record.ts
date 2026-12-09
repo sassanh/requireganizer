@@ -1,6 +1,6 @@
 import type { AgentId } from "agents/record";
+import type { ThreadPlace } from "cascades";
 import { isRecord } from "lib/json";
-import type { ItemVersion } from "workflow";
 
 /**
  * How a thread stopped waiting for an agent: answered by the agent that had
@@ -52,20 +52,6 @@ export interface Written {
   agentId: AgentId;
 }
 
-/** One item change an agent's reply made: the item, its kind, and its version before, none for an item it added, and after. */
-export interface ReplyChange {
-  itemId: string;
-  kind: string;
-  before: ItemVersion | null;
-  after: ItemVersion;
-}
-
-/** A thread of a module, as Delegation keys what it keeps of it. */
-export interface ThreadPlace {
-  scopeId: string;
-  threadId: string;
-}
-
 /**
  * What the Delegation module keeps beside a project, apart from its history:
  * no undo, redo or step gone to changes whether a thread waits or which
@@ -81,14 +67,9 @@ export interface DelegationRecord {
   writers: Written[];
   /** The thread each internal agent was started in, for those started for a thread. */
   startedIn: Record<AgentId, ThreadPlace>;
-  /** The item changes each reply sent with changes made, by the reply's message id. */
-  replyChanges: Record<string, ReplyChange[]>;
 }
 
-export const EMPTY_RECORD: DelegationRecord = { waits: [], assignments: [], failures: {}, scopeAgents: {}, writers: [], startedIn: {}, replyChanges: {} };
-
-/** The key of a thread among every module's. */
-export const threadKey = ({ scopeId, threadId }: ThreadPlace): string => `${scopeId}/${threadId}`;
+export const EMPTY_RECORD: DelegationRecord = { waits: [], assignments: [], failures: {}, scopeAgents: {}, writers: [], startedIn: {} };
 
 const text = (value: unknown): value is string => typeof value === "string";
 const textOrNull = (value: unknown): value is string | null => value === null || typeof value === "string";
@@ -106,17 +87,6 @@ function assignmentOf(value: unknown): Assignment | null {
   if (!isRecord(value) || !text(value.id) || !text(value.scopeId) || !text(value.threadId) || !text(value.agentId) || !text(value.since) || !textOrNull(value.until)) return null;
   if (value.end !== null && !ASSIGNMENT_ENDS.includes(value.end as AssignmentEnd)) return null;
   return { id: value.id, scopeId: value.scopeId, threadId: value.threadId, agentId: value.agentId, since: value.since, until: value.until, end: value.end as AssignmentEnd | null };
-}
-
-function versionOf(value: unknown): ItemVersion | null {
-  if (!isRecord(value) || !textOrNull(value.scope) || !isRecord(value.content) || !Array.isArray(value.references) || !Array.isArray(value.dependencies) || typeof value.removed !== "boolean") return null;
-  return value as unknown as ItemVersion;
-}
-
-function replyChangeOf(value: unknown): ReplyChange | null {
-  if (!isRecord(value) || !text(value.itemId) || !text(value.kind)) return null;
-  const after = versionOf(value.after);
-  return after == null ? null : { itemId: value.itemId, kind: value.kind, before: versionOf(value.before), after };
 }
 
 function entries<Value>(value: unknown, read: (entry: unknown) => Value | null): Record<string, Value> {
@@ -137,7 +107,6 @@ export function parseDelegationRecord(value: unknown): DelegationRecord {
     failures: entries(value.failures, (entry) => (isRecord(entry) && text(entry.agentId) && text(entry.why) && text(entry.at) ? { agentId: entry.agentId, why: entry.why, at: entry.at } : null)),
     scopeAgents: entries(value.scopeAgents, (entry) => (text(entry) ? entry : null)),
     writers: list(value.writers, (entry) => (isRecord(entry) && text(entry.itemId) && text(entry.revision) && text(entry.agentId) ? { itemId: entry.itemId, revision: entry.revision, agentId: entry.agentId } : null)),
-    replyChanges: entries(value.replyChanges, (entry) => (Array.isArray(entry) ? entry.flatMap((change) => replyChangeOf(change) ?? []) : null)),
     startedIn: entries(value.startedIn, (entry) => (isRecord(entry) && text(entry.scopeId) && text(entry.threadId) ? { scopeId: entry.scopeId, threadId: entry.threadId } : null)),
   };
 }

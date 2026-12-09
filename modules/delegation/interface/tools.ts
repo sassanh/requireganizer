@@ -1,6 +1,22 @@
 import type { AgentToolDescription } from "agents/interface";
 import type { AgentId } from "agents/record";
 import type { CallingAgent } from "agents/registry";
+import {
+  type CascadesHost,
+  type Choice,
+  type Finding,
+  type GivenReply,
+  type MadeChange,
+  type NoteBody,
+  type NotedUnit,
+  notedUnitId,
+  type ParkedChangeNow,
+  type PointedPlace,
+  type Pointer,
+  type ProposedUnit,
+  type ThreadPlace,
+  type ItemSetTo,
+} from "cascades";
 import type { ChangeKind } from "history";
 import { UserFacingError } from "lib/errors";
 import { isRecord } from "lib/json";
@@ -25,17 +41,14 @@ import {
   type Scope,
   signerLabel,
   type Thread,
-  type ThreadAnswer,
   type ThreadMessage,
   versionIn,
   waitsForSpecOwner,
 } from "workflow";
 
-import { type Choice, choicesOf, type Finding, findingsOf, type NotedUnit, notedUnitId, proposalOf, type ProposedUnit, replyAnnotation, threadAsks } from "../annotations";
+import type { ThreadAsk } from "../annotations";
 import type { Desk } from "../desk";
-import type { PointedPlace } from "../pointers";
-import type { ReplyChange } from "../record";
-import { asksForProposal, type HeldThread, type OpenScope, PROPOSAL_RULE, type ScopeName, scopeName, scopeText } from "../waiting";
+import { type HeldThread, type OpenScope, PROPOSAL_RULE, reviewProposes, type ScopeName, scopeName, scopeText, threadAsks } from "../waiting";
 import { CallNames } from "./callNames";
 import { FINGERPRINT_RULE, FingerprintIndex, type FoundItem } from "./fingerprintIndex";
 import { replyRulesText } from "./replyRules";
@@ -50,11 +63,15 @@ type RecordContent = ItemContent;
 export interface AgentWork {
   /** The threads waiting for an agent and the agents that have them, and the modules and the product level they are in. */
   desk: Desk;
+  /** Each thread's cascade. */
+  cascades: CascadesHost;
   /** The module or the product level the spec owner has open, which a call naming none works on. */
   shownId: string;
   labelOf: (agentId: AgentId) => string;
-  /** Point the spec owner to a set of units with one text, offered as one and browsed one by one. */
-  pointOut: (places: readonly PointedPlace[], text: string) => void;
+  /** Name, in the step the change running now records, the units an agent pointed the spec owner to. */
+  pointOut: (places: readonly PointedPlace[]) => void;
+  /** Why an agent cannot take a thread on a register of a module or the product level; null when it can. */
+  cannotTake: (agentId: AgentId, scopeId: string, register: string) => string | null;
   /** Add a module, leaving the spec owner's page where it is, and give its id; only while the project has modules. */
   addModule?: (name: string) => string;
   /** What other modules give agents through this interface. */
@@ -62,7 +79,7 @@ export interface AgentWork {
 }
 
 /** What decides which tools agents have, whether a project is open or not. */
-export type ToolSet = Pick<AgentWork, "desk" | "addModule" | "additions">;
+export type ToolSet = Pick<AgentWork, "desk" | "cascades" | "addModule" | "additions">;
 
 /** How a tool another module gives reads the module or the product level a call works on, and the product level, null while the project has no modules, each named as agents name scopes, and every item named as agents name items. */
 export interface AgentReading {
@@ -227,12 +244,18 @@ function threadUnit(fingerprints: FingerprintIndex, thread: Thread): Record<stri
     : { unit: `${thread.removedUnit.name} (removed)`, unitRemoved: true, removedUnitText: fingerprints.readText(thread.removedUnit.text) };
 }
 
-/** How the calling agent reads threads: whom each waits for and who wrote each message; each thread read is noted. */
+/** How the calling agent reads threads: whom each waits for, who wrote each message, what each asks, and its cascade; each thread read is noted. */
 interface ThreadReading {
   status(thread: Thread): string;
   /** An agent, by its id, as the spec owner reads it. */
   labelOf(agentId: AgentId): string;
   author(message: ThreadMessage): string;
+  /** What the thread asks now. */
+  asks(thread: Thread): ThreadAsk;
+  /** Each thread's cascade. */
+  cascades: CascadesHost;
+  /** The thread's place, in the module or the product level read. */
+  place(thread: Thread): ThreadPlace;
   read(thread: Thread): void;
 }
 
@@ -242,61 +265,95 @@ function holderOf(store: Store, noted: Pick<NotedUnit, "itemId" | "unit">): Scop
   return store.holderOf(noted.itemId)?.scope ?? null;
 }
 
-/** What a noted unit is now, as its note records it: an item's revision, or what a signature on a coverage or an impact covers; null once it is gone. */
-function revisionNow(store: Store, noted: Pick<NotedUnit, "itemId" | "unit">): string | null {
-  if (noted.unit == null) {
-    const version = store.findLinked(noted.itemId)?.version;
-    return version == null ? null : revisionOf(version);
-  }
-  return holderOf(store, noted)?.signingCovers(notedUnitId(noted)) ?? null;
-}
-
 /** How an agent reads the unit a note is on, named, and whether it changed since the note was given. */
-function notedView(store: Store, fingerprints: FingerprintIndex, noted: NotedUnit): Record<string, unknown> {
-  const now = revisionNow(store, noted);
-  return { ...unitView(fingerprints, notedUnitId(noted)), ...(now != null && now !== noted.revision ? { changedSince: true } : {}) };
+function notedView(cascades: CascadesHost, fingerprints: FingerprintIndex, noted: NotedUnit): Record<string, unknown> {
+  return { ...unitView(fingerprints, notedUnitId(noted)), ...(cascades.desk.changedSince(noted) ? { changedSince: true } : {}) };
 }
 
-/** A reply's findings as an agent reads them: those that share a rule and how it is broken, as one finding naming each of their units. */
-function findingsView(store: Store, fingerprints: FingerprintIndex, findings: readonly Finding[]): Record<string, unknown>[] {
-  const groups = new Map<string, { rule: string; how: string; units: Record<string, unknown>[] }>();
-  for (const finding of findings) {
-    const key = JSON.stringify([finding.rule, finding.how]);
-    const group = groups.get(key) ?? { rule: finding.rule, how: finding.how, units: [] };
-    group.units.push(notedView(store, fingerprints, finding));
-    groups.set(key, group);
+/** What a thread asks, as an agent reads it, while it asks for more than an answer to the spec owner's message; `units` are the units a review of what changed asks for. */
+function asksText(store: Store, thread: Thread, ask: ThreadAsk, fingerprints: FingerprintIndex): Record<string, unknown> | null {
+  switch (ask.kind) {
+    case "message":
+      return null;
+    case "update":
+      return { asks: "the update of the register: reply in the thread once the register is updated" };
+    case "review": {
+      const of = ask.units != null ? "a review of the units under units, which changed since the latest Review answer or have a finding or choice open" : thread.unitId == null ? "a review of the register" : "a review of the unit the thread is on and everything its cascade holds in its module";
+      const answer = reviewProposes(store, thread.register)
+        ? `answer with a Review answer. ${PROPOSAL_RULE}`
+        : "answer with a Review answer, giving a finding for each unit that breaks a published rule that applies to it";
+      return { asks: `${of}: ${answer}`, ...(ask.units == null ? {} : { units: ask.units.map((unitId) => unitView(fingerprints, unitId)) }) };
+    }
+    case "unpark":
+      return { asks: "unparking the thread: read its parked changes with get_parked_changes, then unpark it with unpark_thread" };
   }
-  return [...groups.values()];
 }
 
-function choiceView(store: Store, fingerprints: FingerprintIndex, choice: Choice): Record<string, unknown> {
-  return { ...notedView(store, fingerprints, choice), choice: choice.choice };
+/**
+ * A thread's cascade as an agent reads it: each item changed for it, each
+ * finding, choice and pointer open in it with the id that withdraws it,
+ * findings that share a rule and how it is broken shown as one naming each of
+ * their units, each unit it proposes, whether it is parked, and the requests
+ * to park made in it.
+ */
+function cascadeView(reading: ThreadReading, fingerprints: FingerprintIndex, thread: Thread): Record<string, unknown> {
+  const { cascades } = reading;
+  const place = reading.place(thread);
+  const changed = cascades.desk.changedOf(place);
+  const findings = new Map<string, { rule: string; how: string; units: Record<string, unknown>[] }>();
+  const choices: Record<string, unknown>[] = [];
+  const pointers: Record<string, unknown>[] = [];
+  for (const { id, agentId, body } of cascades.desk.openNotes(place)) {
+    const by = reading.labelOf(agentId);
+    switch (body.kind) {
+      case "finding": {
+        const key = JSON.stringify([body.rule, body.how]);
+        const group = findings.get(key) ?? { rule: body.rule, how: body.how, units: [] };
+        group.units.push({ id, by, ...notedView(cascades, fingerprints, body) });
+        findings.set(key, group);
+        break;
+      }
+      case "choice":
+        choices.push({ id, by, ...notedView(cascades, fingerprints, body), choice: body.choice });
+        break;
+      case "pointer":
+        pointers.push({ id, by, text: body.text, units: body.places.map(({ unitId }) => unitView(fingerprints, unitId)) });
+        break;
+    }
+  }
+  const proposed = cascades.desk.proposed(place);
+  const parked = cascades.isParked(place);
+  const requests = cascades.desk.cascade(place).parkRequests.map(({ threads, decided }) => ({ threads: threads.map(({ threadId }) => threadId), decided: decided?.how ?? "waiting for the spec owner" }));
+  return {
+    ...(changed.length === 0 ? {} : { changed: changed.map(({ itemId }) => unitView(fingerprints, itemId)) }),
+    ...(findings.size === 0 ? {} : { findings: [...findings.values()] }),
+    ...(choices.length === 0 ? {} : { choices }),
+    ...(pointers.length === 0 ? {} : { pointers }),
+    ...(proposed.length === 0 ? {} : { proposed: proposed.map(({ unitId }) => unitView(fingerprints, unitId)) }),
+    ...(parked ? { parked: true } : {}),
+    ...(requests.length === 0 ? {} : { parkRequests: requests }),
+  };
 }
 
 function threadView(store: Store, fingerprints: FingerprintIndex, thread: Thread, reading: ThreadReading): Record<string, unknown> {
   reading.read(thread);
+  const asks = asksText(store, thread, reading.asks(thread), fingerprints);
+  const cascade = cascadeView(reading, fingerprints, thread);
+  const reviewAnswers = new Set(reading.cascades.desk.reviewAnswerIds(reading.place(thread)));
   return {
     threadId: thread.id,
     ...threadUnit(fingerprints, thread),
     register: thread.register,
-    ...(thread.unitId == null && threadAsks(thread) !== "message"
-      ? { asks: asksForProposal(store, thread) ? `review the register. ${PROPOSAL_RULE}` : `${threadAsks(thread)} the register` }
-      : {}),
+    ...(asks ?? {}),
     status: reading.status(thread),
-    messages: thread.messages.map((message) => {
-      const findings = findingsOf(message);
-      const choices = choicesOf(message);
-      const proposal = proposalOf(message);
-      return {
-        from: reading.author(message),
-        at: message.at,
-        text: fingerprints.readText(message.text),
-        ...(message.withChanges ? { withChanges: message.withChanges } : {}),
-        ...(findings.length === 0 ? {} : { findings: findingsView(store, fingerprints, findings) }),
-        ...(choices.length === 0 ? {} : { choices: choices.map((choice) => choiceView(store, fingerprints, choice)) }),
-        ...(proposal == null ? {} : { proposal: proposal.map(({ unitId }) => unitView(fingerprints, unitId)) }),
-      };
-    }),
+    messages: thread.messages.map((message) => ({
+      from: reading.author(message),
+      at: message.at,
+      text: fingerprints.readText(message.text),
+      ...(message.withChanges ? { withChanges: message.withChanges } : {}),
+      ...(reviewAnswers.has(message.id) ? { reviewAnswer: true } : {}),
+    })),
+    ...(Object.keys(cascade).length === 0 ? {} : { cascade }),
   };
 }
 
@@ -485,41 +542,26 @@ function parseChanges(store: Store, fingerprints: FingerprintIndex, scope: OpenS
   return changes;
 }
 
-/** What an agent's reply gives besides its text: its findings and the choices it names. */
+/** What a noted unit is now, as a note records it: an item's revision, or what a signature on a coverage or an impact covers; null once it is gone. */
+type RevisionNow = (noted: Pick<NotedUnit, "itemId" | "unit">) => string | null;
+
+/** What an agent's reply gives besides its text: whether it is a Review answer, its findings, the choices it names, and the ids of the open notes it withdraws. */
 interface SentNotes {
+  answer: "review" | null;
   findings: Finding[];
   choices: Choice[];
+  withdraw: string[];
 }
 
-/** What a reply records besides its text: what the agent gave, and the proposal the system works out from it, if the thread asks for one. */
-interface ReplyNotes extends SentNotes {
-  proposal: ProposedUnit[] | null;
-}
+/** The reply an agent sends with a write, with what it gives besides its text. */
+type SentReply = { text: string } & SentNotes;
 
-/** An answer as an agent sends it with a write, with what it gives besides its text. */
-type SentAnswer = ThreadAnswer & SentNotes;
-
-/** The answers an agent sends with a write, each reply's marked mentions tied to the items their fingerprints name; the store checks the rest of each reply, as it checks every message. */
-function parseAnswers(fingerprints: FingerprintIndex, value: unknown, names: CallNames): SentAnswer[] {
-  if (value == null) return [];
-  if (
-    !Array.isArray(value) ||
-    !value.every((entry) => isRecord(entry) && typeof entry.threadId === "string" && typeof entry.reply === "string")
-  ) {
-    throw new UserFacingError("answers must be a list of { threadId, reply, findings, choices }.");
-  }
-  const problems: string[] = [];
-  const answers = value.flatMap((entry: { threadId: string; reply: string; findings?: unknown; choices?: unknown }): SentAnswer[] => {
-    const label = `The reply to thread ${entry.threadId}`;
-    try {
-      return [{ threadId: entry.threadId, text: names.text(entry.reply, label), ...parseNotes(fingerprints, entry, label) }];
-    } catch (error) {
-      problems.push(refusal(error));
-      return [];
-    }
-  });
-  if (problems.length > 0) throw new UserFacingError(problems.join("\n"));
-  return answers;
+/** The reply an agent sends with a write, its marked mentions tied to the items their fingerprints name; null for none. The store checks the rest of the reply, as it checks every message. */
+function parseWriteReply(fingerprints: FingerprintIndex, value: unknown, names: CallNames, revisionNow: RevisionNow): SentReply | null {
+  if (value == null) return null;
+  if (!isRecord(value) || typeof value.text !== "string") throw new UserFacingError("reply must be an object with the text the spec owner reads, and what it answers, finds, names and withdraws.");
+  const label = "The reply";
+  return { text: names.text(value.text, label), ...parseNotes(fingerprints, value, label, revisionNow) };
 }
 
 /** A noted unit an agent names: an item by its fingerprint, or its coverage or impact with the stage that holds it; with the module or the product level holding it. Throws what is wrong. */
@@ -537,19 +579,15 @@ function parseNotedUnit(fingerprints: FingerprintIndex, entry: Record<string, un
   return { noted, holder: found.holder, kind: null, register: stage };
 }
 
-/** What a noted unit is now, as a note records it. */
-function revisionOfNoted(holder: Scope, noted: Omit<NotedUnit, "revision">): string {
-  if (noted.unit == null) return revisionOf(holder.findLinked(noted.itemId)!.version);
-  return holder.signingCovers(notedUnitId(noted))!;
-}
-
 /**
- * What a reply gives besides its text: findings, each naming a unit of any
- * module or the product level, a published rule that applies to it and how
- * the unit breaks it; and choices, each naming a unit and what the choice is.
- * Throws every problem at once, so the call changes nothing.
+ * What a reply gives besides its text: whether it is a Review answer;
+ * findings, each naming a unit of any module or the product
+ * level, a published rule that applies to it and how the unit breaks it;
+ * choices, each naming a unit and what the choice is; and the ids of open
+ * notes it withdraws. Throws every problem at once, so the call changes
+ * nothing.
  */
-function parseNotes(fingerprints: FingerprintIndex, value: { findings?: unknown; choices?: unknown }, label: string): SentNotes {
+function parseNotes(fingerprints: FingerprintIndex, value: { answer?: unknown; findings?: unknown; choices?: unknown; withdraw?: unknown }, label: string, revisionNow: RevisionNow): SentNotes {
   const problems: string[] = [];
   const each = <Entry,>(list: unknown, name: string, shape: string, parse: (entry: Record<string, unknown>, named: string) => Entry): Entry[] => {
     if (list == null) return [];
@@ -568,6 +606,8 @@ function parseNotes(fingerprints: FingerprintIndex, value: { findings?: unknown;
       }
     });
   };
+  const answer = value.answer === "review" ? value.answer : null;
+  if (value.answer != null && answer == null) problems.push(`${label}: answer must be "review", for a Review answer, or left out.`);
   // A finding names one rule and how it is broken, and every unit that breaks it that way; each unit keeps a finding of its own.
   const findings = each(value.findings, "findings", "{ units: [{ item, unit, stage }], rule, how }", (entry, named): Finding[] => {
     if (!Array.isArray(entry.units) || entry.units.length === 0) throw new UserFacingError(`${named} names no unit. Give units, each { item, unit, stage }.`);
@@ -584,87 +624,104 @@ function parseNotes(fingerprints: FingerprintIndex, value: { findings?: unknown;
         const whose = kind != null ? workflow.kind(kind).plural.toLowerCase() : `the items of ${workflow.register(register).label}`;
         throw new UserFacingError(`${unitNamed}: ${rule.length === 0 ? "the finding names no rule" : `“${rule}” is not a published rule of ${whose}`}. Give the rule exactly as get_register_rules publishes it, among the kind's rules or the shared rules.`);
       }
-      return { ...noted, revision: revisionOfNoted(holder.store, noted), rule, how };
+      return { ...noted, revision: revisionNow(noted)!, rule, how };
     });
   }).flat();
   const choices = each(value.choices, "choices", "{ item, unit, stage, choice }", (entry, named): Choice => {
-    const { noted, holder } = parseNotedUnit(fingerprints, entry, named);
+    const { noted } = parseNotedUnit(fingerprints, entry, named);
     const choice = typeof entry.choice === "string" ? entry.choice.trim() : "";
     if (choice.length === 0) throw new UserFacingError(`${named}: say what the choice is.`);
-    return { ...noted, revision: revisionOfNoted(holder.store, noted), choice };
+    return { ...noted, revision: revisionNow(noted)!, choice };
   });
+  const withdraw = value.withdraw == null ? [] : Array.isArray(value.withdraw) && value.withdraw.every((id) => typeof id === "string") ? [...new Set(value.withdraw as string[])] : null;
+  if (withdraw == null) problems.push(`${label}: withdraw must be a list of the ids get_thread gives open findings, choices and pointers.`);
   if (problems.length > 0) throw new UserFacingError(problems.join("\n"));
-  return { findings, choices };
+  return { answer, findings, choices, withdraw: withdraw ?? [] };
 }
 
 /**
- * What a reply records besides its text. In a thread asking for a proposal,
- * the proposal is every unit of the thread's register that can be signed in
- * a set and that the reply neither touches nor gives a finding or choice on,
- * at what a signature on it covers now; the agent vouches for those units by
- * giving nothing on them, and never lists them.
+ * The units an agent's changes for a thread touch: each item it added,
+ * changed or removed for the thread since the thread was last assigned to
+ * it, the changes this call makes included, and each coverage or impact a
+ * signature on which would cover such an item, in the module or the
+ * product level the thread is in.
  */
-function withProposal(store: Store, thread: Thread, notes: SentNotes, touched: ReadonlySet<string>): ReplyNotes {
-  if (!asksForProposal(store, thread)) return { ...notes, proposal: null };
-  const noted = new Set([...notes.findings, ...notes.choices].map(notedUnitId));
-  const proposal = store
-    .registerUnits(thread.register)
-    .filter(({ unitId }) => store.signableInSet(unitId) && !noted.has(unitId) && !touched.has(unitId))
-    .map(({ unitId }) => ({ unitId, covers: store.signingCovers(unitId)! }));
-  return { ...notes, proposal };
-}
-
-/** What a reply records, each note and proposed unit marked when the agent giving it has taken part in its unit now, as it gives it. */
-function markOwnWork(store: Store, desk: Desk, agentId: AgentId, notes: ReplyNotes): ReplyNotes {
-  const own = (noted: Pick<NotedUnit, "itemId" | "unit">) => {
-    const holder = holderOf(store, noted);
-    return holder != null && desk.tookPartIn(agentId, holder, notedUnitId(noted)) ? { ownWork: true as const } : {};
-  };
-  return {
-    findings: notes.findings.map((finding) => ({ ...finding, ...own(finding) })),
-    choices: notes.choices.map((choice) => ({ ...choice, ...own(choice) })),
-    proposal: notes.proposal?.map((unit) => ({ ...unit, ...(desk.tookPartIn(agentId, store, unit.unitId) ? { ownWork: true as const } : {}) })) ?? null,
-  };
-}
-
-/**
- * The units a reply's own changes touch: each item they change or remove,
- * and each coverage or impact a signature on which would cover such an
- * item, in the module the changes are made in.
- */
-function touchedBy(store: Store, changes: readonly ItemChange[]): Set<string> {
-  const items = new Set(changes.flatMap((change) => (change.type === "add" ? [] : [change.item])));
+function touchedFor(store: Store, cascades: CascadesHost, place: ThreadPlace, agentId: AgentId, since: string, changes: readonly ItemChange[]): Set<string> {
+  const earlier = cascades.desk
+    .cascade(place)
+    .writes.filter(({ by, at }) => by.kind === "agent" && by.agentId === agentId && at >= since)
+    .flatMap((write) => write.changes.map(({ itemId }) => itemId));
+  const items = new Set([...earlier, ...changes.flatMap((change) => (change.type === "add" ? [change.id] : [change.item]))]);
   const touched = new Set(items);
   if (items.size === 0) return touched;
   for (const register of store.workflow.registerIds) {
     for (const unit of store.registerUnits(register)) {
       if (unit.kind === "item") continue;
-      const state = store.unitState(unit.unitId);
-      if (state == null || state.kind === "item") continue;
-      if (items.has(state.itemId) || (state.kind === "coverage" && state.referencing.some((id) => items.has(id)))) touched.add(unit.unitId);
+      if (items.has(unit.itemId) || (unit.kind === "coverage" && unit.referencing.some((id) => items.has(id)))) touched.add(unit.unitId);
     }
   }
   return touched;
 }
 
 /**
- * Check what a reply gives besides its text against the thread it answers
- * and the units its own changes touch: choices only in a thread asking for a
- * proposal, each on a unit of the thread's register that can be signed in a
- * set; and no note on what the reply's changes touch.
+ * Check what the reply of the agent that has a thread gives besides its
+ * text: a Review answer only while the thread asks for a review; choices
+ * only in a Review answer, each on a unit the review checks that can be
+ * signed in a set; no finding or choice on a unit the agent's changes for
+ * the thread touch; and only open notes withdrawn.
  */
-function notesProblems(store: Store, thread: Thread, notes: SentNotes, touched: ReadonlySet<string>): string[] {
+function notesProblems(store: Store, thread: Thread, ask: ThreadAsk, checked: readonly string[], withdrawable: ReadonlySet<string>, notes: SentNotes, touched: ReadonlySet<string>): string[] {
   const problems: string[] = [];
   const label = (unitId: string) => store.unitLabel(unitId);
-  if (!asksForProposal(store, thread) && notes.choices.length > 0) problems.push(`Thread ${thread.id} asks for no proposal, so its reply gives no choices.`);
+  if (notes.answer === "review" && ask.kind !== "review") problems.push(`Thread ${thread.id} asks for no review now, so the reply is no Review answer.`);
+  const reviewAnswer = notes.answer === "review" && ask.kind === "review";
+  if (notes.choices.length > 0 && !reviewAnswer) problems.push("Only a Review answer gives choices; this reply gives none.");
   for (const unitId of [...notes.findings, ...notes.choices].map(notedUnitId)) {
-    if (touched.has(unitId)) problems.push(`${label(unitId)} is changed by this reply's own changes, so the reply gives no finding or choice on it.`);
+    if (touched.has(unitId)) problems.push(`${label(unitId)} is changed by your changes for this thread, so the reply gives no finding or choice on it.`);
   }
-  for (const choice of notes.choices) {
-    const unitId = notedUnitId(choice);
-    if (store.unitState(unitId)?.register !== thread.register || !store.signableInSet(unitId)) problems.push(`${label(unitId)} is not a unit of this register that can be signed in a set, so no choice is named on it.`);
+  if (reviewAnswer) {
+    for (const choice of notes.choices) {
+      const unitId = notedUnitId(choice);
+      if (!checked.includes(unitId) || !store.signableInSet(unitId)) problems.push(`${label(unitId)} is not a unit this review checks that can be signed in a set, so no choice is named on it.`);
+    }
+  }
+  for (const id of notes.withdraw) {
+    if (!withdrawable.has(id)) problems.push(`${id} names nothing you gave that is open in thread ${thread.id}, so it is not withdrawn. get_thread gives the id of each open finding, choice and pointer.`);
   }
   return problems;
+}
+
+/** The ids of the findings, choices and pointers an agent gave that are open in a thread, which it may withdraw. */
+function withdrawableBy(work: AgentWork, place: ThreadPlace, agentId: AgentId): Set<string> {
+  return new Set(work.cascades.desk.openNotes(place).flatMap(({ id, agentId: gaveIt }) => (gaveIt === agentId ? [id] : [])));
+}
+
+/** The units a review asked in a thread checks: those its Review request names, or, for a review of everything, every unit the thread is on. */
+function checkedUnits(cascades: CascadesHost, place: ThreadPlace, ask: ThreadAsk): string[] {
+  return ask.kind !== "review" ? [] : (ask.units ?? cascades.desk.reviewedUnits(place)).filter((unitId) => cascades.desk.coversNow(unitId) != null);
+}
+
+/** What a reply that is a Review answer records: every unit it checked and those of them proposable for it, each at what a signature on it covers now, a proposable unit marked when the agent took part in it. */
+function reviewAnswerFor(store: Store, work: AgentWork, agentId: AgentId, checked: readonly string[], touched: ReadonlySet<string>): GivenReply["reviewAnswer"] {
+  return {
+    checked: checked.map((unitId) => ({ unitId, covers: work.cascades.desk.coversNow(unitId)! })),
+    proposable: checked
+      .filter((unitId) => store.unitState(unitId) != null && store.signableInSet(unitId) && !touched.has(unitId))
+      .map((unitId): ProposedUnit => ({ unitId, covers: store.signingCovers(unitId)!, ...(work.desk.tookPartIn(agentId, store, unitId) ? { ownWork: true as const } : {}) })),
+  };
+}
+
+/** The notes a reply or a write gives, as its thread's cascade keeps them: each finding and choice marked when the agent giving it has taken part in its unit now, and the pointer. */
+function notesGiven(store: Store, desk: Desk, agentId: AgentId, notes: Pick<SentNotes, "findings" | "choices">, pointer: Pointer | null): NoteBody[] {
+  const own = (noted: Pick<NotedUnit, "itemId" | "unit">) => {
+    const holder = holderOf(store, noted);
+    return holder != null && desk.tookPartIn(agentId, holder, notedUnitId(noted)) ? { ownWork: true as const } : {};
+  };
+  return [
+    ...notes.findings.map((finding): NoteBody => ({ kind: "finding", ...finding, ...own(finding) })),
+    ...notes.choices.map((choice): NoteBody => ({ kind: "choice", ...choice, ...own(choice) })),
+    ...(pointer == null ? [] : [{ kind: "pointer" as const, ...pointer }]),
+  ];
 }
 
 const NOTED_UNIT_PROPERTIES = {
@@ -691,7 +748,7 @@ const FINDINGS_PROPERTY = {
 
 const CHOICES_PROPERTY = {
   type: "array",
-  description: `Only in a reply to a thread asking for a proposal: for each unit of the register that can be signed in a set and makes a choice the items it rests on leave open to more than one reasonable answer, that choice, which leaves the unit out of the proposal. The spec owner sees it on the unit while the unit is unchanged. ${PROPOSAL_RULE}`,
+  description: `Only in a Review answer: for each unit the review checks that can be signed in a set and makes a choice the items it rests on leave open to more than one reasonable answer, that choice, which leaves the unit out of the proposal. The spec owner sees it on the unit while the unit is unchanged. ${PROPOSAL_RULE}`,
   items: {
     type: "object",
     properties: { ...NOTED_UNIT_PROPERTIES, choice: { type: "string", minLength: 1, description: "The choice the unit makes, which is the spec owner's to decide." } },
@@ -708,14 +765,14 @@ type PointerTarget =
   | { kind: "unit"; place: PointedPlace }
   | { kind: "added"; itemId: string };
 
-interface Pointer {
+interface SentPointer {
   targets: PointerTarget[];
   text: string;
 }
 
 const POINTER_PROPERTY = {
   type: "object",
-  description: `A set of items, coverages and impacts, of any module or the product level, to point the spec owner to, with one text saying why the set needs them. The spec owner is offered a way to go to each in turn; nothing moves their focus. Name each by item, the item's fingerprint, with unit and stage for its coverage or impact; or, for an item this write adds, by change instead of item. A member that names nothing, or a change that adds no item, or a text missing or longer than ${POINTER_TEXT_LIMIT} characters, refuses the whole call and changes nothing.`,
+  description: `A set of items, coverages and impacts, of any module or the product level, to point the spec owner to, with one text saying why the set needs them. It joins the thread's cascade, open until you withdraw it, the spec owner dismisses it or the thread is resolved, and the spec owner goes to each of its units while going through the cascade; nothing moves their focus. Name each by item, the item's fingerprint, with unit and stage for its coverage or impact; or, for an item this write adds, by change instead of item. A member that names nothing, or a change that adds no item, or a text missing or longer than ${POINTER_TEXT_LIMIT} characters, refuses the whole call and changes nothing.`,
   properties: {
     units: {
       type: "array",
@@ -753,7 +810,7 @@ function parsePointerTarget(fingerprints: FingerprintIndex, value: unknown, name
  * the write and the changes it sends; null when it sent none. Throws what
  * is wrong with it, so the call changes nothing.
  */
-function parsePointer(fingerprints: FingerprintIndex, value: unknown, names: CallNames): Pointer | null {
+function parsePointer(fingerprints: FingerprintIndex, value: unknown, names: CallNames): SentPointer | null {
   if (value == null) return null;
   if (!isRecord(value)) throw new UserFacingError("pointTo must be an object with the units to point to and a text.");
   const problems: string[] = [];
@@ -774,13 +831,17 @@ function parsePointer(fingerprints: FingerprintIndex, value: unknown, names: Cal
   return { targets, text };
 }
 
-/** Point the spec owner to what a pointer names, once its write ran; the line the reply says it with. */
-function pointOut(store: Store, work: AgentWork, scope: OpenScope, pointer: Pointer): string {
+/** What a pointer names once its write ran, as its thread's cascade keeps it. */
+function pointedTo(store: Store, scope: OpenScope, pointer: SentPointer): Pointer {
   const places = pointer.targets.map((target): PointedPlace =>
     target.kind === "unit" ? target.place : { scopeId: scope.id, register: store.locate(target.itemId)!.register, unitId: target.itemId },
   );
-  work.pointOut(places, pointer.text);
-  return `The spec owner is offered a way to go to ${places.map(({ unitId }) => store.unitLabel(unitId)).join(", ")}.`;
+  return { places, text: pointer.text };
+}
+
+/** The line a call's answer tells an agent its pointer with. */
+function pointerLine(store: Store, pointer: Pointer): string {
+  return `The spec owner is led to ${pointer.places.map(({ unitId }) => (store.unitState(unitId) == null ? "a unit of another module" : store.unitLabel(unitId))).join(", ")} through the thread's cascade.`;
 }
 
 /** Every item's code, by id, before a write runs. */
@@ -845,6 +906,9 @@ function readingOf(scope: OpenScope, work: AgentWork, agent: CallingAgent): Thre
     },
     labelOf: work.labelOf,
     author: (message: ThreadMessage) => (message.author.kind === "person" ? "spec owner" : authorLabel(message.author, work.labelOf)),
+    asks: (thread) => threadAsks(thread, work.desk.reviewAnswersOf({ scopeId: scope.id, threadId: thread.id })),
+    cascades: work.cascades,
+    place: (thread) => ({ scopeId: scope.id, threadId: thread.id }),
     read: (thread) => work.desk.noteRead(agent.id, scope.id, thread.id),
   };
 }
@@ -870,14 +934,6 @@ function assignedNamedBy(tool: AgentTool, args: Arguments, work: AgentWork, agen
   return work.desk.requireAssigned(agent.id, value);
 }
 
-/** The register each change changes. */
-function registersChangedBy(store: Store, changes: readonly ItemChange[]): string[] {
-  return [...new Set(changes.flatMap((change) => {
-    const register = change.type === "add" ? change.register : store.locate(change.item)?.register;
-    return register == null ? [] : [register];
-  }))];
-}
-
 /** Each item a write is about to change or remove, by id, with its kind and its version now. */
 function versionsBefore(store: Store, changes: readonly ItemChange[]): Map<string, { kind: string; version: ItemVersion }> {
   return new Map(changes.flatMap((change) => {
@@ -892,12 +948,12 @@ function versionsBefore(store: Store, changes: readonly ItemChange[]): Map<strin
  * one it added, and after: an item it removed as read before, now removed,
  * since the project may have let it go once nothing names it.
  */
-function changesMade(store: Store, outcome: ChangeOutcome, before: ReadonlyMap<string, { kind: string; version: ItemVersion }>): ReplyChange[] {
-  const now = (itemId: string): ReplyChange => {
+function changesMade(store: Store, outcome: ChangeOutcome, before: ReadonlyMap<string, { kind: string; version: ItemVersion }>): MadeChange[] {
+  const now = (itemId: string): MadeChange => {
     const linked = store.findLinked(itemId)!;
     return { itemId, kind: linked.kind, before: before.get(itemId)?.version ?? null, after: linked.version };
   };
-  const removed = (itemId: string): ReplyChange => {
+  const removed = (itemId: string): MadeChange => {
     const { kind, version } = before.get(itemId)!;
     return { itemId, kind, before: version, after: versionIn(version.scope, { ...version, removed: true }) };
   };
@@ -909,7 +965,7 @@ const workflowStateTool: AgentTool = {
   description: {
     name: "get_workflow_state",
     description:
-      "Get the workflow state of a module or the product level: the one the spec owner has open, or the one scope names. It says whether every register is complete, and for each register its registerKind (stage, or another register kind, which is never closed), for a stage whether it is open (every stage it builds on is complete, so it can be written, signed and discussed) or closed, its progress (empty, in progress, complete), how many of its items, coverages and impacts are approved out of how many, what in it is signable, whether its items, and whether its coverages and impacts, can be signed in a set (signedInSet), and its open threads. Its open threads include those on the register itself. threadsAssignedToYou lists the threads of what you read that the spec owner assigned to you, each with the id of its assignment, which you pass back, its thread and what it asks: an answer to the spec owner's message, or the update or a review of the thread's register. scope names what it reads, and otherScopes each other module and the product level, each by the id to pass as scope, a module with its name too. Each item it names comes with its code and its fingerprint.",
+      "Get the workflow state of a module or the product level: the one the spec owner has open, or the one scope names. It says whether every register is complete, and for each register its registerKind (stage, or another register kind, which is never closed), for a stage whether it is open (every stage it builds on is complete) or closed: a closed stage takes no write or signature made outside a thread, while a thread takes messages in it at any time and writes made for it as long as everything its cascade holds in the stages it builds on is signed, its progress (empty, in progress, complete), how many of its items, coverages and impacts are approved out of how many, what in it is signable, whether its items, and whether its coverages and impacts, can be signed in a set (signedInSet), and its open threads. Its open threads include those on the register itself. threadsAssignedToYou lists the threads of what you read that the spec owner assigned to you, each with the id of its assignment, which you pass back, its thread and what it asks: an answer to the spec owner's message, the update of the thread's register, a review, or unparking the thread. scope names what it reads, and otherScopes each other module and the product level, each by the id to pass as scope, a module with its name too. Each item it names comes with its code and its fingerprint.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
   },
   takesScope: true,
@@ -939,14 +995,7 @@ const workflowStateTool: AgentTool = {
       registers,
       threadsAssignedToYou: mine.map(({ thread, waiting }) => ({
         id: waiting.holder.assignmentId,
-        asks:
-          waiting.kind === "message"
-            ? "an answer to the spec owner's message"
-            : waiting.kind === "update"
-              ? "the update of the register"
-              : asksForProposal(store, thread)
-                ? `a review of the register: answer with findings and choices. ${PROPOSAL_RULE}`
-                : "a review of the register",
+        ...(asksText(store, thread, reading.asks(thread), fingerprints) ?? { asks: "an answer to the spec owner's message" }),
         threadId: thread.id,
         ...threadUnit(fingerprints, thread),
         register: thread.register,
@@ -1069,7 +1118,7 @@ const threadTool: AgentTool = {
   description: {
     name: "get_thread",
     description:
-      "Read one thread, open or resolved: whom it waits for; what it is on, a unit or the register itself, and for a thread opened by asking for its register to be updated or reviewed, what it asks; every message, with who wrote it, when, and the findings it gives, each with its item, the rule and how, and whether the item changed since; for an item, the item as get_items gives it; for a removed unit, what it said when it was removed (removedUnitText), by which a reply names it. A marked mention in a message reads [CODE](item:FINGERPRINT), by the item's code and fingerprint now, or by what the item said once it is gone; any other code in a message is plain text. A channel event about a thread assigned to you names the thread.",
+      "Read one thread, open or resolved: whom it waits for; what it is on, a unit or the register itself; what it asks now (asks), for a thread asking for more than an answer: its register's update, a review, with the units it asks for under units when it asks for what changed, or unparking it; every message, with who wrote it, when, and reviewAnswer where it is a Review answer; its cascade (cascade): the items changed for it, each open finding, choice and pointer with its id, which withdraw takes, and the agent that gave it (by), a finding or choice with whether its unit changed since, the units it proposes, whether it is parked, and the requests to park made in it; for an item, the item as get_items gives it; for a removed unit, what it said when it was removed (removedUnitText), by which a reply names it. A marked mention in a message reads [CODE](item:FINGERPRINT), by the item's code and fingerprint now, or by what the item said once it is gone; any other code in a message is plain text. A channel event about a thread assigned to you names the thread.",
     inputSchema: {
       type: "object",
       properties: { threadId: { type: "string", description: "The thread to read." } },
@@ -1091,7 +1140,7 @@ const threadsTool: AgentTool = {
   description: {
     name: "get_threads",
     description:
-      "Read every thread of the module or the product level, open and resolved, with all their messages and their findings and, for an item, the item as get_items gives it, oldest first; pass a register to read only its threads, including those on the register itself and those whose unit was removed. Messages read as in get_thread.",
+      "Read every thread of the module or the product level, open and resolved, with all their messages, what each asks, and its cascade, and, for an item, the item as get_items gives it, oldest first; pass a register to read only its threads, including those on the register itself and those whose unit was removed. Messages read as in get_thread.",
     inputSchema: { type: "object", properties: { register: REGISTER_PROPERTY }, additionalProperties: false },
   },
   run: (args, { scope, fingerprints, work, agent }) => {
@@ -1102,17 +1151,68 @@ const threadsTool: AgentTool = {
   },
 };
 
-const ANSWERS_PROPERTY = {
-  type: "array",
-  description:
-    `The open threads assigned to you that these changes answer, each with a reply telling the spec owner what changed, and the findings and choices it gives. get_workflow_state lists them. Your reply ends your assignment to the thread. A thread in a stage these changes close is answered once that stage is open again. The fingerprints of marked mentions are those of the items before this write. ${replyRulesText()}`,
-  items: {
-    type: "object",
-    properties: { threadId: { type: "string" }, reply: { type: "string", minLength: 1 }, findings: FINDINGS_PROPERTY, choices: CHOICES_PROPERTY },
-    required: ["threadId", "reply"],
-    additionalProperties: false,
-  },
+const ANSWER_PROPERTY = {
+  type: "string",
+  enum: ["review"],
+  description: "Only from the agent the thread is assigned to, while the thread asks for a review: review makes the reply the thread's Review answer, once you checked every unit the review asks for, as get_thread gives it under asks. Leave it out of any other reply, such as a question to the spec owner: the thread then still asks for its review.",
 };
+
+const WITHDRAW_PROPERTY = {
+  type: "array",
+  items: { type: "string" },
+  description: "The ids, as get_thread gives them, of findings, choices and pointers you gave that are open in the thread and no longer hold, such as those your changes fixed.",
+};
+
+const THREAD_PROPERTY = {
+  type: "string",
+  description: "The thread assigned to you that this write is for, by its id from get_workflow_state or get_thread, of any module or the product level; scope names where the items are. Every change you make joins that thread's cascade, which holds what it changes until the spec owner signs the change, resolves the thread or parks it.",
+};
+
+const REPLY_PROPERTY = {
+  type: "object",
+  description: `A reply in the thread this write is for, telling the spec owner what changed; it ends your assignment to the thread. The fingerprints of marked mentions are those of the items before this write. ${replyRulesText()}`,
+  properties: { text: { type: "string", minLength: 1 }, answer: ANSWER_PROPERTY, findings: FINDINGS_PROPERTY, choices: CHOICES_PROPERTY, withdraw: WITHDRAW_PROPERTY },
+  required: ["text"],
+  additionalProperties: false,
+};
+
+/**
+ * The thread a call for a thread names, found in whichever module or the
+ * product level holds it, which may differ from the one the call's items are
+ * of; refused unless it is assigned to the calling agent now.
+ */
+function threadForCall(work: AgentWork, agent: CallingAgent, value: unknown, tool: string): { thread: Thread; held: HeldThread; place: ThreadPlace; holder: OpenScope } {
+  if (typeof value !== "string") throw new UserFacingError(`${tool} names no thread. Give thread, the id of a thread assigned to you, which this work is for.`);
+  const holder = work.desk.scopes().find(({ store }) => store.threads.some(({ id }) => id === value));
+  const thread = holder?.store.threads.find(({ id }) => id === value);
+  if (holder == null || thread == null) throw new UserFacingError(`There is no thread ${value}. Read the threads assigned to you with get_workflow_state.`);
+  const held = heldByCaller(holder, work, agent, thread);
+  if (held == null) throw new UserFacingError(`Thread ${value} is not assigned to you now, so ${tool} cannot be made for it. Work only for a thread assigned to you.`);
+  return { thread, held, place: { scopeId: holder.id, threadId: thread.id }, holder };
+}
+
+/** Refuse a call for a parked thread, which takes nothing but unparking. */
+function refuseParked(work: AgentWork, place: ThreadPlace): void {
+  if (work.cascades.isParked(place)) throw new UserFacingError(`Thread ${place.threadId} is parked: it takes nothing but unparking, with get_parked_changes and unpark_thread, once the spec owner asks for it.`);
+}
+
+/** Refuse a call that unparks a thread that is not parked. */
+function requireParked(work: AgentWork, place: ThreadPlace): void {
+  if (!work.cascades.isParked(place)) throw new UserFacingError(`Thread ${place.threadId} is not parked.`);
+}
+
+/** Each item a write for a thread sets, with its kind and the version the write gives it, as a trial copy that applies the write for that thread finds it. */
+function itemsSetBy(store: Store, changes: readonly ItemChange[], threadId: string): ItemSetTo[] {
+  const written = [...new Set(changes.map((change) => (change.type === "add" ? change.id : change.item)))];
+  if (written.length === 0) return [];
+  return store.withTrialCopy((trial) => {
+    trial.applyChanges(changes, threadId);
+    return written.flatMap((itemId) => {
+      const kind = trial.storedIndex.get(itemId)?.item.kind ?? store.storedIndex.get(itemId)?.item.kind;
+      return kind == null ? [] : [{ itemId, kind, version: trial.versionOf(itemId) }];
+    });
+  });
+}
 
 const writeTool: AgentTool = {
   takesScope: true,
@@ -1120,10 +1220,11 @@ const writeTool: AgentTool = {
   description: {
     name: "write_items",
     description:
-      `Write, change and remove items of any registers that are not closed stages, of the module or the product level the call works on, all or none, following the published rules of each kind of item, from get_register_rules. Name each item by its fingerprint, as a tool gives it, whichever module or the product level holds it. An item missing a required field, referencing none of a kind it must reference, or breaking a rule of its kind (such as a name another item already has, a value of the wrong type, or an operation a step does not offer), is refused with each problem; the rules are checked once all the changes are applied, so their order does not matter. One write never changes a stage together with a stage that builds on it: change the earlier stage, and the later one once the earlier is complete again. Name an item this write adds, wherever a fingerprint goes, as "change:N", N being the place of its add change among the changes, counting from 1, so one write can add items that name each other. An added or changed item rests on the current versions of what it references and depends on; an item changed to exactly what it was stays as it was. Removing an item marks it as removed, a change the spec owner signs like any other: a signed item keeps its place and code until its removal is signed, and an item never signed leaves its register at once. A removed item is neither changed nor removed again. A reference links to an item of a stage this stage builds on; a dependency links to an item the register kind of its register lets it depend on, as get_register_rules publishes in the shared rules, of any module or the product level. The reply names each item the write added, changed, removed or left, by its code and the fingerprint it goes by now, so you can go on naming them without reading them again. Pass answers to reply, with findings, to the threads assigned to you that these changes answer, and pointTo to point the spec owner to a set of items, coverages and impacts that need them. Only the spec owner signs and resolves threads. ${FINGERPRINT_RULE}`,
+      `Write, change and remove items of any registers of the module or the product level the call works on, for a thread assigned to you, all or none, following the published rules of each kind of item, from get_register_rules. Name each item by its fingerprint, as a tool gives it, whichever module or the product level holds it. An item missing a required field, referencing none of a kind it must reference, or breaking a rule of its kind (such as a name another item already has, a value of the wrong type, or an operation a step does not offer), is refused with each problem; the rules are checked once all the changes are applied, so their order does not matter. One write never changes a stage together with a stage that builds on it: change the earlier stage, and the later one in another write. A stage is open to the writes made for a thread while everything the thread's cascade holds in the stages it builds on is signed; nothing outside the cascade closes it, and the thread's messages are never held up. Each item a write for a thread makes can be signed once what it rests on is signed. Name an item this write adds, wherever a fingerprint goes, as "change:N", N being the place of its add change among the changes, counting from 1, so one write can add items that name each other. An added or changed item rests on the current versions of what it references and depends on; an item changed to exactly what it was stays as it was. Removing an item marks it as removed, a change the spec owner signs like any other: a signed item keeps its place and code until its removal is signed, and an item never signed leaves its register at once. A removed item is neither changed nor removed again. A reference links to an item of a stage this stage builds on; a dependency links to an item the register kind of its register lets it depend on, as get_register_rules publishes in the shared rules, of any module or the product level. The reply names each item the write added, changed, removed or left, by its code and the fingerprint it goes by now, so you can go on naming them without reading them again. Name the thread assigned to you that the write is for in thread: its changes join that thread's cascade. Pass reply to reply in that thread, and pointTo to point the spec owner to a set of items, coverages and impacts that need them. While a change is not signed, its cascade holds the item it added, changed or removed, every item resting on it, and the coverages and impacts on them; signing the change releases them. A write that would change, put out of date or build on what another thread's cascade holds is refused and changes nothing, naming those threads: ask the spec owner, or ask for them to be parked with request_parking, then write again once they are parked. You make changes for one thread at a time: while an unsigned change of yours stands in an open thread that is not parked, a write or unparking for any other thread is refused, naming that thread. A parked thread takes no write. Only the spec owner signs, parks and resolves threads. ${FINGERPRINT_RULE}`,
     inputSchema: {
       type: "object",
       properties: {
+        thread: THREAD_PROPERTY,
         changes: {
           type: "array",
           items: {
@@ -1144,58 +1245,61 @@ const writeTool: AgentTool = {
             additionalProperties: false,
           },
         },
-        answers: ANSWERS_PROPERTY,
+        reply: REPLY_PROPERTY,
         pointTo: POINTER_PROPERTY,
       },
-      required: ["changes"],
+      required: ["thread", "changes"],
       additionalProperties: false,
     },
   },
   run: (args, { scope, fingerprints, work, agent }) => {
     const { store } = scope;
     const { desk } = work;
+    const { thread, held, place, holder } = threadForCall(work, agent, args.thread, "this write");
+    refuseParked(work, place);
+    const otherWork = work.cascades.otherWorkRefusal(place, agent.id);
+    if (otherWork != null) throw new UserFacingError(otherWork);
     const sent = sentChanges(args.changes);
     const names = new CallNames(fingerprints, addsOf(sent));
-    const [changes, answers, pointer] = parsedAll<[ItemChange[], SentAnswer[], Pointer | null]>(names, [
+    const [changes, reply, pointer] = parsedAll<[ItemChange[], SentReply | null, SentPointer | null]>(names, [
       () => parseChanges(store, fingerprints, scope, sent, names),
-      () => parseAnswers(fingerprints, args.answers, names),
+      () => parseWriteReply(fingerprints, args.reply, names, work.cascades.desk.revisionNow),
       () => parsePointer(fingerprints, args.pointTo, names),
     ]);
-    const touched = touchedBy(store, changes);
-    const notesProblemsFound = answers.flatMap((answer) => {
-      const thread = store.threads.find(({ id }) => id === answer.threadId);
-      return thread == null ? [] : notesProblems(store, thread, answer, touched);
-    });
-    if (notesProblemsFound.length > 0) throw new UserFacingError(notesProblemsFound.join("\n"));
-    const othersHold = desk.held().some((waiting) => waiting.scopeId === scope.id && waiting.holder.agentId !== agent.id);
-    const problems = desk.writeProblems(
-      agent.id,
-      { scopeId: scope.id, registers: registersChangedBy(store, changes), closes: othersHold && changes.length > 0 ? store.registersClosedBy(changes) : [], answers: answers.map(({ threadId }) => threadId) },
-      work.labelOf,
-    );
-    if (problems.length > 0) throw new UserFacingError(problems.join("\n"));
+    const ask = threadAsks(thread, desk.reviewAnswersOf(place));
+    const checked = checkedUnits(work.cascades, place, ask);
+    const touched = touchedFor(store, work.cascades, place, agent.id, held.holder.since, changes);
+    if (reply != null) {
+      const problems = notesProblems(store, thread, ask, checked, withdrawableBy(work, place, agent.id), reply, touched);
+      if (problems.length > 0) throw new UserFacingError(problems.join("\n"));
+    }
+    const written = itemsSetBy(store, changes, thread.id);
+    const refusal = work.cascades.refusalFor(place, written);
+    if (refusal != null) throw new UserFacingError(refusal);
     const codesBefore = codesNow(store);
     const before = versionsBefore(store, changes);
-    const replies = answers.map(({ findings, choices, ...answer }) => {
-      const thread = store.threads.find(({ id }) => id === answer.threadId);
-      const notes = thread == null ? { findings, choices, proposal: null } : withProposal(store, thread, { findings, choices }, touched);
-      return { ...answer, annotations: replyAnnotation(markOwnWork(store, desk, agent.id, notes)) };
-    });
-    const outcome = store.writeItems(changes, replies.length === 0 ? null : { answers: replies, author: { kind: "agent", agentId: agent.id } });
+    const answers = reply == null ? null : { answers: [{ threadId: thread.id, text: reply.text }], author: { kind: "agent", agentId: agent.id } as const };
+    // A write answers a thread of its own module or the product level with its changes; a thread of another one takes the reply in its own, checked before anything changes.
+    const answersElsewhere = holder.id === scope.id ? null : answers;
+    const elsewhereProblem = answersElsewhere == null ? null : holder.store.answerProblem(answersElsewhere.answers);
+    if (elsewhereProblem != null) throw new UserFacingError(elsewhereProblem);
+    const outcome = store.writeItems(changes, answersElsewhere == null ? answers : null, thread.id);
+    if (answersElsewhere != null) holder.store.answerThreads(answersElsewhere.answers, answersElsewhere.author, changes.length > 0);
     const made = changesMade(store, outcome, before);
     desk.noteWritten(agent.id, made.map(({ itemId, after }) => ({ itemId, revision: revisionOf(after) })));
-    for (const { threadId } of answers) {
-      const reply = store.threads.find(({ id }) => id === threadId)?.messages.at(-1);
-      if (reply != null) desk.noteReplyChanges(reply.id, made);
-      // Each thread answered is one assigned to this agent, as the desk checked.
-      desk.answered(scope.id, threadId);
-    }
+    const messageId = reply == null ? null : (holder.store.threads.find(({ id }) => id === thread.id)?.messages.at(-1)?.id ?? null);
+    const pointed = pointer == null ? null : pointedTo(store, scope, pointer);
+    if (pointed != null) work.pointOut(pointed.places);
+    work.cascades.desk.noteWork(place, { kind: "agent", agentId: agent.id }, messageId, made, {
+      notes: notesGiven(store, desk, agent.id, reply ?? { findings: [], choices: [] }, pointed),
+      withdrawn: reply?.withdraw ?? [],
+      reviewAnswer: reply?.answer === "review" ? reviewAnswerFor(store, work, agent.id, checked, touched) : null,
+    });
+    if (reply != null) desk.answered(holder.id, thread.id);
     return [
       ...outcomeLines(store, fingerprints, outcome, codesBefore),
-      ...(answers.length > 0
-        ? [`Replied to ${answers.length === 1 ? "one thread, answering it" : `${answers.length} threads, answering them`}; your assignment to ${answers.length === 1 ? "it" : "them"} ended, and the spec owner reads the replies and resolves the threads.`]
-        : []),
-      ...(pointer == null ? [] : [pointOut(store, work, scope, pointer)]),
+      ...(reply == null ? [] : ["Replied, answering the thread; your assignment to it ended, and the spec owner reads your reply."]),
+      ...(pointed == null ? [] : [pointerLine(store, pointed)]),
       "The spec owner signs these in Requireganizer; get_workflow_state shows what is signable.",
     ].join("\n");
   },
@@ -1207,10 +1311,11 @@ const reorderTool: AgentTool = {
   description: {
     name: "reorder_items",
     description:
-      "Put the items of one register that is not a closed stage in the order the page shows them, all or none. Name every item the register holds, by its fingerprint, once each, in the order you want, including a removed item that keeps its place until its removal is signed; get_items lists them. Reordering changes no item's fields, references, dependencies, version or signature, and needs no signature. Codes are positions, so a moved item may get another code, and with it another fingerprint: the reply names each item whose code changed, with the fingerprint it goes by now.",
+      "Put the items of one register in the order the page shows them, all or none, for a thread assigned to you that is not parked. Name every item the register holds, by its fingerprint, once each, in the order you want, including a removed item that keeps its place until its removal is signed; get_items lists them. Reordering changes no item's fields, references, dependencies, version or signature, and needs no signature. Codes are positions, so a moved item may get another code, and with it another fingerprint: the reply names each item whose code changed, with the fingerprint it goes by now.",
     inputSchema: {
       type: "object",
       properties: {
+        thread: THREAD_PROPERTY,
         register: REGISTER_PROPERTY,
         order: {
           type: "array",
@@ -1218,18 +1323,18 @@ const reorderTool: AgentTool = {
           description: "The fingerprint of every item of the register, once each, in the order the page should show them.",
         },
       },
-      required: ["register", "order"],
+      required: ["thread", "register", "order"],
       additionalProperties: false,
     },
   },
   run: (args, { scope, fingerprints, work, agent }) => {
     const { store } = scope;
+    const { thread, place } = threadForCall(work, agent, args.thread, "this reorder");
+    refuseParked(work, place);
     const register = registerNamed(store, args.register);
-    const problems = work.desk.writeProblems(agent.id, { scopeId: scope.id, registers: [register], closes: [], answers: [] }, work.labelOf);
-    if (problems.length > 0) throw new UserFacingError(problems.join("\n"));
     const order = optionalStrings(args, "order", "reorder_items");
     if (order == null) throw new UserFacingError("order must be a list of fingerprints.");
-    const outcome = store.reorderItems(register, order.map((fingerprint) => fingerprints.itemOf(fingerprint, "reorder_items").id));
+    const outcome = store.reorderItems(register, order.map((fingerprint) => fingerprints.itemOf(fingerprint, "reorder_items").id), thread.id);
     const label = store.registerLabel(register);
     if (!outcome.reordered) return `${label} is already in that order.`;
     return outcome.recoded.length === 0
@@ -1244,14 +1349,16 @@ const replyTool: AgentTool = {
   description: {
     name: "reply_to_thread",
     description:
-      `Add a message to an open thread of a register that is not a closed stage, on a unit or on the register itself, without changing items, such as to ask what the spec owner means, to say why the unit should stay as it is, or to answer a thread asking to review a register with findings and, where it asks for a proposal, choices. A message of the agent the thread is assigned to answers it, which ends the assignment; any other agent's leaves it waiting with the agent it is assigned to, who is told of it, and may give no findings. To answer with changes, use write_items with answers. Pass pointTo to point the spec owner to a set of items, coverages and impacts that need them. Only the spec owner resolves a thread. ${replyRulesText()}`,
+      `Add a message to an open thread that is not parked, on a unit or on the register itself, without changing items, such as to ask what the spec owner means, to say why the unit should stay as it is, or to answer a thread asking for a review with a Review answer. A message of the agent the thread is assigned to answers it, which ends the assignment, and may be a Review answer and give findings and choices; any other agent's leaves it waiting with the agent it is assigned to, who is told of it, and gives none of these. Any agent's message may withdraw findings, choices and pointers it gave that are open in the thread. Give only new findings, choices and pointers: those given before stay open until withdrawn, dismissed or the thread is resolved. To answer with changes, use write_items with reply. Pass pointTo to point the spec owner to a set of items, coverages and impacts that need them. Only the spec owner resolves a thread. ${replyRulesText()}`,
     inputSchema: {
       type: "object",
       properties: {
         threadId: { type: "string", description: "The thread to reply to, from get_workflow_state or get_thread." },
         text: { type: "string", minLength: 1, description: "The reply the spec owner reads." },
+        answer: ANSWER_PROPERTY,
         findings: FINDINGS_PROPERTY,
         choices: CHOICES_PROPERTY,
+        withdraw: WITHDRAW_PROPERTY,
         pointTo: POINTER_PROPERTY,
       },
       required: ["threadId", "text"],
@@ -1260,31 +1367,200 @@ const replyTool: AgentTool = {
   },
   run: (args, { scope, fingerprints, work, agent }) => {
     const { store } = scope;
+    const { desk } = work;
     const threadId = stringArgument(args, "threadId");
-    const names = new CallNames(fingerprints, [], "a reply sends no changes. Name an item that exists by its fingerprint, or add the item with write_items and give this reply in its answers.");
-    const [text, notes, pointer] = parsedAll<[string, SentNotes, Pointer | null]>(names, [
+    const names = new CallNames(fingerprints, [], "a reply sends no changes. Name an item that exists by its fingerprint, or add the item with write_items and give this reply with it.");
+    const [text, notes, pointer] = parsedAll<[string, SentNotes, SentPointer | null]>(names, [
       () => names.text(stringArgument(args, "text"), "The reply"),
-      () => parseNotes(fingerprints, args, "The reply"),
+      () => parseNotes(fingerprints, args, "The reply", work.cascades.desk.revisionNow),
       () => parsePointer(fingerprints, args.pointTo, names),
     ]);
     const thread = store.threads.find(({ id }) => id === threadId);
-    // Only the agent the thread is assigned to answers it, and only it gives findings; any other agent's message leaves it waiting.
+    const place = { scopeId: scope.id, threadId };
+    if (work.cascades.isParked(place)) throw new UserFacingError(`Thread ${threadId} is parked: it takes nothing but unparking, once the spec owner asks for it.`);
+    // Only the agent the thread is assigned to answers it and gives notes; any other agent's message leaves it waiting.
     const answering = thread == null ? null : heldByCaller(scope, work, agent, thread);
-    if ((notes.findings.length > 0 || notes.choices.length > 0) && answering == null) {
-      throw new UserFacingError(`Thread ${threadId} is not assigned to you now, so you may add a message to it but give no findings or choices.`);
+    const givesNotes = notes.answer != null || notes.findings.length > 0 || notes.choices.length > 0;
+    if (givesNotes && answering == null) {
+      throw new UserFacingError(`Thread ${threadId} is not assigned to you now, so you may add a message to it, with a pointer and withdrawals of what you gave, but no answer, findings or choices.`);
     }
-    if (answering != null && thread != null) {
-      const problems = notesProblems(store, thread, notes, new Set());
+    const unknownWithdrawals = answering == null ? notes.withdraw.filter((id) => !withdrawableBy(work, place, agent.id).has(id)) : [];
+    if (unknownWithdrawals.length > 0) throw new UserFacingError(`${unknownWithdrawals.join(", ")} name nothing you gave that is open in thread ${threadId}, so nothing is withdrawn.`);
+    const ask = thread == null ? null : threadAsks(thread, desk.reviewAnswersOf(place));
+    const checked = ask == null ? [] : checkedUnits(work.cascades, place, ask);
+    const touched = answering != null ? touchedFor(store, work.cascades, place, agent.id, answering.holder.since, []) : new Set<string>();
+    if (answering != null && thread != null && ask != null) {
+      const problems = notesProblems(store, thread, ask, checked, withdrawableBy(work, place, agent.id), notes, touched);
       if (problems.length > 0) throw new UserFacingError(problems.join("\n"));
     }
-    const recorded = answering != null && thread != null ? withProposal(store, thread, notes, new Set()) : { ...notes, proposal: null };
-    store.answerThreads([{ threadId, text, annotations: replyAnnotation(markOwnWork(store, work.desk, agent.id, recorded)) }], { kind: "agent", agentId: agent.id });
-    if (answering != null) work.desk.answered(scope.id, threadId);
-    else work.desk.agentMessaged({ scopeId: scope.id, threadId }, agent.id);
+    store.answerThreads([{ threadId, text }], { kind: "agent", agentId: agent.id });
+    const messageId = store.threads.find(({ id }) => id === threadId)?.messages.at(-1)?.id ?? null;
+    const pointed = pointer == null ? null : pointedTo(store, scope, pointer);
+    if (pointed != null) work.pointOut(pointed.places);
+    work.cascades.desk.noteWork(place, { kind: "agent", agentId: agent.id }, messageId, [], {
+      notes: notesGiven(store, desk, agent.id, notes, pointed),
+      withdrawn: notes.withdraw,
+      reviewAnswer: answering != null && notes.answer === "review" ? reviewAnswerFor(store, work, agent.id, checked, touched) : null,
+    });
+    if (answering != null) desk.answered(scope.id, threadId);
+    else desk.agentMessaged(place, agent.id);
     return [
       answering == null ? "Replied. If the thread waits for an agent, it still does." : "Replied, answering the thread; your assignment to it ended, and the spec owner reads your reply.",
-      ...(pointer == null ? [] : [pointOut(store, work, scope, pointer)]),
+      ...(pointed == null ? [] : [pointerLine(store, pointed)]),
     ].join("\n");
+  },
+};
+
+/** The threads an agent names, by their ids, each found in whichever module or the product level holds it; refused for an id that names none. */
+function namedThreads(work: AgentWork, value: unknown): ThreadPlace[] {
+  if (!isStringList(value) || value.length === 0) throw new UserFacingError("threads must be a list of thread ids, as a refusal or get_thread gives them.");
+  return [...new Set(value)].map((threadId) => {
+    const holder = work.desk.scopes().find(({ store }) => store.threads.some(({ id }) => id === threadId));
+    if (holder == null) throw new UserFacingError(`There is no thread ${threadId}.`);
+    return { scopeId: holder.id, threadId };
+  });
+}
+
+const requestParkingTool: AgentTool = {
+  takesScope: true,
+  makes: null,
+  description: {
+    name: "request_parking",
+    description:
+      "Ask the spec owner to park the threads whose cascades hold what your refused write would change, put out of date or build on, as the refusal names them, for a thread assigned to you. Parking sets a cascade's unsigned changes aside, so it holds nothing until it is unparked. The request shows in your thread until the spec owner approves or declines it, and you are told which while the thread is still assigned to you; once they are parked, send your write again. Only a thread that is open, not parked and has unsigned changes can be parked.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        thread: { type: "string", description: "The thread assigned to you that the refused write was for." },
+        threads: { type: "array", minItems: 1, items: { type: "string" }, description: "The ids of the threads to park, as the refusal names them." },
+      },
+      required: ["thread", "threads"],
+      additionalProperties: false,
+    },
+  },
+  run: (args, { scope, work, agent }) => {
+    const { place } = threadForCall(work, agent, args.thread, "this request");
+    const named = work.cascades.requestParking(place, agent.id, namedThreads(work, args.threads));
+    return `Asked the spec owner to park ${named.map(({ label, threadId }) => `“${label}” (thread ${threadId})`).join(", ")}. The request shows in thread ${place.threadId}; you are told once the spec owner decides, while the thread is still assigned to you.`;
+  },
+};
+
+/** The store of the module or the product level a version is of, or the one a call works on for a version of none. */
+function storeOfVersion(work: AgentWork, scope: OpenScope, version: ItemVersion | null): Store {
+  return (version?.scope == null ? null : work.desk.scopes().find(({ id }) => id === version.scope)?.store) ?? scope.store;
+}
+
+/** A parked change as an agent reads it: its number, the item, its versions before, after and now, and whether it conflicts. */
+function parkedView(work: AgentWork, scope: OpenScope, fingerprints: FingerprintIndex, change: ParkedChangeNow, number: number): Record<string, unknown> {
+  const store = storeOfVersion(work, scope, change.after);
+  const named = change.now == null ? { item: "not in the spec while the thread is parked", kind: change.kind } : { item: fingerprints.nameOf(change.itemId), kind: change.kind };
+  return {
+    parked: number,
+    ...named,
+    before: change.before == null ? "none: the change added the item" : versionView(store, fingerprints, change.kind, change.before),
+    after: versionView(store, fingerprints, change.kind, change.after),
+    ...(change.conflicting ? { now: change.now == null ? "not in the spec" : versionView(store, fingerprints, change.kind, change.now), conflicting: true } : {}),
+  };
+}
+
+const parkedChangesTool: AgentTool = {
+  takesScope: true,
+  makes: null,
+  description: {
+    name: "get_parked_changes",
+    description:
+      "Read the parked changes of a parked thread assigned to you to unpark. Each has a number, which unpark_thread takes; its item, by its fingerprint while the spec holds it; its version before the change, none for an item the change added; its version after it; and, where the item was changed since the thread was parked, its version now, marked conflicting. A conflicting change needs a new change in unpark_thread; every other one applies again as it was unless you change it.",
+    inputSchema: { type: "object", properties: { thread: { type: "string", description: "The parked thread assigned to you." } }, required: ["thread"], additionalProperties: false },
+  },
+  run: (args, { scope, fingerprints, work, agent }) => {
+    const { place } = threadForCall(work, agent, args.thread, "this read");
+    requireParked(work, place);
+    const changes = work.cascades.parkedChanges(place).map((change, index) => parkedView(work, scope, fingerprints, change, index + 1));
+    return JSON.stringify({ thread: place.threadId, conflicting: changes.filter(({ conflicting }) => conflicting === true), notConflicting: changes.filter(({ conflicting }) => conflicting !== true) });
+  },
+};
+
+const unparkTool: AgentTool = {
+  takesScope: true,
+  makes: "write of items",
+  description: {
+    name: "unpark_thread",
+    description: `Unpark a parked thread assigned to you, in one write, all or none, with a reply in it. Give a new change for each conflicting parked change, by its number from get_parked_changes; keep each other one, or change it too. A change gives the item's fields, merged onto its version after the parked change, its references and dependencies, each replacing those of that version, and removed, to remove it or keep it removed; an item the parked change added, and that the spec no longer holds, comes back under the same id. Each item is checked by the rules a write checks, apart from the stage rule. Unparking takes the thread's Hold again, so it is refused, changing nothing, when it would change, put out of date or build on what another thread's cascade holds, naming those threads: ask for them to be parked with request_parking, then unpark again. ${FINGERPRINT_RULE}`,
+    inputSchema: {
+      type: "object",
+      properties: {
+        thread: { type: "string", description: "The parked thread assigned to you." },
+        changes: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              parked: { type: "integer", minimum: 1, description: "The number get_parked_changes gives the parked change." },
+              fields: { type: "object", description: "The item's fields by name, as write_items takes them, merged onto its version after the parked change." },
+              references: { type: "array", items: { type: "string" }, description: "The fingerprints of the items it references, replacing those of its version after the parked change." },
+              dependencies: { type: "array", items: { type: "string" }, description: "The fingerprints of the items it depends on, replacing those of its version after the parked change." },
+              removed: { type: "boolean", description: "Whether the item is removed." },
+            },
+            required: ["parked"],
+            additionalProperties: false,
+          },
+        },
+        reply: { type: "string", minLength: 1, description: `The reply in the thread, telling the spec owner how you unparked it; it ends your assignment to the thread. ${replyRulesText()}` },
+      },
+      required: ["thread", "changes", "reply"],
+      additionalProperties: false,
+    },
+  },
+  run: (args, { scope, fingerprints, work, agent }) => {
+    const { thread, place, holder } = threadForCall(work, agent, args.thread, "this unparking");
+    requireParked(work, place);
+    const otherWork = work.cascades.otherWorkRefusal(place, agent.id);
+    if (otherWork != null) throw new UserFacingError(otherWork);
+    const parked = work.cascades.parkedChanges(place);
+    const names = new CallNames(fingerprints, [], "unparking adds no items. Name an item that exists by its fingerprint.");
+    const problems: string[] = [];
+    const given = new Map<number, Record<string, unknown>>();
+    for (const [index, entry] of (Array.isArray(args.changes) ? args.changes : []).entries()) {
+      const number = isRecord(entry) && typeof entry.parked === "number" ? entry.parked : null;
+      if (number == null || number < 1 || number > parked.length) problems.push(`Change ${index + 1} names no parked change; give parked, a number get_parked_changes gives.`);
+      else if (given.has(number)) problems.push(`Parked change ${number} is given twice.`);
+      else given.set(number, entry as Record<string, unknown>);
+    }
+    if (!Array.isArray(args.changes)) problems.push("changes must be a list of { parked, … }.");
+    const [items, reply] = parsedAll<[ItemSetTo[], string]>(names, [
+      () => {
+        const made = parked.map((change, index): ItemSetTo => {
+          const entry = given.get(index + 1);
+          const label = `Parked change ${index + 1}`;
+          if (entry == null) {
+            if (change.conflicting) problems.push(`${label} conflicts with what changed since the thread was parked: give it a new change.`);
+            return { itemId: change.itemId, kind: change.kind, version: change.after };
+          }
+          const store = storeOfVersion(work, scope, change.after);
+          const kept = [...change.after.references, ...change.after.dependencies];
+          const links = (name: "references" | "dependencies") => {
+            const value = entry[name];
+            if (value == null) return change.after[name];
+            if (!isStringList(value)) throw new UserFacingError(notFingerprints(label, name));
+            return resolveLinks(names, value, `${label}, ${name}`, kept);
+          };
+          const fields = parseFields(store, names, change.kind, entry.fields, label, kept);
+          const removed = entry.removed == null ? change.after.removed : entry.removed === true;
+          return { itemId: change.itemId, kind: change.kind, version: versionIn(change.after.scope, { content: { ...change.after.content, ...(fields ?? {}) }, references: links("references"), dependencies: links("dependencies"), removed }) };
+        });
+        if (problems.length > 0) throw new UserFacingError(problems.join("\n"));
+        return made;
+      },
+      () => names.text(stringArgument(args, "reply"), "The reply"),
+    ]);
+    // Everything that could refuse the call is checked before anything changes: the unparking, then the reply, which goes in while the thread is still parked.
+    work.cascades.checkUnpark(place, items);
+    holder.store.answerThreads([{ threadId: thread.id, text: reply }], { kind: "agent", agentId: agent.id });
+    const replyId = holder.store.threads.find(({ id }) => id === thread.id)?.messages.at(-1)?.id ?? null;
+    work.cascades.unpark(place, items, { kind: "agent", agentId: agent.id }, replyId);
+    work.desk.noteWritten(agent.id, items.flatMap(({ itemId, version }) => (version == null ? [] : [{ itemId, revision: revisionOf(version) }])));
+    work.desk.answered(holder.id, thread.id);
+    return `Unparked thread ${thread.id}: its changes are back in the spec, and it holds what they reach again. Replied, answering the thread; your assignment to it ended.`;
   },
 };
 
@@ -1334,6 +1610,78 @@ const reportCannotAnswerTool: AgentTool = {
   },
 };
 
+const openThreadTool: AgentTool = {
+  takesScope: true,
+  makes: "thread message",
+  description: {
+    name: "open_thread",
+    description:
+      "Open a thread on a register, for work the spec owner asked of you outside the project, such as in your conversation with them, while you make changes for no thread; a coding agent brings such work into the thread it makes changes for with continue_thread. It starts with your message saying, in your words, what they asked, and it is assigned to you. Every write you make for that work names this thread, and its changes join the thread's cascade; you answer it with a reply once the work is done. Pass scope for a register of another module or the product level.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        register: REGISTER_PROPERTY,
+        text: { type: "string", minLength: 1, description: "What the spec owner asked of you, in your words, in a sentence or two; the spec owner reads it as the thread's first message." },
+      },
+      required: ["register", "text"],
+      additionalProperties: false,
+    },
+  },
+  run: (args, { scope, fingerprints, work, agent }) => {
+    const { store } = scope;
+    const register = registerNamed(store, args.register);
+    const why = work.cannotTake(agent.id, scope.id, register);
+    if (why != null) throw new UserFacingError(`You cannot take a thread on ${store.registerLabel(register)}. ${why}`);
+    const names = new CallNames(fingerprints, [], "a thread opens with no changes. Name an item that exists by its fingerprint.");
+    const text = names.text(stringArgument(args, "text"), "The message");
+    const threadId = store.openRegisterThreadAsAgent(register, text, agent.id);
+    const messageId = store.threads.find(({ id }) => id === threadId)!.messages[0]!.id;
+    const wait = work.desk.setWaiting(scope.id, threadId, messageId);
+    work.desk.assign(wait.id, agent.id);
+    return `Opened thread ${threadId} on ${store.registerLabel(register)}, assigned to you. Name it as thread in each write for this work, and answer it with a reply once the work is done.`;
+  },
+};
+
+const continueThreadTool: AgentTool = {
+  takesScope: true,
+  makes: "thread message",
+  description: {
+    name: "continue_thread",
+    description:
+      "For a coding agent: bring work the spec owner asked of you outside the project, such as in your conversation with them, into the thread you make changes for, the open thread whose cascade is not parked and holds an unsigned change of yours: it adds your message saying, in your words, what they asked, and the thread is assigned to you again. You make changes for one thread at a time, so open a thread with open_thread only while you have no such thread. When what they asked has nothing to do with that thread's work, tell them in your conversation instead: they resolve that thread or park it, or let the work join it. Pass scope for a thread of another module or the product level.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        thread: { type: "string", description: "The thread you make changes for, by its id from get_workflow_state or get_thread." },
+        text: { type: "string", minLength: 1, description: "What the spec owner asked of you, in your words, in a sentence or two; the spec owner reads it as your message in the thread." },
+      },
+      required: ["thread", "text"],
+      additionalProperties: false,
+    },
+  },
+  run: (args, { scope, fingerprints, work, agent }) => {
+    const { store } = scope;
+    if (agent.kind !== "coding") throw new UserFacingError("Only a coding agent continues a thread: the spec owner asks an internal agent only in the project.");
+    const threadId = stringArgument(args, "thread");
+    const thread = store.threads.find(({ id }) => id === threadId);
+    if (thread == null) throw new UserFacingError(`There is no thread ${threadId}. Read the open threads with get_workflow_state.`);
+    const place = { scopeId: scope.id, threadId };
+    if (!work.cascades.workThreadsOf(agent.id).some((own) => own.scopeId === place.scopeId && own.threadId === place.threadId)) {
+      throw new UserFacingError(`Thread ${threadId} is not the thread you make changes for: that is an open thread whose cascade is not parked and holds an unsigned change of yours. Open a thread with open_thread for this work while you have none.`);
+    }
+    const waiting = waitOf(scope, work, thread);
+    if (waiting?.holder != null && waiting.holder.agentId !== agent.id) throw new UserFacingError(`Another agent has thread ${threadId} now; the spec owner stops it before you continue it.`);
+    const names = new CallNames(fingerprints, [], "a message adds no items. Name an item that exists by its fingerprint.");
+    const text = names.text(stringArgument(args, "text"), "The message");
+    store.answerThreads([{ threadId, text }], { kind: "agent", agentId: agent.id });
+    if (waiting?.holder == null) {
+      const messageId = store.threads.find(({ id }) => id === threadId)!.messages.at(-1)!.id;
+      work.desk.assign(work.desk.setWaiting(scope.id, threadId, messageId).id, agent.id);
+    }
+    return `Continued thread ${threadId}, assigned to you. Name it as thread in each write for this work, and answer it with a reply once the work is done.`;
+  },
+};
+
 const READ_TOOLS: readonly AgentTool[] = [workflowStateTool, registerRulesTool, itemsTool, threadTool, threadsTool];
 
 /** The read tools other modules give, each working on the module or the product level a call names, as get_items does. */
@@ -1349,7 +1697,20 @@ function addedReadTools(set: ToolSet): AgentTool[] {
 }
 
 function toolsFor(set: ToolSet): AgentTool[] {
-  return [...READ_TOOLS, ...addedReadTools(set), writeTool, reorderTool, replyTool, reportCannotAnswerTool, ...(set.addModule == null ? [] : [createModuleTool])];
+  return [
+    ...READ_TOOLS,
+    ...addedReadTools(set),
+    parkedChangesTool,
+    openThreadTool,
+    continueThreadTool,
+    writeTool,
+    reorderTool,
+    replyTool,
+    requestParkingTool,
+    unparkTool,
+    reportCannotAnswerTool,
+    ...(set.addModule == null ? [] : [createModuleTool]),
+  ];
 }
 
 function toolNamed(name: string, set: ToolSet): AgentTool {

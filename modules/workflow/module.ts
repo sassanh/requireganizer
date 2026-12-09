@@ -184,6 +184,12 @@ export interface Scope {
   listedItems(): ListedItem[];
   /** Every item one of its items depends on. */
   dependenciesOf(item: Item): string[];
+  /** Every item one of its items links to now, referencing or depending on it. */
+  heldLinks(item: Item): ReadonlySet<string>;
+  /** For every item its items link to, those items. */
+  linkingItems(): ReadonlyMap<string, string[]>;
+  coverageStates(register: string): CoverageState[];
+  impactStates(register: string): ImpactState[];
   /** Its items out of date because of `id`, which may be another scope's. */
   outOfDateBecauseOf(id: string): string[];
   shownNameOf(id: string): string | null;
@@ -200,10 +206,14 @@ export interface Scope {
   takeOut(ids: string[]): MovedItem[];
   putIn(register: string, moved: readonly MovedItem[]): void;
   restoreSigned(itemId: string): void;
-  /** Apply changes as far as they go, returning their problems: on a trial copy, as a write tries them before making them. */
-  applyChanges(changes: readonly ItemChange[]): { outcome: ChangeOutcome; problems: string[] };
+  /** Apply changes as far as they go, returning their problems: on a trial copy, as a write tries them before making them, for a thread, `forThread`, or for none. */
+  applyChanges(changes: readonly ItemChange[], forThread?: string | null): { outcome: ChangeOutcome; problems: string[] };
   answerProblem(answers: readonly ThreadAnswer[]): string | null;
   recordCompletions(registers: readonly string[]): void;
+  /** Return items of it to versions kept elsewhere, with no stage rule; it touches no other scope. */
+  returnItems(returns: readonly ItemReturn[]): void;
+  /** The problems of items of it as they stand, by the rules a write checks apart from the stage rule. */
+  itemProblems(ids: readonly string[]): string[];
 }
 
 /** An item of a project as a scope finds it, in its register or kept after it left it, with the scope that holds it. */
@@ -247,6 +257,36 @@ export interface ScopeProject {
   readonly heldScopes: readonly Scope[];
   /** Whether this is an earlier state of the project, shown in a preview, in which nothing is signable. */
   readonly inPreview: boolean;
+  /** What another module decides of threads in place of parts of the stage rule; null for a project that follows the stage rule alone. */
+  readonly threadRules: ThreadWorkRules | null;
+}
+
+/**
+ * What another module decides of open threads and of the units their own
+ * work holds, in place of parts of the stage rule, such as a module that
+ * keeps each thread's own work on the spec. A project with none follows the
+ * stage rule alone: every open thread keeps what it is on from being
+ * approved or complete, and every signature, message and write waits for
+ * the stages its register builds on.
+ */
+export interface ThreadWorkRules {
+  /** Whether an open thread keeps the unit or the register it is on from being approved or complete. */
+  blocksWhatItIsOn(threadId: string): boolean;
+  /** The open thread whose own work holds a unit, by its id; null for a unit no thread's work holds, which follows the stage rule. */
+  holdingThread(unitId: string): string | null;
+  /**
+   * Why a register of the scope the project holds under `scopeId` is closed
+   * now to a thread's messages and its resolution; `threadId` is null for a
+   * thread not yet opened. Null while it is open. It takes the place of the
+   * stage rule for them.
+   */
+  closedToMessages(scopeId: string | null, threadId: string | null, register: string): string | null;
+  /** Why a register of the scope the project holds under `scopeId` is closed now to the writes made for a thread; null while it is open. It takes the place of the stage rule for them. */
+  closedToWrites(scopeId: string | null, threadId: string, register: string): string | null;
+  /** Why a unit that a thread's own work holds cannot be signed yet, apart from its signature; null when it can. It takes the place of the stage rule for that unit. */
+  closedToSigning(unitId: string): string | null;
+  /** The items an open thread's own work changed, which are kept after they leave their registers, as named items are, while that work may still bring them back. */
+  keptItems(): ReadonlySet<string>;
 }
 
 /** What a project holding scopes gives: the scopes taking part, and how it names them. */
@@ -256,10 +296,11 @@ export interface ScopeProjectSource {
   displayNameOf: (id: string) => string | null;
   heldScopes: () => readonly Scope[];
   inPreview: () => boolean;
+  threadRules: () => ThreadWorkRules | null;
 }
 
 /** The project holding `scopes`, each stored item of them found by one index of the whole project, cached as long as `views` live. */
-export function scopeProject({ scopes, scopeIdOf, displayNameOf, heldScopes, inPreview }: ScopeProjectSource, views: OwnedViews): ScopeProject {
+export function scopeProject({ scopes, scopeIdOf, displayNameOf, heldScopes, inPreview, threadRules }: ScopeProjectSource, views: OwnedViews): ScopeProject {
   const index = views.cachedView(() => new Map(scopes().flatMap((module) => [...module.scope.storedIndex.keys()].map((id): [string, ProjectScope] => [id, module]))));
   return {
     get scopes() {
@@ -273,6 +314,9 @@ export function scopeProject({ scopes, scopeIdOf, displayNameOf, heldScopes, inP
     },
     get inPreview() {
       return inPreview();
+    },
+    get threadRules() {
+      return threadRules();
     },
   };
 }
@@ -505,8 +549,8 @@ export function recordCompletions(root: IAnyStateTreeNode, scopes: () => readonl
  * and that none of them names any more, as their `namedItems` find names,
  * and forget what any of their stages took in of it.
  */
-export function letGoOfUnnamed(scopes: readonly Scope[]): void {
-  const named = new Set(scopes.flatMap((scope) => [...scope.namedItems]));
+export function letGoOfUnnamed(scopes: readonly Scope[], kept: ReadonlySet<string> = new Set()): void {
+  const named = new Set([...kept, ...scopes.flatMap((scope) => [...scope.namedItems])]);
   const unnamed = new Set(scopes.flatMap((scope) => scope.leftItems.filter((id) => !named.has(id))));
   for (const scope of scopes) scope.forget(unnamed);
 }
@@ -522,6 +566,14 @@ export interface StoredItemVersion {
   references: readonly string[];
   dependencies: readonly string[];
   removed: boolean;
+}
+
+/** An item of a scope returned to a version kept elsewhere: its id, its kind and register there, and the version, or null to take it out. */
+export interface ItemReturn {
+  id: string;
+  kind: string;
+  register: string;
+  version: StoredItemVersion | null;
 }
 
 /** The version of an item as `scope`, by the id its project gives it, holds it. */
@@ -636,6 +688,12 @@ export function workflowModuleModel(workflow: Workflow) {
         return hasEnv(self) ? getEnv<TrialEnvironment>(self).project : null;
       };
 
+      /** What another module decides of threads in place of parts of the stage rule; null while the stage rule alone applies. */
+      const threadRules = (): ThreadWorkRules | null => project()?.threadRules ?? null;
+
+      /** Whether an open thread keeps the unit or the register it is on from being approved or complete: every one does under the stage rule alone. */
+      const blocksWhatItIsOn = (thread: Thread): boolean => threadRules()?.blocksWhatItIsOn(thread.id) ?? true;
+
       /** What `attempt` gives on a copy of this scope standing in its place in its project, trying changes while the project stays as it is; the copy and the project it stands in end once `attempt` returns or throws. */
       function withTrialCopy<Result>(attempt: (copy: Scope) => Result): Result {
         const live = project();
@@ -651,6 +709,7 @@ export function workflowModuleModel(workflow: Workflow) {
                     displayNameOf: (id) => live.displayNameOf(id),
                     heldScopes: () => live.heldScopes.map((scope) => (Object.is(scope, self) ? copy : scope)),
                     inPreview: () => live.inPreview,
+                    threadRules: () => live.threadRules,
                   },
                   trialViews,
                 ),
@@ -928,7 +987,7 @@ export function workflowModuleModel(workflow: Workflow) {
         const openThread = openThreadOf(id);
         const reasons: NotApprovedReason[] = [];
         if (!signatureCounts) reasons.push(NotApprovedReason.NoSignature);
-        if (openThread != null) reasons.push(NotApprovedReason.OpenThread);
+        if (openThread != null && blocksWhatItIsOn(openThread)) reasons.push(NotApprovedReason.OpenThread);
         if (outOfDate) reasons.push(NotApprovedReason.OutOfDate);
         const currentBasis = currentBasisOf(item);
         const signsAs: SignableCategory | null =
@@ -1002,7 +1061,7 @@ export function workflowModuleModel(workflow: Workflow) {
               const openThread = openThreadOf(unitId);
               const reasons: NotApprovedReason[] = [];
               if (!signatureCounts) reasons.push(NotApprovedReason.NoSignature);
-              if (openThread != null) reasons.push(NotApprovedReason.OpenThread);
+              if (openThread != null && blocksWhatItIsOn(openThread)) reasons.push(NotApprovedReason.OpenThread);
               return finish<CoverageState>({
                 kind: "coverage",
                 unitId,
@@ -1056,7 +1115,7 @@ export function workflowModuleModel(workflow: Workflow) {
           const openThread = openThreadOf(unitId);
           const reasons: NotApprovedReason[] = [];
           if (!signatureCounts) reasons.push(NotApprovedReason.NoSignature);
-          if (openThread != null) reasons.push(NotApprovedReason.OpenThread);
+          if (openThread != null && blocksWhatItIsOn(openThread)) reasons.push(NotApprovedReason.OpenThread);
           return finish<ImpactState>({
             kind: "impact",
             unitId,
@@ -1089,7 +1148,7 @@ export function workflowModuleModel(workflow: Workflow) {
       const registerComplete = views.keyedView((register: string): boolean =>
         (itemsOf(register).length > 0 || !workflow.isStage(register)) &&
         registerUnits(register).every(({ approved }) => approved) &&
-        threadsOnRegister(register).every(({ resolution }) => resolution != null),
+        threadsOnRegister(register).every((thread) => thread.resolution != null || !blocksWhatItIsOn(thread)),
       );
 
       /**
@@ -1104,6 +1163,36 @@ export function workflowModuleModel(workflow: Workflow) {
 
       /** Whether a register is closed: while it waits for a stage. */
       const isClosed = views.keyedView((register: string): boolean => waitingFor(register).length > 0);
+
+      /** Why a register is closed to `doing` by the stage rule, as the spec owner reads it; null while it is open. */
+      function stageClosed(register: string, doing: string): string | null {
+        const waiting = waitingFor(register).map((upstream) => workflow.register(upstream).label);
+        if (waiting.length === 0) return null;
+        return `${workflow.register(register).label} is closed to ${doing} until ${waiting.join(" and ")} ${waiting.length === 1 ? "is" : "are"} complete.`;
+      }
+
+      /**
+       * Why a register is closed to the messages and the resolution of a
+       * thread, `threadId`, or of a thread not yet opened for null: as the
+       * project's thread rules say, else by the stage rule. Null while it is
+       * open.
+       */
+      function threadClosed(threadId: string | null, register: string, doing: string): string | null {
+        const rules = threadRules();
+        return rules == null ? stageClosed(register, doing) : rules.closedToMessages(ownId(), threadId, register);
+      }
+
+      /**
+       * Why a register is closed to writing an item, `itemId`, or a new one
+       * for null: for a write for a thread, `forThread`, as the thread rules
+       * say of its writes; for an item a thread's own work holds, as they say
+       * of that thread's writes, whoever writes it; else by the stage rule.
+       */
+      function writeClosed(register: string, itemId: string | null, forThread: string | null): string | null {
+        const rules = threadRules();
+        const holding = forThread ?? (itemId == null ? null : (rules?.holdingThread(itemId) ?? null));
+        return rules == null || holding == null ? stageClosed(register, "writing") : rules.closedToWrites(ownId(), holding, register);
+      }
 
       function unitState(unitId: string): UnitState | null {
         const address = parseUnitId(unitId);
@@ -1125,8 +1214,17 @@ export function workflowModuleModel(workflow: Workflow) {
        */
       function signable(unitId: string): boolean {
         const state = unitState(unitId);
-        if (state == null || project()?.inPreview === true || isClosed(state.register)) return false;
+        if (state == null || project()?.inPreview === true || signingClosed(unitId) != null) return false;
         return state.kind === "item" ? state.signsAs != null : !state.signatureCounts;
+      }
+
+      /** Why a unit cannot be signed now, apart from its signature: as the thread rules say for a unit a thread's own work holds, else by the stage rule; null when it can. */
+      function signingClosed(unitId: string): string | null {
+        const state = unitState(unitId);
+        if (state == null) return "That no longer exists.";
+        const rules = threadRules();
+        if (rules != null && rules.holdingThread(unitId) != null) return rules.closedToSigning(unitId);
+        return stageClosed(state.register, "signing");
       }
 
       /** Whether a unit is signable and its register's definition lets units like it be signed in a set: items, or coverages and impacts. */
@@ -1332,8 +1430,14 @@ export function workflowModuleModel(workflow: Workflow) {
         registerComplete,
         waitingFor,
         isClosed,
+        stageClosed,
+        threadClosed,
+        writeClosed,
+        /** Whether an open thread keeps the unit or the register it is on from being approved or complete. */
+        blocksWhatItIsOn,
         unitState,
         signable,
+        signingClosed,
         signableInSet,
         signatureSettles,
         signingCovers,
@@ -1751,9 +1855,8 @@ export function workflowModuleModel(workflow: Workflow) {
           const thread = self.threads.find(({ id }) => id === threadId);
           if (thread == null) return `There is no thread ${threadId}. Read the open threads with get_workflow_state.`;
           if (thread.resolution != null) return `The spec owner resolved thread ${threadId}.`;
-          if (self.isClosed(thread.register)) {
-            return `Thread ${threadId} is in ${workflow.register(thread.register).label}, which is closed until the stages it builds on are complete.`;
-          }
+          const closed = self.threadClosed(threadId, thread.register, "thread replies");
+          if (closed != null) return `Thread ${threadId}: ${closed}`;
           if (text.trim().length === 0) return `The reply to thread ${threadId} is empty.`;
         }
         return null;
@@ -1930,9 +2033,18 @@ export function workflowModuleModel(workflow: Workflow) {
         self.registerNode(stored.register).items.remove(stored.item);
       }
 
+      /** Delete each item of `ids` this scope stores, and forget what its stages took in of them. */
+      function forget(ids: ReadonlySet<string>): void {
+        for (const id of ids) {
+          if (self.storedIndex.has(id)) deleteItem(id);
+          for (const register of workflow.registerIds) self.stageNode(register)?.intake.delete(id);
+        }
+      }
+
       /** Let go, across the project, of each removed item that has left its register and that nothing names any more: done as each action that changes items ends. */
-      function letGo(): void {
-        letGoOfUnnamed(self.heldScopes);
+      /** Let go of each removed item nothing names, apart from those a thread's own work keeps and `kept`, such as what a write for a thread removed. */
+      function letGo(kept: readonly string[] = []): void {
+        letGoOfUnnamed(self.heldScopes, new Set([...(self.project?.threadRules?.keptItems() ?? []), ...kept]));
       }
 
       /** A record's problems against its fields: unknown fields, values of the wrong shape, required fields left empty, a choice outside its options, a marked mention giving another code. */
@@ -2108,7 +2220,7 @@ export function workflowModuleModel(workflow: Workflow) {
        * are set once every item the write adds exists. Gives the item, or why
        * it was not added.
        */
-      function createAdded(change: Extract<ItemChange, { type: "add" }>, outcome: ChangeOutcome, label: string, single: boolean): Item | string[] {
+      function createAdded(change: Extract<ItemChange, { type: "add" }>, outcome: ChangeOutcome, label: string, single: boolean, closed: string | null): Item | string[] {
         if (!workflow.isRegister(change.register)) return [`${label}: there is no register ${change.register}.`];
         const register = workflow.register(change.register);
         if (!register.kinds.some(({ kind }) => kind === change.kind)) {
@@ -2122,7 +2234,7 @@ export function workflowModuleModel(workflow: Workflow) {
         if (definition.single && self.activeItems(change.register).some(({ kind }) => kind === change.kind)) {
           problems.push(`${name}: ${register.label} already has its ${definition.label.toLowerCase()}; change it instead.`);
         }
-        if (self.isClosed(change.register)) problems.push(`${name}: ${register.label} is closed until the stages it builds on are complete.`);
+        if (closed != null) problems.push(`${name}: ${closed}`);
         if (self.findLinked(change.id) != null) problems.push(`${name}: another item already has the id ${change.id}.`);
         if (problems.length > 0) return problems;
         const item = ItemModel.create({ id: change.id, kind: change.kind, content: normalizedContent(change.kind, change.content), references: [], dependencies: [] });
@@ -2142,12 +2254,12 @@ export function workflowModuleModel(workflow: Workflow) {
         return [];
       }
 
-      function applyChange(change: Exclude<ItemChange, { type: "add" }>, outcome: ChangeOutcome, label: string, single: boolean, heldBefore: (id: string) => ReadonlySet<string>): string[] {
+      function applyChange(change: Exclude<ItemChange, { type: "add" }>, outcome: ChangeOutcome, label: string, single: boolean, heldBefore: (id: string) => ReadonlySet<string>, closed: string | null): string[] {
         const located = self.locate(change.item);
         if (located == null) return [`${label}: there is no item ${change.item}.`];
         const { item, register } = located;
         const name = self.codeOf(item.id)!;
-        if (self.isClosed(register)) return [`${name} is in ${workflow.register(register).label}, which is closed until the stages it builds on are complete.`];
+        if (closed != null) return [`${name}: ${closed}`];
         if (item.removed) return [`${name} is removed.`];
         if (change.type === "remove") {
           item.removed = true;
@@ -2181,9 +2293,10 @@ export function workflowModuleModel(workflow: Workflow) {
        * content, then apply each change in order, an added item's links
        * among them, so any change may name an item the write adds; then
        * rest every item the write added or changed on what it links to as
-       * the write leaves it.
+       * the write leaves it. A write for a thread, `forThread`, is closed as
+       * the thread's own work is.
        */
-      function applyAll(changes: readonly ItemChange[]): { outcome: ChangeOutcome; problems: string[] } {
+      function applyAll(changes: readonly ItemChange[], forThread: string | null): { outcome: ChangeOutcome; problems: string[] } {
         const outcome: ChangeOutcome = { added: [], changed: [], removed: [], unchanged: [] };
         // The links each changed item held before the write, which its change and its kind's offers let it keep; an item the write adds held none.
         const held = new Map(
@@ -2193,19 +2306,25 @@ export function workflowModuleModel(workflow: Workflow) {
           }),
         );
         const heldBefore = (id: string): ReadonlySet<string> => held.get(id) ?? new Set();
+        // Whether a register is closed to each change is decided on the project as it is before the write, never part way through it, so a write and its trial decide alike.
+        const closed = changes.map((change) => {
+          if (change.type === "add") return workflow.isRegister(change.register) ? self.writeClosed(change.register, null, forThread) : null;
+          const located = self.locate(change.item);
+          return located == null ? null : self.writeClosed(located.register, located.item.id, forThread);
+        });
         const single = changes.length === 1;
         // Every item the write adds exists before any links are set, so that the write's changes can name each other; each add links only the item it added itself.
         const added: { change: Extract<ItemChange, { type: "add" }>; item: Item; label: string }[] = [];
         const problems = changes.flatMap((change, index) => {
           if (change.type !== "add") return [];
           const label = `Change ${index + 1}`;
-          const created = createAdded(change, outcome, label, single);
+          const created = createAdded(change, outcome, label, single, closed[index] ?? null);
           if (Array.isArray(created)) return created;
           added.push({ change, item: created, label });
           return [];
         });
         problems.push(...added.flatMap(({ change, item, label }) => linkAdded(change, item, label, single)));
-        problems.push(...changes.flatMap((change, index) => (change.type === "add" ? [] : applyChange(change, outcome, `Change ${index + 1}`, single, heldBefore))));
+        problems.push(...changes.flatMap((change, index) => (change.type === "add" ? [] : applyChange(change, outcome, `Change ${index + 1}`, single, heldBefore, closed[index] ?? null))));
         for (const id of [...outcome.added, ...outcome.changed]) {
           const item = self.locate(id)!.item;
           item.basis = self.currentBasisOf(item);
@@ -2252,6 +2371,23 @@ export function workflowModuleModel(workflow: Workflow) {
         if (thread == null) throw new UserFacingError(`There is no thread ${threadId}.`);
         if (thread.resolution != null) throw new UserFacingError(`Thread ${threadId} is resolved.`);
         return thread;
+      }
+
+      /** Refuse the own work of a thread, `threadId`, or of a thread not yet opened for null, while its register is closed to it, as `threadClosed` says. */
+      function requireOpenToThread(threadId: string | null, register: string, doing: string): void {
+        const closed = self.threadClosed(threadId, register, doing);
+        if (closed != null) throw new UserFacingError(closed);
+      }
+
+      /** Opens a thread on a register itself with a first message from `author`, with the annotations another module gives it; refused for no register, a register closed to a new thread or an empty message. */
+      function openThreadOn(register: string, text: string, author: ThreadAuthor, annotations?: ThreadMessage["annotations"]): string {
+        if (!workflow.isRegister(register)) throw new UserFacingError(`There is no register ${register}.`);
+        requireOpenToThread(null, register, "new threads");
+        if (text.trim().length === 0) throw new UserFacingError("Write a message.");
+        const message: ThreadMessage = { id: uuid(), author, text: keptMessage(text), at: new Date().toISOString(), ...(annotations == null ? {} : { annotations }) };
+        const thread: Thread = { id: uuid(), unitId: null, register, removedUnit: null, messages: [message], resolution: null };
+        self.threads = [...self.threads, thread];
+        return thread.id;
       }
 
       /**
@@ -2333,9 +2469,11 @@ export function workflowModuleModel(workflow: Workflow) {
          * id; an item written gets the current versions of what it links to
          * as its basis, and an item written exactly as it was is left as it
          * was. Throws every problem at once. The threads it answers are
-         * checked against the module as the write leaves it.
+         * checked against the module as the write leaves it. A write for a
+         * thread, `forThread`, is closed as that thread's own work is; any
+         * other as `writeClosed` says of each item.
          */
-        writeItems(changes: ItemChange[], replies: { answers: readonly ThreadAnswer[]; author: ThreadAuthor } | null = null): ChangeOutcome {
+        writeItems(changes: ItemChange[], replies: { answers: readonly ThreadAnswer[]; author: ThreadAuthor } | null = null, forThread: string | null = null): ChangeOutcome {
           const answering = replies?.answers ?? [];
           const answerProblem = self.answerProblem(answering);
           if (answerProblem != null) throw new UserFacingError(answerProblem);
@@ -2352,12 +2490,11 @@ export function workflowModuleModel(workflow: Workflow) {
             const earlier = touched.find((register) => workflow.buildsOn(later, register));
             if (earlier == null) continue;
             const [earlierLabel, laterLabel] = [workflow.register(earlier).label, workflow.register(later).label];
-            throw new UserFacingError(
-              `This write changes ${earlierLabel} and ${laterLabel}, which builds on it. Change ${earlierLabel} first; change ${laterLabel} once ${earlierLabel} is complete again.`,
-            );
+            const once = forThread == null ? `${earlierLabel} is complete again` : `what the thread holds in ${earlierLabel} is signed`;
+            throw new UserFacingError(`This write changes ${earlierLabel} and ${laterLabel}, which builds on it. Change ${earlierLabel} first; change ${laterLabel} once ${once}.`);
           }
           const closed = self.withTrialCopy((trial) => {
-            const { problems } = trial.applyChanges(changes);
+            const { problems } = trial.applyChanges(changes, forThread);
             if (problems.length > 0) throw new UserFacingError(problems.join("\n"));
             // Each answer passed above, so one that fails now is in a stage this write closes.
             return answering.find((answer) => trial.answerProblem([answer]) != null);
@@ -2368,24 +2505,32 @@ export function workflowModuleModel(workflow: Workflow) {
               `This write closes ${label}, where thread ${closed.threadId} is. Write without answering it, and answer it once ${label} is open again.`,
             );
           }
-          const { outcome } = applyAll(changes);
+          // What the write removes as a thread's own work, for that thread or of what a thread holds, stays kept for that work to bring back.
+          const rules = self.project?.threadRules ?? null;
+          const ownWork = (id: string) => forThread != null || rules?.holdingThread(id) != null;
+          const keptRemovals = changes.flatMap((change) => (change.type === "remove" && ownWork(change.item) ? [change.item] : []));
+          const { outcome, problems } = applyAll(changes, forThread);
+          // The trial passed, and closure is decided before the write, so the write meets no problem; one would mean a change was left out.
+          if (problems.length > 0) throw new Error(`A write that passed its trial met problems: ${problems.join(" ")}`);
           if (replies != null) postAnswers(replies.answers, replies.author, changes.length > 0);
-          letGo();
+          letGo(keptRemovals);
           return outcome;
         },
-        /** Apply changes as far as they go, returning their problems: on a trial copy, as a write tries them before making them. */
-        applyChanges(changes: readonly ItemChange[]) {
-          return applyAll(changes);
+        /** Apply changes as far as they go, returning their problems: on a trial copy, as a write tries them before making them, for a thread, `forThread`, or for none. */
+        applyChanges(changes: readonly ItemChange[], forThread: string | null = null) {
+          return applyAll(changes, forThread);
         },
         /**
          * Put a register's items in the given order, all or none. The order names
          * every item of the register once, by id, and changes no item's content.
-         * Only codes, which are positions, move.
+         * Only codes, which are positions, move. A reorder for a thread,
+         * `forThread`, is closed as that thread's own work is.
          */
-        reorderItems(register: string, itemIds: readonly string[]): ReorderOutcome {
+        reorderItems(register: string, itemIds: readonly string[], forThread: string | null = null): ReorderOutcome {
           if (!workflow.isRegister(register)) throw new UserFacingError(`There is no register ${register}.`);
           const definition = workflow.register(register);
-          requireOpen(register, "reordering");
+          const closed = forThread == null ? self.stageClosed(register, "reordering") : self.writeClosed(register, null, forThread);
+          if (closed != null) throw new UserFacingError(closed);
           const items = self.itemsOf(register);
           const byId = new Map(items.map((item) => [item.id, item]));
           const seen = new Set<string>();
@@ -2430,9 +2575,8 @@ export function workflowModuleModel(workflow: Workflow) {
          * changes nothing.
          */
         sign(unitId: string, shown: string, signer: Signer = SPEC_OWNER) {
-          const state = self.unitState(unitId);
-          if (state == null) throw new UserFacingError("That no longer exists.");
-          requireOpen(state.register, "signing");
+          const closed = self.signingClosed(unitId);
+          if (closed != null) throw new UserFacingError(closed);
           if (self.signingCovers(unitId) !== shown) {
             throw new UserFacingError(`${self.unitLabel(unitId)} changed since it was shown, so it was not signed. Read it again, then sign.`);
           }
@@ -2469,7 +2613,8 @@ export function workflowModuleModel(workflow: Workflow) {
         restoreSigned(itemId: string) {
           const state = self.itemState(itemId);
           if (state == null || state.signature == null) throw new UserFacingError("There is no signed version to return to.");
-          requireOpen(state.register, "writing");
+          const closed = self.writeClosed(state.register, itemId, null);
+          if (closed != null) throw new UserFacingError(closed);
           const signed = state.signature.version;
           // Returning an item already as signed, such as twice in a row, changes nothing.
           if (revisionOf(signed) === state.revision) return;
@@ -2488,21 +2633,15 @@ export function workflowModuleModel(workflow: Workflow) {
           item.basis = state.signature.basis;
           letGo();
         },
-        /** Delete each item of `ids` this scope stores, and forget what its stages took in of them. */
-        forget(ids: ReadonlySet<string>) {
-          for (const id of ids) {
-            if (self.storedIndex.has(id)) deleteItem(id);
-            for (const register of workflow.registerIds) self.stageNode(register)?.intake.delete(id);
-          }
-        },
+        forget,
         /** The spec owner writes a message on a unit: a new thread, or the next message of its open one. Returns the thread's id. */
         messageUnit(unitId: string, text: string): string {
           const state = self.unitState(unitId);
           if (state == null) throw new UserFacingError("That no longer exists.");
-          requireOpen(state.register, "new messages");
+          const open = self.openThreadOf(unitId);
+          requireOpenToThread(open?.id ?? null, state.register, "new messages");
           if (text.trim().length === 0) throw new UserFacingError("Write a message.");
           const message = { id: uuid(), author: SPEC_OWNER, text: keptMessage(text), at: new Date().toISOString() };
-          const open = self.openThreadOf(unitId);
           if (open != null) {
             addMessage(open.id, message);
             return open.id;
@@ -2517,35 +2656,103 @@ export function workflowModuleModel(workflow: Workflow) {
          * gives it. Returns the thread's id.
          */
         openRegisterThread(register: string, text: string, annotations?: ThreadMessage["annotations"]): string {
-          if (!workflow.isRegister(register)) throw new UserFacingError(`There is no register ${register}.`);
-          requireOpen(register, "new threads");
-          if (text.trim().length === 0) throw new UserFacingError("Write a message.");
-          const message: ThreadMessage = { id: uuid(), author: SPEC_OWNER, text: keptMessage(text), at: new Date().toISOString(), ...(annotations == null ? {} : { annotations }) };
-          const thread: Thread = { id: uuid(), unitId: null, register, removedUnit: null, messages: [message], resolution: null };
-          self.threads = [...self.threads, thread];
-          return thread.id;
+          return openThreadOn(register, text, SPEC_OWNER, annotations);
         },
-        /** The spec owner replies in an open thread, including one whose unit is gone. */
-        replyAsSpecOwner(threadId: string, text: string) {
+        /** An agent opens a thread on a register with its own message, as another module lets it; the spec owner opens one with `openRegisterThread`. */
+        openRegisterThreadAsAgent(register: string, text: string, agentId: string): string {
+          return openThreadOn(register, text, { kind: "agent", agentId });
+        },
+        /** The spec owner replies in an open thread, including one whose unit is gone, with the annotations another module gives the reply. */
+        replyAsSpecOwner(threadId: string, text: string, annotations?: ThreadMessage["annotations"]) {
           const thread = openThread(threadId);
-          requireOpen(thread.register, "thread replies");
+          requireOpenToThread(threadId, thread.register, "thread replies");
           if (text.trim().length === 0) throw new UserFacingError("Write a reply.");
-          addMessage(threadId, { id: uuid(), author: SPEC_OWNER, text: keptMessage(text), at: new Date().toISOString() });
+          addMessage(threadId, { id: uuid(), author: SPEC_OWNER, text: keptMessage(text), at: new Date().toISOString(), ...(annotations == null ? {} : { annotations }) });
         },
         /** The spec owner resolves a thread; only the spec owner does. */
         resolveThread(threadId: string) {
           const thread = openThread(threadId);
-          requireOpen(thread.register, "resolving threads");
+          requireOpenToThread(threadId, thread.register, "resolving threads");
           self.threads = self.threads.map((candidate) =>
             candidate.id === threadId ? { ...candidate, resolution: { at: new Date().toISOString() } } : candidate,
           );
         },
-        /** Another than the spec owner replies, with no changes, each answer with the annotations it gives; a reply with changes is part of writeItems. */
-        answerThreads(answers: ThreadAnswer[], author: ThreadAuthor) {
+        /** Keep another module's annotation with a thread, under the module's own key; null takes it away. */
+        annotateThread(threadId: string, key: string, value: unknown) {
+          if (!self.threads.some(({ id }) => id === threadId)) throw new UserFacingError(`There is no thread ${threadId}.`);
+          self.threads = self.threads.map((thread) => {
+            if (thread.id !== threadId) return thread;
+            const { [key]: _replaced, ...others } = thread.annotations ?? {};
+            const annotations = value == null ? others : { ...others, [key]: value };
+            const { annotations: _kept, ...rest } = thread;
+            return Object.keys(annotations).length === 0 ? rest : { ...rest, annotations };
+          });
+        },
+        /**
+         * Return items of this scope to versions kept elsewhere, such as the
+         * changes a thread set aside, with no stage rule, as moving in the
+         * history does: each to its version, an item it no longer stores
+         * made again under its id, and an item with no version taken out and
+         * forgotten by the stages that took it in. A returned item rests on
+         * the versions its signature rested on when the signature covers the
+         * version it returns to, else on the current versions of what it
+         * links to. Its signature stays as it is. It touches this scope
+         * alone, so a trial copy can try it: a removed item it leaves unnamed
+         * is let go of by the next change that lets go.
+         */
+        returnItems(returns: readonly ItemReturn[]) {
+          const returned: Item[] = [];
+          for (const { id, kind, register, version } of returns) {
+            if (version == null) {
+              forget(new Set([id]));
+              continue;
+            }
+            const stored = self.storedIndex.get(id);
+            if (stored == null) {
+              const afresh = self.activeItems(register).length === 0;
+              const item = ItemModel.create({ id, kind, content: version.content, references: [...version.references], dependencies: [...version.dependencies], removed: version.removed });
+              self.registerNode(register).items.push(item);
+              takeIn(register, afresh);
+              returned.push(item);
+              continue;
+            }
+            const { item } = stored;
+            item.content = version.content;
+            item.references = cast([...version.references]);
+            item.dependencies = cast([...version.dependencies]);
+            item.removed = version.removed;
+            returned.push(item);
+          }
+          for (const item of returned) {
+            const signed = item.signature != null && item.signature.covers === self.revisionOf(item.id);
+            item.basis = signed ? item.signature!.basis : self.currentBasisOf(item);
+          }
+        },
+        /** The problems of items as they stand, by the rules a write checks apart from the stage rule: their content, links, dependencies and kinds' rules; empty when they have none. */
+        itemProblems(ids: readonly string[]): string[] {
+          const problems = ids.flatMap((id) => {
+            const located = self.locate(id);
+            if (located == null || located.item.removed) return [];
+            const { item, register } = located;
+            const name = self.codeOf(id)!;
+            const shape = contentProblems(item.kind, item.content, name);
+            return shape.length > 0 ? shape : linkProblems(register, item.kind, item.content, item.references, item.dependencies, new Set(), id, name);
+          });
+          problems.push(...self.dependencyProblems(ids));
+          if (problems.length === 0) problems.push(...self.kindProblems(ids, () => new Set()));
+          return problems;
+        },
+        /**
+         * Another than the spec owner replies, each answer with the annotations
+         * it gives: with no changes, or, `withChanges`, with a write of another
+         * scope's items for these threads; a reply with this scope's changes is
+         * part of writeItems.
+         */
+        answerThreads(answers: ThreadAnswer[], author: ThreadAuthor, withChanges = false) {
           const problem = self.answerProblem(answers);
           if (problem != null) throw new UserFacingError(problem);
           for (const { text } of answers) checkMentions(text);
-          postAnswers(answers, author, false);
+          postAnswers(answers, author, withChanges);
         },
       };
     })

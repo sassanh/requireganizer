@@ -1,8 +1,7 @@
 import { UserFacingError } from "lib/errors";
 
 import { type ConfirmationNote, ConfirmationNeededError, type WaitingThreadState } from "./desk";
-import { type AssignTarget, type DelegationHostApi, type DelegationHostEvent, type DelegationView, EMPTY_DELEGATION_VIEW } from "./host";
-import type { ReplyChange } from "./record";
+import { type AssignTarget, type DelegationHostApi, type DelegationHostEvent, type DelegationView, EMPTY_DELEGATION_VIEW, type ReviewRequest } from "./host";
 
 /** How a client sends one of Delegation's calls to its host. */
 export type DelegationRequest = <Name extends keyof DelegationHostApi>(
@@ -89,10 +88,11 @@ export class DelegationClient {
   askToUpdate = (scopeId: string, registers: string[], target: AssignTarget | null): Promise<void> =>
     this.confirmed("ask for the update", (confirmed) => this.request("askToUpdate", scopeId, registers, target, confirmed));
 
-  askToReview = (scopeId: string, register: string, target: AssignTarget | null): Promise<void> =>
-    this.confirmed("ask for the review", (confirmed) => this.request("askToReview", scopeId, register, target, confirmed));
+  requestReview = (request: ReviewRequest, target: AssignTarget | null): Promise<void> =>
+    this.confirmed("ask for the review", (confirmed) => this.request("requestReview", request, target, confirmed));
+
+  askToUnpark = (scopeId: string, threadId: string, target: AssignTarget | null): Promise<void> =>
+    this.confirmed("ask to unpark", (confirmed) => this.request("askToUnpark", scopeId, threadId, target, confirmed));
 
   setScopeAgent = (scopeId: string, agentId: string | null): Promise<void> => this.request("setScopeAgent", scopeId, agentId);
-
-  readReplyChanges = (messageId: string): Promise<ReplyChange[]> => this.request("readReplyChanges", messageId);
 }

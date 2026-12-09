@@ -2,7 +2,7 @@ import { applySnapshot, getEnv, getParent, getSnapshot, type Instance, types } f
 
 import { type ModuleContent, type ProjectState, sharedWith } from "storage";
 import { PRODUCT_LEVEL_WORKFLOW, type Store, storeModelOf, WORKFLOW } from "store";
-import { type ProjectScope, type ScopeProject, ScopeLevel, scopeProject, viewsOf } from "workflow";
+import { type ProjectScope, type ScopeProject, ScopeLevel, scopeProject, type ThreadWorkRules, viewsOf } from "workflow";
 
 import { isOpenable, PRODUCT_LEVEL_ID, PRODUCT_LEVEL_LINKED_NAME, scopeDisplayName } from "./productLevel";
 import { assertModuleNameAvailable, LEGACY_MODULE_ID, listedModules, normalizeModuleName, visibleModules, visibleModuleWithId } from "./registry";
@@ -23,10 +23,14 @@ function heldContents(project: { productLevel: Store; modules: readonly { conten
   return [project.productLevel, ...project.modules.map(({ content }) => content)];
 }
 
+/** What another module gives a project store to decide of its threads in place of parts of the stage rule, made once for the store. */
+export type ThreadRulesOf = (project: ProjectStore) => ThreadWorkRules;
+
 /** What a project store is made with besides its state. */
 interface ProjectEnvironment {
   /** Whether it is an earlier state of the project, shown in a preview. */
   inPreview: boolean;
+  threadRules: ThreadRulesOf | null;
 }
 
 /**
@@ -43,25 +47,30 @@ const ProjectModel = types
     /** Module ids in the order the spec owner arranged them; a module it does not name follows those it names. History never records or brings it back. */
     arrangement: types.array(types.string),
   })
-  .views(
-    (self): ScopeProject =>
-      scopeProject(
-        {
-          scopes: () =>
-            self.modulesEnabled
-              ? [
-                  { id: PRODUCT_LEVEL_ID, name: PRODUCT_LEVEL_LINKED_NAME, level: ScopeLevel.Product, scope: self.productLevel },
-                  ...listedModules(self).map((module): ProjectScope => ({ id: module.id, name: module.name, level: ScopeLevel.Module, scope: module.content })),
-                ]
-              : [],
-          scopeIdOf: (scope) => (Object.is(scope, self.productLevel) ? PRODUCT_LEVEL_ID : (self.modules.find(({ content }) => Object.is(content, scope))?.id ?? null)),
-          displayNameOf: (id) => scopeDisplayName(self, id),
-          heldScopes: () => heldContents(self),
-          inPreview: () => getEnv<ProjectEnvironment>(self).inPreview,
+  .views((self): ScopeProject => {
+    /** The store's thread rules, made the first time they are read, once the store is whole. */
+    let threadRules: ThreadWorkRules | null | undefined;
+    return scopeProject(
+      {
+        scopes: () =>
+          self.modulesEnabled
+            ? [
+                { id: PRODUCT_LEVEL_ID, name: PRODUCT_LEVEL_LINKED_NAME, level: ScopeLevel.Product, scope: self.productLevel },
+                ...listedModules(self).map((module): ProjectScope => ({ id: module.id, name: module.name, level: ScopeLevel.Module, scope: module.content })),
+              ]
+            : [],
+        scopeIdOf: (scope) => (Object.is(scope, self.productLevel) ? PRODUCT_LEVEL_ID : (self.modules.find(({ content }) => Object.is(content, scope))?.id ?? null)),
+        displayNameOf: (id) => scopeDisplayName(self, id),
+        heldScopes: () => heldContents(self),
+        inPreview: () => getEnv<ProjectEnvironment>(self).inPreview,
+        threadRules: () => {
+          if (threadRules === undefined) threadRules = getEnv<ProjectEnvironment>(self).threadRules?.(self as unknown as ProjectStore) ?? null;
+          return threadRules;
         },
-        viewsOf(self),
-      ),
-  )
+      },
+      viewsOf(self),
+    );
+  })
   .views((self) => {
     /** The product level by `PRODUCT_LEVEL_ID`, or a visible module by its id; null for an id that names neither. */
     const scopeWithId = (id: string): Store | null => (id === PRODUCT_LEVEL_ID ? self.productLevel : (visibleModuleWithId(self, id)?.content ?? null));
@@ -170,9 +179,14 @@ export function blankProjectState(): ProjectState {
 /**
  * The one way a state of a project becomes a live store, its modules in
  * `arrangement`; with `inPreview`, a store of an earlier state shown in a
- * preview, in which nothing is signable.
+ * preview, in which nothing is signable; with `threadRules`, what another
+ * module decides of its threads in place of parts of the stage rule.
  */
-export function createProjectStore(state: ProjectState, arrangement: readonly string[], { inPreview = false }: { inPreview?: boolean } = {}): ProjectStore {
-  const environment: ProjectEnvironment = { inPreview };
+export function createProjectStore(
+  state: ProjectState,
+  arrangement: readonly string[],
+  { inPreview = false, threadRules = null }: { inPreview?: boolean; threadRules?: ThreadRulesOf | null } = {},
+): ProjectStore {
+  const environment: ProjectEnvironment = { inPreview, threadRules };
   return ProjectModel.create({ ...state, arrangement: [...arrangement] }, environment);
 }

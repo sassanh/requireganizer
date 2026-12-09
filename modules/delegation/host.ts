@@ -1,19 +1,20 @@
 import type { AgentId, AgentsHost, AgentView, CallingAgent } from "agents";
+import type { CascadesHost, ParkRequest, ThreadPlace } from "cascades";
+import { threadKey } from "cascades";
 import { UserFacingError } from "lib/errors";
-import { isRecord } from "lib/json";
 import { createProjectStore } from "modules";
 import type { ProjectSession } from "project-session";
 import type { ProjectState } from "storage";
 import type { Store } from "store";
-import { type ItemChange, parseUnitId, revisionOf } from "workflow";
+import { parseUnitId, type Thread } from "workflow";
 
-import { asksAnnotation, choicesOf, findingsOf, notedUnitId, proposalOf } from "./annotations";
+import { type Ask, asksAnnotation, messageAsks } from "./annotations";
 import { type TakeContext, whyCannotTake } from "./availability";
-import { type ConfirmationNote, ConfirmationNeededError, Desk, type SpecOwnerAction, type WaitingThreadState } from "./desk";
+import { ConfirmationNeededError, Desk, type SpecOwnerAction, type WaitingThreadState } from "./desk";
 import { FINGERPRINT_RULE } from "./interface/fingerprintIndex";
 import { replyRulesText } from "./interface/replyRules";
 import { type AgentInterfaceAddition, agentToolChange, agentToolDescriptions, callAgentTool, type AgentWork, type ToolSet } from "./interface/tools";
-import { type Failure, type ReplyChange, type ThreadPlace, threadKey } from "./record";
+import type { Failure } from "./record";
 import {
   askText,
   assignmentPrompt,
@@ -45,42 +46,24 @@ export interface DelegationHostApi {
   withdrawThread(key: string): void;
   /** Ask for registers of a module to be updated, each in a thread of its own, assigned to `target` or to none. */
   askToUpdate(scopeId: string, registers: string[], target: AssignTarget | null, confirmed?: string[]): void;
-  /** Ask for a register of a module to be reviewed, in a thread of its own, assigned to `target` or to none. */
-  askToReview(scopeId: string, register: string, target: AssignTarget | null, confirmed?: string[]): void;
+  /** Send a Review request: in a thread of its own on a register for `threadId` null, else in the thread; of what changed since the thread's latest Review answer, or of everything; with the spec owner's own message, if any; assigned to `target` or to none. */
+  requestReview(request: ReviewRequest, target: AssignTarget | null, confirmed?: string[]): void;
+  /** Ask an agent to unpark a parked thread, assigned to `target` or to none. */
+  askToUnpark(scopeId: string, threadId: string, target: AssignTarget | null, confirmed?: string[]): void;
   /** Set or clear the agent of a module. */
   setScopeAgent(scopeId: string, agentId: AgentId | null): void;
-  /** The item changes a reply made. */
-  readReplyChanges(messageId: string): ReplyChange[];
 }
 
-/** Which reply a note or a proposal comes from: its thread and module, the agent that gave it and when. */
-export interface ReplyPlace {
+/** A Review request as the spec owner sends it. */
+export interface ReviewRequest {
   scopeId: string;
-  threadId: string;
-  messageId: string;
-  /** The agent that gave it. */
-  agentId: AgentId;
-  at: string | null;
-}
-
-/** A finding or a choice a reply gives on a unit, with whether the unit changed since and whether the agent took part in it. */
-export interface NoteView extends ReplyPlace {
-  unitId: string;
-  /** The item the unit is, or that its coverage or impact is on. */
-  itemId: string;
-  note: { kind: "finding"; rule: string; how: string } | { kind: "choice"; choice: string };
-  /** The unit differs from what it was when the note was given, or is gone. */
-  changed: boolean;
-  /** The agent that gave it took part in the unit as it was then. */
-  ownWork: boolean;
-}
-
-/** A proposal a reply gives, with each unit and whether it can still be signed as proposed, and whether its offer to sign it stands. */
-export interface ProposalView extends ReplyPlace {
   register: string;
-  units: { unitId: string; itemId: string; covers: string; signable: boolean; ownWork: boolean }[];
-  /** The offer to sign it in one act stands: its thread is open, no later reply gives a proposal on its register, and a unit of it is signable as proposed. */
-  offered: boolean;
+  /** The thread it is sent in; null to open a thread of its own on the register. */
+  threadId: string | null;
+  /** What changed since the thread's latest Review answer, or everything. */
+  of: "what changed" | "everything";
+  /** The spec owner's own message with it; empty for none. */
+  text: string;
 }
 
 /** What the spec owner may ask of a register now: its update, its review, and in one step the update of the stages building on it. */
@@ -95,13 +78,17 @@ export interface RegisterAsks {
 /** A waiting thread as the page sees it, with why its agent cannot be asked to continue, if it cannot. */
 export type WaitingView = WaitingThreadState & { continueProblem: string | null };
 
+/** The agents a thread is sent to first: for a message, and for a Review request; null where none comes first. */
+export interface ThreadDefaults {
+  send: AgentId | null;
+  review: AgentId | null;
+}
+
 /** What the page shows of Delegation. */
 export interface DelegationView {
   waiting: WaitingView[];
   /** Each wait the spec owner withdrew, by the message that set it waiting. */
   withdrawn: { scopeId: string; threadId: string; messageId: string; at: string }[];
-  notes: NoteView[];
-  proposals: ProposalView[];
   asks: RegisterAsks[];
   scopeAgents: Record<string, AgentId>;
   /** By thread key. */
@@ -109,9 +96,15 @@ export interface DelegationView {
   /** The agents each thread was assigned to, oldest first, by thread key. */
   threadAgents: Record<string, AgentId[]>;
   startedIn: Record<AgentId, ThreadPlace>;
+  /** The agents each open thread is sent to first, by thread key; the agent of its module comes after them. */
+  defaults: Record<string, ThreadDefaults>;
+  /** The agents that did work in each open thread or took part in what it is on, by thread key: a Review request to one of them asks it to review its own work. */
+  threadOwnWork: Record<string, AgentId[]>;
+  /** The agents that took part in a unit of each register, by `scopeId/register`. */
+  registerOwnWork: Record<string, AgentId[]>;
 }
 
-export const EMPTY_DELEGATION_VIEW: DelegationView = { waiting: [], withdrawn: [], notes: [], proposals: [], asks: [], scopeAgents: {}, failures: {}, threadAgents: {}, startedIn: {} };
+export const EMPTY_DELEGATION_VIEW: DelegationView = { waiting: [], withdrawn: [], asks: [], scopeAgents: {}, failures: {}, threadAgents: {}, startedIn: {}, defaults: {}, threadOwnWork: {}, registerOwnWork: {} };
 
 /** What a host sends its clients of Delegation. */
 export type DelegationHostEvent = { type: "delegation"; view: DelegationView };
@@ -132,7 +125,7 @@ const NEW_AGENT = "a new internal agent";
 
 /** The instructions every agent gets of the work on the spec. */
 function workInstructions(): string {
-  return `Requireganizer holds the spec the spec owner signs for this project, register by register, each item traced to what it builds on. Read it before building: get_workflow_state shows which registers there are and which stages are open; get_register_rules gives the published rules of each kind of item a register holds, and get_items reads a register's items. ${FINGERPRINT_RULE} Write, change and remove items with write_items; the spec owner signs them, and no tool signs. The spec owner assigns you threads by your name; a message telling you of one names it by its thread_id and gives the id of its assignment, which you pass to report_cannot_answer, its register, what it asks (kind: message, an answer to the spec owner's message; update or review, the update or a review of the register), and its scope, the id of the module or of the product level it is in, with a module's name as scope_name: pass that scope to each tool that takes one. Read the thread with get_thread. Answer a thread with a reply in it, with reply_to_thread, or with write_items and its answers; your reply to a thread assigned to you may give findings, each naming an item, a published rule of its kind that it breaks, and how. Your reply ends your assignment to the thread. When you cannot answer a thread assigned to you, pass the id of its assignment to report_cannot_answer. To point the spec owner to a set of items, coverages and impacts that need them, pass pointTo with write_items or reply_to_thread, with one text of at most 80 characters saying why. ${replyRulesText()}`;
+  return `Requireganizer holds the spec the spec owner signs for this project, register by register, each item traced to what it builds on. Read it before building: get_workflow_state shows which registers there are and which stages are open; get_register_rules gives the published rules of each kind of item a register holds, and get_items reads a register's items. ${FINGERPRINT_RULE} Write, change and remove items with write_items, always for a thread assigned to you; the spec owner signs them, and no tool signs. The changes made for a thread are its cascade: while a change is not signed, the cascade holds the item it adds, changes or removes, every item resting on it, and the coverages and impacts on them; signing a change releases them. A write that would change, put out of date or build on what another thread's cascade holds is refused and changes nothing; ask the spec owner, or ask for that thread to be parked with request_parking, then write again once it is parked. You make changes for one thread at a time: while an unsigned change of yours stands in an open thread that is not parked, a write or unparking for any other thread is refused, naming that thread, so make every change of that work for it. The spec owner assigns you threads by your name; a message telling you of one names it by its thread_id and gives the id of its assignment, which you pass to report_cannot_answer, its register, what it asks (kind: message, an answer to the spec owner's message; update, the update of the register; review, a review; unpark, unparking the thread), and its scope, the id of the module or of the product level it is in, with a module's name as scope_name: pass that scope to each tool that takes one. Read the thread with get_thread. Answer a thread with a reply in it, with reply_to_thread, or with write_items and its reply; your reply to a thread assigned to you may give findings, each naming an item, a published rule of its kind that it breaks, and how. Your reply ends your assignment to the thread. When you cannot answer a thread assigned to you, pass the id of its assignment to report_cannot_answer. To point the spec owner to a set of items, coverages and impacts that need them, pass pointTo with write_items or reply_to_thread, with one text of at most 80 characters saying why. For work the spec owner asks of you outside the project, bring it into the thread you make changes for with continue_thread, or open a thread with open_thread first while you have none. ${replyRulesText()}`;
 }
 
 /**
@@ -140,43 +133,37 @@ function workInstructions(): string {
  * it; null for one that concerns none, such as a signature.
  */
 function storeAction(store: Store, scopeId: string, name: string, args: readonly unknown[], to: AgentId | null): SpecOwnerAction | null {
-  const registerOfItem = (id: unknown) => (typeof id === "string" ? (store.locate(id)?.register ?? null) : null);
-  /** The registers of this module or the product level, each once. */
-  const changedHere = (registers: readonly (string | null)[]) => [...new Set(registers.flatMap((register) => (register == null ? [] : [register])))].map((register) => ({ scopeId, register }));
   switch (name) {
-    case "writeItems": {
-      const changes = (args[0] ?? []) as ItemChange[];
-      return { kind: "change items", changed: changedHere(changes.map((change) => (change.type === "add" ? change.register : registerOfItem(change.item)))) };
-    }
-    case "restoreSigned": {
-      const state = typeof args[0] === "string" ? store.itemState(args[0]) : null;
-      if (state == null) return null;
-      // An item signed in another scope moves back to the register of that scope holding its kind.
-      const signedIn = state.signature?.version.scope;
-      const back = store.project?.scopes.find(({ id }) => id !== scopeId && id === signedIn);
-      return {
-        kind: "change items",
-        changed: [{ scopeId, register: state.register }, ...(back == null ? [] : [{ scopeId: back.id, register: back.scope.workflow.registerOfKind(state.itemKind) }])],
-      };
-    }
-    case "moveItems": {
-      const [ids, to] = args;
-      if (!Array.isArray(ids) || !isRecord(to) || typeof to.scope !== "string" || typeof to.register !== "string") return null;
-      return { kind: "change items", changed: [...changedHere(ids.map(registerOfItem)), { scopeId: to.scope, register: to.register }] };
-    }
     case "resolveThread":
       return typeof args[0] === "string" ? { kind: "resolve thread", scopeId, threadId: args[0] } : null;
     case "replyAsSpecOwner": {
       const thread = typeof args[0] === "string" ? store.threads.find(({ id }) => id === args[0]) : undefined;
-      return thread == null ? null : { kind: "send message", scopeId, register: thread.register, unitId: thread.unitId, threadId: thread.id, to, asksReview: false };
+      return thread == null ? null : { kind: "send message", scopeId, threadId: thread.id, to };
     }
     case "messageUnit": {
       const unitId = typeof args[0] === "string" ? args[0] : null;
-      const register = unitId == null ? null : store.unitState(unitId)?.register;
-      return unitId == null || register == null ? null : { kind: "send message", scopeId, register, unitId, threadId: store.openThreadOf(unitId)?.id ?? null, to, asksReview: false };
+      return unitId == null || store.unitState(unitId) == null ? null : { kind: "send message", scopeId, threadId: store.openThreadOf(unitId)?.id ?? null, to };
     }
     case "openRegisterThread":
-      return typeof args[0] === "string" ? { kind: "send message", scopeId, register: args[0], unitId: null, threadId: null, to, asksReview: false } : null;
+      return typeof args[0] === "string" ? { kind: "send message", scopeId, threadId: null, to } : null;
+    default:
+      return null;
+  }
+}
+
+/** The register a store action of the spec owner's that sends a message sends it in, and its thread, null for one it opens; null for any other action. */
+function messagePlace(store: Store, name: string, args: readonly unknown[]): { register: string; threadId: string | null } | null {
+  switch (name) {
+    case "replyAsSpecOwner": {
+      const thread = typeof args[0] === "string" ? store.threads.find(({ id }) => id === args[0]) : undefined;
+      return thread == null ? null : { register: thread.register, threadId: thread.id };
+    }
+    case "messageUnit": {
+      const register = typeof args[0] === "string" ? store.unitState(args[0])?.register : undefined;
+      return register == null ? null : { register, threadId: store.openThreadOf(args[0] as string)?.id ?? null };
+    }
+    case "openRegisterThread":
+      return typeof args[0] === "string" ? { register: args[0], threadId: null } : null;
     default:
       return null;
   }
@@ -202,6 +189,8 @@ export class DelegationHost {
   constructor(
     private readonly session: ProjectSession,
     private readonly agents: AgentsHost,
+    /** Each thread's cascade, which agents' work on the spec goes into. */
+    private readonly cascades: CascadesHost,
     /** Send the view to every client. */
     private readonly broadcast: (view: DelegationView) => void,
     /** What other modules give agents through the agent interface. */
@@ -213,9 +202,11 @@ export class DelegationHost {
         return snapshot.status === "ready" ? snapshot.store : null;
       },
       (record) => session.keepBeside("delegation", record),
+      cascades,
     );
     const { desk } = this;
     desk.subscribe(() => this.scheduleView());
+    cascades.desk.subscribe(() => this.scheduleView());
     agents.registry.subscribe(() => this.scheduleView());
     agents.runner.subscribe(() => this.scheduleView());
     agents.provideWork({
@@ -247,11 +238,15 @@ export class DelegationHost {
       const held = desk.waitingIn(place.scopeId, place.threadId);
       if (held?.holder != null && held.holder.agentId !== by) this.tell(held as HeldThread, "message", by);
     });
+    // Parking or unparking a thread an agent has is confirmed, and stops the agent.
+    cascades.guardThreads((places, confirmed) => this.stop(desk.check({ kind: "park or unpark", threads: places }, confirmed, this.labelOf)));
+    // The agent that asked for threads to be parked hears how the spec owner decided.
+    cascades.onParkRequestDecided((place, request) => this.tellDecided(place, request));
     this.api = {
       assignThread: (key, target, confirmed = []) => {
         const waiting = desk.waitingThread(key);
         if (waiting.holder != null) throw new UserFacingError(`“${this.labelOf(waiting.holder.agentId)}” has that thread. Stop it first.`);
-        const agentId = this.requireTarget(target, waiting.scopeId, waiting.register, { scopeId: waiting.scopeId, threadId: waiting.thread.id });
+        const agentId = this.requireTarget(target, waiting.scopeId, waiting.register, { scopeId: waiting.scopeId, threadId: waiting.thread.id }, waiting.ask.kind === "unpark");
         if (agentId != null) this.stop(desk.check({ kind: "assign", key, agentId }, confirmed, this.labelOf));
         this.assign(key, target);
       },
@@ -264,8 +259,9 @@ export class DelegationHost {
         this.tell(waiting as HeldThread, "continue");
       },
       withdrawThread: (key) => desk.withdraw(key),
-      askToUpdate: (scopeId, registers, target, confirmed = []) => this.ask("update", scopeId, registers, target, confirmed),
-      askToReview: (scopeId, register, target, confirmed = []) => this.ask("review", scopeId, [register], target, confirmed),
+      askToUpdate: (scopeId, registers, target, confirmed = []) => this.askToUpdate(scopeId, registers, target, confirmed),
+      requestReview: (request, target, confirmed = []) => this.requestReview(request, target, confirmed),
+      askToUnpark: (scopeId, threadId, target, confirmed = []) => this.askToUnpark({ scopeId, threadId }, target, confirmed),
       setScopeAgent: (scopeId, agentId) => {
         desk.scope(scopeId);
         if (agentId != null) {
@@ -274,38 +270,39 @@ export class DelegationHost {
         }
         desk.setScopeAgent(scopeId, agentId);
       },
-      readReplyChanges: (messageId) => desk.replyChanges(messageId),
     };
   }
 
   /** An agent as the spec owner reads it. */
   private readonly labelOf = (agentId: AgentId): string => this.agents.registry.label(agentId);
 
-  /** What decides whether an agent can take a thread of a register, apart from the agent. */
-  private takeContext(scopeId: string, register: string, thread: ThreadPlace | null): TakeContext {
+  /**
+   * What decides whether an agent can take a thread of a register, the
+   * thread or one it opens, apart from the agent: a parked thread is taken
+   * only to be unparked, while it asks for that or `unparking` is about to
+   * ask it.
+   */
+  private takeContext(scopeId: string, register: string, thread: ThreadPlace | null, unparking = false): TakeContext {
     const { store } = this.desk.scope(scopeId);
-    const readOnly = this.desk.readOnlyBy(scopeId, register);
+    const parked = thread != null && !unparking && this.cascades.isParked(thread);
     return {
       thread,
-      registerClosed: store.isClosed(register),
-      registerLabel: store.workflow.register(register).label,
-      readOnlyBy: readOnly == null ? null : { agentId: readOnly.holder.agentId, agentLabel: this.labelOf(readOnly.holder.agentId), summary: this.desk.summary(readOnly) },
+      closed: parked ? "The thread is parked: it takes nothing but a request to unpark it." : store.threadClosed(thread?.threadId ?? null, register, "assignment"),
       startedIn: this.desk.kept.startedIn,
     };
   }
 
-  /** The agent a target names, refused when it cannot take a thread of the register; null for a new internal agent, once its template is known. */
-  private requireTarget(target: AssignTarget, scopeId: string, register: string, thread: ThreadPlace | null): AgentId | null {
+  /** The agent a target names, refused when it cannot take a thread of the register, `unparking` it for a parked thread; null for a new internal agent, once its template is known. */
+  private requireTarget(target: AssignTarget, scopeId: string, register: string, thread: ThreadPlace | null, unparking = false): AgentId | null {
     if ("template" in target) {
       if (!this.agents.registry.templates.read().some(({ id }) => id === target.template)) throw new UserFacingError("That template was removed.");
-      const context = this.takeContext(scopeId, register, thread);
-      if (context.registerClosed) throw new UserFacingError(`${context.registerLabel} is closed, so its threads can be assigned once it opens.`);
-      if (context.readOnlyBy != null) throw new UserFacingError(`Only ${context.readOnlyBy.agentLabel} can take threads here while it has “${context.readOnlyBy.summary}”.`);
+      const { closed } = this.takeContext(scopeId, register, thread, unparking);
+      if (closed != null) throw new UserFacingError(closed);
       return null;
     }
     const agent = this.agents.registry.agent(target.agent);
     if (agent == null) throw new UserFacingError("That agent is no longer there.");
-    const why = whyCannotTake(agent, this.takeContext(scopeId, register, thread));
+    const why = whyCannotTake(agent, this.takeContext(scopeId, register, thread, unparking));
     if (why != null) throw new UserFacingError(`“${this.labelOf(agent.id)}” cannot take this thread. ${why}`);
     return agent.id;
   }
@@ -345,7 +342,7 @@ export class DelegationHost {
   /** What a notice of a thread gives besides its text: the assignment's id, the thread, its register, what it asks, and its scope, a module's with its name. */
   private noticeMeta(held: HeldThread, extra: Record<string, string> = {}): Record<string, string> {
     const { id, name } = scopeName(this.desk.scope(held.scopeId));
-    return { id: held.holder.assignmentId, thread_id: held.thread.id, register: held.register, kind: held.kind, scope: id, ...(name == null ? {} : { scope_name: name }), ...extra };
+    return { id: held.holder.assignmentId, thread_id: held.thread.id, register: held.register, kind: held.ask.kind, scope: id, ...(name == null ? {} : { scope_name: name }), ...extra };
   }
 
   /**
@@ -357,8 +354,6 @@ export class DelegationHost {
    * is let in.
    */
   private tell(held: HeldThread, why: "assigned" | "continue" | "message" | "let in", by: AgentId | null = null): void {
-    const agent = this.agents.registry.agent(held.holder.agentId);
-    if (agent == null || agent.archived) return;
     const summary = this.desk.summary(held);
     const prompt = assignmentPrompt(held, summary, this.desk.scope(held.scopeId));
     const said: Record<typeof why, string> = {
@@ -367,12 +362,40 @@ export class DelegationHost {
       message: `${by == null ? "The spec owner" : `“${this.labelOf(by)}”`} added a message to a thread assigned to you: ${summary}. Read it with get_thread before you go on.`,
       "let in": `You have a thread assigned to you: ${summary}. ${prompt}`,
     };
+    this.notify(held, said[why]);
+  }
+
+  /** Give the agent that has a thread a notice of it: an internal agent runs on it, or hears of it while it runs; a coding agent let in is told while its coding tool takes messages into its session. */
+  private notify(held: HeldThread, text: string): void {
+    const agent = this.agents.registry.agent(held.holder.agentId);
+    if (agent == null || agent.archived) return;
     if (agent.kind === "internal") {
-      this.runInternal(held, agent, why === "message" ? said.message : said[why]);
+      this.runInternal(held, agent, text);
       return;
     }
     if (!agent.letIn) return;
-    if (this.agents.registry.tell(agent.id, { content: said[why], meta: this.noticeMeta(held) })) this.desk.noteNotified(held.holder.assignmentId);
+    if (this.agents.registry.tell(agent.id, { content: text, meta: this.noticeMeta(held) })) this.desk.noteNotified(held.holder.assignmentId);
+  }
+
+  /** Tell the agent that asked, in a thread it has, for threads to be parked how the spec owner decided. */
+  private tellDecided(place: ThreadPlace, request: ParkRequest): void {
+    const held = this.desk.waitingIn(place.scopeId, place.threadId);
+    if (held?.holder == null || held.holder.agentId !== request.agentId) return;
+    const named = (threads: readonly ThreadPlace[]) => threads.map((asked) => `“${this.cascades.desk.threadLabel(asked)}” (thread ${asked.threadId})`).join(", ");
+    const parked = request.threads.filter((asked) => this.cascades.isParked(asked));
+    const unparked = request.threads.filter((asked) => !this.cascades.isParked(asked));
+    const ownParked = this.cascades.isParked(place);
+    const goOn = ownParked ? "If you cannot unpark it otherwise, call report_cannot_answer." : `Ask the spec owner in thread ${place.threadId} how to go on.`;
+    this.notify(
+      held as HeldThread,
+      request.decided?.how === "approved"
+        ? [
+            ...(parked.length === 0 ? [] : [`The spec owner approved your request and parked ${named(parked)}.`]),
+            ...(unparked.length === 0 ? [] : [`${named(unparked)} could not be parked.`]),
+            parked.length === 0 ? goOn : `Send your change again for thread ${place.threadId}.`,
+          ].join(" ")
+        : `The spec owner declined your request to park ${named(request.threads)}. ${goOn}`,
+    );
   }
 
   /** Have an internal agent work on a thread it has: told while it runs on it, else run on it; a run its AI provider fails ends its assignment, with why. */
@@ -433,42 +456,97 @@ export class DelegationHost {
     if (target != null) this.assign(wait.id, target);
   }
 
-  /** Ask for registers to be updated, or one reviewed, each in a thread of its own on the register, assigned to the target, or to none. */
-  private ask(kind: "update" | "review", scopeId: string, registers: readonly string[], target: AssignTarget | null, confirmed: readonly string[]): void {
+  /** Ask for registers to be updated, each in a thread of its own on the register, assigned to the target, or to none. */
+  private askToUpdate(scopeId: string, registers: readonly string[], target: AssignTarget | null, confirmed: readonly string[]): void {
     const asked = this.desk.scope(scopeId);
     const { store } = asked;
     if (registers.length === 0) throw new UserFacingError("Name a register to ask for.");
     for (const register of registers) {
       if (!store.workflow.isRegister(register)) throw new UserFacingError(`There is no register ${register}.`);
-      const problem = kind === "update" ? updateAskProblem(asked, this.desk.kept, register) : reviewAskProblem(asked, this.desk.kept, register);
+      const problem = updateAskProblem(asked, this.desk.kept, this.desk.reviewAnswersOf, register);
       if (problem != null) throw new UserFacingError(problem);
       if (target != null) this.requireTarget(target, scopeId, register, null);
     }
-    // What every thread asked concerns is confirmed at once.
-    const to = targetAgent(target);
-    const threads = new Map<string, HeldThread>();
-    const notes = new Map<string, ConfirmationNote>();
-    for (const register of registers) {
-      const concerned = this.desk.concernedBy({ kind: "send message", scopeId, register, unitId: null, threadId: null, to, asksReview: kind === "review" }, this.labelOf);
-      for (const held of concerned.threads) threads.set(held.key, held);
-      for (const note of concerned.notes) notes.set(note.key, note);
-    }
-    if ([...threads.keys(), ...notes.keys()].some((key) => !confirmed.includes(key))) {
-      throw new ConfirmationNeededError([...threads.values()].map((held) => this.desk.state(held)), [...notes.values()]);
-    }
-    this.stop([...threads.values()]);
+    this.clearAction({ kind: "send message", scopeId, threadId: null, to: targetAgent(target) }, confirmed);
+    const ask: Ask = { kind: "update" };
     const labels = registers.map((register) => store.workflow.register(register).label);
     this.session.change(
       "thread message",
       () => {
         for (const register of registers) {
-          const threadId = store.openRegisterThread(register, askText(kind, store.workflow.register(register).label, reviewProposes(store, register)), asksAnnotation(kind));
+          const threadId = store.openRegisterThread(register, askText(ask, store.workflow.register(register).label, false, false), asksAnnotation(ask));
           this.setWaiting(scopeId, threadId, target);
         }
       },
       "spec owner",
       undefined,
-      kind === "update" ? `Asked for the update of ${labels.join(", ")}` : `Asked for a review of ${labels.join(", ")}`,
+      `Asked for the update of ${labels.join(", ")}`,
+    );
+  }
+
+  /**
+   * Send a Review request: in a thread of its own on a register, or in an
+   * open thread that is not parked, of what changed since its latest Review
+   * answer or of everything; with the spec owner's own message, if any,
+   * after what it asks; assigned to the target, or to none.
+   */
+  private requestReview(request: ReviewRequest, target: AssignTarget | null, confirmed: readonly string[]): void {
+    const { scopeId, register, threadId, of, text } = request;
+    const asked = this.desk.scope(scopeId);
+    const { store } = asked;
+    if (!store.workflow.isRegister(register)) throw new UserFacingError(`There is no register ${register}.`);
+    const place = threadId == null ? null : { scopeId, threadId };
+    const thread = place == null ? null : this.desk.threadAt(place);
+    if (place != null && (thread == null || thread.resolution != null)) throw new UserFacingError("That thread is no longer open.");
+    if (place != null && this.cascades.isParked(place)) throw new UserFacingError("The thread is parked: it takes nothing but a request to unpark it.");
+    if (place == null) {
+      const problem = reviewAskProblem(asked, this.desk.kept, this.desk.reviewAnswersOf, register);
+      if (problem != null) throw new UserFacingError(problem);
+    }
+    let units: string[] | null = null;
+    if (of === "what changed") {
+      units = place == null ? null : this.cascades.desk.changedSinceReview(place);
+      if (units == null) throw new UserFacingError("The thread has no Review answer yet, so ask for a review of everything.");
+      if (units.length === 0) throw new UserFacingError("Nothing changed since the latest Review answer, and nothing it found is open.");
+    }
+    if (target != null) this.requireTarget(target, scopeId, register, place);
+    this.clearAction({ kind: "send message", scopeId, threadId, to: targetAgent(target) }, confirmed);
+    const ask: Ask = { kind: "review", units };
+    const added = text.trim();
+    const message = `${askText(ask, store.workflow.register(register).label, reviewProposes(store, register), place != null)}${added === "" ? "" : `\n\n${added}`}`;
+    this.session.change(
+      "thread message",
+      () => {
+        if (threadId == null) {
+          this.setWaiting(scopeId, store.openRegisterThread(register, message, asksAnnotation(ask)), target);
+          return;
+        }
+        store.replyAsSpecOwner(threadId, message, asksAnnotation(ask));
+        this.setWaiting(scopeId, threadId, target);
+      },
+      "spec owner",
+      undefined,
+      `Asked for a review of ${store.workflow.register(register).label}`,
+    );
+  }
+
+  /** Ask an agent to unpark a parked thread, assigned to the target, or to none. */
+  private askToUnpark(place: ThreadPlace, target: AssignTarget | null, confirmed: readonly string[]): void {
+    const { store } = this.desk.scope(place.scopeId);
+    const thread = this.desk.threadAt(place);
+    if (thread == null || !this.cascades.isParked(place)) throw new UserFacingError("That thread is not parked.");
+    if (target != null) this.requireTarget(target, place.scopeId, thread.register, place, true);
+    this.clearAction({ kind: "send message", scopeId: place.scopeId, threadId: place.threadId, to: targetAgent(target) }, confirmed);
+    const ask: Ask = { kind: "unpark" };
+    this.session.change(
+      "thread message",
+      () => {
+        store.replyAsSpecOwner(place.threadId, askText(ask, store.workflow.register(thread.register).label, false, true), asksAnnotation(ask));
+        this.setWaiting(place.scopeId, place.threadId, target);
+      },
+      "spec owner",
+      undefined,
+      `Asked to unpark “${this.cascades.desk.threadLabel(place)}”`,
     );
   }
 
@@ -481,11 +559,12 @@ export class DelegationHost {
   clearStoreAction(store: Store, scopeId: string, name: string, args: readonly unknown[], confirmed: readonly string[], target: AssignTarget | null): void {
     const action = storeAction(store, scopeId, name, args, targetAgent(target));
     if (action == null) return;
-    if (action.kind === "send message" && target != null) {
-      const holder = action.threadId == null ? null : this.desk.waitingIn(scopeId, action.threadId)?.holder;
+    const place = messagePlace(store, name, args);
+    if (place != null && target != null) {
+      const holder = place.threadId == null ? null : this.desk.waitingIn(scopeId, place.threadId)?.holder;
       // The agent that has the thread keeps it; any other target must be able to take it.
       if (!("agent" in target) || holder?.agentId !== target.agent) {
-        this.requireTarget(target, scopeId, action.register, action.threadId == null ? null : { scopeId, threadId: action.threadId });
+        this.requireTarget(target, scopeId, place.register, place.threadId == null ? null : { scopeId, threadId: place.threadId });
       }
     }
     this.clearAction(action, confirmed);
@@ -535,15 +614,31 @@ export class DelegationHost {
     const waiting = desk.waiting(scopes).map((each): WaitingView => ({ ...desk.state(each), continueProblem: each.holder == null ? null : this.continueProblem(each as HeldThread) }));
     const threadAgents: Record<string, AgentId[]> = {};
     for (const assignment of record.assignments) (threadAgents[threadKey(assignment)] ??= []).push(assignment.agentId);
+    const defaults: Record<string, ThreadDefaults> = {};
+    const threadOwnWork: Record<string, AgentId[]> = {};
+    const registerOwnWork: Record<string, AgentId[]> = {};
+    const writers = this.writerIndex();
+    for (const scope of scopes) {
+      const takingPart = new Map(scope.store.workflow.registerIds.map((register) => [register, this.registerTakers(scope.store, register, writers)]));
+      for (const [register, agents] of takingPart) registerOwnWork[`${scope.id}/${register}`] = [...agents];
+      for (const thread of scope.store.threads) {
+        if (thread.resolution != null) continue;
+        const place = { scopeId: scope.id, threadId: thread.id };
+        defaults[threadKey(place)] = this.defaultsOf(scope.store, place, thread);
+        const did = new Set(this.cascades.desk.cascade(place).writes.flatMap(({ by }) => (by.kind === "agent" ? [by.agentId] : [])));
+        const onUnit = thread.unitId == null || scope.store.unitState(thread.unitId) == null ? null : this.unitTakers(scope.store, thread.unitId, writers);
+        for (const agentId of onUnit ?? takingPart.get(thread.register) ?? []) did.add(agentId);
+        threadOwnWork[threadKey(place)] = [...did];
+      }
+    }
     return {
       waiting,
       withdrawn: record.waits.flatMap((wait) => (wait.ended?.how === "withdrawn" ? [{ scopeId: wait.scopeId, threadId: wait.threadId, messageId: wait.messageId, at: wait.ended.at }] : [])),
-      ...this.replyNotes(scopes),
       asks: scopes.flatMap((scope) =>
         scope.store.workflow.registerIds.flatMap((register): RegisterAsks[] => {
-          const update = updateAskProblem(scope, record, register) == null;
-          const review = reviewAskProblem(scope, record, register) == null;
-          const updateAfter = stagesToUpdateAfter(scope, record, register);
+          const update = updateAskProblem(scope, record, desk.reviewAnswersOf, register) == null;
+          const review = reviewAskProblem(scope, record, desk.reviewAnswersOf, register) == null;
+          const updateAfter = stagesToUpdateAfter(scope, record, desk.reviewAnswersOf, register);
           return !update && !review && updateAfter.length === 0 ? [] : [{ scopeId: scope.id, register, update, review, updateAfter }];
         }),
       ),
@@ -551,59 +646,57 @@ export class DelegationHost {
       failures: record.failures,
       threadAgents,
       startedIn: record.startedIn,
+      defaults,
+      threadOwnWork,
+      registerOwnWork,
     };
   }
 
+  /** The agent that wrote each item version, by the item's id and the version's revision. */
+  private writerIndex(): Map<string, AgentId> {
+    return new Map(this.desk.kept.writers.map(({ itemId, revision, agentId }) => [`${itemId} ${revision}`, agentId]));
+  }
+
+  /** The agents that took part in a unit of `store`: wrote its item's current version, or for a coverage, that of an item it counts toward. */
+  private unitTakers(store: Store, unitId: string, writers: ReadonlyMap<string, AgentId>): Set<AgentId> {
+    const state = store.unitState(unitId);
+    const wrote = (itemId: string) => {
+      const revision = store.revisionOf(itemId);
+      return revision == null ? [] : [writers.get(`${itemId} ${revision}`)].flatMap((agentId) => (agentId == null ? [] : [agentId]));
+    };
+    if (state == null) return new Set();
+    return new Set(state.kind === "coverage" ? state.referencing.flatMap(wrote) : wrote(state.itemId));
+  }
+
+  /** The agents that took part in any unit of a register. */
+  private registerTakers(store: Store, register: string, writers: ReadonlyMap<string, AgentId>): Set<AgentId> {
+    return new Set(store.registerUnits(register).flatMap(({ unitId }) => [...this.unitTakers(store, unitId, writers)]));
+  }
+
   /**
-   * Every finding and choice the replies of the open project's modules give,
-   * whatever module the unit it names is of, and every proposal they give.
+   * The agents an open thread is sent to first. For a message: the agent
+   * that last replied in it other than with a Review answer, or that last
+   * changed the item it is on or an item of its register, whichever was
+   * later. For a Review request: the agent its latest Review request was
+   * assigned to.
    */
-  private replyNotes(scopes: readonly OpenScope[]): Pick<DelegationView, "notes" | "proposals"> {
-    const holderOf = (unitId: string, itemId: string): Store | null => {
-      if (parseUnitId(unitId).kind === "item") return scopes.find((scope) => scope.store.locate(itemId) != null)?.store ?? null;
-      return scopes.find((scope) => scope.store.unitState(unitId) != null)?.store ?? null;
-    };
-    const revisionNow = (unitId: string, itemId: string): string | null => {
-      const holder = holderOf(unitId, itemId);
-      if (holder == null) return null;
-      if (parseUnitId(unitId).kind !== "item") return holder.signingCovers(unitId);
-      const version = holder.findLinked(itemId)?.version;
-      return version == null ? null : revisionOf(version);
-    };
-    const notes: NoteView[] = [];
-    const proposals: ProposalView[] = [];
-    for (const openScope of scopes) {
-      for (const thread of openScope.store.threads) {
-        for (const message of thread.messages) {
-          if (message.author.kind !== "agent") continue;
-          const place: ReplyPlace = { scopeId: openScope.id, threadId: thread.id, messageId: message.id, agentId: message.author.agentId, at: message.at };
-          const noted = [
-            ...findingsOf(message).map(({ rule, how, ...unit }) => ({ unit, note: { kind: "finding", rule, how } as const })),
-            ...choicesOf(message).map(({ choice, ...unit }) => ({ unit, note: { kind: "choice", choice } as const })),
-          ];
-          for (const { unit, note } of noted) {
-            const unitId = notedUnitId(unit);
-            notes.push({ ...place, unitId, itemId: unit.itemId, note, changed: revisionNow(unitId, unit.itemId) !== unit.revision, ownWork: unit.ownWork === true });
-          }
-          const proposal = proposalOf(message);
-          if (proposal == null) continue;
-          const units = proposal.map(({ unitId, covers, ownWork }) => ({
-            unitId,
-            itemId: parseUnitId(unitId).itemId,
-            covers,
-            signable: openScope.store.signableInSet(unitId) && openScope.store.signingCovers(unitId) === covers,
-            ownWork: ownWork === true,
-          }));
-          proposals.push({ ...place, register: thread.register, units, offered: thread.resolution == null && units.some(({ signable }) => signable) });
-        }
+  private defaultsOf(store: Store, place: ThreadPlace, thread: Thread): ThreadDefaults {
+    const reviewAnswers = this.desk.reviewAnswersOf(place);
+    const reply = thread.messages.findLast((message) => message.author.kind === "agent" && !reviewAnswers.has(message.id));
+    const onItem = thread.unitId == null ? null : parseUnitId(thread.unitId).itemId;
+    let change: { agentId: AgentId; at: string } | null = null;
+    for (const [, cascade] of this.cascades.desk.entries()) {
+      for (const { by, at, changes } of cascade.writes) {
+        if (by.kind !== "agent" || (change != null && change.at >= at)) continue;
+        const touches = changes.some(({ itemId, kind, after }) => itemId === onItem || (after.scope === place.scopeId && store.workflow.isKind(kind) && store.workflow.registerOfKind(kind) === thread.register));
+        if (touches) change = { agentId: by.agentId, at };
       }
     }
-    // A later proposal on the same register ends the offer of every earlier one.
-    for (const proposal of proposals) {
-      const later = proposals.some((other) => other !== proposal && other.scopeId === proposal.scopeId && other.register === proposal.register && (other.at ?? "") > (proposal.at ?? ""));
-      if (later) proposal.offered = false;
-    }
-    return { notes, proposals };
+    const replied = reply?.author.kind === "agent" ? { agentId: reply.author.agentId, at: reply.at ?? "" } : null;
+    const send = replied == null ? (change?.agentId ?? null) : change == null || replied.at >= change.at ? replied.agentId : change.agentId;
+    const asked = thread.messages.findLast((message) => message.author.kind === "person" && messageAsks(message)?.kind === "review");
+    const review = asked == null ? null : (this.desk.assignments().find((assignment) => assignment.scopeId === place.scopeId && assignment.threadId === place.threadId && assignment.since >= (asked.at ?? ""))?.agentId ?? null);
+    return { send, review };
   }
 
   /** Send the view once the change running now is made, when it changed. */
@@ -624,7 +717,7 @@ export class DelegationHost {
   private toolSet(): ToolSet {
     const snapshot = this.session.getSnapshot();
     const withModules = snapshot.status === "ready" && snapshot.store.modulesEnabled;
-    return { desk: this.desk, additions: this.additions, ...(withModules ? { addModule: (name: string) => this.session.addModule(name, { show: false }) } : {}) };
+    return { desk: this.desk, cascades: this.cascades, additions: this.additions, ...(withModules ? { addModule: (name: string) => this.session.addModule(name, { show: false }) } : {}) };
   }
 
   /**
@@ -638,7 +731,11 @@ export class DelegationHost {
       ...this.toolSet(),
       shownId: snapshot.shownId,
       labelOf: this.labelOf,
-      pointOut: (places, text) => this.session.pointOut(places, text, agent.id),
+      pointOut: (places) => this.session.pointOut(places),
+      cannotTake: (agentId, scopeId, register) => {
+        const taker = this.agents.registry.agent(agentId);
+        return taker == null ? "It is no longer there." : whyCannotTake(taker, this.takeContext(scopeId, register, null));
+      },
     };
   }
 
@@ -664,4 +761,3 @@ export class DelegationHost {
     }
   }
 }
-

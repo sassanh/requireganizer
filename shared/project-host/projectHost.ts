@@ -6,6 +6,7 @@ import {
 } from "mobx-state-tree";
 
 import { AgentsHost, type SessionsSource, type TemplatesSource } from "agents";
+import { CascadesHost } from "cascades";
 import {
   type ClientMessage,
   type HostApi,
@@ -94,6 +95,8 @@ export class ProjectHost implements HostEndpoint {
   private flushScheduled = false;
   /** The agents of the project and the agent interface. */
   readonly agents: AgentsHost;
+  /** Each thread's cascade: the work it brings to the spec. */
+  readonly cascades: CascadesHost;
   /** The threads assigned to agents and the work agents do on the spec. */
   readonly delegation: DelegationHost;
 
@@ -111,9 +114,13 @@ export class ProjectHost implements HostEndpoint {
     this.agents = new AgentsHost(agentsSession, templates, sessions, (view) => {
       if (this.links.size > 0) this.broadcast({ type: "agents", view });
     });
+    this.cascades = new CascadesHost(session, (view) => {
+      if (this.links.size > 0) this.broadcast({ type: "cascades", view });
+    });
     this.delegation = new DelegationHost(
       session,
       this.agents,
+      this.cascades,
       (view) => {
         if (this.links.size > 0) this.broadcast({ type: "delegation", view });
       },
@@ -174,7 +181,6 @@ export class ProjectHost implements HostEndpoint {
         return { state: { ...state, modules }, difference };
       },
       reportFocus: (place) => session.reportFocus(place),
-      dismissOffer: (offerId) => session.dismissOffer(offerId),
       makeRestorePoint: (name) => session.makeRestorePoint(name),
       restoreToRestorePoint: async (restorePointId, confirmed) => {
         await replacing({ kind: "restore", restorePointId }, confirmed);
@@ -190,6 +196,7 @@ export class ProjectHost implements HostEndpoint {
         if (!isPageAction(name)) throw new Error(`${name} is not an action the page takes.`);
         const assignTo = call.assignTo ?? null;
         const { scope, scopeId } = this.scopeOf(call);
+        const before = this.cascades.clearStoreAction(scope, name, call.args);
         this.delegation.clearStoreAction(scope, scopeId, name, call.args, call.confirmed ?? [], assignTo);
         // The register is read before the action, which may remove the unit it starts from, such as a signed removal.
         const register = call.focusMove == null ? null : (scope.unitState(call.focusMove.from)?.register ?? null);
@@ -199,6 +206,7 @@ export class ProjectHost implements HostEndpoint {
           focusMovedTo = this.focusAfter(call, scope, scopeId, register);
           return focusMovedTo;
         });
+        this.cascades.storeActionDone(before);
         this.delegation.storeActionDone(scope, scopeId, name, call.args, result, assignTo);
         return { result, focusMovedTo };
       },
@@ -210,6 +218,7 @@ export class ProjectHost implements HostEndpoint {
         throw new Error("registerAgent is answered for its connection.");
       },
       ...this.agents.api,
+      ...this.cascades.api,
       ...this.delegation.api,
     };
   }
@@ -224,6 +233,7 @@ export class ProjectHost implements HostEndpoint {
     this.observe(initial.store);
     // The modules learn which project is open now, which may have opened before anyone was connected.
     this.agents.sessionChanged();
+    this.cascades.sessionChanged();
     this.delegation.sessionChanged();
     this.disposers.push(this.session.subscribe(() => this.sessionChanged()));
   }
@@ -253,6 +263,7 @@ export class ProjectHost implements HostEndpoint {
       },
     });
     send({ type: "event", event: { type: "agents", view: this.agents.view() } });
+    send({ type: "event", event: { type: "cascades", view: this.cascades.view() } });
     send({ type: "event", event: { type: "delegation", view: this.delegation.view() } });
     return {
       receive: (message: ClientMessage) => this.receive(send, message, connection),
@@ -355,6 +366,7 @@ export class ProjectHost implements HostEndpoint {
   private sessionChanged(): void {
     const snapshot = this.session.getSnapshot();
     this.agents.sessionChanged();
+    this.cascades.sessionChanged();
     this.delegation.sessionChanged();
     const event: Extract<HostEvent, { type: "session" }> = {
       type: "session",
@@ -378,6 +390,7 @@ export class ProjectHost implements HostEndpoint {
     // Flushed when the change finishes; what waits may have changed with it.
     const stopSnapshots = onSnapshot(store, () => {
       this.flushUpdate();
+      this.cascades.storeChanged();
       this.delegation.storeChanged();
     });
 

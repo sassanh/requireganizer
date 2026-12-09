@@ -27,6 +27,7 @@ import { requestPlace } from "lib/placeRequests";
 import { previewHref } from "lib/routes";
 import { useProject } from "projectContext";
 import { capitalized } from "utilities";
+import { useWorkflowSlots } from "workflow/ui";
 
 import DifferenceList, { DifferenceFromNowOverlay } from "./DifferenceList";
 
@@ -52,9 +53,14 @@ const PLACE_LABELS: Partial<Record<StepPlace, string>> = {
 /** Undo, Redo and the list of steps of the open project, with their keys outside text fields. */
 export default function HistoryControls() {
   const { history, undo, redo } = useProject();
+  const locked = useWorkflowSlots().lock != null;
   const [panelOpen, setPanelOpen] = useState(false);
-  const runUndo = useCallback(() => move(undo, "Could not undo."), [undo]);
-  const runRedo = useCallback(() => move(redo, "Could not redo."), [redo]);
+  const runUndo = useCallback(() => {
+    if (!locked) move(undo, "Could not undo.");
+  }, [undo, locked]);
+  const runRedo = useCallback(() => {
+    if (!locked) move(redo, "Could not redo.");
+  }, [redo, locked]);
 
   const bindings = useMemo<ShortcutBinding[]>(() => {
     const when = (event: KeyboardEvent) => !isEditableTarget(event.target);
@@ -74,14 +80,14 @@ export default function HistoryControls() {
     <>
       <ActionTooltip name="Undo" shortcut={undoShortcut}>
         <span>
-          <IconButton aria-label="Undo" disabled={!history?.canUndo} onClick={runUndo}>
+          <IconButton aria-label="Undo" disabled={locked || !history?.canUndo} onClick={runUndo}>
             <Undo />
           </IconButton>
         </span>
       </ActionTooltip>
       <ActionTooltip name="Redo" shortcut={redoShortcut}>
         <span>
-          <IconButton aria-label="Redo" disabled={!history?.canRedo} onClick={runRedo}>
+          <IconButton aria-label="Redo" disabled={locked || !history?.canRedo} onClick={runRedo}>
             <Redo />
           </IconButton>
         </span>
@@ -171,6 +177,7 @@ function HistoryPanel({ onClose }: { onClose: () => void }) {
 /** The head of a row of the list of steps: its name, where it stands, and ways to preview it, unless the project is there, and to go there. */
 function ListedStateHead({ label, place, target, onPreview }: { label: string; place: StepPlace; target: StepListTarget; onPreview: () => void }) {
   const { goTo } = useProject();
+  const locked = useWorkflowSlots().lock != null;
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -192,7 +199,7 @@ function ListedStateHead({ label, place, target, onPreview }: { label: string; p
         </Button>
       )}
       <DifferenceFromNowOverlay target={target}>
-        <Button size="small" onClick={() => attempt(() => goTo(target), "Could not go to it.")}>
+        <Button size="small" disabled={locked} onClick={() => attempt(() => goTo(target), "Could not go to it.")}>
           Go to
         </Button>
       </DifferenceFromNowOverlay>

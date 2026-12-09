@@ -1,6 +1,6 @@
 "use client";
 
-import { Close, ViewSidebar } from "@mui/icons-material";
+import { Close, OpenInNew, ViewSidebar } from "@mui/icons-material";
 import { ClickAwayListener, Dialog, IconButton, Paper, Popper, Stack, Tooltip, Typography } from "@mui/material";
 import { observer } from "mobx-react-lite";
 import { useState, type ReactNode } from "react";
@@ -73,6 +73,8 @@ const ThreadView = observer(function ThreadView({
   onMessageFocused,
   onShow,
   onDock,
+  onGoTo,
+  title,
   onClose,
 }: {
   register: string;
@@ -88,7 +90,12 @@ const ThreadView = observer(function ThreadView({
   onMessageFocused: () => void;
   /** Show the threads at another place, such as the thread just opened on the register. */
   onShow: (place: string) => void;
-  onDock: () => void;
+  /** Dock the overlay at the right; without it, the overlay offers no docking. */
+  onDock?: () => void;
+  /** Go to where the thread is, for threads opened away from their register; the overlay offers it in place of docking. */
+  onGoTo?: () => void;
+  /** What the overlay is titled, such as the thread named with its module when opened away from its register; by default what the thread is on. */
+  title?: string;
   /** Closes the thread; closing the docked form also undocks, so the next thread opens beside its card. */
   onClose: () => void;
 }) {
@@ -100,12 +107,19 @@ const ThreadView = observer(function ThreadView({
     <Stack spacing={1} sx={{ p: 1.5, minHeight: 0, height: form === "overlay" ? undefined : "100%", maxHeight: "inherit" }}>
       <Stack direction="row" sx={{ alignItems: "center", gap: 0.5 }}>
         <Typography variant="subtitle1" sx={{ fontWeight: 700, flexGrow: 1 }}>
-          {place == null ? "New thread on the register" : `Thread on ${placeLabel(module, place, threads)}`}
+          {title ?? (place == null ? "New thread on the register" : `Thread on ${placeLabel(module, place, threads)}`)}
         </Typography>
-        {form === "overlay" && (
-          <Tooltip title="Dock at the right">
-            <IconButton size="small" onClick={onDock}><ViewSidebar fontSize="small" /></IconButton>
+        {onGoTo != null ? (
+          <Tooltip title="Go to the thread">
+            <IconButton size="small" onClick={onGoTo}><OpenInNew fontSize="small" /></IconButton>
           </Tooltip>
+        ) : (
+          form === "overlay" &&
+          onDock != null && (
+            <Tooltip title="Dock at the right">
+              <IconButton size="small" onClick={onDock}><ViewSidebar fontSize="small" /></IconButton>
+            </Tooltip>
+          )
         )}
         <Tooltip title="Close (Esc)">
           <IconButton size="small" onClick={onClose}><Close fontSize="small" /></IconButton>

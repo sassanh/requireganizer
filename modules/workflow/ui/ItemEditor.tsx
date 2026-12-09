@@ -13,6 +13,7 @@ import { chosenItems, type FieldValue, flagValue, type RecordContent, recordsVal
 import { perform, useWorkflowView } from "./context";
 import ItemChip, { ItemOption } from "./ItemChip";
 import { MentionTextField } from "./MentionField";
+import { useWorkflowSlots } from "./slots";
 
 interface Option {
   id: string;
@@ -353,7 +354,10 @@ const ItemEditor = observer(function ItemEditor({
   const dependencyOptions: Option[] = module.listableDependencies(kind, register, content, itemId).map(shownOption);
   const labelOf = (options: Option[], id: string) => options.find((candidate) => candidate.id === id) ?? option(id, module.shownNameOf(id) ?? id);
 
+  /** While another module locks the page, the editor keeps what was written but offers no saving. */
+  const locked = useWorkflowSlots().lock != null;
   const save = async () => {
+    if (locked) return;
     const saved = await perform(
       () =>
         module.writeItems([
@@ -437,7 +441,7 @@ const ItemEditor = observer(function ItemEditor({
         ) : (
           <Stack direction="row" sx={{ gap: 1, justifyContent: "flex-end" }}>
             <Button onClick={onCancel}>Cancel</Button>
-            <Button variant="contained" onClick={() => void save()}>
+            <Button variant="contained" disabled={locked} onClick={() => void save()}>
               {itemId == null ? `Add ${definition.label.toLowerCase()}` : "Save"}
             </Button>
           </Stack>

@@ -1,0 +1,145 @@
+import { isRecord } from "lib/json";
+import { type ItemVersion, revisionOf, type Thread } from "workflow";
+
+import { notedUnitId, type NotedUnit, type ProposedUnit } from "./notes";
+import { type CascadeNote, type CascadeRecord, type ReviewAnswer, versionOf } from "./record";
+
+/** The key Cascades keeps its annotation of a thread under, in the project's history with the thread. */
+const OWN = "cascades";
+
+/** One unsigned change of a parked cascade, kept as a pair: the item, its kind, its version before the change, null for an item the change added, and its version after it. */
+export interface ParkedChange {
+  itemId: string;
+  kind: string;
+  before: ItemVersion | null;
+  after: ItemVersion;
+}
+
+function parkedChangeOf(value: unknown): ParkedChange | null {
+  if (!isRecord(value) || typeof value.itemId !== "string" || typeof value.kind !== "string") return null;
+  const after = versionOf(value.after);
+  return after == null ? null : { itemId: value.itemId, kind: value.kind, before: versionOf(value.before), after };
+}
+
+/** A thread's parked changes, as its annotation keeps them; null for a thread whose cascade is not parked. A parked thread that was resolved keeps them, as the changes it dropped. */
+export function parkedChangesOf(thread: Pick<Thread, "annotations">): ParkedChange[] | null {
+  const own = thread.annotations?.[OWN];
+  if (!isRecord(own) || !Array.isArray(own.parked)) return null;
+  return own.parked.flatMap((change) => parkedChangeOf(change) ?? []);
+}
+
+/** The annotation a thread is parked with, its parked changes kept in it; null, for no annotation, unparks it. */
+export function parkedAnnotation(changes: readonly ParkedChange[] | null): { key: string; value: unknown } {
+  return { key: OWN, value: changes == null ? null : { parked: changes } };
+}
+
+/** Whether a thread's cascade is parked now: it is open and parked. */
+export function isParked(thread: Pick<Thread, "annotations" | "resolution">): boolean {
+  return thread.resolution == null && parkedChangesOf(thread) != null;
+}
+
+/** Whether a resolved thread was resolved while its cascade was parked, which dropped its parked changes. */
+export function resolvedWhileParked(thread: Pick<Thread, "annotations" | "resolution">): boolean {
+  return thread.resolution != null && parkedChangesOf(thread) != null;
+}
+
+/** Each version's revision, worked out once. */
+const revisions = new WeakMap<ItemVersion, string>();
+
+function revisionOfVersion(version: ItemVersion): string {
+  const known = revisions.get(version);
+  if (known != null) return known;
+  const revision = revisionOf(version);
+  revisions.set(version, revision);
+  return revision;
+}
+
+/** Whether two versions of an item are the same, null standing for no version. */
+export function sameVersion(left: ItemVersion | null, right: ItemVersion | null): boolean {
+  if (left == null || right == null) return left === right;
+  return left === right || revisionOfVersion(left) === revisionOfVersion(right);
+}
+
+/** An item a cascade changed: the item, its kind, its version before the cascade's change, null for an item the cascade added, and each version its changes reached up to its version now. */
+export interface ChangedItem {
+  itemId: string;
+  kind: string;
+  before: ItemVersion | null;
+  reached: readonly ItemVersion[];
+}
+
+/**
+ * The items a cascade has changed as the project is now: each item whose
+ * current version is one its changes reached, and not the version before
+ * them. A change starts a run of changes to its item, and each later change
+ * from where the run reached goes on with it; any other change starts a new
+ * run. An undo, a redo or another thread's change that takes an item away
+ * from what the cascade's changes made of it takes the item out of the
+ * cascade's changes, with no record of it, and bringing that back brings it
+ * back. An item gone once its removal was signed matches the removal.
+ */
+export function changedItems(cascade: Pick<CascadeRecord, "writes">, current: (itemId: string) => ItemVersion | null): ChangedItem[] {
+  const runs = new Map<string, { kind: string; runs: { start: ItemVersion | null; reached: ItemVersion[] }[] }>();
+  for (const write of cascade.writes) {
+    for (const change of write.changes) {
+      const entry = runs.get(change.itemId) ?? { kind: change.kind, runs: [] };
+      const run = entry.runs.at(-1);
+      if (run != null && sameVersion(change.before, run.reached.at(-1)!)) run.reached.push(change.after);
+      else entry.runs.push({ start: change.before, reached: [change.after] });
+      runs.set(change.itemId, entry);
+    }
+  }
+  return [...runs].flatMap(([itemId, { kind, runs: itemRuns }]): ChangedItem[] => {
+    const now = current(itemId);
+    const reaches = (version: ItemVersion) => (now == null ? version.removed : sameVersion(now, version));
+    const run = itemRuns.findLast(({ reached }) => reached.some(reaches));
+    if (run == null || sameVersion(now, run.start) || (now == null && run.start == null)) return [];
+    // What the run reached after the version now, such as what an undo took back, is none of the cascade's.
+    return [{ itemId, kind, before: run.start, reached: run.reached.slice(0, run.reached.findLastIndex(reaches) + 1) }];
+  });
+}
+
+/** Whether what came with a reply still stands: it came with no reply, or with one the thread still holds, as an undo can take a reply back. */
+export function stands(thread: Pick<Thread, "messages">, messageId: string | null): boolean {
+  return messageId == null || thread.messages.some(({ id }) => id === messageId);
+}
+
+/** The notes open in a thread: given in it, still standing, neither withdrawn nor dismissed, while the thread is not resolved. */
+export function openNotes(thread: Pick<Thread, "messages" | "resolution">, cascade: Pick<CascadeRecord, "notes">): CascadeNote[] {
+  if (thread.resolution != null) return [];
+  return cascade.notes.filter((note) => note.closed == null && stands(thread, note.messageId));
+}
+
+/** The Review answers of a thread that still stand, in the order the thread holds them. */
+export function standingReviewAnswers(thread: Pick<Thread, "messages">, cascade: Pick<CascadeRecord, "reviewAnswers">): ReviewAnswer[] {
+  const place = new Map(thread.messages.map(({ id }, index) => [id, index]));
+  return cascade.reviewAnswers.filter(({ messageId }) => place.has(messageId)).sort((left, right) => place.get(left.messageId)! - place.get(right.messageId)!);
+}
+
+/** The thread's latest Review answer that still stands; null for none. */
+export function latestReviewAnswer(thread: Pick<Thread, "messages">, cascade: Pick<CascadeRecord, "reviewAnswers">): ReviewAnswer | null {
+  return standingReviewAnswers(thread, cascade).at(-1) ?? null;
+}
+
+/** A unit a thread proposes, with the Review answer that proposed it. */
+export type Proposed = ProposedUnit & { answer: ReviewAnswer };
+
+/**
+ * The units a thread proposes: each unit proposable for the latest Review
+ * answer that checked it, unchanged since, with no finding or choice open in
+ * the thread. `covers` gives what a signature on a unit would cover now.
+ */
+export function proposedUnits(covers: (unitId: string) => string | null, thread: Pick<Thread, "messages" | "resolution">, cascade: Pick<CascadeRecord, "reviewAnswers" | "notes">): Proposed[] {
+  const latest = new Map<string, ReviewAnswer>();
+  for (const answer of standingReviewAnswers(thread, cascade)) for (const { unitId } of answer.checked) latest.set(unitId, answer);
+  const noted = new Set(openNotes(thread, cascade).flatMap(({ body }) => (body.kind === "pointer" ? [] : [notedUnitId(body)])));
+  return [...latest].flatMap(([unitId, answer]): Proposed[] => {
+    const proposable = answer.proposable.find((unit) => unit.unitId === unitId);
+    return proposable == null || noted.has(unitId) || covers(unitId) !== proposable.covers ? [] : [{ ...proposable, answer }];
+  });
+}
+
+/** Whether a unit a finding or a choice names changed since, or is gone, which marks the note for rechecking; `now` gives what the unit is now, as the note records it. */
+export function changedSince(now: (noted: Pick<NotedUnit, "itemId" | "unit">) => string | null, noted: NotedUnit): boolean {
+  return now(noted) !== noted.revision;
+}

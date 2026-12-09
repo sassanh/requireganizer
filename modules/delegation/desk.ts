@@ -1,32 +1,18 @@
-import { getSnapshot } from "mobx-state-tree";
-
 import type { AgentId } from "agents/record";
+import { type CascadesHost, type ThreadPlace, threadKey } from "cascades";
 import { UserFacingError } from "lib/errors";
 import { PRODUCT_LEVEL_ID, type ProjectStore, scopeDisplayName } from "modules";
 import type { Store } from "store";
 import { uuid } from "utilities";
-import { revisionOf, type Scope } from "workflow";
+import { revisionOf, type Scope, type Thread } from "workflow";
 
-import {
-  type Assignment,
-  type AssignmentEnd,
-  type DelegationRecord,
-  EMPTY_RECORD,
-  parseDelegationRecord,
-  type ReplyChange,
-  type ThreadPlace,
-  threadKey,
-  type Wait,
-  type WaitEnd,
-} from "./record";
-import { type HeldThread, isHeld, makesReadOnly, type OpenScope, openScopes, readOnlyThread, threadSummary, type WaitingThread, waitingThreads } from "./waiting";
+import { type Assignment, type AssignmentEnd, type DelegationRecord, EMPTY_RECORD, parseDelegationRecord, type Wait, type WaitEnd } from "./record";
+import { type HeldThread, isHeld, type OpenScope, openScopes, type ReviewAnswersOf, threadSummary, type WaitingThread, waitingThreads } from "./waiting";
 
 /** A thread waiting for an agent as the spec owner sees it. */
 export interface WaitingThreadState extends WaitingThread {
   /** What it asks, in one line. */
   summary: string;
-  /** Its register is a closed stage; a thread in it can be assigned once the stage opens. */
-  registerClosed: boolean;
 }
 
 /** Something besides threads agents have that the spec owner confirms before an action, such as an agent reviewing its own work. */
@@ -63,35 +49,22 @@ export type SpecOwnerAction =
   /**
    * A message in a thread, or one opening a thread, on a unit or on the
    * register itself; it sets the thread waiting anew, assigned to `to`, or to
-   * none. `asksReview` for a message asking for the register's review.
+   * none.
    */
-  | { kind: "send message"; scopeId: string; register: string; unitId: string | null; threadId: string | null; to: AgentId | null; asksReview: boolean }
-  /** A change of items, each register it changes by its module or the product level. */
-  | { kind: "change items"; changed: readonly { scopeId: string; register: string }[] }
+  | { kind: "send message"; scopeId: string; threadId: string | null; to: AgentId | null }
+  /** Parking or unparking the cascades of threads, which takes them from the agents that have them. */
+  | { kind: "park or unpark"; threads: readonly ThreadPlace[] }
   | { kind: "assign"; key: string; agentId: AgentId }
   /** Undo, redo, going to a step or another state shown in place of the project: its modules as the move would leave them. */
   | { kind: "move in history"; after: readonly OpenScope[] }
   /** Archiving an agent, with what the Agents module asks the spec owner to confirm of it. */
   | { kind: "archive"; agentId: AgentId; asks: readonly ConfirmationNote[] };
 
-/** An agent's write of items, as the threads other agents have may refuse it. */
-export interface AgentWrite {
-  scopeId: string;
-  /** The registers its changes change. */
-  registers: readonly string[];
-  /** The registers it would close. */
-  closes: readonly string[];
-  /** The threads it answers with its changes. */
-  answers: readonly string[];
-}
+/** The key of the note on the open work resolving a thread closes. */
+const OPEN_WORK = "open work";
 
 /** The key of the note on an agent reviewing its own work. */
 const OWN_WORK = "review of own work";
-
-/** A register's items as a change to them is told apart, signatures left out: signing changes no item. */
-function itemsOf(store: Store, register: string): string {
-  return JSON.stringify(getSnapshot(store.registerNode(register)).items.map(({ id, kind, content, references, dependencies, removed }) => [id, kind, content, references, dependencies, removed]));
-}
 
 const now = () => new Date().toISOString();
 
@@ -116,7 +89,12 @@ export class Desk {
     private readonly project: () => ProjectStore | null,
     /** Keep the record beside the open project. */
     private readonly keep: (record: DelegationRecord) => void,
+    /** Each thread's cascade. */
+    readonly cascades: CascadesHost,
   ) {}
+
+  /** The replies of a thread that are Review answers, by message id. */
+  readonly reviewAnswersOf: ReviewAnswersOf = (place) => new Set(this.cascades.desk.reviewAnswerIds(place));
 
   /** The open project's modules and its product level; none while no project is open. */
   scopes(): OpenScope[] {
@@ -163,7 +141,7 @@ export class Desk {
   }
 
   waiting(scopes: readonly OpenScope[] = this.scopes()): WaitingThread[] {
-    return waitingThreads(scopes, this.record);
+    return waitingThreads(scopes, this.record, this.reviewAnswersOf);
   }
 
   held(): HeldThread[] {
@@ -194,12 +172,7 @@ export class Desk {
   }
 
   state(waiting: WaitingThread): WaitingThreadState {
-    return { ...waiting, summary: this.summary(waiting), registerClosed: this.scope(waiting.scopeId).store.isClosed(waiting.register) };
-  }
-
-  /** The thread on a register itself that makes a register read-only to all but the agent that has it: one on that register or on a stage it builds on. */
-  readOnlyBy(scopeId: string, register: string, held: readonly HeldThread[] = this.held()): HeldThread | null {
-    return readOnlyThread(held, this.scope(scopeId).store, scopeId, register);
+    return { ...waiting, summary: this.summary(waiting) };
   }
 
   // What the record says of agents and threads.
@@ -308,14 +281,9 @@ export class Desk {
     this.save({ ...this.record, startedIn: { ...this.record.startedIn, [agentId]: place } });
   }
 
-  /** The item changes a reply sent with changes made. */
-  noteReplyChanges(messageId: string, changes: readonly ReplyChange[]): void {
-    if (changes.length === 0) return;
-    this.save({ ...this.record, replyChanges: { ...this.record.replyChanges, [messageId]: [...changes] } });
-  }
-
-  replyChanges(messageId: string): ReplyChange[] {
-    return this.record.replyChanges[messageId] ?? [];
+  /** A thread of the open project, if its module or the product level holds it. */
+  threadAt(place: ThreadPlace): Thread | null {
+    return this.scopes().find(({ id }) => id === place.scopeId)?.store.threads.find(({ id }) => id === place.threadId) ?? null;
   }
 
   /** Another agent than the one that has it, if any, added a message to a thread: hear of it to tell the agent that has it. */
@@ -352,97 +320,59 @@ export class Desk {
     return notified != null && read != null && read >= notified;
   }
 
-  // What the threads agents have refuse or ask to confirm.
+  // What the threads agents have ask to confirm.
 
-  /** Why the threads other agents have refuse an agent's write; empty when they do not. */
-  writeProblems(agentId: AgentId, write: AgentWrite, labelOf: (agentId: AgentId) => string): string[] {
-    const { store } = this.scope(write.scopeId);
-    const label = (register: string) => store.workflow.register(register).label;
-    const held = this.held();
-    const problems: string[] = [];
-    for (const register of write.registers) {
-      const readOnly = this.readOnlyBy(write.scopeId, register, held);
-      if (readOnly != null && readOnly.holder.agentId !== agentId) {
-        problems.push(`${label(register)} takes changes only from “${labelOf(readOnly.holder.agentId)}” while it has “${this.summary(readOnly)}”.`);
-      }
-    }
-    for (const waiting of held) {
-      if (waiting.scopeId !== write.scopeId || waiting.holder.agentId === agentId || !write.closes.includes(waiting.register)) continue;
-      problems.push(`This write closes ${label(waiting.register)}, where “${labelOf(waiting.holder.agentId)}” has “${this.summary(waiting)}”.`);
-    }
-    for (const threadId of write.answers) {
-      const waiting = this.waitingIn(write.scopeId, threadId);
-      if (waiting?.holder?.agentId !== agentId) problems.push(`Thread ${threadId} is not assigned to you now, so you may add a message to it but not answer it with changes.`);
-    }
-    return problems;
-  }
-
-  /** The threads other agents have in a register or in a stage building on it, which a thread on that register itself, assigned to `agentId`, would make read-only. */
-  private madeReadOnly(held: readonly HeldThread[], scopeId: string, register: string, agentId: AgentId): HeldThread[] {
-    const { workflow } = this.scope(scopeId).store;
-    return held.filter((waiting) => waiting.scopeId === scopeId && waiting.holder.agentId !== agentId && (waiting.register === register || workflow.buildsOn(waiting.register, register)));
-  }
-
-  /** The note on an agent reviewing a register it took part in a unit of; none otherwise. */
-  private ownWorkNotes(scopeId: string, register: string, agentId: AgentId | null, labelOf: (agentId: AgentId) => string): ConfirmationNote[] {
-    if (agentId == null || !this.tookPartInAnyOf(agentId, this.scope(scopeId).store, register)) return [];
-    return [{ key: OWN_WORK, text: `“${labelOf(agentId)}” took part in items, coverages or impacts of this register, so it would review its own work.` }];
+  /** The note on an agent reviewing a register it took part in a unit of, or a thread's unit or what its cascade changed; none otherwise. */
+  ownWorkNote(scopeId: string, threadId: string | null, register: string, agentId: AgentId | null, labelOf: (agentId: AgentId) => string): ConfirmationNote | null {
+    if (agentId == null || !this.didOwnWork(agentId, scopeId, threadId, register)) return null;
+    return { key: OWN_WORK, text: `“${labelOf(agentId)}” did work in this thread or took part in what it is on, so it would review its own work.` };
   }
 
   /**
-   * What an action of the spec owner's concerns: the threads agents have
-   * whose wait it would end or set waiting for another, whose register it
-   * would close, whose read-only register it would change, that would be in a
-   * register it makes read-only to another agent, or whose agent it archives;
-   * and an agent it assigns a review of its own work.
+   * Whether an agent did work in a thread or took part in what it is on: it
+   * made a change for the thread, or took part in its unit, or, for a thread
+   * on a register or one not yet opened, a unit of the register.
+   */
+  didOwnWork(agentId: AgentId, scopeId: string, threadId: string | null, register: string): boolean {
+    const { store } = this.scope(scopeId);
+    const thread = threadId == null ? null : this.threadAt({ scopeId, threadId });
+    if (thread != null && this.cascades.desk.cascade({ scopeId, threadId: thread.id }).writes.some(({ by }) => by.kind === "agent" && by.agentId === agentId)) return true;
+    if (thread?.unitId != null) return store.unitState(thread.unitId) != null && this.tookPartIn(agentId, store, thread.unitId);
+    return this.tookPartInAnyOf(agentId, store, register);
+  }
+
+  /**
+   * What an action of the spec owner concerns: the threads agents have whose
+   * wait it would end or set waiting for another, whose cascade it parks or
+   * unparks, or whose agent it archives; an agent it assigns a review of its
+   * own work; and what is still open in a thread it resolves.
    */
   concernedBy(action: SpecOwnerAction, labelOf: (agentId: AgentId) => string): { threads: HeldThread[]; notes: ConfirmationNote[] } {
     const held = this.held();
     switch (action.kind) {
-      case "resolve thread":
-        return { threads: held.filter((waiting) => waiting.scopeId === action.scopeId && waiting.thread.id === action.threadId), notes: [] };
-      case "send message": {
-        const ended = held.filter((waiting) => waiting.scopeId === action.scopeId && action.threadId != null && waiting.thread.id === action.threadId && waiting.holder.agentId !== action.to);
-        const readOnly =
-          action.to == null || action.unitId != null
-            ? []
-            : this.madeReadOnly(held, action.scopeId, action.register, action.to).filter((waiting) => !ended.includes(waiting) && waiting.thread.id !== action.threadId);
-        return { threads: [...ended, ...readOnly], notes: action.asksReview ? this.ownWorkNotes(action.scopeId, action.register, action.to, labelOf) : [] };
-      }
-      case "change items":
+      case "resolve thread": {
+        const open = this.cascades.openNotesText({ scopeId: action.scopeId, threadId: action.threadId });
         return {
-          threads: held.filter((waiting) =>
-            action.changed.some(({ scopeId, register }) => {
-              if (waiting.scopeId !== scopeId) return false;
-              const { store } = this.scope(scopeId);
-              const readOnlyHere = makesReadOnly(waiting) && (register === waiting.register || store.workflow.buildsOn(register, waiting.register));
-              const closes = store.registerComplete(register) && store.workflow.buildsOn(waiting.register, register);
-              return readOnlyHere || closes;
-            }),
-          ),
-          notes: [],
+          threads: held.filter((waiting) => waiting.scopeId === action.scopeId && waiting.thread.id === action.threadId),
+          notes: open == null ? [] : [{ key: OPEN_WORK, text: open }],
         };
+      }
+      case "send message":
+        return { threads: held.filter((waiting) => waiting.scopeId === action.scopeId && action.threadId != null && waiting.thread.id === action.threadId && waiting.holder.agentId !== action.to), notes: [] };
+      case "park or unpark":
+        return { threads: held.filter((waiting) => action.threads.some(({ scopeId, threadId }) => waiting.scopeId === scopeId && waiting.thread.id === threadId)), notes: [] };
       case "assign": {
         const assigned = this.waitingThread(action.key);
-        return {
-          threads: makesReadOnly(assigned) ? this.madeReadOnly(held, assigned.scopeId, assigned.register, action.agentId) : [],
-          notes: assigned.kind === "review" ? this.ownWorkNotes(assigned.scopeId, assigned.register, action.agentId, labelOf) : [],
-        };
+        const note = assigned.ask.kind === "review" ? this.ownWorkNote(assigned.scopeId, assigned.thread.id, assigned.register, action.agentId, labelOf) : null;
+        return { threads: [], notes: note == null ? [] : [note] };
       }
       case "move in history":
         return {
+          // A thread whose step that set it waiting would be taken back.
           threads: held.filter((waiting) => {
-            const before = this.scope(waiting.scopeId).store;
             const after = action.after.find(({ id }) => id === waiting.scopeId)?.store;
-            // The step that set the thread waiting would be taken back.
             const thread = after?.threads.find(({ id }) => id === waiting.thread.id);
-            if (after == null || thread == null || !thread.messages.some(({ id }) => id === waiting.thread.messageId)) return true;
-            if (!before.isClosed(waiting.register) && after.isClosed(waiting.register)) return true;
-            if (!makesReadOnly(waiting)) return false;
-            return before.workflow.registerIds.some((register) => {
-              if (register !== waiting.register && !before.workflow.buildsOn(register, waiting.register)) return false;
-              return itemsOf(before, register) !== itemsOf(after, register);
-            });
+            return after == null || thread == null || !thread.messages.some(({ id }) => id === waiting.thread.messageId);
           }),
           notes: [],
         };

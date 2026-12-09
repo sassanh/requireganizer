@@ -1,10 +1,9 @@
 import { type AgentId, agentLabel, type AgentsView, type TemplateView } from "agents";
+import { threadKey } from "cascades";
 import type { Store } from "store";
 
 import { availableForEveryThread, type TakeContext, whyCannotTake } from "../availability";
-import type { DelegationView, WaitingView } from "../host";
-import { threadKey } from "../record";
-import { type HeldThread, readOnlyThread } from "../waiting";
+import type { DelegationView } from "../host";
 
 /** An agent the spec owner may assign a thread to, with why it cannot take the thread, if it cannot. */
 export interface AgentChoice {
@@ -21,8 +20,8 @@ export interface TemplateChoice {
 }
 
 /**
- * Whom a thread can be assigned to: in one step, the agent the spec owner
- * last assigned it to and the agent of its module; and, when they ask for
+ * Whom a thread can be assigned to: in one step, the agent it goes to
+ * first, then the agent of its module; and, when the spec owner asks for
  * more, every other agent and a new internal agent from each template.
  */
 export interface Choices {
@@ -38,26 +37,27 @@ export interface ChoicePlace {
   threadId: string | null;
 }
 
-export const heldThreads = (view: DelegationView): (WaitingView & HeldThread)[] => view.waiting.filter((waiting): waiting is WaitingView & HeldThread => waiting.holder != null);
+/** Which agent a thread goes to first: for a message, or for a Review request. */
+export type Track = "send" | "review";
 
-/** The agents a thread at a place can be assigned to, each with why it cannot take it, if it cannot. */
-export function choicesFor(agents: AgentsView, view: DelegationView, store: Store, place: ChoicePlace): Choices {
-  const held = heldThreads(view);
-  const readOnly = readOnlyThread(held, store, place.scopeId, place.register);
-  const readOnlyHolder = readOnly == null ? null : agents.agents.find(({ id }) => id === readOnly.holder.agentId);
+/** The agent a thread at a place goes to first on a track, falling back to the agent of its module; null for none. */
+export function firstAgent(view: DelegationView, place: ChoicePlace, track: Track): AgentId | null {
+  const given = place.threadId == null ? null : view.defaults[threadKey({ scopeId: place.scopeId, threadId: place.threadId })]?.[track];
+  return given ?? view.scopeAgents[place.scopeId] ?? null;
+}
+
+/** The agents a thread at a place can be assigned to on a track, the one it goes to first leading, each with why it cannot take it, if it cannot. */
+export function choicesFor(agents: AgentsView, view: DelegationView, store: Store, place: ChoicePlace, track: Track = "send"): Choices {
   const context: TakeContext = {
     thread: place.threadId == null ? null : { scopeId: place.scopeId, threadId: place.threadId },
-    registerClosed: store.isClosed(place.register),
-    registerLabel: store.workflow.isRegister(place.register) ? store.workflow.register(place.register).label : place.register,
-    readOnlyBy: readOnly == null ? null : { agentId: readOnly.holder.agentId, agentLabel: readOnlyHolder == null ? "another agent" : agentLabel(readOnlyHolder), summary: readOnly.summary },
+    closed: store.workflow.isRegister(place.register) ? store.threadClosed(place.threadId, place.register, "assignment") : null,
     startedIn: view.startedIn,
   };
   const choice = (id: AgentId): AgentChoice | null => {
     const agent = agents.agents.find((candidate) => candidate.id === id);
     return agent == null ? null : { id, label: agentLabel(agent), problem: whyCannotTake(agent, context) };
   };
-  const lastAssigned = place.threadId == null ? undefined : view.threadAgents[threadKey({ scopeId: place.scopeId, threadId: place.threadId })]?.at(-1);
-  const offeredIds = [...new Set([lastAssigned, view.scopeAgents[place.scopeId]].filter((id): id is AgentId => id != null))];
+  const offeredIds = [...new Set([firstAgent(view, place, track), view.scopeAgents[place.scopeId]].filter((id): id is AgentId => id != null))];
   const offered = offeredIds.flatMap((id) => choice(id) ?? []);
   const startedHere = (id: AgentId) => {
     const started = view.startedIn[id];
@@ -66,12 +66,7 @@ export function choicesFor(agents: AgentsView, view: DelegationView, store: Stor
   const others = agents.agents
     .filter((agent) => !offeredIds.includes(agent.id) && (availableForEveryThread(agent) || (agent.kind === "internal" && agent.name == null && !agent.archived && startedHere(agent.id))))
     .flatMap((agent) => choice(agent.id) ?? []);
-  const templateProblem = context.registerClosed
-    ? `${context.registerLabel} is closed, so its threads can be assigned once it opens.`
-    : context.readOnlyBy != null
-      ? `Only ${context.readOnlyBy.agentLabel} can take threads here while it has “${context.readOnlyBy.summary}”.`
-      : null;
-  return { offered, others, templates: agents.templates.map((template: TemplateView) => ({ id: template.id, name: template.name, problem: templateProblem })) };
+  return { offered, others, templates: agents.templates.map((template: TemplateView) => ({ id: template.id, name: template.name, problem: context.closed })) };
 }
 
 /** How many agents are available for every thread. */

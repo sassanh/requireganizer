@@ -7,6 +7,7 @@ import {
 } from "mobx-state-tree";
 
 import { AgentsClient, type AgentsHostApi, type AgentsRequest } from "agents";
+import { CascadesClient, type CascadesHostApi, type CascadesRequest } from "cascades";
 import {
   addressOf,
   type ClientConnection,
@@ -183,6 +184,13 @@ export class ProjectClient {
       for (const listener of this.listeners) listener();
     },
   );
+  /** Each thread's cascade, the rules the replica follows for it, and the spec owner's actions on cascades. */
+  readonly cascades = new CascadesClient(
+    ((name: keyof CascadesHostApi, ...args: unknown[]) => this.request(name, ...(args as never))) as CascadesRequest,
+    () => {
+      for (const listener of this.listeners) listener();
+    },
+  );
   /** The threads waiting for an agent, the spec owner's actions on them, and their confirmations. */
   readonly delegation = new DelegationClient(
     ((name: keyof DelegationHostApi, ...args: unknown[]) => this.request(name, ...(args as never))) as DelegationRequest,
@@ -211,6 +219,8 @@ export class ProjectClient {
     this.timeZone = options.timeZone ?? null;
     // Archiving an agent is confirmed as every action concerning threads agents have is.
     this.agents.setGate(this.delegation.confirmed);
+    // Parking and unparking threads agents have are confirmed so too.
+    this.cascades.setGate(this.delegation.confirmed);
     this.replica = this.createReplica({ ...blankProjectState(), arrangement: [] }, () => Promise.reject(new UserFacingError(NOT_OPEN_REFUSAL)));
     this.view = { status: "idle", activeProject: null, persistenceError: null, outsideChange: null, shownId: this.replica.idOf(this.replica.shownScope(null)) };
     this.snapshot = snapshotFrom(this.view, this.replica);
@@ -455,8 +465,6 @@ export class ProjectClient {
       this.assignTo = previous;
     }
   };
-
-  dismissOffer = (offerId: string): Promise<void> => this.request("dismissOffer", offerId);
 
   /** The earlier state shown in place of the project now; notified through `subscribe`. */
   getPreview = (): ShownPreview | null => this.shownPreview;
@@ -705,7 +713,7 @@ export class ProjectClient {
   /** A replica of a project store image, whose root actions `act` takes, as the host's or as refused for the blank replica before any image arrives. */
   private createReplica(snapshot: unknown, act: (call: RootActionCall) => Promise<unknown>): ProjectStore {
     const { arrangement, ...state } = snapshot as ProjectState & { arrangement: readonly string[] };
-    const replica = createProjectStore(state, arrangement);
+    const replica = createProjectStore(state, arrangement, { threadRules: this.cascades.threadRules });
     addMiddleware(
       replica,
       (call, next, abort) => {
@@ -752,6 +760,9 @@ export class ProjectClient {
       case "agents":
       case "agent-notice":
         this.agents.receive(event);
+        return;
+      case "cascades":
+        this.cascades.receive(event);
         return;
       case "delegation":
         this.delegation.receive(event);

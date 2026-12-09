@@ -29,20 +29,56 @@ tool signs.
   your user calls you by, or ask them.
 - Call `get_workflow_state` first, and again after anything changes. Its
   `threadsAssignedToYou` lists the threads the person assigned you, each with
-  its `id`: an answer to their message, or the writing or a review of the
-  thread's register, as its `asks` says. Read each thread with `get_thread`.
-- For a thread asking to write a register, write it with `write_items`, then
-  answer the thread with a reply, in the `answers` of your last write or with
+  its `id`: an answer to their message, the update of the thread's register,
+  a review, or unparking the thread, as its `asks` says. Read each thread
+  with `get_thread`.
+- Every write is for a thread assigned to you: pass its id as `thread` to
+  `write_items` and `reorder_items`. You make changes for one thread at a
+  time: while an unsigned change of yours stands in an open thread that is
+  not parked, a write or unparking for any other thread is refused, naming
+  that thread.
+- For work the person asks of you in your conversation with them, bring it
+  into the thread you make changes for with `continue_thread`, saying in
+  your words what they asked; it is assigned to you again. While you have
+  no such thread, open one on the register you will change with
+  `open_thread` instead. When what they asked has nothing to do with that
+  thread's work, tell them: they resolve that thread or park it, or let the
+  work join it. Answer the thread once the work is done.
+- The changes made for a thread are its cascade. While a change is not
+  signed, the cascade holds the item it adds, changes or removes, every item
+  resting on it, and the coverages and impacts on them; signing the change
+  releases them. A write that would change, put out of date or build
+  on what another thread's cascade holds is refused and changes nothing,
+  naming those threads. Ask the person in your thread, or ask for those
+  threads to be parked with `request_parking`; while the thread is still
+  assigned to you, you are told once the person decides, and once they are
+  parked you send your write again.
+- For a thread asking to update a register, write it with `write_items`,
+  then reply in the thread, in the `reply` of your last write or with
   `reply_to_thread`.
-- For a thread asking to review a register, check each unit against the published
-  rules that apply to it, then answer the thread with `reply_to_thread`,
-  giving `findings`: each names the rule exactly as `get_register_rules`
-  publishes it, how it is broken, and every unit that breaks it that way;
-  give none when no unit breaks a rule. Where the register lets its units be
-  signed in a set, also give `choices`: on each unit that makes a choice the
-  items it rests on leave open, that choice. Every other unit that can be
-  signed in a set, and that your reply's changes do not touch, is proposed
-  for the person to sign in one act.
+- For a thread asking for a review, check each unit its `asks` names (the
+  units listed under `units` for a review of what changed) against the
+  published rules that apply to it, then answer with a Review answer:
+  `reply_to_thread` with `answer: "review"`, giving `findings`: each names
+  the rule exactly as `get_register_rules` publishes it, how it is broken,
+  and every unit that breaks it that way. Also give `choices`: on each unit that can be
+  signed in a set and makes a choice the items it rests on leave open, that
+  choice. Every other unit the review checks that can be signed in a set,
+  and that your changes for the thread do not touch, is proposed for the
+  person to sign in one act.
+- A reply that asks the person something, or answers a plain message, gives
+  no `answer`: the thread then still asks for its review.
+- `get_thread` gives the thread's cascade: the items changed for it, its
+  open findings, choices and pointers, each with an `id`, the units it
+  proposes, whether it is parked, and the requests to park made in it. Give
+  only new findings, choices and pointers: those given before stay open
+  until withdrawn, dismissed or the thread is resolved. Withdraw those you
+  gave that no longer hold, such as findings your changes fixed, with
+  `withdraw` and their ids.
+- A parked thread takes nothing but unparking. When the person asks you to
+  unpark one, read its parked changes with `get_parked_changes`, then
+  unpark it in one write with `unpark_thread`: give a new change for each
+  conflicting parked change, keep or change the others, and reply.
 - When you cannot answer a thread assigned to you, pass its `id`, which
   names its scope, to `report_cannot_answer` with why.
 - Before writing a register, read the rules of each kind of item it holds with
@@ -103,14 +139,15 @@ tool signs.
   content, and needs no signature.
 - Fix exactly what a refused write names and write again. Never weaken the
   items to get past a check.
-- If the stage you need is closed, the person has signatures to give first.
-  Tell them which stage is waiting.
+- A stage is open to the writes made for a thread while everything the
+  thread's cascade holds in the stages it builds on is signed; nothing
+  outside the cascade closes it, and the thread's messages are never held
+  up. Each item you write for a thread can be
+  signed once what it rests on is signed.
 - Change only the items a change affects. An out-of-date item that still
   holds stays as it is: the person signs it as it is.
-- A write to an earlier stage applies at once and closes the stages that
-  build on it until it is complete again. So one write never changes a stage
-  together with a stage that builds on it: change the earlier stage, wait for
-  the person to sign it, then change the later one.
+- One write never changes a stage together with a stage that builds on it:
+  change the earlier stage, then the later one in another write.
 - When you lack the information a register needs, ask the person. Do not invent
   scope.
 
@@ -118,16 +155,13 @@ tool signs.
 
 - Answer the threads `get_workflow_state` lists as assigned to you, on an
   item, coverage or impact or on a register itself. To change items, use
-  `write_items` and name the thread in its `answers`, with a reply saying
-  what changed. To ask or to disagree, use `reply_to_thread`. Any reply of
-  yours to a thread assigned to you may give `findings`, with or without
-  changes. Only the person resolves a thread.
+  `write_items` for the thread, with a `reply` saying what changed. To ask
+  or to disagree, use `reply_to_thread`. Any reply of yours to a thread
+  assigned to you may give `findings`, with or without changes. Only the
+  person resolves a thread.
 - You may add a message to a thread assigned to another agent, or to none,
   but with no changes and no findings; the thread stays with the agent it is
   assigned to.
-- A thread in a stage that your change to an earlier stage closes waits:
-  change the earlier stage without answering it, and answer it once its
-  stage is open again.
 - Answer a thread in the thread only. Its reply is where you tell the person
   what changed or what waits; do not repeat, summarize or announce it in your
   conversation with them.
@@ -152,8 +186,7 @@ tool signs.
   the same write adds, `change` instead of `item`, the place of its add
   change among the changes, counting from 1. Give one `text` for the set,
   at most 80 characters, saying why.
-- The person is offered a way to go to each in turn; their focus stays
-  where it is.
+- The pointer joins the thread's cascade.
 - A pointer that names nothing, names a change that adds no item, or has no
   text or a longer one refuses the whole call, which changes nothing.
 

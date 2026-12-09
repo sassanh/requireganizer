@@ -1,6 +1,7 @@
 import type { IJsonPatch } from "mobx-state-tree";
 
 import type { AgentsHostApi, AgentsHostEvent } from "agents";
+import type { CascadesHostApi, CascadesHostEvent } from "cascades";
 import type { AssignTarget, ConfirmationNote, DelegationHostApi, DelegationHostEvent, WaitingThreadState } from "delegation";
 import type { FocusPlace, ListedRestorePoint, ListedSteps, PreviewTarget, StateDifference, StepListTarget } from "history";
 import type { ProjectIdentity } from "lib/projectStorage";
@@ -20,7 +21,7 @@ import type { SignatureFocusMove } from "workflow";
  * different builds checks it before any message is exchanged; change it
  * whenever a message changes shape.
  */
-export const PROTOCOL_VERSION = 20;
+export const PROTOCOL_VERSION = 21;
 
 /**
  * WebSocket close codes a host server ends a connection with when connecting
@@ -90,8 +91,8 @@ export const PERSISTENCE_METHODS: {
   projects: { list: true },
 };
 
-/** What a host serves, the Agents and Delegation modules' parts included. A request names one member and passes its arguments. */
-export interface HostApi extends AgentsHostApi, DelegationHostApi {
+/** What a host serves, the Agents, Cascades and Delegation modules' parts included. A request names one member and passes its arguments. */
+export interface HostApi extends AgentsHostApi, CascadesHostApi, DelegationHostApi {
   selectProject(
     id: string,
     name: string,
@@ -146,8 +147,6 @@ export interface HostApi extends AgentsHostApi, DelegationHostApi {
   preview(target: PreviewTarget): Promise<{ state: SentPreviewState; difference: StateDifference }>;
   /** Where the spec owner's focus is now. */
   reportFocus(place: FocusPlace | null): void;
-  /** Take away an offer to go to what an agent pointed to, once dismissed. */
-  dismissOffer(offerId: string): void;
   /** Make a restore point of the shown project under a name. */
   makeRestorePoint(name: string): void;
   /** Restore the project to a restore point, as a step of kind restore. */
@@ -237,6 +236,7 @@ export type HostEvent =
     }
   | { type: "store-update"; update: StoreUpdate }
   | AgentsHostEvent
+  | CascadesHostEvent
   | DelegationHostEvent;
 
 export interface EventMessage {

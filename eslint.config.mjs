@@ -18,6 +18,7 @@ const config = [
       "**/docs/.vitepress/cache/**",
       "**/docs/.vitepress/dist/**",
       "local/**",
+      ".claude/**",
     ],
   },
   {

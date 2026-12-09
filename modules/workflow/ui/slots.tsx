@@ -3,6 +3,7 @@
 import { createContext, type ReactNode, useCallback, useContext } from "react";
 
 import { authorLabel, type Thread, type ThreadMessage, waitsForSpecOwner } from "../threads";
+import { useWorkflowView } from "./context";
 
 /** Where a thread's message goes: its register, the unit or null for the register itself or a unit gone, the thread, if open, and how to send it. */
 export interface ThreadSendProps {
@@ -35,8 +36,17 @@ export interface WorkflowSlots {
    * few words, such as "Ada has it".
    */
   threadWaits?: ReadonlyMap<string, ThreadWait>;
-  /** The sets of a register's units another module offers to show alone, such as those an agent's review proposes. */
-  unitFilters?: (props: { register: string }) => readonly UnitFilter[];
+  /**
+   * Another module's lock of the page, such as while the spec owner goes
+   * through what a thread brought: the page offers no way to change the
+   * project, undoing, redoing, going to a step and resolving included, but
+   * a signature where `signable` says and what `allows` says of a thread,
+   * such as a message in it. It keeps editing out of the spec owner's way
+   * and refuses nothing the project is asked.
+   */
+  lock?: { signable(unitId: string): boolean; allows(threadId: string): boolean } | null;
+  /** Why another module takes no message in an open thread now, such as one whose work is set aside; null while it takes them. */
+  threadClosed?: (threadId: string) => string | null;
   /** An agent, by the id another module gives it, as that module names it. */
   agentLabel?: (agentId: string) => string;
   /** In place of a thread's send button, and what its send key does. */
@@ -62,11 +72,22 @@ export function useWorkflowSlots(): WorkflowSlots {
   return useContext(workflowSlotsContext);
 }
 
-/** A set of a register's units the register can show alone, with what the spec owner reads it as. */
-export interface UnitFilter {
-  id: string;
-  label: string;
-  unitIds: ReadonlySet<string>;
+/** Whether a unit of the module the page shows can be signed now: it is signable, and another module's lock, if any, lets it be signed. */
+export function useCanSign(): (unitId: string) => boolean {
+  const { module } = useWorkflowView();
+  const lock = useContext(workflowSlotsContext).lock ?? null;
+  return (unitId) => module.signable(unitId) && (lock == null || lock.signable(unitId));
+}
+
+/** Whether an act of a thread, such as a message in it, goes ahead now: nothing locks the project, or the lock allows the thread. A thread not yet opened, `null`, is allowed only while nothing locks the project. */
+export function threadAllowed(lock: WorkflowSlots["lock"], threadId: string | null): boolean {
+  return lock == null || (threadId != null && lock.allows(threadId));
+}
+
+/** `threadAllowed` by the lock of the slots the page has. */
+export function useThreadAllowed(): (threadId: string | null) => boolean {
+  const lock = useContext(workflowSlotsContext).lock;
+  return (threadId) => threadAllowed(lock, threadId);
 }
 
 /** Whom an open thread waits for: whether the spec owner, and whom in a few words. */

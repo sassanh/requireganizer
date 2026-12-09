@@ -93,6 +93,10 @@ const ThreadPanel = observer(function ThreadPanel({
   };
   const [showResolved, setShowResolved] = useState(false);
   const sendLabel = "Send";
+  /** Why the open thread takes no message now: as another module says of it, or as the thread rules or the stage rule say of its register; null while it takes them. */
+  const closed = open == null ? null : (slots.threadClosed?.(open.id) ?? module.threadClosed(open.id, register, "thread replies"));
+  /** Whether a message can be written here: in the open thread while it takes messages, or opening one. */
+  const writes = editable && closed == null && (unitId != null || open != null || opensOnRegister);
 
   // Each marked mention is sent by its item's code now, which the store checks against its id.
   const send = async (): Promise<string | null> => {
@@ -117,7 +121,7 @@ const ThreadPanel = observer(function ThreadPanel({
   };
 
   const resolve = async () => {
-    if (open == null) return;
+    if (open == null || !editable) return;
     await perform(() => module.resolveThread(open.id), "The thread could not be resolved.");
   };
 
@@ -153,6 +157,7 @@ const ThreadPanel = observer(function ThreadPanel({
         if (event.key !== SEND_SHORTCUT_SPEC.key || (!event.metaKey && !event.ctrlKey)) return;
         event.preventDefault();
         if (event.shiftKey) void resolve();
+        else if (!writes) return;
         else if (slots.send != null) void slots.send.submit({ register, unitId, threadId: open?.id ?? null, send });
         else void send();
       }}
@@ -176,20 +181,22 @@ const ThreadPanel = observer(function ThreadPanel({
         {resolvedShown && resolved.map((thread) => <Messages key={thread.id} thread={thread} preview={preview != null} />)}
         {open != null && <Messages thread={open} preview={preview != null} />}
       </Stack>
-      {editable && (unitId != null || open != null || opensOnRegister) && (
+      {(writes || (editable && open != null)) && (
         <Stack spacing={1} sx={{ flexShrink: 0, pt: 1 }}>
-          <MentionField
-            autoFocus={autoFocus}
-            label={open != null ? "Reply" : "Message"}
-            value={draft}
-            onChange={setDraft}
-            onKeyDown={(event) => {
-              if (event.key === "Escape" && onClose != null) {
-                event.stopPropagation();
-                onClose();
-              }
-            }}
-          />
+          {writes && (
+            <MentionField
+              autoFocus={autoFocus}
+              label={open != null ? "Reply" : "Message"}
+              value={draft}
+              onChange={setDraft}
+              onKeyDown={(event) => {
+                if (event.key === "Escape" && onClose != null) {
+                  event.stopPropagation();
+                  onClose();
+                }
+              }}
+            />
+          )}
           <Stack direction="row" sx={{ alignItems: "center", gap: 1, justifyContent: "flex-end" }}>
             {open != null && (
               <ActionTooltip name="Resolve" shortcut={resolveShortcut}>
@@ -198,7 +205,7 @@ const ThreadPanel = observer(function ThreadPanel({
                 </IconButton>
               </ActionTooltip>
             )}
-            {slots.send != null ? (
+            {!writes ? null : slots.send != null ? (
               slots.send.render({ label: sendLabel, disabled: messageText(draft, nameOf).trim().length === 0, register, unitId, threadId: open?.id ?? null, send })
             ) : (
               <ActionTooltip name={sendLabel} shortcut={SEND_SHORTCUT_SPEC}>
@@ -212,9 +219,9 @@ const ThreadPanel = observer(function ThreadPanel({
           </Stack>
         </Stack>
       )}
-      {!editable && preview == null && open != null && (
+      {preview == null && open != null && closed != null && (
         <Typography variant="caption" color="text.secondary">
-          The stage is closed: the thread takes replies again once the stages it builds on are complete.
+          {closed}
         </Typography>
       )}
     </Stack>

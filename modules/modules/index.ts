@@ -7,7 +7,7 @@ export {
   scopeIdsInPageOrder,
   workflowOf,
 } from "./productLevel";
-export { blankProjectState, createProjectStore, type ProjectStore, takeState } from "./project";
+export { blankProjectState, createProjectStore, type ProjectStore, takeState, type ThreadRulesOf } from "./project";
 export {
   archivedModuleSummaries,
   assertModuleNameAvailable,

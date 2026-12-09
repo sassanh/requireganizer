@@ -15,6 +15,7 @@ import { requestPlace, shownFocus } from "lib/placeRequests";
 import { previewHref } from "lib/routes";
 import { scopeIdsInPageOrder } from "modules";
 import { useProject } from "projectContext";
+import { useWorkflowSlots } from "workflow/ui";
 
 import { DifferenceFromNowOverlay } from "./DifferenceList";
 import { adjacentMark, previewMarksOf, shownWithRemoved } from "./previewMarks";
@@ -33,6 +34,7 @@ const PREVIEW_LABELS: Record<PreviewTarget["kind"], string> = {
  */
 export default function PreviewControls() {
   const { preview, modules, moduleStore, closePreview, goTo, restoreToRestorePoint } = useProject();
+  const locked = useWorkflowSlots().lock != null;
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -109,7 +111,7 @@ export default function PreviewControls() {
           </IconButton>
         </span>
       </ActionTooltip>
-      <Button size="small" variant="contained" color="warning" onClick={bringBack}>
+      <Button size="small" variant="contained" color="warning" disabled={locked} onClick={bringBack}>
         {target.kind === "restore point" ? "Restore" : "Go to"}
       </Button>
       <ActionTooltip name="Close the preview" shortcut={closePreviewShortcut}>
