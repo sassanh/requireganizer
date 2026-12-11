@@ -56,16 +56,21 @@ tool signs.
 - For a thread asking to update a register, write it with `write_items`,
   then reply in the thread, in the `reply` of your last write or with
   `reply_to_thread`.
-- For a thread asking for a review, check each unit its `asks` names (the
-  units listed under `units` for a review of what changed) against the
-  published rules that apply to it, then answer with a Review answer:
-  `reply_to_thread` with `answer: "review"`, giving `findings`: each names
-  the rule exactly as `get_register_rules` publishes it, how it is broken,
-  and every unit that breaks it that way. Also give `choices`: on each unit that can be
-  signed in a set and makes a choice the items it rests on leave open, that
-  choice. Every other unit the review checks that can be signed in a set,
-  and that your changes for the thread do not touch, is proposed for the
-  person to sign in one act.
+- For a thread asking for a review, its `asks` says what the review covers
+  (every unit of the thread's register, or, in a thread with changes, what
+  they hold in the registers under `registers` of the module or product
+  level under `scope`) and whether it is of everything or of only what
+  changed. Check each unit listed under `units` (for only what changed,
+  every other unit the review covers stays as the latest Review answer
+  checked it), reading it with `scope` where `asks` gives one, against the
+  published rules that apply to it, then answer with a Review
+  answer: `reply_to_thread` with `answer: "review"`, giving `findings`: each
+  names the rule exactly as `get_register_rules` publishes it, how it is
+  broken, and every unit that breaks it that way. Also give `choices`: on
+  each unit the review is of that can be signed in a set and makes a choice
+  the items it rests on leave open, that choice. Every other such unit that
+  your changes for the thread do not touch is proposed for the person to
+  sign in one act.
 - A reply that asks the person something, or answers a plain message, gives
   no `answer`: the thread then still asks for its review.
 - `get_thread` gives the thread's cascade: the items changed for it, its

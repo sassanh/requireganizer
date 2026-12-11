@@ -54,8 +54,6 @@ export interface CascadeView {
   proposed: ProposedView[];
   /** Its replies that are Review answers, by message id. */
   reviewAnswers: string[];
-  /** The units a review of what changed would ask for: those added or changed since its latest Review answer, and those with a finding or a choice open; null before its first Review answer. */
-  changedSinceReview: string[] | null;
   /** Whether the offer to sign the proposed units in one act stands: the thread is open, not parked, and a proposed unit can be signed as proposed. */
   offered: boolean;
   /** Whether it can be parked: its thread is open, it is not parked, and it has unsigned changes. */

@@ -59,18 +59,20 @@ const RegisterAsks = observer(function RegisterAsks({ register }: { register: st
 });
 
 /**
- * The Review request of an open thread that is not parked: "Ask to review"
- * before its first Review answer; once it has one, "Review what changed",
- * counting the units that asks for, and "Review everything".
+ * The Review request of an open thread that is not parked and has anything
+ * to review: "Ask to review" before its first Review answer; once it has
+ * one, "Review what changed" and "Review everything".
  */
 const ThreadReview = observer(function ThreadReview({ place, register }: { place: ThreadPlace; register: string }) {
+  const { view } = useDelegation();
   const cascade = useCascade(place);
-  if (cascade?.parked != null) return null;
-  const changed = cascade?.changedSinceReview ?? null;
-  if (changed == null) return <ReviewRequestButton scopeId={place.scopeId} register={register} threadId={place.threadId} of="everything" label="Ask to review" variant="text" />;
+  const review = view.threadReviews[threadKey(place)];
+  if (cascade?.parked != null || review == null) return null;
+  if (!review.answered) return <ReviewRequestButton scopeId={place.scopeId} register={register} threadId={place.threadId} of="everything" label="Ask to review" variant="text" />;
+  const changed = review.parts.reduce((sum, part) => sum + part.changed, 0);
   return (
     <>
-      <ReviewRequestButton scopeId={place.scopeId} register={register} threadId={place.threadId} of="what changed" label={`Review what changed (${changed.length})`} disabled={changed.length === 0} variant="text" />
+      <ReviewRequestButton scopeId={place.scopeId} register={register} threadId={place.threadId} of="what changed" label="Review what changed" disabled={changed === 0} variant="text" />
       <ReviewRequestButton scopeId={place.scopeId} register={register} threadId={place.threadId} of="everything" label="Review everything" variant="text" />
     </>
   );

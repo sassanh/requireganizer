@@ -247,34 +247,6 @@ export class CascadesDesk {
     return thread == null ? [] : proposedUnits(this.coversNow, thread, this.cascade(place));
   }
 
-  /**
-   * The units a review asked in a thread is of: for a thread on a register,
-   * the register's units; for a thread on a unit, the unit and every unit its
-   * cascade holds in the thread's module or product level.
-   */
-  reviewedUnits(place: ThreadPlace): string[] {
-    const live = this.live();
-    const store = live.storeWithId(place.scopeId);
-    const thread = this.threadAt(place);
-    if (store == null || thread == null) return [];
-    if (thread.unitId == null) return store.registerUnits(thread.register).map(({ unitId }) => unitId);
-    const held = [...(live.holdOf(thread.id)?.units ?? [])].flatMap(([unitId, holder]) => (holder === store ? [unitId] : []));
-    return [...new Set([...(store.unitState(thread.unitId) == null ? [] : [thread.unitId]), ...held])];
-  }
-
-  /** The units a review of what changed asks for in a thread: those of `reviewedUnits` added or changed since its latest Review answer, and those with a finding or a choice open in it; null before its first Review answer. */
-  changedSinceReview(place: ThreadPlace): string[] | null {
-    const thread = this.threadAt(place);
-    if (thread == null) return null;
-    const cascade = this.cascade(place);
-    const latest = standingReviewAnswers(thread, cascade).at(-1);
-    if (latest == null) return null;
-    const seen = new Map(latest.checked.map(({ unitId, covers }) => [unitId, covers]));
-    const changed = this.reviewedUnits(place).filter((unitId) => seen.get(unitId) !== this.coversNow(unitId));
-    const noted = openNotes(thread, cascade).flatMap(({ body }) => (body.kind === "pointer" ? [] : [notedUnitId(body)]));
-    return [...new Set([...changed, ...noted])];
-  }
-
   /** Whether a thread is open and its cascade parked. */
   isParked(place: ThreadPlace): boolean {
     const thread = this.threadAt(place);

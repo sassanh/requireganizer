@@ -1,18 +1,26 @@
 import type { AgentId } from "agents/record";
-import { type CascadesHost, type ThreadPlace, threadKey } from "cascades";
+import { type CascadesHost, notedUnitId, type ThreadPlace, threadKey } from "cascades";
 import { UserFacingError } from "lib/errors";
 import { PRODUCT_LEVEL_ID, type ProjectStore, scopeDisplayName } from "modules";
-import type { Store } from "store";
 import { uuid } from "utilities";
 import { revisionOf, type Scope, type Thread } from "workflow";
 
-import { type Assignment, type AssignmentEnd, type DelegationRecord, EMPTY_RECORD, parseDelegationRecord, type Wait, type WaitEnd } from "./record";
+import type { Ask } from "./annotations";
+import { type Assignment, type AssignmentEnd, type DelegationRecord, EMPTY_RECORD, parseDelegationRecord, type Wait, type WaitEnd, type Written } from "./record";
 import { type HeldThread, isHeld, type OpenScope, openScopes, type ReviewAnswersOf, threadSummary, type WaitingThread, waitingThreads } from "./waiting";
 
 /** A thread waiting for an agent as the spec owner sees it. */
 export interface WaitingThreadState extends WaitingThread {
   /** What it asks, in one line. */
   summary: string;
+}
+
+/** A part of what a Review request in a thread may cover: units of one register of a module or the product level, and those of them that changed since the thread's latest Review answer. */
+export interface ReviewPart {
+  scopeId: string;
+  register: string;
+  units: string[];
+  changed: string[];
 }
 
 /** Something besides threads agents have that the spec owner confirms before an action, such as an agent reviewing its own work. */
@@ -68,6 +76,13 @@ const OWN_WORK = "review of own work";
 
 const now = () => new Date().toISOString();
 
+/** The warning that an agent would review its own work: of a thread, `inThread`, or of a register in a thread it opens. */
+export function ownWorkText(agentLabel: string, inThread: boolean): string {
+  return inThread
+    ? `“${agentLabel}” made changes for this thread or took part in what it covers, so it would review its own work.`
+    : `“${agentLabel}” took part in this register, so it would review its own work.`;
+}
+
 /**
  * The open project's threads waiting for an agent and the agents that have
  * them, kept beside the project through `keep`, so that no undo, redo or
@@ -83,6 +98,8 @@ export class Desk {
   private readonly read = new Map<string, string>();
   private readonly listeners = new Set<() => void>();
   private readonly agentMessageListeners = new Set<(place: ThreadPlace, by: AgentId) => void>();
+  /** The agent that wrote each item version, by `itemId revision`, for the record's list of writers it was made from. */
+  private writerIndex: { of: readonly Written[]; byVersion: Map<string, AgentId> } | null = null;
 
   constructor(
     /** The open project; null while no project is open. */
@@ -184,29 +201,88 @@ export class Desk {
 
   /** The agent that wrote an item version, if an agent did. */
   writerOf(itemId: string, revision: string): AgentId | null {
-    return this.record.writers.findLast((written) => written.itemId === itemId && written.revision === revision)?.agentId ?? null;
+    const { writers } = this.record;
+    // The last agent to write a version is the one that counts, as a later entry replaces an earlier one in the index.
+    if (this.writerIndex?.of !== writers) this.writerIndex = { of: writers, byVersion: new Map(writers.map((written) => [`${written.itemId} ${written.revision}`, written.agentId])) };
+    return this.writerIndex.byVersion.get(`${itemId} ${revision}`) ?? null;
   }
 
   /**
-   * Whether an agent took part in a unit: wrote an item's current version,
+   * The agents that took part in a unit: wrote an item's current version,
    * removing it included, wrote the current version of an item a coverage
    * counts toward, or made the change an impact is on, which is its item's
    * current version.
    */
-  tookPartIn(agentId: AgentId, scope: Scope, unitId: string): boolean {
+  takersOf(scope: Scope, unitId: string): AgentId[] {
     const state = scope.unitState(unitId);
-    if (state == null) return false;
-    const wrote = (itemId: string) => {
+    if (state == null) return [];
+    const writer = (itemId: string): AgentId[] => {
       const version = scope.findLinked(itemId)?.version;
-      return version != null && this.writerOf(itemId, revisionOf(version)) === agentId;
+      const agentId = version == null ? null : this.writerOf(itemId, revisionOf(version));
+      return agentId == null ? [] : [agentId];
     };
-    if (state.kind === "coverage") return state.referencing.some(wrote);
-    return wrote(state.itemId);
+    return [...new Set(state.kind === "coverage" ? state.referencing.flatMap(writer) : writer(state.itemId))];
   }
 
-  /** Whether an agent took part in any item, coverage or impact of a register. */
-  tookPartInAnyOf(agentId: AgentId, store: Store, register: string): boolean {
-    return store.registerUnits(register).some(({ unitId }) => this.tookPartIn(agentId, store, unitId));
+  /** Whether an agent took part in a unit, as `takersOf` says. */
+  tookPartIn(agentId: AgentId, scope: Scope, unitId: string): boolean {
+    return this.takersOf(scope, unitId).includes(agentId);
+  }
+
+  /** The scope holding a unit of the open project; null for a unit no longer there. */
+  holderOfUnit(unitId: string): OpenScope | null {
+    return this.scopes().find(({ store }) => store.unitState(unitId) != null) ?? null;
+  }
+
+  /**
+   * What a Review request in a thread may cover, part by part. For a thread
+   * whose changes hold a unit (held): for each module and the product level
+   * holding one, in the order the project shows them, the units they hold in
+   * each register that is not a stage and in the earliest stage holding one.
+   * For any other thread on a register itself: every unit of the register.
+   * For any other thread: nothing. Each part names what changed in it since
+   * the thread's latest Review answer, as a review of only what changed
+   * counts it: each unit that answer did not check as it is now or that has
+   * a finding or a choice open in the thread; nothing before that answer.
+   */
+  reviewParts(place: ThreadPlace): { held: boolean; parts: ReviewPart[] } {
+    const { desk } = this.cascades;
+    const thread = this.threadAt(place);
+    if (thread == null) return { held: false, parts: [] };
+    const latestId = desk.reviewAnswerIds(place).at(-1);
+    const latest = latestId == null ? null : desk.cascade(place).reviewAnswers.find(({ messageId }) => messageId === latestId);
+    const seen = new Map(latest?.checked.map(({ unitId, covers }) => [unitId, covers]) ?? []);
+    const noted = new Set(desk.openNotes(place).flatMap(({ body }) => (body.kind === "pointer" ? [] : [notedUnitId(body)])));
+    const part = (scopeId: string, register: string, units: string[]): ReviewPart => ({
+      scopeId,
+      register,
+      units,
+      changed: latest == null ? [] : units.filter((unitId) => noted.has(unitId) || seen.get(unitId) !== desk.coversNow(unitId)),
+    });
+    const held = [...(desk.live().holdOf(thread.id)?.units ?? [])];
+    if (held.length === 0) {
+      if (thread.unitId != null) return { held: false, parts: [] };
+      const { store } = this.scope(place.scopeId);
+      return { held: false, parts: [part(place.scopeId, thread.register, store.registerUnits(thread.register).map(({ unitId }) => unitId))] };
+    }
+    const parts = this.scopes().flatMap(({ id, store }) => {
+      const byRegister = new Map<string, string[]>();
+      for (const [unitId, holder] of held) {
+        const register = holder === store ? store.unitState(unitId)?.register : undefined;
+        if (register != null) byRegister.set(register, [...(byRegister.get(register) ?? []), unitId]);
+      }
+      const registers = store.workflow.registerIds.filter((register) => byRegister.has(register));
+      const earliestStage = registers.find((register) => store.workflow.isStage(register));
+      return registers.filter((register) => !store.workflow.isStage(register) || register === earliestStage).map((register) => part(id, register, byRegister.get(register)!));
+    });
+    return { held: true, parts };
+  }
+
+  /** The units a review a thread asks for covers: what its Review request covers, or every unit of the thread's register. */
+  askCovers(place: ThreadPlace, ask: Extract<Ask, { kind: "review" }>): string[] {
+    if (ask.covers != null) return [...ask.covers.units];
+    const thread = this.threadAt(place);
+    return thread == null ? [] : this.scope(place.scopeId).store.registerUnits(thread.register).map(({ unitId }) => unitId);
   }
 
   // Changes of state.
@@ -322,23 +398,33 @@ export class Desk {
 
   // What the threads agents have ask to confirm.
 
-  /** The note on an agent reviewing a register it took part in a unit of, or a thread's unit or what its cascade changed; none otherwise. */
-  ownWorkNote(scopeId: string, threadId: string | null, register: string, agentId: AgentId | null, labelOf: (agentId: AgentId) => string): ConfirmationNote | null {
-    if (agentId == null || !this.didOwnWork(agentId, scopeId, threadId, register)) return null;
-    return { key: OWN_WORK, text: `“${labelOf(agentId)}” did work in this thread or took part in what it is on, so it would review its own work.` };
+  /** The note on an agent a Review request would ask to review its own work, as `ownWorkAgents` says; none otherwise. */
+  ownWorkNote(place: ThreadPlace | null, covered: readonly string[], agentId: AgentId | null, labelOf: (agentId: AgentId) => string): ConfirmationNote | null {
+    if (agentId == null || !this.ownWorkAgents(place, covered).has(agentId)) return null;
+    return { key: OWN_WORK, text: ownWorkText(labelOf(agentId), place != null) };
+  }
+
+  /** The agents that made a change for a thread. */
+  changersOf(place: ThreadPlace): Set<AgentId> {
+    return new Set(this.cascades.desk.cascade(place).writes.flatMap(({ by }) => (by.kind === "agent" ? [by.agentId] : [])));
+  }
+
+  /** The agents that took part in any of these units. */
+  takersOfUnits(units: readonly string[]): Set<AgentId> {
+    return new Set(units.flatMap((unitId) => {
+      const holder = this.holderOfUnit(unitId);
+      return holder == null ? [] : this.takersOf(holder.store, unitId);
+    }));
   }
 
   /**
-   * Whether an agent did work in a thread or took part in what it is on: it
-   * made a change for the thread, or took part in its unit, or, for a thread
-   * on a register or one not yet opened, a unit of the register.
+   * The agents a Review request in a thread, or in one a register opens for
+   * `place` null, would ask to review their own work: each agent that made
+   * a change for the thread, and each that took part in a unit the request
+   * covers.
    */
-  didOwnWork(agentId: AgentId, scopeId: string, threadId: string | null, register: string): boolean {
-    const { store } = this.scope(scopeId);
-    const thread = threadId == null ? null : this.threadAt({ scopeId, threadId });
-    if (thread != null && this.cascades.desk.cascade({ scopeId, threadId: thread.id }).writes.some(({ by }) => by.kind === "agent" && by.agentId === agentId)) return true;
-    if (thread?.unitId != null) return store.unitState(thread.unitId) != null && this.tookPartIn(agentId, store, thread.unitId);
-    return this.tookPartInAnyOf(agentId, store, register);
+  ownWorkAgents(place: ThreadPlace | null, covered: readonly string[]): Set<AgentId> {
+    return new Set([...(place == null ? [] : this.changersOf(place)), ...this.takersOfUnits(covered)]);
   }
 
   /**
@@ -363,7 +449,8 @@ export class Desk {
         return { threads: held.filter((waiting) => action.threads.some(({ scopeId, threadId }) => waiting.scopeId === scopeId && waiting.thread.id === threadId)), notes: [] };
       case "assign": {
         const assigned = this.waitingThread(action.key);
-        const note = assigned.ask.kind === "review" ? this.ownWorkNote(assigned.scopeId, assigned.thread.id, assigned.register, action.agentId, labelOf) : null;
+        const place = { scopeId: assigned.scopeId, threadId: assigned.thread.id };
+        const note = assigned.ask.kind === "review" ? this.ownWorkNote(place, this.askCovers(place, assigned.ask), action.agentId, labelOf) : null;
         return { threads: [], notes: note == null ? [] : [note] };
       }
       case "move in history":

@@ -463,7 +463,6 @@ export class CascadesHost {
       notes,
       proposed,
       reviewAnswers,
-      changedSinceReview: open == null ? null : this.desk.changedSinceReview(place),
       offered: open != null && parked == null && proposed.some(({ signable }) => signable),
       parkable: open != null && parked == null && live.unsignedChanges(thread.id).length > 0,
       parked: parked == null ? null : { changes: parked.length, unparksDirectly: parked.every(({ itemId, before }) => sameVersion(live.versionOf(itemId), before)) },

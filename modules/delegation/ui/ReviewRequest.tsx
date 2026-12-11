@@ -1,16 +1,17 @@
 "use client";
 
 import { RateReview } from "@mui/icons-material";
-import { Alert, Button, Link, ListSubheader, MenuItem, Popover, Stack, TextField } from "@mui/material";
+import { Alert, Button, Checkbox, FormControlLabel, Link, ListSubheader, MenuItem, Popover, Stack, TextField, Tooltip, Typography } from "@mui/material";
 import { observer } from "mobx-react-lite";
-import { useState } from "react";
+import { type ReactElement, useRef, useState } from "react";
 
 import { labelOfId } from "agents";
 import { useAgents } from "agents/ui";
 import { threadKey } from "cascades";
 import { attempt } from "components/notices";
 
-import type { AssignTarget } from "../host";
+import { ownWorkText } from "../desk";
+import type { AssignTarget, ReviewPartView, ThreadReviewView } from "../host";
 import { choicesFor, firstAgent } from "./choices";
 import { useDelegation } from "./context";
 
@@ -19,12 +20,109 @@ export type ReviewOf = "everything" | "what changed";
 
 /** A choice of the panel's agent list, by the value it is kept under. */
 const NO_AGENT = "";
+/** The entry of the panel's agent list that shows every other agent and the templates. */
+const MORE = "more";
+
+/** A control that cannot be used now, with a tooltip saying why; a disabled control takes no pointer, so the tooltip goes on a wrapper. */
+function Why({ why, children }: { why: string | null; children: ReactElement }) {
+  if (why == null) return children;
+  return (
+    <Tooltip title={why} placement="right">
+      <span style={{ display: "inline-flex", width: "fit-content" }}>{children}</span>
+    </Tooltip>
+  );
+}
+
+/** How many units, as the panel says it. */
+const unitCount = (count: number) => `${count} ${count === 1 ? "unit" : "units"}`;
 
 /**
- * The panel a Review request is sent from: the agent it goes to,
- * preselected; a warning while that agent did work in the thread or took
- * part in what it is on; the main button, focused; and a quiet way to add
- * a message of the spec owner's own.
+ * What a Review request in a thread whose changes hold a unit covers, chosen
+ * in the panel: one module or the product level among those the changes
+ * hold a unit in, at first the one the page shows, and of it the registers
+ * that are not stages and the earliest stage, each holding such a unit,
+ * all chosen at first; a choice left with one option is fixed, saying why.
+ */
+function CoverChoice({
+  review,
+  chosenScope,
+  chosenRegisters,
+  onScope,
+  onRegisters,
+}: {
+  review: ThreadReviewView;
+  chosenScope: string;
+  chosenRegisters: readonly string[];
+  onScope: (scopeId: string) => void;
+  onRegisters: (registers: string[]) => void;
+}) {
+  const { scopes, scopeStore } = useDelegation();
+  const scopeIds = [...new Set(review.parts.map(({ scopeId }) => scopeId))];
+  const scopeLabel = (scopeId: string) => scopes.find(({ id }) => id === scopeId)?.name ?? "Product level";
+  const store = scopeStore(chosenScope);
+  const parts = review.parts.filter(({ scopeId }) => scopeId === chosenScope);
+  const stagePart = store == null ? undefined : parts.find(({ register }) => store.workflow.isStage(register));
+  const slots: { key: string; label: string; part: ReviewPartView | undefined; nothing: string }[] = [
+    ...(store == null ? [] : store.workflow.registerIds.filter((register) => !store.workflow.isStage(register))).map((register) => ({
+      key: register,
+      label: store!.workflow.register(register).label,
+      part: parts.find((part) => part.register === register),
+      nothing: `Nothing to review: this thread's changes hold nothing in ${store!.workflow.register(register).label}.`,
+    })),
+    {
+      key: "stage",
+      label: stagePart == null || store == null ? "Earliest stage with work" : store.workflow.register(stagePart.register).label,
+      part: stagePart,
+      nothing: "Nothing to review: this thread's changes hold nothing in any stage.",
+    },
+  ];
+  const available = slots.filter(({ part }) => part != null);
+  return (
+    <Stack spacing={0.5}>
+      <Why why={scopeIds.length === 1 ? `This thread's changes hold work only in ${scopeLabel(chosenScope)}.` : null}>
+        <TextField select size="small" label="Module" value={chosenScope} disabled={scopeIds.length === 1} onChange={(event) => onScope(event.target.value)} sx={{ width: 328 }}>
+          {scopeIds.map((scopeId) => (
+            <MenuItem key={scopeId} value={scopeId}>
+              {scopeLabel(scopeId)}
+            </MenuItem>
+          ))}
+        </TextField>
+      </Why>
+      {slots.map(({ key, label, part, nothing }) => {
+        const fixed = part != null && available.length === 1;
+        const why = part == null ? nothing : fixed ? `The only part of ${scopeLabel(chosenScope)} with work to review.` : null;
+        const checked = part != null && chosenRegisters.includes(part.register);
+        return (
+          <Why key={key} why={why}>
+            <FormControlLabel
+              disabled={part == null || fixed}
+              control={
+                <Checkbox
+                  size="small"
+                  checked={checked}
+                  onChange={(event) => {
+                    if (part == null) return;
+                    onRegisters(event.target.checked ? [...chosenRegisters, part.register] : chosenRegisters.filter((register) => register !== part.register));
+                  }}
+                />
+              }
+              label={part == null ? label : `${label} (${unitCount(part.units)})`}
+            />
+          </Why>
+        );
+      })}
+    </Stack>
+  );
+}
+
+/**
+ * The panel a Review request is sent from: in a thread whose changes hold a
+ * unit, what it covers; the agent it goes to, preselected, with the offered
+ * agents first and every other agent and a new agent from each template
+ * once the spec owner asks for more; a warning while that agent made
+ * changes for the thread or took part in what the request covers; how many
+ * units it covers; the main button, focused; and a quiet way to add a
+ * message.
  */
 const ReviewPanel = observer(function ReviewPanel({
   scopeId,
@@ -49,43 +147,100 @@ const ReviewPanel = observer(function ReviewPanel({
   const place = { scopeId, register, threadId };
   const choices = store == null ? null : choicesFor(agents, delegation.view, store, place, "review");
   const preselected = firstAgent(delegation.view, place, "review");
+  const review = threadId == null ? null : (delegation.view.threadReviews[threadKey({ scopeId, threadId })] ?? null);
+  const firstScope = review == null ? scopeId : (review.parts.find((part) => part.scopeId === delegation.shownScopeId) ?? review.parts[0])?.scopeId ?? scopeId;
+  const [chosenScope, setChosenScope] = useState(firstScope);
+  const partsOf = (chosen: string) => (review?.parts ?? []).filter((part) => part.scopeId === chosen).map((part) => part.register);
+  const [chosenRegisters, setChosenRegisters] = useState<string[]>(() => partsOf(firstScope));
   const [chosen, setChosen] = useState<string>(preselected != null && choices?.offered.some(({ id, problem }) => id === preselected && problem == null) ? `agent:${preselected}` : NO_AGENT);
+  const [more, setMore] = useState(false);
+  const [listOpen, setListOpen] = useState(false);
+  const askedForMore = useRef(false);
   const [writing, setWriting] = useState(false);
   const [text, setText] = useState("");
-  if (choices == null) return null;
+  if (choices == null || store == null) return null;
+  const hasMore = choices.others.length > 0 || choices.templates.length > 0;
   const target: AssignTarget | null = chosen.startsWith("agent:") ? { agent: chosen.slice("agent:".length) } : chosen.startsWith("template:") ? { template: chosen.slice("template:".length) } : null;
-  const ownWork = threadId == null ? delegation.view.registerOwnWork[`${scopeId}/${register}`] : delegation.view.threadOwnWork[threadKey({ scopeId, threadId })];
-  const ownWorkOf = target != null && "agent" in target && (ownWork ?? []).includes(target.agent) ? target.agent : null;
+  const held = review?.held === true;
+  const covered = review == null ? [] : review.parts.filter((part) => !held || (part.scopeId === chosenScope && chosenRegisters.includes(part.register)));
+  const count = review == null ? store.registerUnits(register).length : covered.reduce((sum, part) => sum + (of === "what changed" ? part.changed : part.units), 0);
+  const ownWork = review == null ? (delegation.view.registerOwnWork[`${scopeId}/${register}`] ?? []) : [...review.changers, ...covered.flatMap(({ takers }) => takers)];
+  const ownWorkOf = target != null && "agent" in target && ownWork.includes(target.agent) ? target.agent : null;
   const send = () => {
     onClose();
-    attempt(() => delegation.client.requestReview({ scopeId, register, threadId, of, text }, target), "The review could not be asked for.");
+    const covers = held ? { scopeId: chosenScope, registers: covered.map((part) => part.register) } : null;
+    attempt(() => delegation.client.requestReview({ scopeId, register, threadId, of, covers, text }, target), "The review could not be asked for.");
   };
   return (
     <Popover open anchorEl={anchor} onClose={onClose} anchorOrigin={{ vertical: "bottom", horizontal: "left" }}>
       <Stack spacing={1.5} sx={{ p: 2, width: 360, maxWidth: "100vw" }}>
-        <TextField select size="small" label="Agent" value={chosen} onChange={(event) => setChosen(event.target.value)}>
+        {held && review != null && (
+          <CoverChoice
+            review={review}
+            chosenScope={chosenScope}
+            chosenRegisters={chosenRegisters}
+            onScope={(next) => {
+              setChosenScope(next);
+              setChosenRegisters(partsOf(next));
+            }}
+            onRegisters={setChosenRegisters}
+          />
+        )}
+        <TextField
+          select
+          size="small"
+          label="Agent"
+          value={chosen}
+          onChange={(event) => {
+            if (event.target.value !== MORE) setChosen(event.target.value);
+          }}
+          slotProps={{
+            select: {
+              open: listOpen,
+              onOpen: () => setListOpen(true),
+              onClose: () => {
+                // Asking for more keeps the list open, now showing every agent.
+                if (askedForMore.current) askedForMore.current = false;
+                else setListOpen(false);
+              },
+            },
+          }}
+        >
           <MenuItem value={NO_AGENT}>No agent</MenuItem>
           {choices.offered.map(({ id, label: agentLabel, problem }) => (
             <MenuItem key={id} value={`agent:${id}`} disabled={problem != null}>
               {agentLabel}
             </MenuItem>
           ))}
-          {choices.others.length > 0 && <ListSubheader>Other agents</ListSubheader>}
-          {choices.others.map(({ id, label: agentLabel, problem }) => (
-            <MenuItem key={id} value={`agent:${id}`} disabled={problem != null}>
-              {agentLabel}
+          {!more && hasMore && (
+            <MenuItem
+              value={MORE}
+              onClick={() => {
+                askedForMore.current = true;
+                setMore(true);
+              }}
+            >
+              More agents…
             </MenuItem>
-          ))}
-          {choices.templates.length > 0 && <ListSubheader>A new agent from a template</ListSubheader>}
-          {choices.templates.map(({ id, name, problem }) => (
-            <MenuItem key={id} value={`template:${id}`} disabled={problem != null}>
-              {name}
-            </MenuItem>
-          ))}
+          )}
+          {more && choices.others.length > 0 && <ListSubheader>Other agents</ListSubheader>}
+          {more &&
+            choices.others.map(({ id, label: agentLabel, problem }) => (
+              <MenuItem key={id} value={`agent:${id}`} disabled={problem != null}>
+                {agentLabel}
+              </MenuItem>
+            ))}
+          {more && choices.templates.length > 0 && <ListSubheader>A new agent from a template</ListSubheader>}
+          {more &&
+            choices.templates.map(({ id, name, problem }) => (
+              <MenuItem key={id} value={`template:${id}`} disabled={problem != null}>
+                {name}
+              </MenuItem>
+            ))}
         </TextField>
         {ownWorkOf != null && (
           <Alert severity="warning" variant="outlined">
-            “{labelOfId(agents.agents, ownWorkOf)}” did work in this thread or took part in what it is on, so it would review its own work.
+            {ownWorkText(labelOfId(agents.agents, ownWorkOf), threadId != null)}
           </Alert>
         )}
         {writing ? (
@@ -95,7 +250,10 @@ const ReviewPanel = observer(function ReviewPanel({
             Add a message
           </Link>
         )}
-        <Button variant="contained" autoFocus startIcon={<RateReview />} onClick={send}>
+        <Typography variant="caption" color="text.secondary">
+          {of === "what changed" ? `${unitCount(count)} changed since the latest Review answer` : `Covers ${unitCount(count)}`}
+        </Typography>
+        <Button variant="contained" autoFocus disabled={count === 0} startIcon={<RateReview />} onClick={send}>
           {label}
         </Button>
       </Stack>

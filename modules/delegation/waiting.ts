@@ -4,7 +4,7 @@ import { PRODUCT_LEVEL_ID, type ProjectStore } from "modules";
 import type { Store } from "store";
 import type { Thread } from "workflow";
 
-import { type Ask, messageAsks, type ThreadAsk } from "./annotations";
+import { type Ask, messageAsks, type ReviewCovers, type ThreadAsk } from "./annotations";
 import type { DelegationRecord } from "./record";
 
 /**
@@ -119,9 +119,14 @@ export function waitingThreads(scopes: readonly OpenScope[], record: DelegationR
 
 export const isHeld = (waiting: WaitingThread): waiting is HeldThread => waiting.holder != null;
 
-/** Whether a thread on a register asking for its update or its review waits for an agent. */
+/** Whether a thread opened from a register to ask for its update or its review waits for an agent, whatever it asks now. */
 function updateOrReviewWaits(scope: OpenScope, record: DelegationRecord, reviewAnswersOf: ReviewAnswersOf, register: string): boolean {
-  return waitingThreads([scope], record, reviewAnswersOf).some(({ ask, register: asked, thread }) => (ask.kind === "update" || ask.kind === "review") && thread.unitId == null && asked === register);
+  return waitingThreads([scope], record, reviewAnswersOf).some(({ register: asked, thread }) => {
+    if (asked !== register || thread.unitId != null) return false;
+    const first = scope.store.threads.find(({ id }) => id === thread.id)?.messages[0];
+    const opened = first == null ? null : messageAsks(first)?.kind;
+    return opened === "update" || opened === "review";
+  });
 }
 
 /**
@@ -155,19 +160,27 @@ export function stagesToUpdateAfter(scope: OpenScope, record: DelegationRecord, 
   });
 }
 
+/** Why a register cannot be asked for now while a thread opened from it to ask for its update or its review waits for an agent. */
+const registerAskWaitsText = (label: string): string => `A thread opened to ask for the update or the review of ${label} already waits for an agent.`;
+
 /** Why a register cannot be asked to be updated now; null when it can. */
 export function updateAskProblem(scope: OpenScope, record: DelegationRecord, reviewAnswersOf: ReviewAnswersOf, register: string): string | null {
   const label = scope.store.workflow.register(register).label;
-  if (updateOrReviewWaits(scope, record, reviewAnswersOf, register)) return `A thread asking for the update or a review of ${label} already waits for an agent.`;
+  if (updateOrReviewWaits(scope, record, reviewAnswersOf, register)) return registerAskWaitsText(label);
   return null;
 }
 
-/** Why a register cannot be asked to be reviewed in a thread of its own now; null when it can. */
+/** Why a register cannot be asked to be reviewed in a thread of its own now; null when it can: it is an open stage, or a register of another register kind that holds a unit. */
 export function reviewAskProblem(scope: OpenScope, record: DelegationRecord, reviewAnswersOf: ReviewAnswersOf, register: string): string | null {
   const { store } = scope;
   const label = store.workflow.register(register).label;
-  if (store.registerUnits(register).length === 0) return `${label} holds nothing to review.`;
-  if (updateOrReviewWaits(scope, record, reviewAnswersOf, register)) return `A thread asking for the update or a review of ${label} already waits for an agent.`;
+  if (store.workflow.isStage(register)) {
+    const closed = store.stageClosed(register, "reviews");
+    if (closed != null) return closed;
+  } else if (store.registerUnits(register).length === 0) {
+    return `${label} holds nothing to review.`;
+  }
+  if (updateOrReviewWaits(scope, record, reviewAnswersOf, register)) return registerAskWaitsText(label);
   return null;
 }
 
@@ -181,25 +194,60 @@ export function reviewProposes(store: Store, register: string): boolean {
 export const PROPOSAL_RULE =
   "Give a finding on every unit that breaks a published rule that applies to it, and a choice on every unit that makes a choice the items it rests on leave open to more than one reasonable answer, naming that choice; every other unit that can be signed in a set, and that your changes for the thread do not touch, is proposed for the spec owner to sign in one act.";
 
+/** Whether a review of these registers asks for a proposal: the definition of any of them lets any of its units be signed in a set. */
+export function reviewProposesAny(store: Store, registers: readonly string[]): boolean {
+  return registers.some((register) => store.workflow.isRegister(register) && reviewProposes(store, register));
+}
+
+/** What a Review request in a thread whose changes hold a unit covers, as a text names it, such as "Domain model and Requirements of the module “Cascades”". */
+export function coveredText(scopes: readonly OpenScope[], covers: ReviewCovers): string {
+  const scope = scopes.find(({ id }) => id === covers.scopeId);
+  if (scope == null) return "a module or the product level no longer open";
+  const registers = covers.registers.map((register) => (scope.store.workflow.isRegister(register) ? scope.store.workflow.register(register).label : register)).join(" and ");
+  return `${registers} of ${scope.name != null ? `the module “${scope.name}”` : scope.id === PRODUCT_LEVEL_ID ? "the product level" : "the project"}`;
+}
+
+/** How many units, as a text says it. */
+function unitCount(count: number): string {
+  return `${count} ${count === 1 ? "unit" : "units"}`;
+}
+
 /**
  * What the spec owner's message asking for something besides an answer
- * says: the update of a register, by its label; a review of a register in a
- * thread of its own, of everything a thread is on, or of what changed, `count`
- * units; that a parked thread be unparked. A review that proposes asks for a
- * proposal too.
+ * says: the update of a register, by its label; a review of every unit of a
+ * register, or of what a thread's changes hold in `covered`, and of only
+ * what changed, `count` units; that a parked thread be unparked. A review
+ * that proposes asks for a proposal too.
  */
-export function askText(ask: Ask, registerLabel: string, proposes: boolean, inThread: boolean): string {
+export function askText(ask: Ask, registerLabel: string, proposes: boolean, covered: string | null): string {
   const signRest = proposes ? ", and name on each unit the choice that is mine to decide, so that I can sign the rest in one act" : "";
   switch (ask.kind) {
     case "update":
       return `Update ${registerLabel}: write it from scratch, carry into it what changed in the stages it builds on, or make the change I ask for in this thread, following the published rules of each kind of item it holds.`;
     case "review": {
-      const what = ask.units != null ? `what changed since your last review, ${ask.units.length} ${ask.units.length === 1 ? "unit" : "units"}` : inThread ? "everything this thread is on" : registerLabel;
+      const of = covered == null ? registerLabel : `what this thread's changes hold in ${covered}`;
+      const what = ask.units == null ? of : `${of}, only what changed since the latest Review answer: ${unitCount(ask.units.length)}`;
       return `Review ${what}: check each unit against the published rules that apply to it, give a finding for each rule a unit breaks${signRest}.`;
     }
     case "unpark":
       return "Unpark this thread: items it changed were changed again since it was parked. Give each of them a new change, keep or change the others, and unpark it in one write.";
   }
+}
+
+/**
+ * What a Review request asks to have checked, as an agent reads it: the
+ * units get_thread lists under units. For a review of what changed, every
+ * other unit the review covers stays as the latest Review answer checked
+ * it; for a review of everything, they are every unit the review covers:
+ * what the thread's changes hold in `covered`, or every unit of the
+ * thread's register for null.
+ */
+export function reviewOfText(ask: Extract<Ask, { kind: "review" }>, covered: string | null): string {
+  const of = covered == null ? "the thread's register" : `what this thread's changes hold in ${covered}`;
+  if (ask.units != null) {
+    return `a review of only what changed in ${of}: the ${ask.units.length === 1 ? "unit" : `${ask.units.length} units`} under units, each changed since the latest Review answer checked it or with a finding or choice open in the thread; every other unit of it stays as that answer checked it`;
+  }
+  return covered == null ? "a review of everything: every unit of the register" : `a review of everything ${of}: the ${unitCount(ask.covers?.units.length ?? 0)} under units, and nothing else`;
 }
 
 /** What decides how a thread is summed up: what it asks, its register, and the unit it is on. */
@@ -228,7 +276,7 @@ export function threadSummary(waiting: SummedThread, store: Store, scopeLabel: s
  * naming the thread, the assignment's id it passes back and the scope its
  * calls take.
  */
-export function assignmentPrompt(waiting: HeldThread, summary: string, scope: OpenScope): string {
+export function assignmentPrompt(waiting: HeldThread, summary: string, scope: OpenScope, scopes: readonly OpenScope[]): string {
   const { store } = scope;
   const where = ` in ${scopeText(scope)}`;
   const scopeArgument = ` with scope: ${JSON.stringify(scope.id)}`;
@@ -240,8 +288,12 @@ export function assignmentPrompt(waiting: HeldThread, summary: string, scope: Op
     case "update":
       return `The spec owner assigned you a thread asking to update a register${where}: ${summary}. Read thread ${thread} with get_thread${scopeArgument}, the rules of the register's kinds of item with get_register_rules (register ${waiting.register})${scopeArgument}, its items and those of the stages it builds on, if it is a stage, with get_items${scopeArgument}. Update the register with write_items${scopeArgument} for this thread, then reply in the thread, in the reply of your last write or with reply_to_thread. ${cannot}`;
     case "review": {
-      const read = `The spec owner assigned you a thread asking for a review${where}: ${summary}. Read thread ${thread} with get_thread${scopeArgument}, which names what to review under asks, the rules of the register's kinds of item with get_register_rules (register ${waiting.register})${scopeArgument} and its units with get_items${scopeArgument}.`;
-      return reviewProposes(store, waiting.register)
+      const { covers } = waiting.ask;
+      const reviewed = covers == null ? scope : (scopes.find(({ id }) => id === covers.scopeId) ?? scope);
+      const registers = covers == null ? [waiting.register] : covers.registers;
+      const reviewedArgument = ` with scope: ${JSON.stringify(reviewed.id)}`;
+      const read = `The spec owner assigned you a thread asking for a review${where}: ${summary}. It asks for ${reviewOfText(waiting.ask, covers == null ? null : coveredText(scopes, covers))}. Read thread ${thread} with get_thread${scopeArgument}, which names what to review under asks, the rules of the kinds of item of ${registers.map((register) => `register ${register}`).join(" and ")} with get_register_rules${reviewedArgument} and the units with get_items${reviewedArgument}.`;
+      return reviewProposesAny(reviewed.store, registers)
         ? `${read} Answer the thread with a Review answer: reply_to_thread${scopeArgument} with answer: "review", giving findings and choices. ${PROPOSAL_RULE} ${cannot}`
         : `${read} Answer the thread with a Review answer: reply_to_thread${scopeArgument} with answer: "review", giving a finding for each unit that breaks a published rule that applies to it: the unit, the rule as published, and how the unit breaks it. ${cannot}`;
     }

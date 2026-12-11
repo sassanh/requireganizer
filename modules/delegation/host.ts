@@ -8,7 +8,7 @@ import type { ProjectState } from "storage";
 import type { Store } from "store";
 import { parseUnitId, type Thread } from "workflow";
 
-import { type Ask, asksAnnotation, messageAsks } from "./annotations";
+import { type Ask, asksAnnotation, messageAsks, type ReviewCovers } from "./annotations";
 import { type TakeContext, whyCannotTake } from "./availability";
 import { ConfirmationNeededError, Desk, type SpecOwnerAction, type WaitingThreadState } from "./desk";
 import { FINGERPRINT_RULE } from "./interface/fingerprintIndex";
@@ -18,11 +18,13 @@ import type { Failure } from "./record";
 import {
   askText,
   assignmentPrompt,
+  coveredText,
   type HeldThread,
   type OpenScope,
   openScopes,
   reviewAskProblem,
   reviewProposes,
+  reviewProposesAny,
   scopeName,
   stagesToUpdateAfter,
   updateAskProblem,
@@ -62,6 +64,8 @@ export interface ReviewRequest {
   threadId: string | null;
   /** What changed since the thread's latest Review answer, or everything. */
   of: "what changed" | "everything";
+  /** In a thread whose changes hold a unit: the module or the product level, and its registers, whose held units it covers; null in any other thread. */
+  covers: { scopeId: string; registers: string[] } | null;
   /** The spec owner's own message with it; empty for none. */
   text: string;
 }
@@ -98,13 +102,33 @@ export interface DelegationView {
   startedIn: Record<AgentId, ThreadPlace>;
   /** The agents each open thread is sent to first, by thread key; the agent of its module comes after them. */
   defaults: Record<string, ThreadDefaults>;
-  /** The agents that did work in each open thread or took part in what it is on, by thread key: a Review request to one of them asks it to review its own work. */
-  threadOwnWork: Record<string, AgentId[]>;
-  /** The agents that took part in a unit of each register, by `scopeId/register`. */
+  /** What a Review request in each open thread may cover, for a thread with anything to review, by thread key. */
+  threadReviews: Record<string, ThreadReviewView>;
+  /** The agents a Review request from each register, in a thread it opens, would ask to review their own work, by `scopeId/register`. */
   registerOwnWork: Record<string, AgentId[]>;
 }
 
-export const EMPTY_DELEGATION_VIEW: DelegationView = { waiting: [], withdrawn: [], asks: [], scopeAgents: {}, failures: {}, threadAgents: {}, startedIn: {}, defaults: {}, threadOwnWork: {}, registerOwnWork: {} };
+export const EMPTY_DELEGATION_VIEW: DelegationView = { waiting: [], withdrawn: [], asks: [], scopeAgents: {}, failures: {}, threadAgents: {}, startedIn: {}, defaults: {}, threadReviews: {}, registerOwnWork: {} };
+
+/** A part of what a Review request in a thread may cover, as the page shows it: how many units it holds, how many changed, and the agents that took part in one. */
+export interface ReviewPartView {
+  scopeId: string;
+  register: string;
+  units: number;
+  changed: number;
+  takers: AgentId[];
+}
+
+/** What a Review request in a thread may cover, as the page shows it. */
+export interface ThreadReviewView {
+  /** Whether the thread has a Review answer, so that a review of only what changed can be asked for. */
+  answered: boolean;
+  /** Whether the thread's changes hold a unit, so that the spec owner chooses what the request covers. */
+  held: boolean;
+  parts: ReviewPartView[];
+  /** The agents that made a change for the thread. */
+  changers: AgentId[];
+}
 
 /** What a host sends its clients of Delegation. */
 export type DelegationHostEvent = { type: "delegation"; view: DelegationView };
@@ -355,7 +379,7 @@ export class DelegationHost {
    */
   private tell(held: HeldThread, why: "assigned" | "continue" | "message" | "let in", by: AgentId | null = null): void {
     const summary = this.desk.summary(held);
-    const prompt = assignmentPrompt(held, summary, this.desk.scope(held.scopeId));
+    const prompt = assignmentPrompt(held, summary, this.desk.scope(held.scopeId), this.desk.scopes());
     const said: Record<typeof why, string> = {
       assigned: prompt,
       continue: `The spec owner asks you to continue your work on a thread assigned to you: ${summary}. ${prompt}`,
@@ -474,7 +498,7 @@ export class DelegationHost {
       "thread message",
       () => {
         for (const register of registers) {
-          const threadId = store.openRegisterThread(register, askText(ask, store.workflow.register(register).label, false, false), asksAnnotation(ask));
+          const threadId = store.openRegisterThread(register, askText(ask, store.workflow.register(register).label, false, null), asksAnnotation(ask));
           this.setWaiting(scopeId, threadId, target);
         }
       },
@@ -503,17 +527,29 @@ export class DelegationHost {
       const problem = reviewAskProblem(asked, this.desk.kept, this.desk.reviewAnswersOf, register);
       if (problem != null) throw new UserFacingError(problem);
     }
+    let covers: ReviewCovers | null = null;
     let units: string[] | null = null;
-    if (of === "what changed") {
-      units = place == null ? null : this.cascades.desk.changedSinceReview(place);
-      if (units == null) throw new UserFacingError("The thread has no Review answer yet, so ask for a review of everything.");
-      if (units.length === 0) throw new UserFacingError("Nothing changed since the latest Review answer, and nothing it found is open.");
+    if (place != null) {
+      const { held, parts } = this.desk.reviewParts(place);
+      if (parts.length === 0) throw new UserFacingError("The thread's changes hold nothing, and it is not on a register, so it has nothing to review.");
+      if (held !== (request.covers != null)) throw new UserFacingError("What the thread's changes hold changed meanwhile; choose what to review again.");
+      const chosen = request.covers == null ? parts : parts.filter((part) => part.scopeId === request.covers!.scopeId && request.covers!.registers.includes(part.register));
+      if (chosen.length === 0 || (request.covers != null && chosen.length !== request.covers.registers.length)) throw new UserFacingError("The thread's changes hold nothing in what you chose; choose what to review again.");
+      if (request.covers != null) covers = { scopeId: request.covers.scopeId, registers: chosen.map(({ register }) => register), units: chosen.flatMap((part) => part.units) };
+      if (of === "what changed") {
+        if (this.desk.reviewAnswersOf(place).size === 0) throw new UserFacingError("The thread has no Review answer yet, so ask for a review of everything.");
+        units = chosen.flatMap(({ changed }) => changed);
+        if (units.length === 0) throw new UserFacingError("Nothing in what you chose changed since the latest Review answer, and nothing it found is open.");
+      }
+    } else if (of === "what changed") {
+      throw new UserFacingError("A thread of its own has no Review answer yet, so ask for a review of everything.");
     }
     if (target != null) this.requireTarget(target, scopeId, register, place);
     this.clearAction({ kind: "send message", scopeId, threadId, to: targetAgent(target) }, confirmed);
-    const ask: Ask = { kind: "review", units };
+    const ask: Ask = { kind: "review", covers, units };
     const added = text.trim();
-    const message = `${askText(ask, store.workflow.register(register).label, reviewProposes(store, register), place != null)}${added === "" ? "" : `\n\n${added}`}`;
+    const proposes = covers == null ? reviewProposes(store, register) : reviewProposesAny(this.desk.scope(covers.scopeId).store, covers.registers);
+    const message = `${askText(ask, store.workflow.register(register).label, proposes, covers == null ? null : coveredText(this.desk.scopes(), covers))}${added === "" ? "" : `\n\n${added}`}`;
     this.session.change(
       "thread message",
       () => {
@@ -541,7 +577,7 @@ export class DelegationHost {
     this.session.change(
       "thread message",
       () => {
-        store.replyAsSpecOwner(place.threadId, askText(ask, store.workflow.register(thread.register).label, false, true), asksAnnotation(ask));
+        store.replyAsSpecOwner(place.threadId, askText(ask, store.workflow.register(thread.register).label, false, null), asksAnnotation(ask));
         this.setWaiting(place.scopeId, place.threadId, target);
       },
       "spec owner",
@@ -615,20 +651,22 @@ export class DelegationHost {
     const threadAgents: Record<string, AgentId[]> = {};
     for (const assignment of record.assignments) (threadAgents[threadKey(assignment)] ??= []).push(assignment.agentId);
     const defaults: Record<string, ThreadDefaults> = {};
-    const threadOwnWork: Record<string, AgentId[]> = {};
+    const threadReviews: Record<string, ThreadReviewView> = {};
     const registerOwnWork: Record<string, AgentId[]> = {};
-    const writers = this.writerIndex();
     for (const scope of scopes) {
-      const takingPart = new Map(scope.store.workflow.registerIds.map((register) => [register, this.registerTakers(scope.store, register, writers)]));
-      for (const [register, agents] of takingPart) registerOwnWork[`${scope.id}/${register}`] = [...agents];
+      for (const register of scope.store.workflow.registerIds) registerOwnWork[`${scope.id}/${register}`] = [...desk.ownWorkAgents(null, scope.store.registerUnits(register).map(({ unitId }) => unitId))];
       for (const thread of scope.store.threads) {
         if (thread.resolution != null) continue;
         const place = { scopeId: scope.id, threadId: thread.id };
         defaults[threadKey(place)] = this.defaultsOf(scope.store, place, thread);
-        const did = new Set(this.cascades.desk.cascade(place).writes.flatMap(({ by }) => (by.kind === "agent" ? [by.agentId] : [])));
-        const onUnit = thread.unitId == null || scope.store.unitState(thread.unitId) == null ? null : this.unitTakers(scope.store, thread.unitId, writers);
-        for (const agentId of onUnit ?? takingPart.get(thread.register) ?? []) did.add(agentId);
-        threadOwnWork[threadKey(place)] = [...did];
+        const { held, parts } = desk.reviewParts(place);
+        if (parts.length === 0) continue;
+        threadReviews[threadKey(place)] = {
+          answered: desk.reviewAnswersOf(place).size > 0,
+          held,
+          parts: parts.map(({ scopeId, register, units, changed }) => ({ scopeId, register, units: units.length, changed: changed.length, takers: [...desk.takersOfUnits(units)] })),
+          changers: [...desk.changersOf(place)],
+        };
       }
     }
     return {
@@ -647,30 +685,9 @@ export class DelegationHost {
       threadAgents,
       startedIn: record.startedIn,
       defaults,
-      threadOwnWork,
+      threadReviews,
       registerOwnWork,
     };
-  }
-
-  /** The agent that wrote each item version, by the item's id and the version's revision. */
-  private writerIndex(): Map<string, AgentId> {
-    return new Map(this.desk.kept.writers.map(({ itemId, revision, agentId }) => [`${itemId} ${revision}`, agentId]));
-  }
-
-  /** The agents that took part in a unit of `store`: wrote its item's current version, or for a coverage, that of an item it counts toward. */
-  private unitTakers(store: Store, unitId: string, writers: ReadonlyMap<string, AgentId>): Set<AgentId> {
-    const state = store.unitState(unitId);
-    const wrote = (itemId: string) => {
-      const revision = store.revisionOf(itemId);
-      return revision == null ? [] : [writers.get(`${itemId} ${revision}`)].flatMap((agentId) => (agentId == null ? [] : [agentId]));
-    };
-    if (state == null) return new Set();
-    return new Set(state.kind === "coverage" ? state.referencing.flatMap(wrote) : wrote(state.itemId));
-  }
-
-  /** The agents that took part in any unit of a register. */
-  private registerTakers(store: Store, register: string, writers: ReadonlyMap<string, AgentId>): Set<AgentId> {
-    return new Set(store.registerUnits(register).flatMap(({ unitId }) => [...this.unitTakers(store, unitId, writers)]));
   }
 
   /**
