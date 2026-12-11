@@ -253,6 +253,7 @@ const MentionField = observer(function MentionField({
   prefix,
   itemText = null,
   autoFocus = false,
+  maxHeight,
   value,
   onChange,
   onKeyDown,
@@ -264,6 +265,8 @@ const MentionField = observer(function MentionField({
   /** The item whose text this is, by its register and id, null for a new one; null for a thread message. */
   itemText?: { register: string; itemId: string | null } | null;
   autoFocus?: boolean;
+  /** How tall the text grows before it scrolls inside the field, such as "30vh"; no limit when left out. */
+  maxHeight?: string;
   value: MessageDraft | null;
   onChange: (value: MessageDraft) => void;
   onKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
@@ -372,7 +375,7 @@ const MentionField = observer(function MentionField({
           if (!event.defaultPrevented) onKeyDown?.(event);
         }}
         slotProps={{ input: { inputComponent: EditorInput }, htmlInput: { editor, prefix } }}
-        sx={{ "& .ProseMirror": { minHeight: "2.875em", outline: "none" }, "& .ProseMirror p": { m: 0 } }}
+        sx={{ "& .ProseMirror": { minHeight: "2.875em", outline: "none", ...(maxHeight == null ? {} : { maxHeight, overflowY: "auto" }) }, "& .ProseMirror p": { m: 0 } }}
       />
       <Popper open={open} anchorEl={field.current} placement="top-start" sx={{ zIndex: (theme) => theme.zIndex.modal + 1 }}>
         <Paper elevation={8} sx={{ width: 440, maxWidth: "calc(100vw - 32px)", maxHeight: 320, overflowY: "auto" }}>

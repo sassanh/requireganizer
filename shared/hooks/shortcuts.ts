@@ -59,7 +59,8 @@ export function selectedNavigateFrame(): HTMLElement | null {
   return active.closest("[data-navigate-card]");
 }
 
-function matches(binding: ShortcutBinding, event: KeyboardEvent): boolean {
+/** Whether a key press is a shortcut's: its key, with exactly its modifiers. */
+export function matchesShortcut(binding: Pick<ShortcutBinding, "key" | "mod" | "ctrl" | "meta" | "shift" | "alt">, event: Pick<KeyboardEvent, "defaultPrevented" | "key" | "ctrlKey" | "metaKey" | "shiftKey" | "altKey">): boolean {
   if (event.defaultPrevented) return false;
   if (event.key.toLowerCase() !== binding.key.toLowerCase()) return false;
   const mac = isMacPlatform();
@@ -78,7 +79,7 @@ let installed = false;
 
 function handleKeyDown(event: KeyboardEvent): void {
   for (const binding of bindings) {
-    if (!matches(binding, event)) continue;
+    if (!matchesShortcut(binding, event)) continue;
     if (binding.when != null && !binding.when(event)) continue;
     event.preventDefault();
     binding.action();

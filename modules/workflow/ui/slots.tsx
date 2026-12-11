@@ -26,10 +26,16 @@ export interface WorkflowSlots {
   unit?: (props: { unitId: string; preview: boolean }) => ReactNode;
   /** In a unit's frame, under its content, on lines of their own. */
   unitNotes?: (props: { unitId: string; preview: boolean }) => ReactNode;
+  /** In an open thread's title bar, before its own buttons, such as icon buttons acting on the thread. */
+  threadActions?: (props: { threadId: string; preview: boolean }) => ReactNode;
   /** Under an open thread's state. */
   thread?: (props: { threadId: string; preview: boolean }) => ReactNode;
+  /** What another module does with a key pressed in an open thread outside a field, such as a shortcut of its own; true once it took the key. */
+  threadKey?: (threadId: string, event: KeyboardEvent) => boolean;
   /** Under a thread message, on lines of their own. */
   message?: (props: { threadId: string; messageId: string; preview: boolean }) => ReactNode;
+  /** In place of a thread message's text, such as for a message that asks for something besides an answer; null to show its text. */
+  messageBody?: (props: { threadId: string; messageId: string; preview: boolean }) => ReactNode | null;
   /**
    * Whom open threads wait for, by thread id, where another module says it
    * in place of their last message: whether the spec owner, and whom in a
@@ -45,10 +51,21 @@ export interface WorkflowSlots {
    * and refuses nothing the project is asked.
    */
   lock?: { signable(unitId: string): boolean; allows(threadId: string): boolean } | null;
+  /**
+   * The units the page shows alone, such as one group of what a thread
+   * brought while the spec owner goes through it: every other unit is
+   * hidden, and so are each register and each module or product level
+   * (by its id in `scopes`) that shows none of them; null shows every unit.
+   */
+  shownAlone?: { units: ReadonlySet<string>; scopes: ReadonlySet<string> } | null;
+  /** Under the page's registers, taking a height of its own from them, such as going through what a thread brought. */
+  dock?: () => ReactNode;
   /** Why another module takes no message in an open thread now, such as one whose work is set aside; null while it takes them. */
   threadClosed?: (threadId: string) => string | null;
   /** An agent, by the id another module gives it, as that module names it. */
   agentLabel?: (agentId: string) => string;
+  /** Beside an open thread's send button, before its own buttons, such as a way to ask for something besides an answer. */
+  sendActions?: (props: { threadId: string; preview: boolean }) => ReactNode;
   /** In place of a thread's send button, and what its send key does. */
   send?: {
     render: (props: ThreadSendProps & { label: string; disabled: boolean }) => ReactNode;

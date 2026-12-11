@@ -12,7 +12,7 @@ import { REGISTER_PROGRESS_LABELS } from "../units";
 import { useWorkflowView } from "./context";
 import { useIdleSince } from "./frameSchedule";
 import { type SignatureState, registerSignatureState } from "./signatureState";
-import { useWaitsForSpecOwner } from "./slots";
+import { useWaitsForSpecOwner, useWorkflowSlots } from "./slots";
 
 const PROGRESS_ICONS: Record<RegisterProgress, typeof CheckCircle> = {
   empty: RadioButtonUnchecked,
@@ -124,6 +124,7 @@ const RegisterNavigation = observer(function RegisterNavigation({
   onSelect: (register: string) => void;
 }) {
   const { module, workflow, preview } = useWorkflowView();
+  const alone = useWorkflowSlots().shownAlone?.units ?? null;
   const stateShown = useIdleSince(preview == null ? null : module);
   const summaries = stateShown ? workflow.registerIds.map((register) => module.registerSummary(register)) : null;
   const needsAttention = summaries?.filter(({ open, progress }) => open !== false && progress !== "complete") ?? [];
@@ -145,9 +146,12 @@ const RegisterNavigation = observer(function RegisterNavigation({
         </Typography>
       )}
       <List disablePadding>
-        {workflow.registerIds.map((register, index) => (
-          <RegisterButton key={register} register={register} selected={selected} onSelect={onSelect} summary={summaries?.[index] ?? null} />
-        ))}
+        {workflow.registerIds.map((register, index) =>
+          // While units are shown alone, a register showing none of them goes, unless it is the one shown.
+          alone != null && register !== selected && !module.registerUnits(register).some(({ unitId }) => alone.has(unitId)) ? null : (
+            <RegisterButton key={register} register={register} selected={selected} onSelect={onSelect} summary={summaries?.[index] ?? null} />
+          ),
+        )}
       </List>
     </Stack>
   );

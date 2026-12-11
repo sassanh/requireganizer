@@ -28,7 +28,7 @@ import { type ModuleSummary, PRODUCT_LEVEL_ID, PRODUCT_LEVEL_LABEL } from "modul
 import { useProject } from "projectContext";
 import type { Store } from "store";
 import { unitInPlaceOf } from "workflow";
-import { useWaitsForSpecOwner } from "workflow/ui";
+import { useWaitsForSpecOwner, useWorkflowSlots } from "workflow/ui";
 
 import { arrangeShortcut } from "./shortcuts";
 
@@ -683,7 +683,10 @@ function ArchivedModules({ onError }: { onError: (message: string) => void }) {
  * turns the cards into tiles to drag into another order.
  */
 export default function ModulesPage({ onOpen, cardSlot }: { onOpen: (id: string, register?: string) => void; cardSlot?: CardSlot }) {
-  const { activeProject, modules, shownId } = useProject();
+  const { activeProject, modules: listed, shownId } = useProject();
+  // While units are shown alone, only the modules and the product level showing any of them are listed.
+  const alone = useWorkflowSlots().shownAlone?.scopes ?? null;
+  const modules = alone == null ? listed : listed.filter(({ id }) => alone.has(id));
   const [error, setError] = useState<string | null>(null);
   const [arranging, setArranging] = useState(false);
   const arrangeable = modules.length > 1;
@@ -826,7 +829,7 @@ export default function ModulesPage({ onOpen, cardSlot }: { onOpen: (id: string,
           {error}
         </Typography>
       )}
-      {!arranging && (
+      {!arranging && (alone == null || alone.has(PRODUCT_LEVEL_ID)) && (
         <Box sx={{ ...MODULE_GRID, pb: 3, borderBottom: 1, borderColor: "divider" }}>
           <ProductLevelCard onOpen={onOpen} slot={cardSlot} />
         </Box>
@@ -839,9 +842,9 @@ export default function ModulesPage({ onOpen, cardSlot }: { onOpen: (id: string,
             {modules.map((module) => (
               <ModuleCard key={module.id} module={module} onOpen={onOpen} onError={setError} slot={cardSlot} />
             ))}
-            <NewModuleCard onError={setError} />
+            {alone == null && <NewModuleCard onError={setError} />}
           </Box>
-          <ArchivedModules onError={setError} />
+          {alone == null && <ArchivedModules onError={setError} />}
         </>
       )}
     </Stack>

@@ -6,7 +6,7 @@ import { type ItemReturn, type ItemVersion, parseUnitId, type Thread } from "wor
 
 import { isParked, openNotes, type ParkedChange, parkedAnnotation, proposedUnits, resolvedWhileParked, sameVersion, standingReviewAnswers } from "./cascade";
 import { CascadesDesk, type ParkedChangeNow, type ProjectItems, type ReachingWrite } from "./desk";
-import type { ProjectCascades } from "./holds";
+import { type ProjectCascades, unitSigned } from "./holds";
 import { notedUnitId } from "./notes";
 import { type ChangeAuthor, type MadeChange, type ParkRequest, type ThreadPlace, threadKey } from "./record";
 import { type CascadeReasons, type CascadesView, type CascadeView, EMPTY_CASCADES_VIEW, type ItemChangesView, type NamedThread, type NoteView, type ReachedThread, registerKey } from "./view";
@@ -449,9 +449,12 @@ export class CascadesHost {
       const content = body.kind === "finding" ? { kind: "finding" as const, rule: body.rule, how: body.how } : { kind: "choice" as const, choice: body.choice };
       return { ...said, body: { ...content, unitId: notedUnitId(body), itemId: body.itemId }, recheck: this.desk.changedSince(body), ownWork: body.ownWork === true };
     });
-    const proposed = proposedUnits(this.desk.coversNow, thread, cascade).map(({ unitId, covers, ownWork, answer }) => {
+    // A proposed unit signed since, by the proposal or otherwise, is proposed no more.
+    const proposed = proposedUnits(this.desk.coversNow, thread, cascade).flatMap(({ unitId, covers, ownWork, answer }) => {
       const itemId = parseUnitId(unitId).itemId;
-      return { unitId, itemId, covers, signable: live.storeOfItem(itemId)?.signableInSet(unitId) === true, ownWork: ownWork === true, answer: { messageId: answer.messageId, agentId: answer.agentId } };
+      const holder = live.storeOfItem(itemId);
+      if (holder == null || unitSigned(holder, unitId)) return [];
+      return [{ unitId, itemId, covers, signable: holder.signableInSet(unitId), ownWork: ownWork === true, answer: { messageId: answer.messageId, agentId: answer.agentId } }];
     });
     const reviewAnswers = standingReviewAnswers(thread, cascade).map(({ messageId }) => messageId);
     const parked = open?.parked ?? null;

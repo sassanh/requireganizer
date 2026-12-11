@@ -49,6 +49,12 @@ export const registerThreadShortcut: ShortcutSpec = { key: "c", shift: true };
 /** Resolve the open thread; the send key with Shift, so it works while the message is being written. */
 export const resolveShortcut: ShortcutSpec = { key: "Enter", mod: true, shift: true };
 
+/** In an open thread, outside a field: go through what its changes brought. */
+export const goThroughShortcut: ShortcutSpec = { key: "g" };
+
+/** In an open thread, outside a field: park its unsigned changes. */
+export const parkShortcut: ShortcutSpec = { key: "p" };
+
 /** Go back to where the item shown was opened from. */
 export const returnShortcut: ShortcutSpec = { key: "b" };
 

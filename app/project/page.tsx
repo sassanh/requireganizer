@@ -38,6 +38,7 @@ import { usePersistence, useProject } from "projectContext";
 import { Factory } from "screens";
 import { OutsideChangeDialog } from "storage/ui";
 import { Store, useStore } from "store";
+import { threadDockContext, useWorkflowSlots } from "workflow/ui";
 
 /** Delegation's agent work sign, on each card of the list of modules. */
 const workingSignOf = (scopeId: string) => <ScopeWorkingSign scopeId={scopeId} />;
@@ -49,6 +50,8 @@ function LoadingBar({ label }: { label: string }) {
 
 function Home() {
   const store = useStore();
+  const { dock } = useWorkflowSlots();
+  const [threadDock, setThreadDock] = useState<HTMLElement | null>(null);
   const {
     status,
     activeProject,
@@ -351,6 +354,7 @@ function Home() {
       </AppBar>
       {/* Official fixed-AppBar spacer: reserves exactly the toolbar height. */}
       <Toolbar />
+      <threadDockContext.Provider value={threadDock}>
       <Stack
         direction="row"
         sx={{
@@ -381,8 +385,12 @@ function Home() {
               </Suspense>
             )}
           </Box>
+          {dock?.()}
         </Box>
+        {/* Docked threads show here, at the row's full height; it takes no room while it shows none. */}
+        <Box ref={setThreadDock} sx={{ display: "flex", height: "100%", flexShrink: 0, "&:empty": { display: "none" } }} />
       </Stack>
+      </threadDockContext.Provider>
       <ConfirmationHost />
       <LetInPrompt />
       <OutsideChangeDialog />

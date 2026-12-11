@@ -234,6 +234,18 @@ export function askText(ask: Ask, registerLabel: string, proposes: boolean, cove
   }
 }
 
+/** The spec owner's message asking for something besides an answer, as a thread keeps it: what `askText` says, then their own message, if any, after a blank line. */
+export function askMessage(asked: string, own: string): string {
+  const added = own.trim();
+  return added === "" ? asked : `${asked}\n\n${added}`;
+}
+
+/** The spec owner's own message in a message `askMessage` wrote: all after its first blank line, which what `askText` says never holds; empty for none. */
+export function ownMessageOf(text: string): string {
+  const at = text.indexOf("\n\n");
+  return at < 0 ? "" : text.slice(at + 2);
+}
+
 /**
  * What a Review request asks to have checked, as an agent reads it: the
  * units get_thread lists under units. For a review of what changed, every

@@ -145,6 +145,12 @@ export class ProjectCascades implements ThreadWorkRules {
     return this.storeOfItem(itemId)?.versionOf(itemId) ?? null;
   }
 
+  /** Whether an item is signed as it is now, wherever the project stores it; an item gone counts as signed. */
+  private itemSigned(itemId: string): boolean {
+    const store = this.storeOfItem(itemId);
+    return store == null || unitSigned(store, itemId);
+  }
+
   /** The open thread with this id, with its cascade; null for one that is resolved or gone. */
   open(threadId: string): OpenCascade | null {
     return this.openCascades().get(threadId) ?? null;
@@ -174,8 +180,9 @@ export class ProjectCascades implements ThreadWorkRules {
   /**
    * Each open cascade's Hold: the items its unsigned changes added, changed
    * or removed, every item resting on one of them, directly or through other
-   * items, and every coverage and impact whose signature would cover any of
-   * these items. Holds never overlap: a unit two cascades would hold, as
+   * items, every item its changes put out of date until it is signed again,
+   * and every coverage and impact whose signature would cover any of these
+   * items. Holds never overlap: a unit two cascades would hold, as
    * only the spec owner's own edits can make one, is held by the cascade
    * whose first write is the oldest.
    */
@@ -188,12 +195,12 @@ export class ProjectCascades implements ThreadWorkRules {
       for (const [linked, linking] of store.linkingItems()) linkers.set(linked, [...(linkers.get(linked) ?? []), ...linking]);
     }
     const holding = this.allOpen()
-      .filter(({ parked, unsigned }) => parked == null && unsigned.length > 0)
+      .filter(({ parked }) => parked == null)
       .sort((left, right) => (left.firstAt ?? "").localeCompare(right.firstAt ?? ""));
+    const linkersOf = (itemId: string) => linkers.get(itemId) ?? [];
     for (const cascade of holding) {
       const hold: Hold = { cascade, items: new Set(), units: new Map() };
-      // An item an older cascade holds is neither held again nor gone through.
-      for (const itemId of restingClosure(cascade.unsigned.map(({ itemId: changed }) => changed), (itemId) => linkers.get(itemId) ?? [], (itemId) => !byItem.has(itemId))) {
+      const take = (itemId: string) => {
         byItem.set(itemId, hold);
         hold.items.add(itemId);
         const store = this.storeOfItem(itemId);
@@ -201,8 +208,14 @@ export class ProjectCascades implements ThreadWorkRules {
           hold.units.set(itemId, store);
           byUnit.set(itemId, hold);
         }
-      }
-      byThread.set(cascade.key, hold);
+      };
+      // An item an older cascade holds is neither held again nor gone through.
+      for (const itemId of restingClosure(cascade.unsigned.map(({ itemId: changed }) => changed), linkersOf, (itemId) => !byItem.has(itemId))) take(itemId);
+      // What its signed changes put out of date stays held until it is signed again.
+      const unsigned = new Set(cascade.unsigned.map(({ itemId }) => itemId));
+      const signedChanges = cascade.changed.flatMap(({ itemId }) => (unsigned.has(itemId) ? [] : [itemId]));
+      for (const itemId of restingClosure(signedChanges.flatMap(linkersOf), linkersOf, (itemId) => !byItem.has(itemId) && !this.itemSigned(itemId))) take(itemId);
+      if (hold.items.size > 0) byThread.set(cascade.key, hold);
     }
     if (byItem.size === 0) return { byUnit, byThread };
     for (const store of this.project.allScopes) {
@@ -241,9 +254,10 @@ export class ProjectCascades implements ThreadWorkRules {
       for (const [linked, linking] of store.linkingItems()) linkers.set(linked, [...(linkers.get(linked) ?? []), ...linking]);
     }
     const changed = new Set(hold.cascade.unsigned.map(({ itemId }) => itemId));
-    for (const root of changed) {
-      for (const itemId of restingClosure([root], (linked) => linkers.get(linked) ?? [], (linked) => hold.items.has(linked))) {
-        if (!changed.has(itemId)) through.set(itemId, new Set([...(through.get(itemId) ?? []), root]));
+    // Through every item the cascade changed: an unsigned change holds what rests on it, a signed one what it put out of date.
+    for (const root of hold.cascade.changed.map(({ itemId }) => itemId)) {
+      for (const itemId of restingClosure([root], (linked) => linkers.get(linked) ?? [], (linked) => linked === root || hold.items.has(linked))) {
+        if (itemId !== root && !changed.has(itemId)) through.set(itemId, new Set([...(through.get(itemId) ?? []), root]));
       }
     }
     const roots = (itemId: string) => (changed.has(itemId) ? [itemId] : [...(through.get(itemId) ?? [])]);

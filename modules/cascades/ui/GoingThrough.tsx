@@ -1,8 +1,10 @@
 "use client";
 
-import { Alert, Box, Button, Chip, Divider, Paper, Stack, TextField, Typography } from "@mui/material";
+import { Forum } from "@mui/icons-material";
+import { Alert, Box, Button, Chip, IconButton, Paper, Stack, Tooltip, Typography, useTheme } from "@mui/material";
 import { observer } from "mobx-react-lite";
-import { createContext, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 import { labelOfId } from "agents";
 import { useAgents } from "agents/ui";
@@ -12,33 +14,43 @@ import { howLongAgo } from "lib/elapsed";
 import { getUserFacingErrorMessage } from "lib/errors";
 import { requestPlace } from "lib/placeRequests";
 import type { Store } from "store";
-import { authorLabel, parseUnitId, REMOVED_ITEM } from "workflow";
-import { ItemPreviewProvider, WrittenText } from "workflow/ui";
+import { parseUnitId, REMOVED_ITEM, threadPlace } from "workflow";
+import { ItemPreviewProvider, messageElement, ThreadView, useThreadDock, WrittenText } from "workflow/ui";
 
 import type { ThreadPlace } from "../record";
 import type { CascadeReasons, CascadeView, ItemChangesView, NoteView } from "../view";
 import { type CascadesPageValue, useCascades } from "./context";
 
-/** The attribute marking a message of the thread shown while going through, so a change can lead to its reply. */
-const MESSAGE_ATTRIBUTE = "data-going-through-message";
-
-/** The thread whose cascade the spec owner goes through, if any, and the ways to start and end going through it. */
+/** The thread whose cascade the spec owner goes through, if any, the group of it gone through, and the ways to start and end going through it and to choose a group. */
 export interface GoingThroughValue {
   place: ThreadPlace | null;
+  /** The group gone through, by its id; null for the first one. */
+  groupId: string | null;
   start(place: ThreadPlace): void;
+  chooseGroup(groupId: string): void;
   end(): void;
 }
 
-export const goingThroughContext = createContext<GoingThroughValue>({ place: null, start: () => {}, end: () => {} });
+export const goingThroughContext = createContext<GoingThroughValue>({ place: null, groupId: null, start: () => {}, chooseGroup: () => {}, end: () => {} });
 
 export const useGoingThrough = (): GoingThroughValue => useContext(goingThroughContext);
 
 /** One group of a cascade the spec owner goes through unit by unit, with its units in the order the spec shows them. */
-interface Group {
+export interface Group {
   id: string;
   label: string;
+  /** The row the panel shows it in: the cascade's units, those with an open finding or choice, or an open pointer's. */
+  section: Section;
   unitIds: string[];
 }
+
+/** The rows of groups the panel shows, each named. */
+const SECTIONS = [
+  { section: "units", label: "Units" },
+  { section: "open", label: "Open" },
+  { section: "pointers", label: "Pointers" },
+] as const;
+type Section = (typeof SECTIONS)[number]["section"];
 
 /** Every unit of the open project, ranked in the order the page shows them: module by module, register by register, unit by unit. */
 function rankOfUnits(scopeIds: readonly string[], scopeStore: CascadesPageValue["scopeStore"]): Map<string, number> {
@@ -57,16 +69,52 @@ function groupsOf(work: CascadeView, held: readonly string[], rank: ReadonlyMap<
   const noted = (kind: "finding" | "choice") => work.notes.flatMap(({ body }) => (body.kind === kind ? [body.unitId] : []));
   const pointers = work.notes.filter((note): note is NoteView & { body: { kind: "pointer" } } => note.body.kind === "pointer");
   const groups: Group[] = [
-    { id: "changed", label: "Changed", unitIds: ordered(work.changed) },
-    { id: "held", label: "Held", unitIds: ordered(held) },
-    { id: "findings", label: "Findings", unitIds: ordered(noted("finding")) },
-    { id: "choices", label: "Choices", unitIds: ordered(noted("choice")) },
-    ...pointers.map((note) => ({ id: `pointer:${note.id}`, label: note.body.text, unitIds: ordered(note.body.places.map(({ unitId }) => unitId)) })),
-    { id: "proposed", label: "Proposed", unitIds: ordered(work.proposed.map(({ unitId }) => unitId)) },
+    { id: "changed", label: "Changed", section: "units", unitIds: ordered(work.changed) },
+    { id: "held", label: "Held", section: "units", unitIds: ordered(held) },
+    { id: "proposed", label: "Proposed", section: "units", unitIds: ordered(work.proposed.map(({ unitId }) => unitId)) },
+    { id: "findings", label: "Findings", section: "open", unitIds: ordered(noted("finding")) },
+    { id: "choices", label: "Choices", section: "open", unitIds: ordered(noted("choice")) },
+    ...pointers.map((note): Group => ({ id: `pointer:${note.id}`, label: note.body.text, section: "pointers", unitIds: ordered(note.body.places.map(({ unitId }) => unitId)) })),
   ];
-  const all = { id: "all", label: "All", unitIds: ordered(groups.flatMap(({ unitIds }) => unitIds)) };
+  const all: Group = { id: "all", label: "All", section: "units", unitIds: ordered(groups.flatMap(({ unitIds }) => unitIds)) };
   return [...groups, all].filter(({ unitIds }) => unitIds.length > 0);
 }
+
+/** The groups of the cascade of a thread, as `groupsOf` gives them; none for no thread. */
+export function useCascadeGroups(place: ThreadPlace | null): Group[] {
+  const cascades = useCascades();
+  const { scopeStore, view } = cascades;
+  const scopeKey = cascades.scopes.map(({ id }) => id).join("\n");
+  const rank = useMemo(() => rankOfUnits(scopeKey.split("\n"), scopeStore), [scopeKey, scopeStore]);
+  const work = place == null ? null : (view.cascades.find(({ scopeId, threadId }) => scopeId === place.scopeId && threadId === place.threadId) ?? null);
+  const { holds } = view;
+  return useMemo(() => {
+    if (work == null) return [];
+    const held = Object.entries(holds).flatMap(([unitId, holder]) => (holder.scopeId === work.scopeId && holder.threadId === work.threadId ? [unitId] : []));
+    return groupsOf(work, held, rank);
+  }, [work, holds, rank]);
+}
+
+/** The modules and the product level holding any of these units, by id. */
+export function scopesHolding(cascades: CascadesPageValue, unitIds: readonly string[]): Set<string> {
+  const stores = cascades.scopes.flatMap(({ id }) => {
+    const store = cascades.scopeStore(id);
+    return store == null ? [] : [{ id, store }];
+  });
+  return new Set(unitIds.flatMap((unitId) => stores.filter(({ store }) => store.unitState(unitId) != null).map(({ id }) => id)));
+}
+
+/** Scroll a message of a thread shown in `root` into view and mark it for a moment in `color`. */
+function revealIn(root: HTMLElement, thread: { id: string; messages: readonly { id: string }[] }, messageId: string, color: string): void {
+  const at = thread.messages.findIndex(({ id }) => id === messageId);
+  const element = at < 0 ? null : messageElement(root, { threadId: thread.id, index: at });
+  if (element == null) return;
+  element.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  element.animate([{ boxShadow: `0 0 0 3px ${color}` }, { boxShadow: "0 0 0 3px transparent" }], { duration: 1600, easing: "ease-out" });
+}
+
+/** How long the pointer rests on a pointer's chip before the thread shows the message it came with. */
+const REST_MS = 2000;
 
 /** The module or the product level holding a unit, and its register there; null for a unit no longer there. */
 function whereIs(cascades: CascadesPageValue, unitId: string): { scopeId: string; register: string; store: Store } | null {
@@ -148,59 +196,38 @@ const OnUnit = observer(function OnUnit({ work, unitId, changes, through, openRe
   );
 });
 
-/** The thread gone through, with every message, and a way to write in it, as another module gives it, while it is open. */
-const ThreadShown = observer(function ThreadShown({ work }: { work: CascadeView }) {
-  const cascades = useCascades();
-  const agents = useAgents().view;
-  const [text, setText] = useState("");
-  const store = cascades.scopeStore(work.scopeId);
-  const thread = store?.threads.find(({ id }) => id === work.threadId);
-  if (store == null || thread == null) return null;
-  return (
-    <Stack spacing={1}>
-      {thread.messages.map((message) => (
-        <Box key={message.id} {...{ [MESSAGE_ATTRIBUTE]: message.id }}>
-          <Typography variant="caption" color="text.secondary">
-            {authorLabel(message.author, (agentId) => labelOfId(agents.agents, agentId))}
-            {message.at == null ? "" : ` · ${howLongAgo(message.at)}`}
-          </Typography>
-          <WrittenText text={message.text} />
-        </Box>
-      ))}
-      {thread.resolution == null && work.parked == null && cascades.sendInThread != null && (
-        <Stack direction="row" sx={{ gap: 1, alignItems: "flex-start" }}>
-          <TextField size="small" fullWidth multiline maxRows={6} label="Message" value={text} onChange={(event) => setText(event.target.value)} />
-          {cascades.sendInThread({ place: { scopeId: work.scopeId, threadId: work.threadId }, text, onSent: () => setText("") })}
-        </Stack>
-      )}
-    </Stack>
-  );
-});
-
 /**
- * Going through a cascade while the project is read-only: its groups, each
- * with how many units it holds; each unit of the chosen group in turn, in
- * the order the spec shows them, shown in its register with the focus on
- * it, with why it is in the cascade; and its thread, open to the spec
- * owner's messages, the only change the project takes meanwhile.
+ * Going through a cascade while the project is read-only, beside the page
+ * and taking its own height from it: its groups in their rows, each with
+ * how many units it holds, a pointer's leading to the message it came with;
+ * each unit of the chosen group in turn, in the order the spec shows them,
+ * shown in its register with the focus on it, with why it is in the
+ * cascade; and, in a column of its own, its thread as a thread shows,
+ * open to the spec owner's messages, the only change the project takes
+ * meanwhile.
  */
-export const GoingThroughPanel = observer(function GoingThroughPanel({ place }: { place: ThreadPlace }) {
+export const GoingThroughPanel = observer(function GoingThroughPanel({ place, groups, group }: { place: ThreadPlace; groups: readonly Group[]; group: Group | null }) {
   const cascades = useCascades();
-  const { end } = useGoingThrough();
+  const theme = useTheme();
+  const { end, chooseGroup } = useGoingThrough();
   const work = cascades.view.cascades.find(({ scopeId, threadId }) => scopeId === place.scopeId && threadId === place.threadId) ?? null;
-  const scopeKey = cascades.scopes.map(({ id }) => id).join("\n");
-  const { scopeStore } = cascades;
-  const rank = useMemo(() => rankOfUnits(scopeKey.split("\n"), scopeStore), [scopeKey, scopeStore]);
-  const held = Object.entries(cascades.view.holds).flatMap(([unitId, holder]) => (holder.scopeId === place.scopeId && holder.threadId === place.threadId ? [unitId] : []));
-  const groups = work == null ? [] : groupsOf(work, held, rank);
-  const [groupId, setGroupId] = useState<string | null>(null);
   const [index, setIndex] = useState(0);
   const [reasons, setReasons] = useState<CascadeReasons>({ changes: [], heldThrough: {} });
   const [problem, setProblem] = useState<string | null>(null);
-  const group = groups.find(({ id }) => id === groupId) ?? groups[0] ?? null;
+  const dock = useThreadDock();
+  const [threadShown, setThreadShown] = useState(true);
+  /** A message to show once the thread, closed when it was asked for, shows again. */
+  const [messageToShow, setMessageToShow] = useState<string | null>(null);
+  const resting = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (resting.current != null) clearTimeout(resting.current);
+  }, []);
   const unitId = group?.unitIds[Math.min(index, group.unitIds.length - 1)] ?? null;
   const changeCount = work?.changed.length ?? 0;
-  const messageCount = scopeStore(place.scopeId)?.threads.find(({ id }) => id === place.threadId)?.messages.length ?? 0;
+  const heldCount = groups.find(({ id }) => id === "held")?.unitIds.length ?? 0;
+  const store = cascades.scopeStore(place.scopeId);
+  const thread = store?.threads.find(({ id }) => id === place.threadId) ?? null;
+  const messageCount = thread?.messages.length ?? 0;
   useEffect(() => {
     let current = true;
     cascades.client.readCascadeReasons(place.scopeId, place.threadId).then(
@@ -214,7 +241,7 @@ export const GoingThroughPanel = observer(function GoingThroughPanel({ place }: 
     return () => {
       current = false;
     };
-  }, [cascades.client, place.scopeId, place.threadId, changeCount, held.length, messageCount]);
+  }, [cascades.client, place.scopeId, place.threadId, changeCount, heldCount, messageCount]);
   const where = unitId == null ? null : whereIs(cascades, unitId);
   const whereScopeId = where?.scopeId ?? null;
   const whereRegister = where?.register ?? null;
@@ -228,65 +255,137 @@ export const GoingThroughPanel = observer(function GoingThroughPanel({ place }: 
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [end]);
-  if (work == null) return null;
-  const store = cascades.scopeStore(work.scopeId);
-  /** Show a reply of the thread, in the thread shown here. */
-  const openReply = (messageId: string) => document.querySelector(`[${MESSAGE_ATTRIBUTE}="${messageId}"]`)?.scrollIntoView({ block: "nearest" });
+  const mark = theme.palette.warning.main;
+  /** Scroll a message of the thread in the dock into view and mark it for a moment. */
+  const revealMessage = (messageId: string) => {
+    if (dock != null && thread != null) revealIn(dock, thread, messageId, mark);
+  };
+  useEffect(() => {
+    if (messageToShow == null || !threadShown || dock == null || thread == null) return;
+    revealIn(dock, thread, messageToShow, mark);
+    setMessageToShow(null);
+  }, [messageToShow, threadShown, dock, thread, mark]);
+  if (work == null || store == null || thread == null) return null;
+  /** Bring a message of the thread into view in the dock and mark it for a moment, showing the thread first if it is closed. */
+  const showMessage = (messageId: string) => {
+    if (!threadShown) {
+      setThreadShown(true);
+      setMessageToShow(messageId);
+      return;
+    }
+    revealMessage(messageId);
+  };
+  /** A pointer's message shows once the pointer has rested on its chip a while, so passing over the chips moves nothing. */
+  const restOn = (messageId: string) => {
+    leave();
+    resting.current = setTimeout(() => showMessage(messageId), REST_MS);
+  };
+  const leave = () => {
+    if (resting.current != null) clearTimeout(resting.current);
+    resting.current = null;
+  };
+  /** The message a pointer's group came with; null for any other group. */
+  const pointerMessage = (each: Group) => (each.section === "pointers" ? (work.notes.find(({ id }) => `pointer:${id}` === each.id)?.messageId ?? null) : null);
   const go = (step: number) => {
     if (group == null) return;
     setIndex((Math.min(index, group.unitIds.length - 1) + step + group.unitIds.length) % group.unitIds.length);
   };
-  const panel = (
-    <Paper elevation={8} sx={{ position: "fixed", left: 16, right: 16, bottom: 16, maxHeight: "45vh", overflowY: "auto", p: 2, zIndex: (theme) => theme.zIndex.drawer + 1 }} aria-label="Going through the cascade">
-      <Stack spacing={1.5}>
-        <Stack direction="row" sx={{ alignItems: "center", gap: 1, flexWrap: "wrap" }}>
-          <Typography variant="subtitle1" sx={{ flexGrow: 1 }}>
-            Going through the cascade of the thread on {store == null ? "a removed register" : store.registerLabel(work.register)} · read-only but for messages in its thread
-          </Typography>
-          <Button size="small" onClick={end}>
-            End
-          </Button>
-        </Stack>
-        {problem != null && <Alert severity="error">{problem}</Alert>}
-        <Stack direction="row" sx={{ gap: 0.5, flexWrap: "wrap" }}>
-          {groups.map((each) => (
-            <Chip
-              key={each.id}
-              size="small"
-              label={`${each.label} · ${each.unitIds.length}`}
-              variant={group?.id === each.id ? "filled" : "outlined"}
-              onClick={() => {
-                setGroupId(each.id);
-                setIndex(0);
-              }}
-            />
-          ))}
-        </Stack>
-        {group != null && unitId != null && (
-          <>
-            <Stack direction="row" sx={{ alignItems: "center", gap: 1 }}>
-              <Button size="small" onClick={() => go(-1)}>
-                Previous
-              </Button>
-              <Typography variant="body2">
-                {Math.min(index, group.unitIds.length - 1) + 1} of {group.unitIds.length}
+  return (
+    // The panel shows units and messages away from the register view, so they read their mentions in the thread's module or product level, with previews of their own.
+    <InModule store={store} scopeId={place.scopeId}>
+      <ItemPreviewProvider>
+        <Paper square elevation={0} sx={{ flexShrink: 0, height: "42vh", minHeight: 280, display: "flex", borderTop: 1, borderColor: "divider" }} aria-label="Going through the cascade">
+          <Stack spacing={1.5} sx={{ flexGrow: 1, minWidth: 0, overflowY: "auto", p: 2 }}>
+            <Stack direction="row" sx={{ alignItems: "center", gap: 1, flexWrap: "wrap" }}>
+              <Typography variant="subtitle1" sx={{ flexGrow: 1 }}>
+                Going through the cascade of the thread on {store.registerLabel(work.register)} · read-only but for messages in its thread
               </Typography>
-              <Button size="small" onClick={() => go(1)}>
-                Next
+              <Button size="small" onClick={end}>
+                End
               </Button>
             </Stack>
-            <OnUnit work={work} unitId={unitId} changes={reasons.changes.filter(({ itemId }) => itemId === parseUnitId(unitId).itemId)} through={reasons.heldThrough[unitId] ?? []} openReply={openReply} />
-          </>
-        )}
-        <Divider />
-        <ThreadShown work={work} />
-      </Stack>
-    </Paper>
-  );
-  // The panel shows units and messages away from the register view, so they read their mentions in the thread's module or product level, with previews of their own.
-  return store == null ? panel : (
-    <InModule store={store} scopeId={work.scopeId}>
-      <ItemPreviewProvider>{panel}</ItemPreviewProvider>
+            {problem != null && <Alert severity="error">{problem}</Alert>}
+            <Box sx={{ display: "grid", gridTemplateColumns: "auto 1fr", columnGap: 2, rowGap: 1, alignItems: "center" }}>
+              {SECTIONS.map(({ section, label }) => {
+                const shown = groups.filter((each) => each.section === section);
+                if (shown.length === 0) return null;
+                return (
+                  <Fragment key={section}>
+                    <Typography variant="overline" color="text.secondary" sx={{ lineHeight: 1.5 }}>
+                      {label}
+                    </Typography>
+                    <Stack direction="row" sx={{ gap: 0.5, flexWrap: "wrap", minWidth: 0 }}>
+                      {shown.map((each) => {
+                        const messageId = pointerMessage(each);
+                        return (
+                          <Tooltip key={each.id} title={section === "pointers" ? each.label : ""}>
+                            <Chip
+                              size="small"
+                              label={`${each.label} · ${each.unitIds.length}`}
+                              color={group?.id === each.id ? "primary" : "default"}
+                              variant={group?.id === each.id ? "filled" : "outlined"}
+                              sx={section === "pointers" ? { maxWidth: 260 } : undefined}
+                              onMouseEnter={messageId == null ? undefined : () => restOn(messageId)}
+                              onMouseLeave={leave}
+                              onClick={() => {
+                                chooseGroup(each.id);
+                                setIndex(0);
+                                if (messageId != null) showMessage(messageId);
+                              }}
+                            />
+                          </Tooltip>
+                        );
+                      })}
+                    </Stack>
+                  </Fragment>
+                );
+              })}
+            </Box>
+            {group != null && unitId != null && (
+              <>
+                <Stack direction="row" sx={{ alignItems: "center", gap: 1 }}>
+                  <Button size="small" onClick={() => go(-1)}>
+                    Previous
+                  </Button>
+                  <Typography variant="body2">
+                    {Math.min(index, group.unitIds.length - 1) + 1} of {group.unitIds.length}
+                  </Typography>
+                  <Button size="small" onClick={() => go(1)}>
+                    Next
+                  </Button>
+                </Stack>
+                <OnUnit work={work} unitId={unitId} changes={reasons.changes.filter(({ itemId }) => itemId === parseUnitId(unitId).itemId)} through={reasons.heldThrough[unitId] ?? []} openReply={showMessage} />
+              </>
+            )}
+          </Stack>
+        </Paper>
+        {dock != null &&
+          createPortal(
+            threadShown ? (
+              <ThreadView
+                register={thread.register}
+                place={threadPlace(thread)}
+                form="docked"
+                anchor={null}
+                editable
+                autoFocus={false}
+                focusMessage={null}
+                onMessageFocused={() => {}}
+                onShow={() => {}}
+                onClose={() => setThreadShown(false)}
+              />
+            ) : (
+              <Paper square variant="outlined" sx={{ display: "flex", alignItems: "flex-start", pt: 1, px: 0.25, borderTop: 0, borderBottom: 0, borderRight: 0 }}>
+                <Tooltip title="Show the thread" placement="left">
+                  <IconButton size="small" aria-label="Show the thread" onClick={() => setThreadShown(true)}>
+                    <Forum fontSize="small" />
+                  </IconButton>
+                </Tooltip>
+              </Paper>
+            ),
+            dock,
+          )}
+      </ItemPreviewProvider>
     </InModule>
   );
 });

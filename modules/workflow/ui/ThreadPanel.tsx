@@ -1,13 +1,15 @@
 "use client";
 
 import { DoneAll, Send } from "@mui/icons-material";
-import { Button, Divider, IconButton, Stack, Typography } from "@mui/material";
+import { Box, Button, Chip, IconButton, Link, Stack, Tooltip, Typography } from "@mui/material";
 import { observer } from "mobx-react-lite";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { ActionTooltip } from "actions/ActionHint";
 import { resolveShortcut } from "actions/actions";
 import { SEND_SHORTCUT_SPEC } from "actions/shortcutText";
+import { isEditableTarget } from "hooks/shortcuts";
+import { howLongAgo } from "lib/elapsed";
 import { autoScrollBehavior } from "lib/scroll";
 
 import type { Thread } from "../threads";
@@ -15,30 +17,86 @@ import { threadPlace } from "../units";
 import { type MessagePlace, messageAttributes, messageElement, perform, useWorkflowView } from "./context";
 import { useMentionName } from "./ItemChip";
 import MentionField, { type MessageDraft, messageText } from "./MentionField";
-import { Slot, useAuthorLabel, useWaitsForSpecOwner, useWorkflowSlots } from "./slots";
+import { Slot, useAuthorLabel, useWorkflowSlots } from "./slots";
 import WrittenText from "./WrittenText";
 
-/** A thread's messages, each one focusable, so the page can return to the one an item was opened from, each with what other modules show under it. */
+/** How many lines of a message show before the rest folds away behind "Show more". */
+const FOLDED_LINES = 8;
+
+/** A message's text, folded after `FOLDED_LINES` lines while it runs longer, with a way to show all of it. */
+function FoldedText({ text }: { text: string }) {
+  const body = useRef<HTMLDivElement>(null);
+  const [unfolded, setUnfolded] = useState(false);
+  const [overflows, setOverflows] = useState(false);
+  useLayoutEffect(() => {
+    const element = body.current;
+    if (element != null && !unfolded) setOverflows(element.scrollHeight > element.clientHeight + 1);
+  }, [text, unfolded]);
+  return (
+    <Box>
+      <Box
+        ref={body}
+        sx={unfolded ? undefined : { display: "-webkit-box", WebkitBoxOrient: "vertical", WebkitLineClamp: FOLDED_LINES, overflow: "hidden" }}
+      >
+        <WrittenText text={text} />
+      </Box>
+      {(overflows || unfolded) && (
+        <Link component="button" variant="caption" underline="hover" onClick={() => setUnfolded(!unfolded)}>
+          {unfolded ? "Show less" : "Show more"}
+        </Link>
+      )}
+    </Box>
+  );
+}
+
+/**
+ * A thread's messages, each one focusable, so the page can return to the one
+ * an item was opened from: the spec owner's set apart from the agents', each
+ * with its author and how long ago it was written, its text or what another
+ * module shows in its place, and what other modules show under it.
+ */
 function Messages({ thread, preview }: { thread: Thread; preview: boolean }) {
   const labelOf = useAuthorLabel();
+  const slots = useWorkflowSlots();
   return (
-    <Stack spacing={1} divider={<Divider flexItem />} sx={{ opacity: thread.resolution == null ? 1 : 0.6 }}>
-      {thread.messages.map((message, index) => (
-        <Stack
-          key={index}
-          spacing={0.25}
-          tabIndex={-1}
-          {...messageAttributes({ id: thread.id, unitId: threadPlace(thread) }, index)}
-          sx={{ borderRadius: 1, outline: "none", "&:focus": { boxShadow: (theme) => `0 0 0 2px ${theme.vars.palette.primary.main}` } }}
-        >
-          <Typography variant="caption" color="text.secondary">
-            {labelOf(message)}{message.at == null ? "" : ` · ${new Date(message.at).toLocaleString()}`}
-            {message.withChanges ? " · with changes" : ""}
-          </Typography>
-          <WrittenText text={message.text} />
-          <Slot name="message" props={{ threadId: thread.id, messageId: message.id, preview }} />
-        </Stack>
-      ))}
+    <Stack spacing={1} sx={{ opacity: thread.resolution == null ? 1 : 0.6 }}>
+      {thread.messages.map((message, index) => {
+        const mine = message.author.kind === "person";
+        const props = { threadId: thread.id, messageId: message.id, preview };
+        return (
+          <Stack
+            key={index}
+            spacing={0.5}
+            tabIndex={-1}
+            {...messageAttributes({ id: thread.id, unitId: threadPlace(thread) }, index)}
+            sx={{
+              px: 1.5,
+              py: 1,
+              borderRadius: 1.5,
+              ...(mine ? { ml: 4 } : { mr: 4 }),
+              bgcolor: (theme) => (mine ? theme.alpha(theme.vars.palette.primary.main, 0.1) : theme.vars.palette.action.hover),
+              outline: "none",
+              "&:focus": { boxShadow: (theme) => `0 0 0 2px ${theme.vars.palette.primary.main}` },
+            }}
+          >
+            <Stack direction="row" sx={{ alignItems: "baseline", gap: 1 }}>
+              <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
+                {labelOf(message)}
+              </Typography>
+              {message.at != null && (
+                <Tooltip title={new Date(message.at).toLocaleString()}>
+                  <Typography variant="caption" color="text.secondary">
+                    {howLongAgo(message.at)}
+                  </Typography>
+                </Tooltip>
+              )}
+              {message.withChanges && <Chip size="small" variant="outlined" label="With changes" sx={{ height: 20, ml: "auto" }} />}
+            </Stack>
+            {slots.messageBody?.(props) ?? <FoldedText text={message.text} />}
+            <Slot name="message" props={props} />
+          </Stack>
+        );
+      })}
     </Stack>
   );
 }
@@ -84,7 +142,6 @@ const ThreadPanel = observer(function ThreadPanel({
   const open = threads.find(({ resolution }) => resolution == null) ?? null;
   const resolved = threads.filter(({ resolution }) => resolution != null);
   const slots = useWorkflowSlots();
-  const waitsForSpecOwner = useWaitsForSpecOwner();
   const draftKey = unitId ?? open?.id ?? (opensOnRegister ? `register:${register}` : "");
   const [draft, setDraftState] = useState(() => drafts.get(draftKey) ?? null);
   const setDraft = (value: MessageDraft | null) => {
@@ -154,6 +211,10 @@ const ThreadPanel = observer(function ThreadPanel({
       sx={{ minHeight: 0, flexGrow: 1 }}
       // The send and resolve shortcuts work from anywhere in the panel, the message field included.
       onKeyDown={(event) => {
+        if (open != null && !isEditableTarget(event.target) && slots.threadKey?.(open.id, event.nativeEvent) === true) {
+          event.preventDefault();
+          return;
+        }
         if (event.key !== SEND_SHORTCUT_SPEC.key || (!event.metaKey && !event.ctrlKey)) return;
         event.preventDefault();
         if (event.shiftKey) void resolve();
@@ -163,15 +224,13 @@ const ThreadPanel = observer(function ThreadPanel({
       }}
     >
       {open != null && (
-        <Typography
-          variant="overline"
-          color={waitsForSpecOwner(open) ? "warning.main" : "text.secondary"}
-          sx={{ alignSelf: "flex-start", flexShrink: 0, px: 1, borderRadius: 1 }}
-        >
-          {waitsForSpecOwner(open) ? "Open thread · waits for you" : "Open thread"}
-        </Typography>
+        // What other modules show of the thread, each part on a line of its own or sharing one.
+        <Box sx={{ flexShrink: 0, pb: 1.25, display: "flex", flexWrap: "wrap", alignItems: "center", gap: 1, borderBottom: 1, borderColor: "divider" }}>
+          <Box sx={{ display: "contents" }}>
+            <Slot name="thread" props={{ threadId: open.id, preview: preview != null }} />
+          </Box>
+        </Box>
       )}
-      {open != null && <Slot name="thread" props={{ threadId: open.id, preview: preview != null }} />}
       <Stack ref={history} spacing={1.5} sx={{ minHeight: 0, flexShrink: 1, overflowY: "auto" }}>
         {resolved.length > 0 && (
           <Button size="small" sx={{ alignSelf: "flex-start" }} onClick={() => setShowResolved(!resolvedShown)}>
@@ -186,6 +245,8 @@ const ThreadPanel = observer(function ThreadPanel({
           {writes && (
             <MentionField
               autoFocus={autoFocus}
+              // A long draft scrolls inside the field, so the messages above keep most of the thread.
+              maxHeight="30vh"
               label={open != null ? "Reply" : "Message"}
               value={draft}
               onChange={setDraft}
@@ -198,6 +259,7 @@ const ThreadPanel = observer(function ThreadPanel({
             />
           )}
           <Stack direction="row" sx={{ alignItems: "center", gap: 1, justifyContent: "flex-end" }}>
+            {open != null && slots.sendActions?.({ threadId: open.id, preview: preview != null })}
             {open != null && (
               <ActionTooltip name="Resolve" shortcut={resolveShortcut}>
                 <IconButton size="small" color="success" aria-label="Resolve" onClick={() => void resolve()}>

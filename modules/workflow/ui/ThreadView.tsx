@@ -1,7 +1,7 @@
 "use client";
 
 import { Close, OpenInNew, ViewSidebar } from "@mui/icons-material";
-import { ClickAwayListener, Dialog, IconButton, Paper, Popper, Stack, Tooltip, Typography } from "@mui/material";
+import { Chip, ClickAwayListener, Dialog, IconButton, Paper, Popper, Stack, Tooltip, Typography } from "@mui/material";
 import { observer } from "mobx-react-lite";
 import { useState, type ReactNode } from "react";
 
@@ -9,6 +9,7 @@ import type { WorkflowModule } from "../module";
 import type { Thread } from "../threads";
 import { threadPlace } from "../units";
 import { type MessagePlace, useWorkflowView } from "./context";
+import { useWaitsForSpecOwner, useWorkflowSlots } from "./slots";
 import ThreadPanel from "./ThreadPanel";
 
 /** How an opened thread shows: over the register beside its card, docked at the right edge, or over the whole screen. */
@@ -99,16 +100,23 @@ const ThreadView = observer(function ThreadView({
   /** Closes the thread; closing the docked form also undocks, so the next thread opens beside its card. */
   onClose: () => void;
 }) {
-  const { module } = useWorkflowView();
+  const { module, preview } = useWorkflowView();
+  const slots = useWorkflowSlots();
+  const waitsForSpecOwner = useWaitsForSpecOwner();
   const threads = place == null ? [] : threadsAt(module, register, place);
+  const open = threads.find(({ resolution }) => resolution == null) ?? null;
   const onUnit = place != null && module.unitState(place) != null;
   if (place != null && !onUnit && threads.length === 0) return null;
   const body = (
     <Stack spacing={1} sx={{ p: 1.5, minHeight: 0, height: form === "overlay" ? undefined : "100%", maxHeight: "inherit" }}>
       <Stack direction="row" sx={{ alignItems: "center", gap: 0.5 }}>
-        <Typography variant="subtitle1" sx={{ fontWeight: 700, flexGrow: 1 }}>
-          {title ?? (place == null ? "New thread on the register" : `Thread on ${placeLabel(module, place, threads)}`)}
-        </Typography>
+        <Stack direction="row" sx={{ alignItems: "center", gap: 1, flexGrow: 1, minWidth: 0 }}>
+          <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
+            {title ?? (place == null ? "New thread on the register" : `Thread on ${placeLabel(module, place, threads)}`)}
+          </Typography>
+          {open != null && waitsForSpecOwner(open) && <Chip size="small" color="warning" label="Waits for you" />}
+        </Stack>
+        {open != null && slots.threadActions?.({ threadId: open.id, preview: preview != null })}
         {onGoTo != null ? (
           <Tooltip title="Go to the thread">
             <IconButton size="small" onClick={onGoTo}><OpenInNew fontSize="small" /></IconButton>

@@ -24,7 +24,8 @@ import {
   useMediaQuery,
 } from "@mui/material";
 import { observer } from "mobx-react-lite";
-import { Fragment, type UIEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, type ReactElement, type UIEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 import { ActionTooltip } from "actions/ActionHint";
 import { returnShortcut, signShortcut, registerThreadShortcut, threadShortcut } from "actions/actions";
@@ -43,6 +44,7 @@ import ItemEditor, { type EditorTarget } from "./ItemEditor";
 import { SIGNATURE_STATE_PALETTE, signatureStateOf, registerSignatureState } from "./signatureState";
 import { Slot, useCanSign, useWaitsForSpecOwner, useWorkflowSlots } from "./slots";
 import ThreadCard, { THREAD_GRID, ThreadMarkNote } from "./ThreadCard";
+import { useThreadDock } from "./threadDock";
 import ThreadRow from "./ThreadRow";
 import ThreadView, { THREAD_BUTTON, threadsAt, useThreadForm } from "./ThreadView";
 import UnitFrame, { SignatureLine } from "./UnitFrame";
@@ -582,6 +584,7 @@ const RegisterView = observer(function RegisterView({ register }: { register: st
   const definition = workflow.register(register);
   const summary = module.registerSummary(register);
   const slots = useWorkflowSlots();
+  const dock = useThreadDock();
   const canSign = useCanSign();
   /** Whether the register's work can be changed: it is not a closed stage, not an earlier state of it a preview shows, and no other module locks the project. */
   const editable = summary.open !== false && preview == null && slots.lock == null;
@@ -594,7 +597,8 @@ const RegisterView = observer(function RegisterView({ register }: { register: st
   const removedMarks = (preview?.removed(register) ?? []).map((mark) => ({ mark, tab: tabOf({ kind: mark.unitKind, itemKind: mark.itemKind }) }));
   const firstKind = definition.kinds[0]!.kind;
   const [shownTab, setShownTab] = useState(firstKind);
-  const allUnits = module.registerUnits(register);
+  const alone = slots.shownAlone?.units ?? null;
+  const allUnits = module.registerUnits(register).filter((unit) => alone == null || alone.has(unit.unitId));
   const coverages = allUnits.filter((unit): unit is CoverageState => unit.kind === "coverage");
   const impacts = allUnits.filter((unit): unit is ImpactState => unit.kind === "impact");
   const waitsForSpecOwner = useWaitsForSpecOwner();
@@ -622,8 +626,8 @@ const RegisterView = observer(function RegisterView({ register }: { register: st
   const activeTab = shownTab;
   const kindShown = kindTabs.includes(activeTab);
   const units = allUnits.filter((unit) => tabOf(unit) === activeTab);
-  /** Every unit the register shows, in the order its tabs show them: each kind's items, then its coverages and impacts; only those of the set shown alone, if one is. */
-  const orderedUnits = (): UnitState[] => module.unitsInShownOrder(register);
+  /** Every unit the register shows, in the order its tabs show them: each kind's items, then its coverages and impacts; only those shown alone, if any are. */
+  const orderedUnits = (): UnitState[] => module.unitsInShownOrder(register).filter((unit) => alone == null || alone.has(unit.unitId));
   /** Where the threads open are, as `threadPlace` names it, or null for the box that opens a thread on the register; where the overlay shows; and whether its box takes the focus. */
   const [thread, setThread] = useState<{ place: string | null; anchor: HTMLElement | null; autoFocus: boolean; message?: MessagePlace } | null>(null);
   const [chosenForm, setChosenForm] = useThreadForm();
@@ -1027,6 +1031,8 @@ const RegisterView = observer(function RegisterView({ register }: { register: st
   /** A tab of units, counting them, marked while it holds something signable. */
   const unitsTab = (tab: string, label: string) => {
     const count = allUnits.filter((unit) => tabOf(unit) === tab).length;
+    // While units are shown alone, a tab showing none of them goes, unless it is the one shown.
+    if (alone != null && count === 0 && tab !== activeTab) return null;
     const attention = tabsHoldingSignable.has(tab) ? "holds signable units" : null;
     return (
       <Tab
@@ -1049,6 +1055,15 @@ const RegisterView = observer(function RegisterView({ register }: { register: st
     />
   );
 
+  /**
+   * The open thread: docked, in the page's dock column when it keeps one,
+   * where nothing shows it while another module locks the page, as that
+   * module shows its own thread there; else over the register, or beside it.
+   */
+  const threadShown = (view: ReactElement) => {
+    if (threadForm !== "docked" || dock == null) return view;
+    return slots.lock == null ? createPortal(view, dock) : null;
+  };
   const returnLabel = opener?.place == null ? "Back" : `Back to ${module.unitShownLabel(opener.place.unitId)}`;
 
   return (
@@ -1198,7 +1213,8 @@ const RegisterView = observer(function RegisterView({ register }: { register: st
           {rulesOpen && <RulesDialog register={register} initialKind={kindForRules} onClose={() => setRulesOpen(false)} />}
         </Box>
       </Stack>
-      {thread != null && (
+      {thread != null && threadShown(
+
         <ThreadView
           register={register}
           place={thread.place}

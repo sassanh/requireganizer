@@ -16,6 +16,7 @@ import { replyRulesText } from "./interface/replyRules";
 import { type AgentInterfaceAddition, agentToolChange, agentToolDescriptions, callAgentTool, type AgentWork, type ToolSet } from "./interface/tools";
 import type { Failure } from "./record";
 import {
+  askMessage,
   askText,
   assignmentPrompt,
   coveredText,
@@ -547,9 +548,8 @@ export class DelegationHost {
     if (target != null) this.requireTarget(target, scopeId, register, place);
     this.clearAction({ kind: "send message", scopeId, threadId, to: targetAgent(target) }, confirmed);
     const ask: Ask = { kind: "review", covers, units };
-    const added = text.trim();
     const proposes = covers == null ? reviewProposes(store, register) : reviewProposesAny(this.desk.scope(covers.scopeId).store, covers.registers);
-    const message = `${askText(ask, store.workflow.register(register).label, proposes, covers == null ? null : coveredText(this.desk.scopes(), covers))}${added === "" ? "" : `\n\n${added}`}`;
+    const message = askMessage(askText(ask, store.workflow.register(register).label, proposes, covers == null ? null : coveredText(this.desk.scopes(), covers)), text);
     this.session.change(
       "thread message",
       () => {

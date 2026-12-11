@@ -1,6 +1,7 @@
 "use client";
 
-import { Box, Button, Stack, ToggleButton, ToggleButtonGroup, Typography } from "@mui/material";
+import { SmartToy } from "@mui/icons-material";
+import { Box, Button, Chip, Stack, ToggleButton, ToggleButtonGroup, Tooltip, Typography } from "@mui/material";
 import { observer } from "mobx-react-lite";
 import { useState } from "react";
 
@@ -89,6 +90,24 @@ export function WaitControls({ waiting }: { waiting: WaitingView }) {
       </Typography>
       <WaitActions waiting={waiting} />
     </Stack>
+  );
+}
+
+/**
+ * That a thread waits for an agent, as the thread itself shows it at a
+ * glance: a chip naming the agent that has it, or that none has it, with
+ * since when on hover; then the ways to act on it.
+ */
+export function WaitRow({ waiting }: { waiting: WaitingView }) {
+  const agents = useAgents().view.agents;
+  const label = waiting.holder == null ? "No agent has it" : `${labelOfId(agents, waiting.holder.agentId)} · ${howLongSince(waiting.holder.since).replace(/^for /, "")}`;
+  return (
+    <>
+      <Tooltip title={waitText(waiting, (agentId) => labelOfId(agents, agentId))}>
+        <Chip size="small" icon={<SmartToy />} color={waiting.holder == null ? "warning" : "info"} variant="outlined" label={label} />
+      </Tooltip>
+      <WaitActions waiting={waiting} />
+    </>
   );
 }
 

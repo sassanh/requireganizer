@@ -1,6 +1,6 @@
 "use client";
 
-import { Button, Stack, Typography } from "@mui/material";
+import { Box, Button, Stack, Typography } from "@mui/material";
 import { observer } from "mobx-react-lite";
 import { type ReactNode, useMemo, useState } from "react";
 
@@ -13,10 +13,12 @@ import { howLongAgo } from "lib/elapsed";
 import { type ThreadSendProps, useThreadAllowed, type WorkflowSlots, workflowSlotsContext } from "workflow/ui";
 
 import { choicesFor } from "./choices";
-import { useDelegation } from "./context";
-import { ReviewRequestButton } from "./ReviewRequest";
+import { messageAsks } from "../annotations";
+import AskCard from "./AskCard";
+import { type DelegationPageValue, useDelegation } from "./context";
+import { ReviewMenuButton, ReviewRequestButton } from "./ReviewRequest";
 import SendChoice, { openSendChoice } from "./SendChoice";
-import { WaitControls } from "./ThreadList";
+import { WaitRow } from "./ThreadList";
 import WorkingSign from "./WorkingSign";
 
 /**
@@ -68,14 +70,25 @@ const ThreadReview = observer(function ThreadReview({ place, register }: { place
   const cascade = useCascade(place);
   const review = view.threadReviews[threadKey(place)];
   if (cascade?.parked != null || review == null) return null;
-  if (!review.answered) return <ReviewRequestButton scopeId={place.scopeId} register={register} threadId={place.threadId} of="everything" label="Ask to review" variant="text" />;
+  if (!review.answered) return <ReviewRequestButton scopeId={place.scopeId} register={register} threadId={place.threadId} of="everything" label="Ask to review" />;
   const changed = review.parts.reduce((sum, part) => sum + part.changed, 0);
-  return (
-    <>
-      <ReviewRequestButton scopeId={place.scopeId} register={register} threadId={place.threadId} of="what changed" label="Review what changed" disabled={changed === 0} variant="text" />
-      <ReviewRequestButton scopeId={place.scopeId} register={register} threadId={place.threadId} of="everything" label="Review everything" variant="text" />
-    </>
-  );
+  return <ReviewMenuButton scopeId={place.scopeId} register={register} threadId={place.threadId} changed={changed} />;
+});
+
+/** The module or the product level holding a thread: the one the page shows when it holds it, as a thread opened away from its register can be another's. */
+function scopeOfThread({ scopes, shownScopeId, scopeStore }: Pick<DelegationPageValue, "scopes" | "shownScopeId" | "scopeStore">, threadId: string): string {
+  const holds = (scopeId: string) => scopeStore(scopeId)?.threads.some(({ id }) => id === threadId) === true;
+  return holds(shownScopeId) ? shownScopeId : (scopes.find(({ id }) => holds(id))?.id ?? shownScopeId);
+}
+
+/** Beside an open thread's send button: its Review request, while the spec owner may act on the thread. */
+const ThreadReviewBeside = observer(function ThreadReviewBeside({ threadId }: { threadId: string }) {
+  const delegation = useDelegation();
+  const allowed = useThreadAllowed()(threadId);
+  const scopeId = scopeOfThread(delegation, threadId);
+  const thread = delegation.scopeStore(scopeId)?.threads.find(({ id }) => id === threadId);
+  if (!allowed || thread == null || thread.resolution != null) return null;
+  return <ThreadReview place={{ scopeId, threadId }} register={thread.register} />;
 });
 
 /**
@@ -86,22 +99,22 @@ const ThreadReview = observer(function ThreadReview({ place, register }: { place
  * in it while it has no name.
  */
 const ThreadWaiting = observer(function ThreadWaiting({ threadId }: { threadId: string }) {
-  const { view, shownScopeId, scopeStore } = useDelegation();
+  const delegation = useDelegation();
+  const { view, scopeStore } = delegation;
   const agents = useAgents().view.agents;
-  const allowed = useThreadAllowed()(threadId);
   const [context, setContext] = useState<string | null>(null);
-  const thread = scopeStore(shownScopeId)?.threads.find(({ id }) => id === threadId);
+  const threadScope = scopeOfThread(delegation, threadId);
+  const thread = scopeStore(threadScope)?.threads.find(({ id }) => id === threadId);
   if (thread == null || thread.resolution != null) return null;
-  const waiting = view.waiting.find(({ scopeId, thread: waited }) => scopeId === shownScopeId && waited.id === threadId);
-  const key = threadKey({ scopeId: shownScopeId, threadId });
+  const waiting = view.waiting.find(({ scopeId, thread: waited }) => scopeId === threadScope && waited.id === threadId);
+  const key = threadKey({ scopeId: threadScope, threadId });
   const internal = [...new Set(view.threadAgents[key] ?? [])].flatMap((agentId) => agents.filter((agent) => agent.id === agentId && agent.kind === "internal"));
-  const unnamed = agents.find((agent) => agent.kind === "internal" && agent.name == null && !agent.archived && view.startedIn[agent.id]?.scopeId === shownScopeId && view.startedIn[agent.id]?.threadId === threadId);
+  const unnamed = agents.find((agent) => agent.kind === "internal" && agent.name == null && !agent.archived && view.startedIn[agent.id]?.scopeId === threadScope && view.startedIn[agent.id]?.threadId === threadId);
   return (
-    <Stack spacing={0.5}>
-      {waiting != null && <WaitControls waiting={waiting} />}
-      {(allowed || internal.length > 0) && (
-        <Stack direction="row" sx={{ gap: 0.5, flexWrap: "wrap" }}>
-          {allowed && <ThreadReview place={{ scopeId: shownScopeId, threadId }} register={thread.register} />}
+    <Stack spacing={0.5} sx={{ flexGrow: 1, minWidth: 0 }}>
+      {(waiting != null || internal.length > 0) && (
+        <Stack direction="row" sx={{ alignItems: "center", gap: 1, flexWrap: "wrap" }}>
+          {waiting != null && <WaitRow waiting={waiting} />}
           {internal.map((agent) => (
             <Button key={agent.id} size="small" onClick={() => setContext(agent.id)}>
               Context of “{labelOfId(agents, agent.id)}”
@@ -117,8 +130,9 @@ const ThreadWaiting = observer(function ThreadWaiting({ threadId }: { threadId: 
 
 /** Under a message from the spec owner that set the thread waiting, that it was withdrawn from waiting and when. */
 const MessageNotes = observer(function MessageNotes({ threadId, messageId }: { threadId: string; messageId: string }) {
-  const { view, shownScopeId } = useDelegation();
-  const withdrawn = view.withdrawn.find((note) => note.scopeId === shownScopeId && note.threadId === threadId && note.messageId === messageId);
+  const delegation = useDelegation();
+  const threadScope = scopeOfThread(delegation, threadId);
+  const withdrawn = delegation.view.withdrawn.find((note) => note.scopeId === threadScope && note.threadId === threadId && note.messageId === messageId);
   if (withdrawn == null) return null;
   return (
     <Typography variant="caption" color="text.secondary" sx={{ mt: 0.5 }}>
@@ -135,14 +149,15 @@ const ThreadSend = observer(function ThreadSend({ label, disabled, ...props }: T
   const delegation = useDelegation();
   const allowed = useThreadAllowed();
   const agents = useAgents().view;
-  const store = delegation.scopeStore(delegation.shownScopeId);
+  const scopeId = props.threadId == null ? delegation.shownScopeId : scopeOfThread(delegation, props.threadId);
+  const store = delegation.scopeStore(scopeId);
   if (store == null) return null;
   return (
     <SendChoice
       label={label}
       place={sendPlace(props)}
       disabled={disabled || !allowed(props.threadId)}
-      choices={choicesFor(agents, delegation.view, store, { scopeId: delegation.shownScopeId, register: props.register, threadId: props.threadId })}
+      choices={choicesFor(agents, delegation.view, store, { scopeId, register: props.register, threadId: props.threadId })}
       onSend={(to) => attempt(() => delegation.withAssignment(to, props.send), "The message could not be sent.")}
     />
   );
@@ -212,7 +227,14 @@ export default function DelegationWorkflowSlots({ children }: { children: ReactN
       register: ({ register, preview }) => (preview ? null : <RegisterAsks register={register} />),
       unit: ({ unitId, preview }) => (preview ? null : <WorkingSign place={{ kind: "unit", scopeId: delegation.shownScopeId, unitId }} />),
       thread: ({ threadId, preview }) => (preview ? null : <ThreadWaiting threadId={threadId} />),
+      sendActions: ({ threadId, preview }) => (preview ? null : <ThreadReviewBeside threadId={threadId} />),
       message: ({ threadId, messageId, preview }) => (preview ? null : <MessageNotes threadId={threadId} messageId={messageId} />),
+      messageBody: ({ threadId, messageId }) => {
+        const thread = delegation.scopes.map(({ id }) => delegation.scopeStore(id)?.threads.find(({ id: each }) => each === threadId)).find((found) => found != null);
+        const message = thread?.messages.find(({ id }) => id === messageId);
+        const ask = message == null ? null : messageAsks(message);
+        return thread == null || message == null || ask == null ? null : <AskCard ask={ask} register={thread.register} text={message.text} />;
+      },
       threadWaits,
       agentLabel: labelOf,
       send: {

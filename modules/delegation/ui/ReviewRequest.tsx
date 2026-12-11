@@ -1,7 +1,7 @@
 "use client";
 
-import { RateReview } from "@mui/icons-material";
-import { Alert, Button, Checkbox, FormControlLabel, Link, ListSubheader, MenuItem, Popover, Stack, TextField, Tooltip, Typography } from "@mui/material";
+import { ArrowDropDown, RateReview } from "@mui/icons-material";
+import { Alert, Button, Checkbox, FormControlLabel, Link, ListSubheader, Menu, MenuItem, Popover, Stack, TextField, Tooltip, Typography } from "@mui/material";
 import { observer } from "mobx-react-lite";
 import { type ReactElement, useRef, useState } from "react";
 
@@ -62,7 +62,7 @@ function CoverChoice({
   const store = scopeStore(chosenScope);
   const parts = review.parts.filter(({ scopeId }) => scopeId === chosenScope);
   const stagePart = store == null ? undefined : parts.find(({ register }) => store.workflow.isStage(register));
-  const slots: { key: string; label: string; part: ReviewPartView | undefined; nothing: string }[] = [
+  const slots: { key: string; label: string; part: ReviewPartView | undefined; nothing: string; means?: string }[] = [
     ...(store == null ? [] : store.workflow.registerIds.filter((register) => !store.workflow.isStage(register))).map((register) => ({
       key: register,
       label: store!.workflow.register(register).label,
@@ -71,7 +71,8 @@ function CoverChoice({
     })),
     {
       key: "stage",
-      label: stagePart == null || store == null ? "Earliest stage with work" : store.workflow.register(stagePart.register).label,
+      label: stagePart == null || store == null ? "Current stage" : `Current stage: ${store.workflow.register(stagePart.register).label}`,
+      means: "The earliest stage where this thread has unsigned work.",
       part: stagePart,
       nothing: "Nothing to review: this thread's changes hold nothing in any stage.",
     },
@@ -88,9 +89,12 @@ function CoverChoice({
           ))}
         </TextField>
       </Why>
-      {slots.map(({ key, label, part, nothing }) => {
+      <Typography variant="overline" color="text.secondary" sx={{ lineHeight: 1.5, pt: 0.5 }}>
+        What to review
+      </Typography>
+      {slots.map(({ key, label, part, nothing, means }) => {
         const fixed = part != null && available.length === 1;
-        const why = part == null ? nothing : fixed ? `The only part of ${scopeLabel(chosenScope)} with work to review.` : null;
+        const why = part == null ? nothing : fixed ? `The only part of ${scopeLabel(chosenScope)} with work to review.` : (means ?? null);
         const checked = part != null && chosenRegisters.includes(part.register);
         return (
           <Why key={key} why={why}>
@@ -106,7 +110,7 @@ function CoverChoice({
                   }}
                 />
               }
-              label={part == null ? label : `${label} (${unitCount(part.units)})`}
+              label={`${label} (${unitCount(part?.units ?? 0)})`}
             />
           </Why>
         );
@@ -271,6 +275,44 @@ export function ReviewRequestButton(props: { scopeId: string; register: string; 
         {props.label}
       </Button>
       {anchor != null && <ReviewPanel {...panel} anchor={anchor} onClose={() => setAnchor(null)} />}
+    </>
+  );
+}
+
+/**
+ * The one button a thread with a Review answer asks for a review with: a
+ * menu of a review of what changed, `changed` units, and of everything,
+ * each opening the panel the request is sent from.
+ */
+export function ReviewMenuButton({ scopeId, register, threadId, changed }: { scopeId: string; register: string; threadId: string; changed: number }) {
+  const [menu, setMenu] = useState<HTMLElement | null>(null);
+  const [asked, setAsked] = useState<{ of: ReviewOf; anchor: HTMLElement } | null>(null);
+  const choose = (of: ReviewOf) => {
+    if (menu != null) setAsked({ of, anchor: menu });
+    setMenu(null);
+  };
+  return (
+    <>
+      <Button size="small" variant="outlined" startIcon={<RateReview />} endIcon={<ArrowDropDown />} onClick={(event) => setMenu(event.currentTarget)}>
+        Review
+      </Button>
+      <Menu anchorEl={menu} open={menu != null} onClose={() => setMenu(null)}>
+        <MenuItem disabled={changed === 0} onClick={() => choose("what changed")}>
+          What changed ({changed})
+        </MenuItem>
+        <MenuItem onClick={() => choose("everything")}>Everything</MenuItem>
+      </Menu>
+      {asked != null && (
+        <ReviewPanel
+          scopeId={scopeId}
+          register={register}
+          threadId={threadId}
+          of={asked.of}
+          label={asked.of === "what changed" ? "Review what changed" : "Review everything"}
+          anchor={asked.anchor}
+          onClose={() => setAsked(null)}
+        />
+      )}
     </>
   );
 }
