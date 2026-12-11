@@ -294,15 +294,16 @@ export default observer(function Providers({ children }: { children: React.React
       <agentsContext.Provider value={agentsValue}>
         <delegationContext.Provider value={delegationValue}>
           <cascadesContext.Provider value={cascadesValue}>
-            <DelegationWorkflowSlots>
-              <CascadesWorkflowSlots>
-                <DomainModelWorkflowSlots>
-                  <storeContext.Provider value={shown}>
-                    <PageShell connection={connection}>{children}</PageShell>
-                  </storeContext.Provider>
-                </DomainModelWorkflowSlots>
-              </CascadesWorkflowSlots>
-            </DelegationWorkflowSlots>
+            {/* The shell's theme reaches what the modules' slots show beside the page too, such as going through a cascade. */}
+            <PageShell connection={connection}>
+              <DelegationWorkflowSlots>
+                <CascadesWorkflowSlots>
+                  <DomainModelWorkflowSlots>
+                    <storeContext.Provider value={shown}>{children}</storeContext.Provider>
+                  </DomainModelWorkflowSlots>
+                </CascadesWorkflowSlots>
+              </DelegationWorkflowSlots>
+            </PageShell>
           </cascadesContext.Provider>
         </delegationContext.Provider>
       </agentsContext.Provider>

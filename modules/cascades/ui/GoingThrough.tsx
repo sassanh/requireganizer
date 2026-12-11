@@ -6,13 +6,14 @@ import { createContext, useContext, useEffect, useMemo, useState } from "react";
 
 import { labelOfId } from "agents";
 import { useAgents } from "agents/ui";
+import InModule from "components/InModule";
 import { isEditableTarget } from "hooks/shortcuts";
 import { howLongAgo } from "lib/elapsed";
 import { getUserFacingErrorMessage } from "lib/errors";
 import { requestPlace } from "lib/placeRequests";
 import type { Store } from "store";
 import { authorLabel, parseUnitId, REMOVED_ITEM } from "workflow";
-import { WrittenText } from "workflow/ui";
+import { ItemPreviewProvider, WrittenText } from "workflow/ui";
 
 import type { ThreadPlace } from "../record";
 import type { CascadeReasons, CascadeView, ItemChangesView, NoteView } from "../view";
@@ -235,7 +236,7 @@ export const GoingThroughPanel = observer(function GoingThroughPanel({ place }: 
     if (group == null) return;
     setIndex((Math.min(index, group.unitIds.length - 1) + step + group.unitIds.length) % group.unitIds.length);
   };
-  return (
+  const panel = (
     <Paper elevation={8} sx={{ position: "fixed", left: 16, right: 16, bottom: 16, maxHeight: "45vh", overflowY: "auto", p: 2, zIndex: (theme) => theme.zIndex.drawer + 1 }} aria-label="Going through the cascade">
       <Stack spacing={1.5}>
         <Stack direction="row" sx={{ alignItems: "center", gap: 1, flexWrap: "wrap" }}>
@@ -281,5 +282,11 @@ export const GoingThroughPanel = observer(function GoingThroughPanel({ place }: 
         <ThreadShown work={work} />
       </Stack>
     </Paper>
+  );
+  // The panel shows units and messages away from the register view, so they read their mentions in the thread's module or product level, with previews of their own.
+  return store == null ? panel : (
+    <InModule store={store} scopeId={work.scopeId}>
+      <ItemPreviewProvider>{panel}</ItemPreviewProvider>
+    </InModule>
   );
 });

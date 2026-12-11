@@ -171,6 +171,8 @@ const ThreadView = observer(function ThreadView({
   return (
     <Popper open={anchor != null} anchorEl={anchor} placement={opensAbove ? "top-start" : "bottom-start"} sx={{ zIndex: (theme) => theme.zIndex.modal }}>
       <ClickAwayListener
+        mouseEvent="onMouseDown"
+        touchEvent="onTouchStart"
         onClickAway={(event) => {
           if (event.target instanceof Element && event.target.closest(`[${THREAD_BUTTON}]`) != null) return;
           onClose();
