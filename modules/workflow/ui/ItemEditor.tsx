@@ -208,6 +208,21 @@ const FieldsEditor = observer(function FieldsEditor({
             );
           case "texts":
             return <TextsEditor key={field.name} label={field.label} value={textsValue(value)} onChange={(texts) => set(field.name, texts)} />;
+          case "module": {
+            const modules = module.reader.modules.flatMap(({ id }) => (id == null ? [] : [id]));
+            const offered = field.offered?.(place).values;
+            return (
+              <Select
+                key={field.name}
+                label={field.label}
+                value={textValue(value)}
+                values={modules.filter((id) => offered == null || offered.includes(id))}
+                required={field.required}
+                describe={module.moduleName}
+                onChange={(chosen) => set(field.name, chosen)}
+              />
+            );
+          }
           case "items":
             return (
               <ItemsChoice key={field.name} field={field} register={placement.item.register} value={chosenItems(value)} offered={field.offered?.(place).values ?? null} onChange={(chosen) => set(field.name, chosen)} />

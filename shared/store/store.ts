@@ -4,16 +4,17 @@ import type { Instance } from "mobx-state-tree";
 import { createContext, useContext } from "react";
 
 import { MODEL_EXAMPLES, MODULE_MODEL_REGISTER, PRODUCT_MODEL_REGISTER } from "domain-model";
+import { MODULE_DEPENDENCIES_REGISTER, MODULE_DEPENDENCY_EXAMPLES } from "modules/dependencies";
 import { REQUIREMENTS_ENGINEERING_STAGES } from "requirements-engineering";
 import { TEST_DESIGN_STAGES } from "test-design";
 import { Workflow, workflowModuleModel } from "workflow";
 
 import { KIND_EXAMPLES } from "./examples";
 
-/** The workflow every module of a project follows: its own domain model beside the chain, then its chain of stages. */
+/** The workflow every module of a project follows: its own domain model and its module dependencies beside the chain, then its chain of stages. */
 export const WORKFLOW = new Workflow({
-  registers: [MODULE_MODEL_REGISTER, ...REQUIREMENTS_ENGINEERING_STAGES, ...TEST_DESIGN_STAGES],
-  examples: { ...KIND_EXAMPLES, ...MODEL_EXAMPLES },
+  registers: [MODULE_MODEL_REGISTER, MODULE_DEPENDENCIES_REGISTER, ...REQUIREMENTS_ENGINEERING_STAGES, ...TEST_DESIGN_STAGES],
+  examples: { ...KIND_EXAMPLES, ...MODEL_EXAMPLES, ...MODULE_DEPENDENCY_EXAMPLES },
 });
 
 /**

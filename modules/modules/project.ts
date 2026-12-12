@@ -4,6 +4,7 @@ import { type ModuleContent, type ProjectState, sharedWith } from "storage";
 import { PRODUCT_LEVEL_WORKFLOW, type Store, storeModelOf, WORKFLOW } from "store";
 import { type ProjectScope, type ScopeProject, ScopeLevel, scopeProject, type ThreadWorkRules, viewsOf } from "workflow";
 
+import { PROJECT_MODULE_DEPENDENCIES } from "./dependencies";
 import { isOpenable, PRODUCT_LEVEL_ID, PRODUCT_LEVEL_LINKED_NAME, scopeDisplayName } from "./productLevel";
 import { assertModuleNameAvailable, LEGACY_MODULE_ID, listedModules, normalizeModuleName, visibleModules, visibleModuleWithId } from "./registry";
 
@@ -67,6 +68,7 @@ const ProjectModel = types
           if (threadRules === undefined) threadRules = getEnv<ProjectEnvironment>(self).threadRules?.(self as unknown as ProjectStore) ?? null;
           return threadRules;
         },
+        moduleDependencies: () => PROJECT_MODULE_DEPENDENCIES,
       },
       viewsOf(self),
     );

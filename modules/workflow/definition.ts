@@ -37,6 +37,12 @@ export interface ModuleReader {
    * project without modules.
    */
   readonly productLevel: ModuleReader | null;
+  /** The id its project holds it under; null while it takes part in no project. */
+  readonly id: string | null;
+  /** The modules taking part in its project, itself among them when it is one, in the order the page lists them, each read the same way. */
+  readonly modules: readonly ModuleReader[];
+  /** Whether its items may depend on the items of `module`, another module of its project, as the module dependencies of the project say. */
+  dependsOn(module: ModuleReader): boolean;
 }
 
 /** Where a field sits in an item being written, for a rule that narrows the values it offers. */
@@ -127,6 +133,13 @@ export interface ItemsFieldDefinition extends FieldBase {
   offered?: (place: FieldPlace) => Offer;
 }
 
+/** One module of the project, by its id, shown by its current name. */
+export interface ModuleFieldDefinition extends FieldBase {
+  type: "module";
+  /** The modules it offers where it sits, by id, when they depend on the rest of the item; every module of the project when left out. */
+  offered?: (place: FieldPlace) => Offer;
+}
+
 /** One record with fields of its own, or none. */
 export interface RecordFieldDefinition extends FieldBase {
   type: "record";
@@ -160,6 +173,7 @@ export type FieldDefinition =
   | FlagFieldDefinition
   | TextsFieldDefinition
   | ItemsFieldDefinition
+  | ModuleFieldDefinition
   | RecordFieldDefinition
   | OneOfFieldDefinition
   | RecordsFieldDefinition;
@@ -275,7 +289,7 @@ export function mapNamingValues<Named>(fields: readonly FieldDefinition[], conte
 
 /** An item's content as it is shown: each field's value, and the module it reads other items from. */
 export interface ShownParts {
-  /** A text or choice field's value, or "" when it has none. */
+  /** A text or choice field's value, a module field's module by its current name, or "" when it has none. */
   text(field: string): string;
   /** The names of the items an items field chooses. */
   names(field: string): string[];
@@ -377,8 +391,8 @@ export enum DependencyScope {
   /** The depending item's own scope. */
   OwnScope = "own scope",
   ProductLevel = "product level",
-  /** Another module: a scope that is neither. */
-  AnotherModule = "another module",
+  /** A module that a module dependency of the depending item's own module names: a scope that is neither. */
+  ModuleItDependsOn = "module it depends on",
 }
 
 /** Which registers hold an item that a dependency names. */
@@ -430,7 +444,7 @@ export const STAGE_REGISTER_KIND: StageRegisterKind = {
   dependencies: [
     { registers: DependableRegisters.NotStages, scopes: [DependencyScope.OwnScope, DependencyScope.ProductLevel] },
     { registers: DependableRegisters.OwnRegister, scopes: [DependencyScope.OwnScope] },
-    { registers: DependableRegisters.OwnStageOrOneItBuildsOn, scopes: [DependencyScope.AnotherModule, DependencyScope.ProductLevel] },
+    { registers: DependableRegisters.OwnStageOrOneItBuildsOn, scopes: [DependencyScope.ModuleItDependsOn, DependencyScope.ProductLevel] },
   ],
 };
 
@@ -473,7 +487,7 @@ export function isStageDefinition(register: RegisterDefinition): register is Sta
 const SCOPE_WORDS: Record<DependencyScope, string> = {
   [DependencyScope.OwnScope]: "its own scope",
   [DependencyScope.ProductLevel]: "the product level",
-  [DependencyScope.AnotherModule]: "another module",
+  [DependencyScope.ModuleItDependsOn]: "a module its own module depends on",
 };
 
 /** A list of words joined as a sentence lists them: "a", "a or b", "a, b or c". */
@@ -499,6 +513,7 @@ function dependencyLimit(name: string, places: readonly DependencyPlace<Dependab
         return `its own ${name} or a stage it builds on, directly or through other stages`;
     }
   };
+  if (places.length === 0) return `an item of a ${name} depends on no item`;
   const clauses = places.map(({ registers, scopes }) => `${registersWords(registers)}, of ${listed(scopes.map((scope) => SCOPE_WORDS[scope]), ", ", " or ")}`);
   return `an item of a ${name} may depend only on an item of ${listed(clauses, "; ", "; or ")}`;
 }
@@ -692,7 +707,8 @@ export class Workflow {
    * source of both the check of a dependency and the rule that states it.
    * Each scope a place names holds when the target's scope is: `scope`
    * itself for the own scope; the product level of `scope`'s project for
-   * the product level; any other scope for another module.
+   * the product level; another module that `scope` depends on for a module
+   * it depends on.
    */
   mayDependOn(register: string, scope: ModuleReader, target: DependencyTarget): boolean {
     const own = this.register(register);
@@ -702,8 +718,8 @@ export class Workflow {
           return target.scope === scope;
         case DependencyScope.ProductLevel:
           return target.scope === scope.productLevel;
-        case DependencyScope.AnotherModule:
-          return target.scope !== scope && target.scope !== scope.productLevel;
+        case DependencyScope.ModuleItDependsOn:
+          return target.scope !== scope && target.scope !== scope.productLevel && scope.dependsOn(target.scope);
       }
     };
     return own.registerKind.dependencies.some(({ registers, scopes }) => scopes.some(holds) && this.registersInclude(registers, own, target.register));

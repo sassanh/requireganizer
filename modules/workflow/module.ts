@@ -259,6 +259,24 @@ export interface ScopeProject {
   readonly inPreview: boolean;
   /** What another module decides of threads in place of parts of the stage rule; null for a project that follows the stage rule alone. */
   readonly threadRules: ThreadWorkRules | null;
+  /** Which modules each module depends on, as another module decides it. */
+  readonly moduleDependencies: ModuleDependencies;
+}
+
+/**
+ * Which modules each module of a project depends on, as another module
+ * decides it from items it keeps: a module's items depend on another
+ * module's items only through the item by which their own module depends on
+ * that module, and count as depending on that item too.
+ */
+export interface ModuleDependencies {
+  /**
+   * The item of the module `from` by which it depends on the module its
+   * project holds under `onId`, and whether it is removed: one that is not
+   * removed when it has one, else a removed one it still stores; null for
+   * none.
+   */
+  itemOf(from: Scope, onId: string): { id: string; removed: boolean } | null;
 }
 
 /**
@@ -297,10 +315,11 @@ export interface ScopeProjectSource {
   heldScopes: () => readonly Scope[];
   inPreview: () => boolean;
   threadRules: () => ThreadWorkRules | null;
+  moduleDependencies: () => ModuleDependencies;
 }
 
 /** The project holding `scopes`, each stored item of them found by one index of the whole project, cached as long as `views` live. */
-export function scopeProject({ scopes, scopeIdOf, displayNameOf, heldScopes, inPreview, threadRules }: ScopeProjectSource, views: OwnedViews): ScopeProject {
+export function scopeProject({ scopes, scopeIdOf, displayNameOf, heldScopes, inPreview, threadRules, moduleDependencies }: ScopeProjectSource, views: OwnedViews): ScopeProject {
   const index = views.cachedView(() => new Map(scopes().flatMap((module) => [...module.scope.storedIndex.keys()].map((id): [string, ProjectScope] => [id, module]))));
   return {
     get scopes() {
@@ -317,6 +336,9 @@ export function scopeProject({ scopes, scopeIdOf, displayNameOf, heldScopes, inP
     },
     get threadRules() {
       return threadRules();
+    },
+    get moduleDependencies() {
+      return moduleDependencies();
     },
   };
 }
@@ -655,7 +677,8 @@ function normalizedRecord(fields: readonly FieldDefinition[], content: RecordCon
           const text = keptMentions(textValue(value).trim());
           return [field.name, text === "" ? null : text];
         }
-        case "choice": {
+        case "choice":
+        case "module": {
           const text = textValue(value).trim();
           return [field.name, text === "" ? null : text];
         }
@@ -710,6 +733,7 @@ export function workflowModuleModel(workflow: Workflow) {
                     heldScopes: () => live.heldScopes.map((scope) => (Object.is(scope, self) ? copy : scope)),
                     inPreview: () => live.inPreview,
                     threadRules: () => live.threadRules,
+                    moduleDependencies: () => live.moduleDependencies,
                   },
                   trialViews,
                 ),
@@ -874,19 +898,42 @@ export function workflowModuleModel(workflow: Workflow) {
       }
 
       /**
+       * The item of this module by which it depends on another module, for
+       * each module other than this one that holds one of `ids`, as the
+       * project's module dependencies give it.
+       */
+      function moduleDependencyItemsFor(ids: readonly string[]): string[] {
+        const live = project();
+        if (live == null) return [];
+        return [
+          ...new Set(
+            ids.flatMap((id) => {
+              const holder = live.scopeOf(id);
+              if (holder == null || holder.level !== ScopeLevel.Module || Object.is(holder.scope, self)) return [];
+              const item = live.moduleDependencies.itemOf(thisScope, holder.id);
+              return item == null ? [] : [item.id];
+            }),
+          ),
+        ];
+      }
+
+      /**
        * The items an item counts as depending on without listing them: those
        * of its own register its fields choose, the items of single kinds it
-       * depends on, and every item its text marks as mentioned.
+       * depends on, every item its text marks as mentioned, and, for each of
+       * these and of the items it lists, `listed`, that another module holds,
+       * the item by which this module depends on that module.
        */
-      function derivedDependenciesOf(kind: string, content: ItemContent, register: string, itemId: string | null): string[] {
+      function derivedDependenciesOf(kind: string, content: ItemContent, register: string, itemId: string | null, listed: readonly string[] = []): string[] {
         const single = singleItemsOf(workflow.kind(kind).dependsOnSingle ?? [], [register]);
-        return [...new Set([...workflow.chosenDependencies(kind, content, reader), ...single, ...workflow.mentionedItems(kind, content)])].filter((id) => id !== itemId);
+        const own = [...workflow.chosenDependencies(kind, content, reader), ...single, ...workflow.mentionedItems(kind, content)];
+        return [...new Set([...own, ...moduleDependencyItemsFor([...own, ...listed])])].filter((id) => id !== itemId);
       }
 
       /** Every item an item depends on: those it counts as depending on, then those it lists, each once. */
       function dependenciesOf(item: Item): string[] {
         const register = storedIndex().get(item.id)?.register;
-        const derived = register == null ? [] : derivedDependenciesOf(item.kind, item.content, register, item.id);
+        const derived = register == null ? [] : derivedDependenciesOf(item.kind, item.content, register, item.id, item.dependencies);
         return [...new Set([...derived, ...item.dependencies])];
       }
 
@@ -898,7 +945,7 @@ export function workflowModuleModel(workflow: Workflow) {
           references,
           countedReferences: derivedReferencesOf(kind, version.content).filter((id) => !references.includes(id)),
           dependencies,
-          countedDependencies: derivedDependenciesOf(kind, version.content, workflow.registerOfKind(kind), itemId).filter((id) => !dependencies.includes(id)),
+          countedDependencies: derivedDependenciesOf(kind, version.content, workflow.registerOfKind(kind), itemId, dependencies).filter((id) => !dependencies.includes(id)),
         };
       }
 
@@ -1285,6 +1332,19 @@ export function workflowModuleModel(workflow: Workflow) {
         get productLevel() {
           return project()?.scopes.find(({ level }) => level === ScopeLevel.Product)?.scope.reader ?? null;
         },
+        get id() {
+          return ownId();
+        },
+        get modules() {
+          return (project()?.scopes ?? []).filter(({ level }) => level === ScopeLevel.Module).map(({ scope }) => scope.reader);
+        },
+        dependsOn: (module) => {
+          const live = project();
+          const on = live?.scopes.find(({ scope, level }) => level === ScopeLevel.Module && Object.is(scope.reader, module)) ?? null;
+          if (live == null || on == null || Object.is(on.scope, self)) return false;
+          const item = live.moduleDependencies.itemOf(thisScope, on.id);
+          return item != null && !item.removed;
+        },
       };
 
       function readItem(item: Item): ReadItem {
@@ -1313,13 +1373,19 @@ export function workflowModuleModel(workflow: Workflow) {
         return linked.scope.codeOf(id) ?? REMOVED_ITEM;
       }
 
+      /** A module of the project by its current name, archived ones included, from its id; "" for none, and the id itself for one the project does not hold. */
+      function moduleName(id: string): string {
+        if (id === "") return "";
+        return project()?.displayNameOf(id) ?? id;
+      }
+
       function shownParts(kind: string, content: ItemContent): ShownParts {
         const definition = workflow.kind(kind);
         const field = (name: string) => definition.fields.find((candidate) => candidate.name === name);
         return {
           content,
           module: reader,
-          text: (name) => textValue(content[name]),
+          text: (name) => (field(name)?.type === "module" ? moduleName(textValue(content[name])) : textValue(content[name])),
           names: (name) => chosenItems(content[name]).map((id) => chosenName(field(name), id)),
         };
       }
@@ -1401,6 +1467,7 @@ export function workflowModuleModel(workflow: Workflow) {
         /** Every item an item links to now, referencing or depending on it: those a change may keep, whether still there or gone. */
         heldLinks: (item: Item): ReadonlySet<string> => new Set([...referencesOf(item), ...dependenciesOf(item)]),
         derivedDependenciesOf,
+        moduleName,
         linksOfVersion,
         /** The module as a kind's rules and displays read it. */
         get reader(): ModuleReader {
@@ -1942,7 +2009,7 @@ export function workflowModuleModel(workflow: Workflow) {
             for (const value of chosen) {
               // A choice of an item since gone that the item held before stays; every other choice is one the offer gives.
               if (offer.values.includes(value) || (heldBefore(id).has(value) && self.findLinked(value) == null)) continue;
-              const shown = field.type === "items" ? self.linkName(value) : `"${value}"`;
+              const shown = field.type === "items" ? self.linkName(value) : field.type === "module" ? `"${self.moduleName(value)}"` : `"${value}"`;
               problems.push(`${name}${placeLabel(placed.path)}: ${field.label} cannot be ${shown}: ${offer.rule}`);
             }
           }
@@ -2100,6 +2167,16 @@ export function workflowModuleModel(workflow: Workflow) {
               if (value != null && (!Array.isArray(value) || records.length !== value.length)) problems.push(`${label} must be a list of objects, one per ${field.entry}.`);
               else if (field.required && records.length === 0) problems.push(`${name} is missing ${field.label}: give at least one ${field.entry}.`);
               else records.forEach((record, index) => problems.push(...shapeProblems(field.fields, record, `${name}, ${field.entry} ${index + 1}`, `a ${field.entry}`)));
+              break;
+            }
+            case "module": {
+              const modules = self.project?.scopes.filter(({ level }) => level === ScopeLevel.Module) ?? [];
+              if (value != null && typeof value !== "string") problems.push(`${label} must be the id of a module.`);
+              else if (textValue(value).trim().length === 0) {
+                if (field.required) problems.push(`${name} is missing ${field.label}: give the id of a module.`);
+              } else if (!modules.some(({ id }) => id === textValue(value).trim())) {
+                problems.push(`${label} must be the id of a module of the product: ${modules.map(({ id, name: moduleName }) => `${id} (${moduleName})`).join(", ")}.`);
+              }
               break;
             }
             case "text":

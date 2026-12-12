@@ -40,7 +40,9 @@ Removing an item and moving it to another scope are changes like any other. A re
 
 ## Dependencies
 
-An item of a stage may depend on an item of a register of another kind, of its own module or the product level; of its own stage; or of another module or the product level, in its stage or one it builds on, directly or through other stages. An entry of a domain model may depend only on entries of its own model and of the product-wide model.
+An item of a stage may depend on an item of a register of another kind, of its own module or the product level; of its own stage; or of a module its own module depends on or the product level, in its stage or one it builds on, directly or through other stages. An entry of a domain model may depend only on entries of its own model and of the product-wide model.
+
+A module depends on another module through a module dependency, an item of its own that names that module; Modules gives the engine these through `ScopeProject.moduleDependencies`. A module dependency that is removed lets no new dependency through. An item that depends on an item of another module also counts as depending on its module's module dependency naming that module, so it goes out of date while that module dependency is changed, removed or not approved.
 
 ## Out of date
 

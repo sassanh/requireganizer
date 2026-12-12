@@ -50,8 +50,14 @@ function LinkDiff({ label, before, after }: { label: string; before: readonly st
   );
 }
 
-/** A structured field's value as lines of text, each chosen item by name, so that two versions diff word by word. */
-function fieldText(field: FieldDefinition, value: FieldValue, name: (id: string) => string, indent = ""): string {
+/** How a field's value names what it chooses: an item, or a module, by its id. */
+interface ChosenNames {
+  item: (id: string) => string;
+  module: (id: string) => string;
+}
+
+/** A structured field's value as lines of text, each chosen item and module by name, so that two versions diff word by word. */
+function fieldText(field: FieldDefinition, value: FieldValue, name: ChosenNames, indent = ""): string {
   const fieldsText = (fields: readonly FieldDefinition[], record: Record<string, FieldValue>, inner: string) =>
     fields
       .filter((nested) => {
@@ -62,7 +68,9 @@ function fieldText(field: FieldDefinition, value: FieldValue, name: (id: string)
       .join("\n");
   switch (field.type) {
     case "items":
-      return chosenItems(value).map(name).join(", ");
+      return chosenItems(value).map(name.item).join(", ");
+    case "module":
+      return name.module(textValue(value));
     case "texts":
       return textsValue(value).join(", ");
     case "flag":
@@ -88,7 +96,8 @@ function fieldText(field: FieldDefinition, value: FieldValue, name: (id: string)
 /** How a version differs from an earlier one, by default the one its last signature covers: its scope, field by field, link by link, and whether it is removed. */
 export default function VersionDiff({ kind, signed, current, caption = "Since the last signature" }: { kind: string; signed: ItemVersion; current: ItemVersion; caption?: string }) {
   const { workflow, module } = useWorkflowView();
-  const name = useItemName();
+  const itemName = useItemName();
+  const name: ChosenNames = { item: itemName, module: module.moduleName };
   const scopeName = (id: string | null): string => (id == null ? null : module.project?.displayNameOf(id)) ?? "a scope no longer in the project";
   const changed = workflow
     .kind(kind)
