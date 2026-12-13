@@ -115,12 +115,17 @@ function checkItem(workflow: Workflow, register: string, value: unknown, label: 
   readFlag(item.removed, `${label} removed`);
 }
 
+/** The annotations another module keeps with a thread message or a thread, each under its own key, checked as given. */
+function checkAnnotations(record: Record<string, unknown>, label: string): void {
+  if (Object.hasOwn(record, "annotations") && !isRecord(record.annotations)) {
+    throw new InvalidJsonError(`${label} annotations must be an object.`);
+  }
+}
+
 function checkMessage(value: unknown, label: string): void {
   const message = exactRecord(value, label, ["id", "author", "text", "at"], ["withChanges", "annotations"]);
   readText(message.id, `${label} id`);
-  if (Object.hasOwn(message, "annotations") && !isRecord(message.annotations)) {
-    throw new InvalidJsonError(`${label} annotations must be an object.`);
-  }
+  checkAnnotations(message, label);
   checkAuthor(message.author, `${label} author`);
   readText(message.text, `${label} text`);
   checkTime(message.at, `${label} time`);
@@ -130,8 +135,9 @@ function checkMessage(value: unknown, label: string): void {
 }
 
 function checkThread(workflow: Workflow, value: unknown, label: string): void {
-  const thread = exactRecord(value, label, ["id", "unitId", "register", "removedUnit", "messages", "resolution"]);
+  const thread = exactRecord(value, label, ["id", "unitId", "register", "removedUnit", "messages", "resolution"], ["annotations"]);
   readText(thread.id, `${label} id`);
+  checkAnnotations(thread, label);
   if (thread.unitId !== null) readText(thread.unitId, `${label} unit id`);
   if (!workflow.isRegister(thread.register)) throw new InvalidJsonError(`${label} is in ${JSON.stringify(thread.register)}, which is no register.`);
   if (thread.removedUnit !== null && thread.unitId === null) throw new InvalidJsonError(`${label} is on its register, so it has no removed unit.`);
