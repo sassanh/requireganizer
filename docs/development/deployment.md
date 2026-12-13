@@ -44,10 +44,12 @@ The quality workflow builds the docs through `pnpm run check`, but it does not p
 
 Each signed-in spec owner gets a project of their own, kept in a Durable Object of their own: its identity, its record and a row for each content-addressed piece. Opening the address again as the same person returns to the same project.
 
+The same host serves the project to a coding agent over MCP at `https://<host>/mcp`, using the Streamable HTTP transport. A tool call reaches the same project the page shows, and the page hears of the change through its own link. The endpoint sits behind the same Access application as the page, so it serves the same spec owner's project: give the connector the endpoint's full URL, such as `https://requireganizer.sassanh.com/mcp`, and let it sign in through Access.
+
 Points that decide whether it opens:
 
 - The Worker answers on its custom domain, `requireganizer.sassanh.com`, attached to it in the Cloudflare dashboard, with `workers_dev` off in `wrangler.jsonc` so no other address reaches it.
-- The Access application covers the whole hostname, `/connect` included.
+- The Access application covers the whole hostname, `/connect` and `/mcp` included.
 - Only the emails the Access policy admits reach the deployment, and each of them starts with an empty project.
 
 The Worker reads the identity Access puts on a request and never checks the assertion's signature: it trusts that nothing but Access reaches it. The first two points are what makes that true.

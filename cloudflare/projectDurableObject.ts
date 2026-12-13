@@ -2,6 +2,8 @@ import type { DurableObjectState } from "@cloudflare/workers-types/index";
 
 import { hostedSessions } from "agents/internal/hostedSessions";
 import { hostedTemplates } from "agents/internal/hostedTemplates";
+import { HostedMcp } from "cloudflare/hostedMcp";
+import { MCP_PATH } from "cloudflare/mcpPath";
 import { SettingsStore } from "cloudflare/settingsStore";
 import { socketPair, upgraded } from "cloudflare/socketPair";
 import { LINK_CLOSE_CODES, LINK_PATH, PROTOCOL_VERSION, serveHostLink, type LinkTransport } from "connection";
@@ -9,15 +11,17 @@ import { ProjectHost } from "project-host";
 import { ProjectSession } from "project-session";
 import { SqlPersistenceAdapter } from "storage/persistence/sqlAdapter";
 
+import packageJson from "../package.json";
+
 /** The close code for a connection that fails after the page reached the host. */
 const INTERNAL_ERROR = 1011;
 
 /**
  * One project's authority in a Durable Object, which keeps it in the object's
- * own storage. The Worker serves the page and passes this object the link's
- * upgrade requests; the page then speaks the protocol it speaks to a project
- * server on a computer, so it runs the same way wherever its host is. Each
- * signed-in spec owner has an object of their own, holding one project.
+ * own storage. The Worker passes this object the page's link and the coding
+ * agents' MCP requests; the page then speaks the protocol it speaks to a
+ * project server on a computer, so it runs the same way wherever its host is.
+ * Each signed-in spec owner has an object of their own, holding one project.
  *
  * The object's storage, the spec owner's agent templates and the agent sessions
  * are read before the first request reaches the object. The project itself
@@ -31,6 +35,8 @@ export class ProjectDurableObject {
   private readonly ctx: DurableObjectState;
   /** The project's host, ready once its storage, the spec owner's templates and the agent sessions are read. */
   private readonly host: Promise<ProjectHost>;
+  /** The project served to coding agents over MCP, made once the host is ready. */
+  private hostedMcp: HostedMcp | null = null;
 
   constructor(ctx: DurableObjectState) {
     this.ctx = ctx;
@@ -47,7 +53,11 @@ export class ProjectDurableObject {
   async fetch(request: Request): Promise<Response> {
     const host = await this.host;
     const url = new URL(request.url);
-    if (url.pathname !== LINK_PATH) return new Response("This object serves the project link only.", { status: 404 });
+    if (url.pathname === MCP_PATH) {
+      this.hostedMcp ??= new HostedMcp(host, packageJson.version);
+      return this.hostedMcp.handle(request);
+    }
+    if (url.pathname !== LINK_PATH) return new Response("This object serves the project link and MCP only.", { status: 404 });
     if ((request.headers.get("upgrade") ?? "").toLowerCase() !== "websocket") {
       return new Response("The project link takes a WebSocket.", { status: 426 });
     }

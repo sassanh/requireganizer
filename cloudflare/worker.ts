@@ -1,3 +1,4 @@
+import { MCP_PATH } from "cloudflare/mcpPath";
 import { LINK_PATH } from "connection";
 
 /**
@@ -89,10 +90,10 @@ const hostedProject = {
     const url = new URL(request.url);
     const identity = identityOf(request.headers.get(IDENTITY_HEADER)) ?? developmentIdentity(env);
     if (identity == null) return unauthorized();
-    if (url.pathname === LINK_PATH) {
+    if (url.pathname === LINK_PATH || url.pathname === MCP_PATH) {
       // Another site's page never reaches the project, even carrying the sign-in.
       const origin = request.headers.get("origin");
-      if (origin != null && origin !== url.origin) return refusedRequest();
+      if (url.pathname === LINK_PATH && origin != null && origin !== url.origin) return refusedRequest();
       const project = env.PROJECT.get(env.PROJECT.idFromName(await objectNameOf(identity)));
       return project.fetch(request);
     }
