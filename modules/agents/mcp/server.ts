@@ -1,11 +1,14 @@
-import { createHash } from "node:crypto";
-import { hostname } from "node:os";
-
 // The low-level server: the tool list and its schemas come from the project
 // host and change with the project, which the high-level one does not serve.
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
-import { CallToolRequestSchema, ListToolsRequestSchema, type Request } from "@modelcontextprotocol/sdk/types.js";
+import {
+  CallToolRequestSchema,
+  type Implementation,
+  ListToolsRequestSchema,
+  type Request,
+} from "@modelcontextprotocol/sdk/types.js";
+import type { jsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/types.js";
 
 import type { AgentsClient } from "../client";
 import type { AgentToolDescription } from "../interface";
@@ -89,29 +92,6 @@ function instructionsFor(url: string | null, instructions: string): string {
   return `${instructions}${where}`;
 }
 
-/**
- * What the coding tool this process serves tells of the coding agent: the
- * session it serves, as the hash the project keeps and as the id this
- * computer keeps apart from the project, and the tool, the computer and
- * whether the tool takes messages into its session.
- */
-function registrationOf(server: Server<Request, ChannelNotification>): Registration {
-  const client = server.getClientVersion();
-  const session = process.env.CLAUDE_CODE_SESSION_ID;
-  return {
-    session: session == null || session.length === 0 ? null : createHash("sha256").update(session).digest("hex"),
-    sessionId: session == null || session.length === 0 ? null : session,
-    details: {
-      tool: client?.name ?? null,
-      toolVersion: client?.version ?? null,
-      host: hostname(),
-      sessionless: session == null || session.length === 0,
-      // Claude Code lets the project send a message into a session through its channels.
-      reachable: client?.name === "claude-code",
-    },
-  };
-}
-
 export interface McpService {
   /** Stop answering, and stop serving the project if this process serves it; pending writes are issued first. */
   close(): Promise<void>;
@@ -127,25 +107,36 @@ export interface McpHostLink {
 
 /**
  * Serve one project to a coding agent over MCP on `transport`, such as
- * standard input and output. The tools are the project host's agent tools,
- * reached through `link`.
+ * standard input and output or a stream of a hosted runtime. The tools are the
+ * project host's agent tools, reached through `link`.
  */
 export async function serveMcp(options: {
   link: McpHostLink;
   client: McpProjectClient;
   version: string;
   transport: Transport;
+  /** What the coding agent is registered as when its connection opens, as its coding tool tells. */
+  registration: (client: Implementation | undefined) => Registration;
+  /** Where a line meant for the person goes; standard error unless given. */
+  report?: (line: string) => void;
+  /**
+   * The validator the server checks elicitation answers with. A runtime that
+   * forbids compiling code passes the SDK's validator for it, since the SDK's
+   * default compiles schemas as it runs.
+   */
+  jsonSchemaValidator?: jsonSchemaValidator;
   /** How often a call still running tells the client so; ten seconds unless given. */
   progressIntervalMs?: number;
   /** How long a call waits for the project's host; fifteen seconds unless given. */
   hostWaitMs?: number;
 }): Promise<McpService> {
-  const { link, client } = options;
+  const { link, client, registration } = options;
+  const report = options.report ?? ((line: string) => console.error(line));
   const disconnect = client.open();
   const instructions = await reachHost(client, ADDRESS_WAIT_MS)
     .then(() => client.agents.agentInstructions())
     .catch((error: unknown) => {
-      process.stderr.write(`${messageOf(error)}\n`);
+      report(messageOf(error));
       return NAME_YOURSELF_TEXT;
     });
 
@@ -154,6 +145,7 @@ export async function serveMcp(options: {
     {
       capabilities: { tools: { listChanged: true }, experimental: { "claude/channel": {} } },
       instructions: instructionsFor(link.url(), instructions),
+      ...(options.jsonSchemaValidator == null ? {} : { jsonSchemaValidator: options.jsonSchemaValidator }),
     },
   );
 
@@ -222,7 +214,10 @@ export async function serveMcp(options: {
   const stopNotices = client.agents.subscribeNotices(tell);
   server.oninitialized = () => {
     // This process is one coding agent: it registers with each connection it makes, as its coding tool tells.
-    client.agents.actAsCodingAgent(registrationOf(server), client.getConnectionStatus().state === "open");
+    client.agents.actAsCodingAgent(
+      registration(server.getClientVersion()),
+      client.getConnectionStatus().state === "open",
+    );
     initialized = true;
     for (const notice of unheard.splice(0)) tell(notice);
   };

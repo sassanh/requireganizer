@@ -7,6 +7,7 @@ import { parseArgs } from "node:util";
 
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 
+import { claudeCodeRegistration } from "agents/internal/claudeCodeRegistration";
 import { serveMcp } from "agents/mcp/server";
 import { ProjectClient } from "project-client";
 
@@ -122,6 +123,8 @@ async function main(): Promise<void> {
       client: new ProjectClient(link.connect),
       version: packageJson.version,
       transport: new StdioServerTransport(),
+      registration: claudeCodeRegistration,
+      report: (line) => process.stderr.write(`${line}\n`),
     });
     // The agent ends the session by closing standard input.
     const stop = () => void service.close().then(() => process.exit(0));

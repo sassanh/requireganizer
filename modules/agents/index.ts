@@ -1,8 +1,9 @@
 // The Agents module: the internal agents Requireganizer runs and the coding
 // agents that connect over MCP, each known by a name of its own until it is
 // archived, and the agent interface every agent reaches the project's work
-// through. The MCP transport and the file of templates, which need Node,
-// are imported from "agents/mcp/server" and "agents/internal/fileTemplates"
+// through. The file of templates and the registration of a Claude Code
+// connection, which need Node, are imported from
+// "agents/internal/fileTemplates" and "agents/internal/claudeCodeRegistration"
 // by server entry points only.
 export { type ActionGate, AgentsClient, type AgentsRequest } from "./client";
 export { type AgentsHostApi, type AgentsHostEvent, AgentsHost, type AgentsSession, type ArchiveGuard } from "./host";
