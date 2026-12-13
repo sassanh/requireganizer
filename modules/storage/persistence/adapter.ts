@@ -1,5 +1,5 @@
 import type { ProjectIdentity, ProjectMeta } from "lib/projectStorage";
-import type { Address, OutsideChange, ProjectRecord, ProjectState } from "storage";
+import type { Address, BesideProjectKey, OutsideChange, ProjectRecord, ProjectState } from "storage";
 
 
 /**
@@ -78,6 +78,16 @@ export interface ProjectPersistence {
 export interface RecordPersistence {
   /** The project's stored record; null when it has none. Rejects when it cannot be read. */
   load(projectId: string): Promise<ProjectRecord | null>;
+  /**
+   * Store one value the record keeps beside the project without writing the
+   * project itself, for a storage that keeps each beside value whole in a row
+   * of its own: keeping one then writes no snapshot of the project. Such a
+   * storage stores the value before this returns, so a caller that answers a
+   * request after keeping it cannot lose it, and throws when it cannot store
+   * it. A storage that does not keep beside values on their own has none of
+   * this; its beside values go with the next project write.
+   */
+  writeBeside?(projectId: string, name: BesideProjectKey, value: unknown): void;
   /** The address of every piece stored for the project. */
   pieceAddresses(projectId: string): Promise<Address[]>;
   /** One stored piece's bytes; null when it is not stored. */

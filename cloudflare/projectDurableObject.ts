@@ -83,8 +83,13 @@ export class ProjectDurableObject {
       served.close();
       // The runtime answers the page's close by itself; the host only has to let the link go.
       // The page takes its last change with it, and a write waits for the debounce: the object may
-      // stop before it runs, so what waits is written now.
-      this.ctx.waitUntil(host.session.flush());
+      // stop before it runs, so what waits is written now. A write that throws while it is asked for
+      // must not escape the listener and reset the object, and one that fails is reported here.
+      this.ctx.waitUntil(
+        Promise.resolve()
+          .then(() => host.session.flush())
+          .catch((error: unknown) => console.error("Could not write the project as the page left.", error)),
+      );
     });
     server.addEventListener("error", () => server.close(INTERNAL_ERROR, "The connection failed."));
     return upgraded(client);

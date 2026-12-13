@@ -594,12 +594,27 @@ export class ProjectSession {
 
   /**
    * Keep what a module holds beside the open project and apart from its
-   * history, so that no undo, redo or step gone to changes it.
+   * history, so that no undo, redo or step gone to changes it. A storage
+   * that keeps each beside value on its own stores it before this returns,
+   * so what a caller keeps here is not lost with the process that kept it;
+   * one that does not keeps it with the next project write.
    */
   keepBeside = (key: KeptBesideKey, value: unknown): void => {
-    if (this.readyState() == null || value === this.beside[key]) return;
+    const state = this.readyState();
+    if (state == null || value === this.beside[key]) return;
+    const writeBeside = this.persistence.record.writeBeside;
+    if (writeBeside == null) {
+      this.beside = { ...this.beside, [key]: value };
+      this.scheduleWrite();
+      return;
+    }
+    // Throws before the value is taken as kept, so a caller that answers a
+    // request afterward never answers for a value storage does not hold.
+    writeBeside.call(this.persistence.record, state.project.id, key, value);
     this.beside = { ...this.beside, [key]: value };
-    this.scheduleWrite();
+    // The last project write already holds this value: nothing left to write
+    // for it alone.
+    if (this.issued != null) this.issued = { ...this.issued, beside: this.beside };
   };
 
   /** Where the spec owner's focus is now, as their page reports it. */

@@ -146,8 +146,10 @@ export class AgentRegistry {
   }
 
   private save(stored: StoredAgent[]): void {
-    this.stored = stored;
+    // Kept before it is taken as saved: a storage that cannot keep it throws,
+    // so the registry never holds an agent the project does not.
     this.keep(storedAgentsRecord(stored));
+    this.stored = stored;
     this.changed();
   }
 

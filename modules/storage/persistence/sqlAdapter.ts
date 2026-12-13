@@ -7,6 +7,7 @@ import {
 import {
   type Address,
   type BesideProject,
+  type BesideProjectKey,
   NOTHING_BESIDE,
   type PieceLevel,
   PieceStore,
@@ -174,6 +175,31 @@ export class SqlPersistenceAdapter implements PersistenceAdapter {
     }
   }
 
+  /**
+   * Store one beside value in the row of its own, so that keeping it writes
+   * nothing of the project. The record stays as it is otherwise, naming the
+   * state it named before.
+   */
+  private writeBeside(projectId: string, name: BesideProjectKey, value: unknown): void {
+    const project = this.readProject();
+    if (project == null || project.id !== projectId) {
+      throw new ProjectStorageError(`${this.traits.name} holds no project to keep that beside.`);
+    }
+    if (this.rows("SELECT id FROM record WHERE id = 1").length === 0) {
+      throw new ProjectStorageError(`${this.traits.name} holds no record to keep that beside in.`);
+    }
+    try {
+      this.storage.sql.exec(
+        `INSERT INTO record_value (name, value) VALUES (?, ?)
+         ON CONFLICT(name) DO UPDATE SET value = excluded.value`,
+        name,
+        jsonText(value),
+      );
+    } catch (error) {
+      throw new ProjectStorageError(PROJECT_SAVE_ERROR_MESSAGE, error);
+    }
+  }
+
   private writePieces(pieces: ProjectWrite["pieces"]): void {
     for (let start = 0; start < pieces.length; start += PIECES_PER_STATEMENT) {
       const chunk = pieces.slice(start, start + PIECES_PER_STATEMENT);
@@ -258,6 +284,7 @@ export class SqlPersistenceAdapter implements PersistenceAdapter {
 
   readonly record: RecordPersistence = {
     load: async () => this.readRecord(),
+    writeBeside: (projectId, name, value) => this.writeBeside(projectId, name, value),
     pieceAddresses: async () =>
       this.rows("SELECT address FROM piece").flatMap((row) =>
         typeof row.address === "string" ? [row.address] : [],
