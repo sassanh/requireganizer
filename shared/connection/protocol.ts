@@ -277,7 +277,17 @@ export interface HostLink {
   close(): void;
 }
 
+/**
+ * What a client takes from its link. A client that only reaches the project's
+ * modules, such as a coding agent, takes no store: the store is the largest
+ * part of the project, and a client that never shows it needs no copy.
+ */
+export interface HostLinkOptions {
+  /** Whether the client takes the project's store; true unless given. */
+  store?: boolean;
+}
+
 /** A host that clients connect to; each connection gets its own link. */
 export interface HostEndpoint {
-  connect(send: (message: HostMessage) => void): HostLink;
+  connect(send: (message: HostMessage) => void, options?: HostLinkOptions): HostLink;
 }

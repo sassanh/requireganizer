@@ -130,7 +130,7 @@ const REFUSED_DURING_PREVIEW: ReadonlySet<RequestName> = new Set<RequestName>([
   "moveModule",
 ]);
 
-/** The requests whose repeat means doing it again, not the same intent; see `ProjectClient.request`. */
+/** The requests whose repeat means doing it again, not the same intent; see `ProjectClient.sendRequest`. */
 const REPEATED_AS_MEANT: ReadonlySet<RequestName> = new Set<RequestName>(["undo", "redo"]);
 
 /**
@@ -145,93 +145,47 @@ export class ConnectionLostError extends UserFacingError {
 }
 
 /**
- * A replica of the project a host serves. It shows the host's session and
- * store and never changes them itself: root store actions called on the
- * replica are forwarded and return a promise that settles once the host has
- * applied them and the replica has caught up; session operations are
- * requests with the same guarantee. A request made while
- * disconnected waits for the connection, so callers never depend on when
- * the connection opens.
+ * A client of a project host: the link it speaks over, the requests it sends,
+ * the agents it reaches and what the host says of itself. It holds no copy of
+ * the project's store; the page's `ProjectClient` adds the replica it shows,
+ * while a coding agent's client, which never shows the project, is this alone.
  */
-export class ProjectClient {
-  readonly persistence: ClientPersistence;
-
+export class HostClient {
   private readonly connect: () => ClientConnection;
   /** The time zone this client reports to every host it connects to; null for a client that has none to report. */
   private readonly timeZone: string | null;
   private connection: { link: ClientConnection; stopListening: () => void } | null = null;
   private opened = false;
-  private connectionStatus: ConnectionStatus = { state: "connecting" };
+  protected connectionStatus: ConnectionStatus = { state: "connecting" };
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectDelay = FIRST_RECONNECT_DELAY_MS;
   /** Sent requests waiting for their answer. */
   private readonly pending = new Map<number, PendingRequest>();
   /** Requests made before a connection opened; sent in order once one has. */
   private readonly queued: QueuedRequest[] = [];
-  /** The last request made, by its name and arguments, while it waits for its answer. */
-  private lastRequest: { key: string; answer: Promise<unknown> } | null = null;
-  private readonly listeners = new Set<() => void>();
-
+  protected readonly listeners = new Set<() => void>();
   private nextRequestId = 0;
-  private view: SessionView;
-  private hostInfo: HostInfo = {
+  protected hostInfo: HostInfo = {
     storage: { singleProject: false, name: "storage" },
   };
   /** The agents and templates, and the coding agent this client is when it is one. */
-  readonly agents = new AgentsClient(
-    ((name: keyof AgentsHostApi, ...args: unknown[]) => this.request(name, ...(args as never))) as AgentsRequest,
-    () => {
-      for (const listener of this.listeners) listener();
-    },
-  );
-  /** Each thread's cascade, the rules the replica follows for it, and the spec owner's actions on cascades. */
-  readonly cascades = new CascadesClient(
-    ((name: keyof CascadesHostApi, ...args: unknown[]) => this.request(name, ...(args as never))) as CascadesRequest,
-    () => {
-      for (const listener of this.listeners) listener();
-    },
-  );
-  /** The threads waiting for an agent, the spec owner's actions on them, and their confirmations. */
-  readonly delegation = new DelegationClient(
-    ((name: keyof DelegationHostApi, ...args: unknown[]) => this.request(name, ...(args as never))) as DelegationRequest,
-    () => {
-      for (const listener of this.listeners) listener();
-    },
-  );
-  private replica: ProjectStore;
-  /** The earlier state shown in place of the project now; null while the project now is shown. */
-  private preview: Preview | null = null;
-  /** Counts the opens and closes of a preview, so only the latest one's reply shows. */
-  private previewRequest = 0;
-  /** Where the store actions forwarded now move the spec owner's focus, and where the host answers that each moved it. */
-  private focusMove: { move: SignatureFocusMove; movedTo: Promise<FocusPlace | null>[] } | null = null;
-  /** Whom the thread of a message the spec owner sends now is assigned to. */
-  private assignTo: AssignTarget | null = null;
-  /** What `getPreview` hands out, the same object until the preview changes. */
-  private shownPreview: ShownPreview | null = null;
-  /** How many requests are bringing another state of the project to the page. */
-  private bringingCount = 0;
-  private snapshot: ProjectSessionSnapshot;
-  private applyingLocally = false;
+  readonly agents: AgentsClient;
 
   constructor(connect: () => ClientConnection, options: { timeZone?: string } = {}) {
     this.connect = connect;
     this.timeZone = options.timeZone ?? null;
-    // Archiving an agent is confirmed as every action concerning threads agents have is.
-    this.agents.setGate(this.delegation.confirmed);
-    // Parking and unparking threads agents have are confirmed so too.
-    this.cascades.setGate(this.delegation.confirmed);
-    this.replica = this.createReplica({ ...blankProjectState(), arrangement: [] }, () => Promise.reject(new UserFacingError(NOT_OPEN_REFUSAL)));
-    this.view = { status: "idle", activeProject: null, persistenceError: null, outsideChange: null, shownId: this.replica.idOf(this.replica.shownScope(null)) };
-    this.snapshot = snapshotFrom(this.view, this.replica);
-    this.persistence = this.remotePersistence();
+    this.agents = new AgentsClient(
+      ((name: keyof AgentsHostApi, ...args: unknown[]) => this.request(name, ...(args as never))) as AgentsRequest,
+      () => this.notify(),
+    );
   }
 
   /**
    * Connect to the host and send the requests made meanwhile. The host
-   * answers with its current session and store, which replace whatever this
-   * replica showed before. A connection the host side loses is opened again
-   * until it opens or fails for good. Returns the disconnect.
+   * answers with its current session, and its store to a client that takes
+   * one, replacing whatever this client held before. A connection the host
+   * side loses is opened again until it opens or fails for good. Returns the
+   * disconnect.
    *
    * Requests sent and not yet answered fail whenever a connection ends,
    * since their answers can no longer arrive. Requests made while no
@@ -258,6 +212,22 @@ export class ProjectClient {
 
   /** Whether a request failed because the connection ended before it was answered. */
   isConnectionLost = (error: unknown): boolean => error instanceof ConnectionLostError;
+
+  /** What the host reported about itself; notified through `subscribe`. */
+  getHostInfo = (): HostInfo => this.hostInfo;
+
+  // Public operations are arrow properties: React context passes them to
+  // consumers as bare callbacks, where prototype methods would lose `this`.
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+
+  protected notify(): void {
+    for (const listener of this.listeners) listener();
+  }
 
   private attach(): void {
     let link: ClientConnection;
@@ -331,23 +301,163 @@ export class ProjectClient {
 
   private setConnectionStatus(status: ConnectionStatus): void {
     this.connectionStatus = status;
-    for (const listener of this.listeners) listener();
+    this.notify();
   }
 
-  // Public operations are arrow properties: React context passes them to
-  // consumers as bare callbacks, where prototype methods would lose `this`.
-  subscribe = (listener: () => void): (() => void) => {
-    this.listeners.add(listener);
-    return () => {
-      this.listeners.delete(listener);
+  /**
+   * Send a request to the host, its arguments made safe for the wire first.
+   * What repeats a request is decided by `sendRequest`, which the page's
+   * client narrows and a coding agent's does not.
+   */
+  protected request<Name extends RequestName>(
+    name: Name,
+    ...args: Parameters<HostApi[Name]>
+  ): Promise<Result<Name>> {
+    let sent: unknown[];
+    try {
+      sent = wireArguments(name, args);
+    } catch (error) {
+      return Promise.reject(error);
+    }
+    return this.sendRequest(name, sent);
+  }
+
+  /** Why this client refuses `name` now, or null to send it. */
+  protected refusalFor(_name: RequestName): Error | null {
+    return null;
+  }
+
+  protected sendRequest<Name extends RequestName>(name: Name, sent: unknown[]): Promise<Result<Name>> {
+    const message: RequestMessage = {
+      type: "request",
+      id: (this.nextRequestId += 1),
+      name,
+      args: sent,
     };
-  };
+    if (this.connectionStatus.state === "failed") {
+      return Promise.reject(new UserFacingError(this.connectionStatus.message));
+    }
+    const refusal = this.refusalFor(name);
+    if (refusal != null) return Promise.reject(refusal);
+    return new Promise<Result<Name>>((resolve, reject) => {
+      const request: QueuedRequest = {
+        message,
+        resolve: resolve as (value: unknown) => void,
+        reject,
+      };
+      if (this.connection == null || this.connectionStatus.state !== "open") {
+        this.queued.push(request);
+      } else {
+        this.send(this.connection.link, request);
+      }
+    });
+  }
 
+  private send(connection: ClientConnection, request: QueuedRequest): void {
+    const { message, resolve, reject } = request;
+    this.pending.set(message.id, { resolve, reject });
+    try {
+      connection.send(message);
+    } catch (error) {
+      this.pending.delete(message.id);
+      reject(error);
+    }
+  }
+
+  private receive(message: HostMessage): void {
+    if (message.type === "response") {
+      this.settle(message);
+      return;
+    }
+    this.applyEvent(message.event);
+  }
+
+  private settle(response: ResponseMessage): void {
+    const request = this.pending.get(response.id);
+    if (request == null) return;
+    this.pending.delete(response.id);
+    if (response.ok) request.resolve(response.value);
+    else request.reject(errorFromWire(response.error));
+  }
+
+  /**
+   * Take an event from the host. The store's events are left to a client that
+   * holds it; this one hears that the project moved and nothing more.
+   */
+  protected applyEvent(event: HostEvent): void {
+    switch (event.type) {
+      case "host":
+        this.hostInfo = event.info;
+        this.notify();
+        return;
+      case "session":
+        this.notify();
+        return;
+      case "agents":
+      case "agent-notice":
+        this.agents.receive(event);
+        return;
+    }
+  }
+}
+
+/**
+ * A replica of the project a host serves. It shows the host's session and
+ * store and never changes them itself: root store actions called on the
+ * replica are forwarded and return a promise that settles once the host has
+ * applied them and the replica has caught up; session operations are
+ * requests with the same guarantee. A request made while
+ * disconnected waits for the connection, so callers never depend on when
+ * the connection opens.
+ */
+export class ProjectClient extends HostClient {
+  readonly persistence: ClientPersistence;
+
+  /** The last request made, by its name and arguments, while it waits for its answer. */
+  private lastRequest: { key: string; answer: Promise<unknown> } | null = null;
+  private view: SessionView;
+  /** Each thread's cascade, the rules the replica follows for it, and the spec owner's actions on cascades. */
+  readonly cascades: CascadesClient;
+  /** The threads waiting for an agent, the spec owner's actions on them, and their confirmations. */
+  readonly delegation: DelegationClient;
+  private replica: ProjectStore;
+  /** The earlier state shown in place of the project now; null while the project now is shown. */
+  private preview: Preview | null = null;
+  /** Counts the opens and closes of a preview, so only the latest one's reply shows. */
+  private previewRequest = 0;
+  /** Where the store actions forwarded now move the spec owner's focus, and where the host answers that each moved it. */
+  private focusMove: { move: SignatureFocusMove; movedTo: Promise<FocusPlace | null>[] } | null = null;
+  /** Whom the thread of a message the spec owner sends now is assigned to. */
+  private assignTo: AssignTarget | null = null;
+  /** What `getPreview` hands out, the same object until the preview changes. */
+  private shownPreview: ShownPreview | null = null;
+  /** How many requests are bringing another state of the project to the page. */
+  private bringingCount = 0;
+  private snapshot: ProjectSessionSnapshot;
+  private applyingLocally = false;
+
+  constructor(connect: () => ClientConnection, options: { timeZone?: string } = {}) {
+    super(connect, options);
+    this.cascades = new CascadesClient(
+      ((name: keyof CascadesHostApi, ...args: unknown[]) => this.request(name, ...(args as never))) as CascadesRequest,
+      () => this.notify(),
+    );
+    this.delegation = new DelegationClient(
+      ((name: keyof DelegationHostApi, ...args: unknown[]) => this.request(name, ...(args as never))) as DelegationRequest,
+      () => this.notify(),
+    );
+    // Archiving an agent is confirmed as every action concerning threads agents have is.
+    this.agents.setGate(this.delegation.confirmed);
+    // Parking and unparking threads agents have are confirmed so too.
+    this.cascades.setGate(this.delegation.confirmed);
+    this.replica = this.createReplica({ ...blankProjectState(), arrangement: [] }, () => Promise.reject(new UserFacingError(NOT_OPEN_REFUSAL)));
+    this.view = { status: "idle", activeProject: null, persistenceError: null, outsideChange: null, shownId: this.replica.idOf(this.replica.shownScope(null)) };
+    this.snapshot = snapshotFrom(this.view, this.replica);
+    this.persistence = this.remotePersistence();
+  }
+
+  /** What the page shows: the host's session and the replica, with the preview in place of the project while one is open. */
   getSnapshot = (): ProjectSessionSnapshot => this.snapshot;
-
-  /** What the host reported about itself; notified through `subscribe`. */
-  getHostInfo = (): HostInfo => this.hostInfo;
-
 
   selectProject = (
     id: string,
@@ -476,10 +586,10 @@ export class ProjectClient {
   private bringing<Value>(answer: Promise<Value>): Promise<Value> {
     const settled = () => {
       this.bringingCount -= 1;
-      for (const listener of this.listeners) listener();
+      this.notify();
     };
     this.bringingCount += 1;
-    for (const listener of this.listeners) listener();
+    this.notify();
     answer.then(settled, settled);
     return answer;
   }
@@ -528,30 +638,21 @@ export class ProjectClient {
 
   deleteProject = (projectId: string): Promise<void> => this.request("deleteProject", projectId);
 
-
   /**
    * Send a request to the host. One that repeats the last request made while
    * that one waits for its answer, such as a second click of the same
    * button, is the same intent: it shares that answer and is not sent again.
-   * Undo and redo are sent each time.
+   * Undo and redo are sent each time. A coding agent's client narrows nothing
+   * here: two identical calls it sends are two calls.
    */
-  private request<Name extends RequestName>(
-    name: Name,
-    ...args: Parameters<HostApi[Name]>
-  ): Promise<Result<Name>> {
-    let sent: unknown[];
-    try {
-      sent = wireArguments(name, args);
-    } catch (error) {
-      return Promise.reject(error);
-    }
+  protected override sendRequest<Name extends RequestName>(name: Name, sent: unknown[]): Promise<Result<Name>> {
     if (REPEATED_AS_MEANT.has(name)) {
       this.lastRequest = null;
-      return this.sendRequest(name, sent);
+      return super.sendRequest(name, sent);
     }
     const key = JSON.stringify([name, sent]);
     if (this.lastRequest?.key === key) return this.lastRequest.answer as Promise<Result<Name>>;
-    const answer = this.sendRequest(name, sent);
+    const answer = super.sendRequest(name, sent);
     const last = { key, answer };
     this.lastRequest = last;
     const forget = () => {
@@ -561,42 +662,9 @@ export class ProjectClient {
     return answer;
   }
 
-  private sendRequest<Name extends RequestName>(name: Name, sent: unknown[]): Promise<Result<Name>> {
-    const message: RequestMessage = {
-      type: "request",
-      id: (this.nextRequestId += 1),
-      name,
-      args: sent,
-    };
-    if (this.connectionStatus.state === "failed") {
-      return Promise.reject(new UserFacingError(this.connectionStatus.message));
-    }
-    if (this.preview != null && REFUSED_DURING_PREVIEW.has(name)) {
-      return Promise.reject(new UserFacingError(PREVIEW_REFUSAL));
-    }
-    return new Promise<Result<Name>>((resolve, reject) => {
-      const request: QueuedRequest = {
-        message,
-        resolve: resolve as (value: unknown) => void,
-        reject,
-      };
-      if (this.connection == null || this.connectionStatus.state !== "open") {
-        this.queued.push(request);
-      } else {
-        this.send(this.connection.link, request);
-      }
-    });
-  }
-
-  private send(connection: ClientConnection, request: QueuedRequest): void {
-    const { message, resolve, reject } = request;
-    this.pending.set(message.id, { resolve, reject });
-    try {
-      connection.send(message);
-    } catch (error) {
-      this.pending.delete(message.id);
-      reject(error);
-    }
+  /** A preview shows an earlier state, so the project now is not changed while one is open. */
+  protected override refusalFor(name: RequestName): Error | null {
+    return this.preview != null && REFUSED_DURING_PREVIEW.has(name) ? new UserFacingError(PREVIEW_REFUSAL) : null;
   }
 
   /** Forward a root action called on the replica showing store image `store`. */
@@ -707,7 +775,7 @@ export class ProjectClient {
       preview != null && this.view.status === "ready"
         ? { ...this.view, store: preview.store, shown: preview.shown, shownId: preview.store.idOf(preview.shown) }
         : snapshotFrom(this.view, this.replica);
-    for (const listener of this.listeners) listener();
+    this.notify();
   }
 
   /** A replica of a project store image, whose root actions `act` takes, as the host's or as refused for the blank replica before any image arrives. */
@@ -729,37 +797,13 @@ export class ProjectClient {
     return replica;
   }
 
-  private receive(message: HostMessage): void {
-    if (message.type === "response") {
-      this.settle(message);
-      return;
-    }
-    this.applyEvent(message.event);
-  }
-
-  private settle(response: ResponseMessage): void {
-    const request = this.pending.get(response.id);
-    if (request == null) return;
-    this.pending.delete(response.id);
-    if (response.ok) request.resolve(response.value);
-    else request.reject(errorFromWire(response.error));
-  }
-
-  private applyEvent(event: HostEvent): void {
+  protected override applyEvent(event: HostEvent): void {
     switch (event.type) {
-      case "host":
-        this.hostInfo = event.info;
-        for (const listener of this.listeners) listener();
-        return;
       case "session":
         this.applySession(event);
         return;
       case "store-update":
         this.applyUpdate(event.update);
-        return;
-      case "agents":
-      case "agent-notice":
-        this.agents.receive(event);
         return;
       case "cascades":
         this.cascades.receive(event);
@@ -767,6 +811,8 @@ export class ProjectClient {
       case "delegation":
         this.delegation.receive(event);
         return;
+      default:
+        super.applyEvent(event);
     }
   }
 

@@ -3,6 +3,7 @@ import type {
   ClientConnectionListener,
   ClientMessage,
   HostEndpoint,
+  HostLinkOptions,
   HostMessage,
 } from "./protocol";
 
@@ -12,7 +13,7 @@ import type {
  * imposes what a socket would: JSON-only values and no synchronous answers.
  * The host never ends it; only the client closes it.
  */
-export function linkInProcess(host: HostEndpoint): ClientConnection {
+export function linkInProcess(host: HostEndpoint, options?: HostLinkOptions): ClientConnection {
   const listeners = new Set<ClientConnectionListener>();
   let closed = false;
 
@@ -23,7 +24,7 @@ export function linkInProcess(host: HostEndpoint): ClientConnection {
       const received = JSON.parse(wire) as HostMessage;
       for (const listener of listeners) listener.message(received);
     });
-  });
+  }, options);
 
   return {
     send(message: ClientMessage): void {

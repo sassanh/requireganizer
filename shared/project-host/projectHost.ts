@@ -14,6 +14,7 @@ import {
   type HostEvent,
   type HostInfo,
   type HostLink,
+  type HostLinkOptions,
   type HostMessage,
   PERSISTENCE_METHODS,
   type PersistenceCall,
@@ -75,6 +76,22 @@ function sessionView(snapshot: ProjectSessionSnapshot) {
 }
 
 /**
+ * What a link that takes no store hears of an event: the session without the
+ * store image, and no store update at all. A coding agent reaches the
+ * modules, so the project's largest part is never copied for it.
+ */
+function withoutStore(event: HostEvent): HostEvent | null {
+  switch (event.type) {
+    case "store-update":
+      return null;
+    case "session":
+      return event.store == null ? event : { type: "session", session: event.session };
+    default:
+      return event;
+  }
+}
+
+/**
  * The project authority: it owns the session, the only writable store,
  * and the agent tools that act on it. Clients see the session and the
  * project's store through the events it sends and change them only
@@ -84,7 +101,8 @@ function sessionView(snapshot: ProjectSessionSnapshot) {
 export class ProjectHost implements HostEndpoint {
   readonly session: ProjectSession;
   private readonly api: HostApi;
-  private readonly links = new Set<(message: HostMessage) => void>();
+  /** Each client's way of hearing the host, and whether it takes the project's store. */
+  private readonly links = new Map<(message: HostMessage) => void, { store: boolean }>();
   private readonly disposers: (() => void)[] = [];
 
   /** The project store clients replicate, with the id of its image. */
@@ -244,12 +262,13 @@ export class ProjectHost implements HostEndpoint {
     for (const dispose of this.disposers.splice(0)) dispose();
   }
 
-  connect(send: (message: HostMessage) => void): HostLink {
+  connect(send: (message: HostMessage) => void, options: HostLinkOptions = {}): HostLink {
+    const store = options.store ?? true;
     if (this.links.size === 0) this.startObserving();
     // Changes the existing clients have not seen yet are already part of the
     // image the new client starts from, so they go out first.
     this.flushUpdate();
-    this.links.add(send);
+    this.links.set(send, { store });
     // Names this client to what it takes up, so that it ends with the connection.
     const connection = uuid();
     const snapshot = this.session.getSnapshot();
@@ -259,7 +278,7 @@ export class ProjectHost implements HostEndpoint {
       event: {
         type: "session",
         session: sessionView(snapshot),
-        store: this.storeImage(),
+        ...(store ? { store: this.storeImage() } : {}),
       },
     });
     send({ type: "event", event: { type: "agents", view: this.agents.view() } });
@@ -276,7 +295,10 @@ export class ProjectHost implements HostEndpoint {
   }
 
   private broadcast(event: HostEvent): void {
-    for (const send of this.links) send({ type: "event", event });
+    for (const [send, link] of this.links) {
+      const heard = link.store ? event : withoutStore(event);
+      if (heard != null) send({ type: "event", event: heard });
+    }
   }
 
   private receive(send: (message: HostMessage) => void, message: ClientMessage, connection: string): void {
@@ -374,9 +396,16 @@ export class ProjectHost implements HostEndpoint {
     };
     if (snapshot.store !== this.observed?.store) {
       this.observe(snapshot.store);
-      event.store = this.storeImage();
+      // Only a client that shows the store needs its image; the others hear that the project moved.
+      if (this.takesStore()) event.store = this.storeImage();
     }
     this.broadcast(event);
+  }
+
+  /** Whether any connected client takes the project's store, so that its image is only built for one that does. */
+  private takesStore(): boolean {
+    for (const link of this.links.values()) if (link.store) return true;
+    return false;
   }
 
   /** Observe another project store; what the previous one still had pending goes with it. */

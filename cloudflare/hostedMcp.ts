@@ -5,14 +5,15 @@ import { CfWorkerJsonSchemaValidator } from "@modelcontextprotocol/sdk/validatio
 import { type McpHostLink, type McpService, serveMcp } from "agents/mcp/server";
 import { sessionlessRegistration } from "agents/registration";
 import { linkInProcess } from "connection";
-import { ProjectClient } from "project-client";
+import { HostClient } from "project-client";
 import type { ProjectHost } from "project-host";
 
 /**
- * How many MCP sessions one object keeps. Each session holds the project's
- * replica, so the oldest makes room when a client goes without ending its
- * sessions; an evicted client is told the session is not found and starts a
- * new one, as the protocol asks.
+ * How many MCP sessions one object keeps. Each holds a coding agent's client
+ * of the modules, not a replica of the project's store, so the oldest only
+ * makes room when a client goes without ending its sessions; an evicted
+ * client is told the session is not found and starts a new one, as the
+ * protocol asks.
  */
 const MAX_SESSIONS = 4;
 
@@ -87,7 +88,9 @@ export class HostedMcp {
       return jsonError(400, -32600, "Invalid Request: An MCP session starts with an initialize request.");
     }
 
-    const client = new ProjectClient(() => linkInProcess(this.host));
+    // A coding agent reaches the project's modules through the host itself: it
+    // never shows the store, so no image of the project is copied for it.
+    const client = new HostClient(() => linkInProcess(this.host, { store: false }));
     const pageUrl = new URL(request.url).origin + "/";
     const link: McpHostLink = {
       url: () => pageUrl,
