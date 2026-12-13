@@ -13,13 +13,14 @@ Requireganizer is a Next.js application with a MobX State Tree project model. Th
 | Project session (`shared/project-session/`) | The open project: its modules, saving, outside changes, the spec owner's focus and what the coding agent points them to. |
 | History (`modules/history/`) | Steps, undo and redo with where they put the focus, restore points, and how each kept state differs from the project now. It depends on storage, never the reverse. |
 | Storage (`modules/storage/`) | The project's stored shape, its parser, export and import, the record kept beside it, and the content-addressed pieces its states share. |
-| Persistence adapter (`modules/storage/persistence/`) | Store projects and their records behind one asynchronous interface: in the browser, in memory, or in files through the project server. |
+| Persistence adapter (`modules/storage/persistence/`) | Store projects and their records behind one asynchronous interface: in the browser, in memory, in files through the project server, or in a Durable Object's SQLite database. |
 | Workflow (`modules/workflow/`) | The engine every module runs on: registers, the stage kind of register, kinds of item, references and dependencies, signatures, coverage, impacts, out of date, threads, and the rules every kind shares. It names no module's register or kind. |
 | Requirements engineering (`modules/requirements-engineering/`) | The stages from Module Overview to Acceptance Criteria, their kinds, questions and rules. |
 | Test design (`modules/test-design/`) | The Boundary and Abstract tests stages, their kinds, questions and rules. |
 | Modules (`modules/modules/`) | The project's modules: naming, adding, renaming, archiving and bringing them back, and the project store, which holds the product level and every module in one tree, each reading the others' items within it. |
 | Store (`shared/store/`) | Composes the workflow from the modules' registers, with the examples published with each kind's rules. |
 | Project server (`server/`) | Serve one project from its file: the host with the storage module's file adapter, the WebSocket link its pages connect to, and the static interface. One process serves a project at a time; any other process that needs the project connects to it, and takes over when it stops. |
+| Cloudflare deployment (`cloudflare/`) | The Worker that reads the signed-in identity, serves the interface and the project link, and the Durable Object that keeps one signed-in spec owner's project in its SQLite database. Each spec owner has an object of their own, holding one project. |
 | MCP server (`modules/agents/mcp/server.ts`, `modules/delegation/interface/`) | Serve a project to a coding agent through tools; as a Claude Code channel, announce each thread the spec owner assigns the agent. |
 
 ## A change
@@ -50,6 +51,7 @@ shared/                        code no single module owns
   project-client/              the replica the interface renders
   connection/                  host–client protocol and its links
 server/                        the project server: WebSocket endpoint, command line
+cloudflare/                    the Worker that reads the hosting layer's signed identity and the Durable Object that hosts one spec owner's project
 skills/                        the Skill that teaches coding agents the stages
 tests/                         engine and agent tool tests
 ```

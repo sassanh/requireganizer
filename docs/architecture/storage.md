@@ -2,7 +2,7 @@
 
 ## Where a project lives
 
-A project lives in a file or in the browser. A project in a file keeps everything except its history and restore points in that one file, which the project server writes so that it changes only in the lines that hold what changed. Its record, which holds the history, lives in the state directory, under `requireganizer/projects/`. A project in the browser keeps everything, history included, in the browser's own storage.
+A project lives in a file, in the browser, or in a hosted store. A project in a file keeps everything except its history and restore points in that one file, which the project server writes so that it changes only in the lines that hold what changed. Its record, which holds the history, lives in the state directory, under `requireganizer/projects/`. A project in the browser keeps everything, history included, in the browser's own storage. A project in a hosted store lives in a Durable Object's SQLite database, one object for each signed-in spec owner: its identity, its record and a row for each content-addressed piece, the pieces being the project itself, so a project larger than a single stored value is still kept whole.
 
 Each change is written as it is made. A failed write is shown at once with what to do, and stays shown until a later write succeeds.
 

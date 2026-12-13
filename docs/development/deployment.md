@@ -38,9 +38,29 @@ The quality workflow builds the docs through `pnpm run check`, but it does not p
 - A deployment permission error usually means Pages is not configured for GitHub Actions or the workflow permissions were changed.
 - Broken internal links fail `pnpm run docs:build`; fix them before deployment.
 
-## The application
+## The hosted application
 
-`pnpm run build` writes the page build to `out/`, and `pnpm run cf:deploy` publishes `out/` as Cloudflare static assets, configured in `wrangler.jsonc`. Another static host works if it serves `project.html` for `/project` and `404.html` for unknown paths.
+`pnpm run cf:build` builds the server build of the interface into `dist/cf-assets/` and the Worker with its Durable Object into `dist/cf-worker.mjs`, which `wrangler.jsonc` deploys. Authentication is the Cloudflare Access application on the Worker's custom domain: Access puts the signed-in identity on every request it admits, and the Worker reads the email from it and serves nothing to a request that has none. The application does no authentication of its own.
+
+Each signed-in spec owner gets a project of their own, kept in a Durable Object of their own: its identity, its record and a row for each content-addressed piece. Opening the address again as the same person returns to the same project.
+
+Points that decide whether it opens:
+
+- The Worker answers on its custom domain, `requireganizer.sassanh.com`, attached to it in the Cloudflare dashboard, with `workers_dev` off in `wrangler.jsonc` so no other address reaches it.
+- The Access application covers the whole hostname, `/connect` included.
+- Only the emails the Access policy admits reach the deployment, and each of them starts with an empty project.
+
+The Worker reads the identity Access puts on a request and never checks the assertion's signature: it trusts that nothing but Access reaches it. The first two points are what makes that true.
+
+Deploy with:
+
+```bash
+pnpm run cf:deploy
+```
+
+A deployment that still holds the old `PROJECT_TOKEN` secret ignores it; remove it with `wrangler secret delete PROJECT_TOKEN`.
+
+`pnpm run cf:dev` builds and serves the deployment locally at `http://127.0.0.1:8787`, where no Access stands in front. There `.dev.vars` gives `DEV_IDENTITY`, the account the local server stands in as, so two identities reach two projects. Never set `DEV_IDENTITY` on a deployment: it would sign every visitor in as that account.
 
 ## The npm package
 

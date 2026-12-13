@@ -1,0 +1,276 @@
+import {
+  PROJECT_DELETE_ERROR_MESSAGE,
+  PROJECT_SAVE_ERROR_MESSAGE,
+  type ProjectMeta,
+  ProjectStorageError,
+} from "lib/projectStorage";
+import {
+  type Address,
+  type BesideProject,
+  NOTHING_BESIDE,
+  type PieceLevel,
+  PieceStore,
+  parseProjectRecord,
+  projectDocument,
+  type ProjectRecord,
+  type ProjectState,
+} from "storage";
+
+import type {
+  PersistenceAdapter,
+  ProjectPersistence,
+  ProjectWrite,
+  RecordPersistence,
+  StorageTraits,
+} from "./adapter";
+
+/** A value a SQL statement binds or returns. */
+export type SqlValue = string | number | ArrayBuffer | null;
+
+/** A row a SQL statement returns, by column. */
+export type SqlRow = Record<string, SqlValue>;
+
+/** The SQL a host holds, such as a Durable Object's SQLite database. */
+export interface HostedSql {
+  exec(query: string, ...bindings: SqlValue[]): Iterable<SqlRow>;
+}
+
+/**
+ * The host's storage: its SQL, and the transaction every statement of one
+ * write runs in, so a write is kept whole or not at all.
+ */
+export interface HostedSqlStorage {
+  readonly sql: HostedSql;
+  transactionSync<Result>(work: () => Result): Result;
+}
+
+/**
+ * The project's one row, its record's row, a row per value the record keeps
+ * beside the project, and a row per piece. The record's values are opaque to
+ * storage and can each be large, so each gets a row of its own rather than
+ * sharing the record's row with the others. A piece is kept as the bytes every
+ * other adapter keeps, because its address is the hash of those bytes; the
+ * whole project is its pieces, never one value, so a project larger than a
+ * value's limit is still held whole.
+ */
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS project (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS record (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  last_written TEXT,
+  writing TEXT
+);
+CREATE TABLE IF NOT EXISTS record_value (
+  name TEXT PRIMARY KEY,
+  value TEXT
+);
+CREATE TABLE IF NOT EXISTS piece (
+  address TEXT PRIMARY KEY,
+  bytes TEXT NOT NULL
+);
+`;
+
+/** How many pieces one statement writes or deletes, under the host's bound-parameter limit. */
+const PIECES_PER_STATEMENT = 40;
+
+/** The record's values, each kept whole in a row of its own: the history and what modules keep beside the project. */
+const RECORD_VALUES: readonly (keyof ProjectRecord)[] = [
+  "history",
+  ...(Object.keys(NOTHING_BESIDE) as (keyof BesideProject)[]),
+];
+
+/** A stored value kept as JSON text; null for a value storage holds no JSON for. */
+function jsonText(value: unknown): string | null {
+  return value == null ? null : JSON.stringify(value);
+}
+
+/** A stored JSON value, read; null when it holds none. */
+function jsonValue(text: SqlValue): unknown {
+  return typeof text === "string" ? (JSON.parse(text) as unknown) : null;
+}
+
+function addressOf(column: SqlValue): Address | null {
+  return typeof column === "string" ? column : null;
+}
+
+/**
+ * A `PersistenceAdapter` over a host's SQL, such as a Durable Object's
+ * SQLite database. The host holds one project: its identity, its record and
+ * its pieces. The pieces are the project: opening it puts the state the
+ * record names back together from them, so storage never keeps a second copy
+ * of the project that could disagree with its history.
+ *
+ * A write is one transaction: its pieces, its record and its identity are
+ * kept together, so storage never holds a record naming what it does not
+ * hold. Nothing but Requireganizer changes the store, so the project never
+ * changes outside it.
+ */
+export class SqlPersistenceAdapter implements PersistenceAdapter {
+  readonly traits: StorageTraits = { singleProject: true, name: "the hosted store" };
+  private readonly storage: HostedSqlStorage;
+  private readonly now: () => Date;
+
+  constructor(storage: HostedSqlStorage, options: { now?: () => Date } = {}) {
+    this.storage = storage;
+    this.now = options.now ?? (() => new Date());
+    this.storage.sql.exec(SCHEMA);
+  }
+
+  private rows(query: string, ...bindings: SqlValue[]): SqlRow[] {
+    return [...this.storage.sql.exec(query, ...bindings)];
+  }
+
+  /** The project's identity and time; null when the store holds no project. */
+  private readProject(): ProjectMeta | null {
+    const row = this.rows("SELECT id, name, updated_at FROM project LIMIT 1")[0];
+    const id = row?.id;
+    const name = row?.name;
+    const updatedAt = row?.updated_at;
+    if (typeof id !== "string" || typeof name !== "string" || typeof updatedAt !== "string") return null;
+    return { id, name, updatedAt };
+  }
+
+  /** The project's record; null when it has none. */
+  private readRecord(): ProjectRecord | null {
+    const row = this.rows("SELECT last_written, writing FROM record WHERE id = 1")[0];
+    if (row == null) return null;
+    const values = new Map(
+      this.rows("SELECT name, value FROM record_value").flatMap((value) =>
+        typeof value.name === "string" ? [[value.name, value.value] as const] : [],
+      ),
+    );
+    // One entry per name the record defines, so a value added beside the project is read without naming it here.
+    const beside = Object.fromEntries(
+      Object.keys(NOTHING_BESIDE).map((name) => [name, jsonValue(values.get(name) ?? null)]),
+    ) as unknown as BesideProject;
+    return parseProjectRecord({
+      lastWritten: addressOf(row.last_written),
+      writing: addressOf(row.writing),
+      history: jsonValue(values.get("history") ?? null),
+      ...beside,
+    });
+  }
+
+  private writeRecord(record: ProjectRecord): void {
+    this.storage.sql.exec(
+      `INSERT INTO record (id, last_written, writing) VALUES (1, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         last_written = excluded.last_written,
+         writing = excluded.writing`,
+      record.lastWritten,
+      record.writing,
+    );
+    for (const name of RECORD_VALUES) {
+      this.storage.sql.exec(
+        `INSERT INTO record_value (name, value) VALUES (?, ?)
+         ON CONFLICT(name) DO UPDATE SET value = excluded.value`,
+        name,
+        jsonText(record[name]),
+      );
+    }
+  }
+
+  private writePieces(pieces: ProjectWrite["pieces"]): void {
+    for (let start = 0; start < pieces.length; start += PIECES_PER_STATEMENT) {
+      const chunk = pieces.slice(start, start + PIECES_PER_STATEMENT);
+      const placeholders = chunk.map(() => "(?, ?)").join(", ");
+      const values = chunk.flatMap(([address, bytes]) => [address, bytes]);
+      this.storage.sql.exec(`INSERT OR IGNORE INTO piece (address, bytes) VALUES ${placeholders}`, ...values);
+    }
+  }
+
+  /** Write the pieces, the record and the identity in one transaction. */
+  private store(write: ProjectWrite, creating: boolean): void {
+    try {
+      this.storage.transactionSync(() => {
+        if (creating && this.readProject() != null) {
+          throw new ProjectStorageError(`${this.traits.name} already holds a project.`);
+        }
+        this.writePieces(write.pieces);
+        this.writeRecord(write.written);
+        this.storage.sql.exec(
+          `INSERT INTO project (id, name, updated_at) VALUES (?, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET name = excluded.name, updated_at = excluded.updated_at`,
+          write.project.id,
+          write.project.name,
+          this.now().toISOString(),
+        );
+      });
+    } catch (error) {
+      if (error instanceof ProjectStorageError) throw error;
+      throw new ProjectStorageError(PROJECT_SAVE_ERROR_MESSAGE, error);
+    }
+  }
+
+  private readPiece(address: Address): string | null {
+    const row = this.rows("SELECT bytes FROM piece WHERE address = ?", address)[0];
+    return typeof row?.bytes === "string" ? row.bytes : null;
+  }
+
+  /**
+   * The state at an address, put together from the pieces the store holds.
+   * Throws when one is missing or damaged, so a project is never shown from
+   * part of itself.
+   */
+  private stateAt(root: Address): ProjectState {
+    const pieces = new PieceStore();
+    const pending: (readonly [Address, PieceLevel])[] = [[root, "project"]];
+    while (pending.length > 0) {
+      const [address, level] = pending.pop()!;
+      if (pieces.has(address)) continue;
+      const bytes = this.readPiece(address);
+      if (bytes == null || !pieces.adopt(address, bytes, level)) {
+        throw new Error(`The project's stored data is missing or damaged: piece ${address}.`);
+      }
+      pending.push(...pieces.get(address)!.children);
+    }
+    return pieces.stateAt(root);
+  }
+
+  readonly projects: ProjectPersistence = {
+    list: async () => {
+      const project = this.readProject();
+      return project == null ? [] : [project];
+    },
+    load: async (projectId) => {
+      const project = this.readProject();
+      if (project == null || project.id !== projectId) return null;
+      const record = this.readRecord();
+      const root = record?.lastWritten ?? record?.writing ?? null;
+      return root == null ? null : projectDocument(this.stateAt(root));
+    },
+    create: async (write) => this.store(write, true),
+    write: async (write) => this.store(write, false),
+    delete: async () => {
+      try {
+        this.storage.transactionSync(() => {
+          for (const table of ["project", "record", "record_value", "piece"]) this.storage.sql.exec(`DELETE FROM ${table}`);
+        });
+      } catch (error) {
+        throw new ProjectStorageError(PROJECT_DELETE_ERROR_MESSAGE, error);
+      }
+    },
+  };
+
+  readonly record: RecordPersistence = {
+    load: async () => this.readRecord(),
+    pieceAddresses: async () =>
+      this.rows("SELECT address FROM piece").flatMap((row) =>
+        typeof row.address === "string" ? [row.address] : [],
+      ),
+    readPiece: async (_projectId, address) => this.readPiece(address),
+    deletePieces: async (_projectId, addresses) => {
+      for (let start = 0; start < addresses.length; start += PIECES_PER_STATEMENT) {
+        const chunk = addresses.slice(start, start + PIECES_PER_STATEMENT);
+        this.storage.sql.exec(
+          `DELETE FROM piece WHERE address IN (${chunk.map(() => "?").join(", ")})`,
+          ...chunk,
+        );
+      }
+    },
+  };
+}

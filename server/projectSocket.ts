@@ -7,9 +7,10 @@ import {
   type HostEndpoint,
   LINK_CLOSE_CODES,
   LINK_PATH,
-  parseClientMessage,
   PROTOCOL_VERSION,
+  serveHostLink,
 } from "connection";
+import { cookieValue } from "lib/cookies";
 
 import { ownHosts, requestTarget } from "./requestTarget";
 
@@ -31,28 +32,18 @@ export function tokenCookie(port: number, token: string): string {
   return `${tokenCookieName(port)}=${token}; Path=/; HttpOnly; SameSite=Strict`;
 }
 
-function cookieValue(header: string | undefined, name: string): string | null {
-  for (const part of (header ?? "").split(";")) {
-    const separator = part.indexOf("=");
-    if (separator < 0) continue;
-    if (part.slice(0, separator).trim() === name) return part.slice(separator + 1).trim();
-  }
-  return null;
-}
-
 function serveLink(socket: WebSocket, host: HostEndpoint): void {
-  const link = host.connect((message) => {
-    if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(message));
-  });
-  socket.on("message", (data) => {
-    const message = parseClientMessage(String(data));
-    if (message == null) {
-      socket.close(1007, "A message was not a request.");
-      return;
-    }
-    link.receive(message);
-  });
-  socket.on("close", () => link.close());
+  const served = serveHostLink(
+    {
+      send: (data) => {
+        if (socket.readyState === socket.OPEN) socket.send(data);
+      },
+      close: (code, reason) => socket.close(code, reason),
+    },
+    host,
+  );
+  socket.on("message", (data) => served.message(String(data)));
+  socket.on("close", () => served.close());
   socket.on("error", () => socket.terminate());
 }
 

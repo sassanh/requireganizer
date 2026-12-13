@@ -43,7 +43,9 @@
     "prepare": "cp .husky/pre-commit .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit || true",
     "coverage": "c8 --reporter=text-summary --reporter=html --reporter=lcov node scripts/run-tests.mjs",
     "check": "pnpm run lint && pnpm run typecheck && pnpm run test && pnpm run build && pnpm run server:build && pnpm run package:check && pnpm run docs:build",
-    "cf:deploy": "pnpm run build && wrangler deploy"
+    "cf:build": "node scripts/build-cloudflare.mjs",
+    "cf:dev": "pnpm run cf:build && wrangler dev",
+    "cf:deploy": "pnpm run cf:build && wrangler deploy"
   },
   "dependencies": {
     "@cfworker/json-schema": "^4.1.1",
@@ -93,6 +95,7 @@
     "ws": "8.21.0"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261209.1",
     "@eslint/compat": "^2.1.0",
     "@eslint/eslintrc": "^3.3.6",
     "@eslint/js": "^9.39.5",
