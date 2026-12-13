@@ -64,7 +64,6 @@ function Home() {
     modules,
     shownId,
     switchModule,
-    storage,
     preview,
     bringingState,
     openPreview,
@@ -273,11 +272,9 @@ function Home() {
           sx={{ maxWidth: 700, width: "100%" }}
           action={
             <Stack direction="row" sx={{ gap: 1 }}>
-              {!storage.singleProject && (
-                <Button color="inherit" size="small" component={Link} href="/" onClick={() => void backToProjects()}>
-                  Projects
-                </Button>
-              )}
+              <Button color="inherit" size="small" component={Link} href="/" onClick={() => void backToProjects()}>
+                Projects
+              </Button>
               <Button
                 color="inherit"
                 size="small"
@@ -318,17 +315,15 @@ function Home() {
         sx={preview == null ? { borderBottom: 1, borderColor: "divider" } : { borderBottom: 3, borderColor: "warning.main" }}
       >
         <Toolbar disableGutters sx={{ px: { xs: 2, md: 3 }, gap: 1.5 }}>
-          {!storage.singleProject && (
-            <Button
-              component={Link}
-              href="/"
-              variant="text"
-              startIcon={<ArrowBack />}
-              onClick={backToProjects}
-            >
-              Projects
-            </Button>
-          )}
+          <Button
+            component={Link}
+            href="/"
+            variant="text"
+            startIcon={<ArrowBack />}
+            onClick={backToProjects}
+          >
+            Projects
+          </Button>
         <ProjectActionsMenu onShowModules={openModules} />
         <Stack direction="row" sx={{ flexGrow: 1, alignItems: "center", gap: 1, minWidth: 0 }}>
           <Typography variant="h6" noWrap>

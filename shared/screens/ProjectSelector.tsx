@@ -33,7 +33,7 @@ interface ProjectSelectorProps {
 }
 
 export default function ProjectSelector({ onSelect }: ProjectSelectorProps) {
-  const { activeProject, persistence, storage, createProject, importNewProject, deleteProject } = useProject();
+  const { persistence, storage, createProject, importNewProject, deleteProject } = useProject();
   const [projects, setProjects] = useState<ProjectMeta[] | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [newName, setNewName] = useState("");
@@ -59,14 +59,14 @@ export default function ProjectSelector({ onSelect }: ProjectSelectorProps) {
     };
   }, [persistence]);
 
-  // A storage that holds one project opens it in the host; the page follows.
-  const onlyProject = storage.singleProject ? activeProject : null;
-  const openedOnlyProjectRef = useRef(false);
-  useEffect(() => {
-    if (onlyProject == null || openedOnlyProjectRef.current) return;
-    openedOnlyProjectRef.current = true;
-    onSelect(onlyProject.id, onlyProject.name);
-  }, [onlyProject, onSelect]);
+  // A storage that holds one project has one card to open, and nothing to
+  // create or import once it holds it.
+  const holdsItsProject = storage.singleProject && projectList.length > 0;
+  const introduction = storage.singleProject
+    ? projects !== null && projectList.length === 0
+      ? `Create the project ${storage.name} will hold, or import one.`
+      : null
+    : "Select a project to continue, or create a new one.";
 
   /** Run a creation, then open the project it made. */
   const createThen = async (create: () => Promise<{ id: string; name: string }>, failure: string) => {
@@ -117,8 +117,6 @@ export default function ProjectSelector({ onSelect }: ProjectSelectorProps) {
     );
   };
 
-  if (onlyProject != null) return null;
-
   return (
     <Stack
       sx={{
@@ -130,11 +128,11 @@ export default function ProjectSelector({ onSelect }: ProjectSelectorProps) {
       }}
     >
       <Typography variant="h3">Requireganizer</Typography>
-      <Typography variant="body1" sx={{ color: "text.secondary" }}>
-        {storage.singleProject
-          ? `Create the project ${storage.name} will hold, or import one.`
-          : "Select a project to continue, or create a new one."}
-      </Typography>
+      {introduction != null && (
+        <Typography variant="body1" sx={{ color: "text.secondary" }}>
+          {introduction}
+        </Typography>
+      )}
 
       {error && (
         <PersistentAlert severity="error" onClose={() => setError(null)}>
@@ -192,33 +190,35 @@ export default function ProjectSelector({ onSelect }: ProjectSelectorProps) {
         ) : null}
       </Stack>
 
-      <Stack direction="row" sx={{ gap: 2 }}>
-        <Button
-          variant="contained"
-          size="large"
-          startIcon={<Add />}
-          disabled={projects === null}
-          onClick={() => setDialogOpen(true)}
-        >
-          New Project
-        </Button>
-        <Button
-          variant="outlined"
-          size="large"
-          startIcon={<Upload />}
-          disabled={projects === null}
-          onClick={() => importInputRef.current?.click()}
-        >
-          Import Project
-        </Button>
-        <input
-          hidden
-          ref={importInputRef}
-          type="file"
-          accept=".json,application/json"
-          onChange={handleImport}
-        />
-      </Stack>
+      {!holdsItsProject && (
+        <Stack direction="row" sx={{ gap: 2 }}>
+          <Button
+            variant="contained"
+            size="large"
+            startIcon={<Add />}
+            disabled={projects === null}
+            onClick={() => setDialogOpen(true)}
+          >
+            New Project
+          </Button>
+          <Button
+            variant="outlined"
+            size="large"
+            startIcon={<Upload />}
+            disabled={projects === null}
+            onClick={() => importInputRef.current?.click()}
+          >
+            Import Project
+          </Button>
+          <input
+            hidden
+            ref={importInputRef}
+            type="file"
+            accept=".json,application/json"
+            onChange={handleImport}
+          />
+        </Stack>
+      )}
 
       <Dialog open={dialogOpen} onClose={() => setDialogOpen(false)} fullWidth maxWidth="sm">
         <DialogTitle>New Project</DialogTitle>

@@ -911,8 +911,6 @@ export class ProjectSession {
     const state = this.state;
     switch (state.status) {
       case "idle":
-        void this.openOnlyProject();
-        return;
       case "load-failed":
       case "held-elsewhere":
         return;
@@ -1210,7 +1208,8 @@ export class ProjectSession {
 
   /**
    * A storage that holds one project has nothing to choose from: its project
-   * opens. Settles once the project is open or has failed to load, or at
+   * opens, so that an agent can work on it without the spec owner opening the
+   * page first. Settles once the project is open or has failed to load, or at
    * once when the storage holds several projects or none.
    */
   openOnlyProject = async (): Promise<void> => {

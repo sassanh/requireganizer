@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  ArrowBack,
   DataObject,
   Menu as MenuIcon,
   SystemUpdateAlt,
@@ -15,6 +16,7 @@ import {
   Menu,
   MenuItem,
 } from "@mui/material";
+import Link from "next/link";
 import { useRef, useState, ChangeEvent } from "react";
 
 import { ShortcutLabel } from "actions/ActionHint";
@@ -25,13 +27,13 @@ import { ExportDialog } from "storage/ui";
 
 import PersistentAlert from "./PersistentAlert";
 
-/** The project-actions menu anchored in the top bar: modules, import and export. */
+/** The project-actions menu anchored in the top bar: the project overview, modules, import and export. */
 export default function ProjectActionsMenu({
   onShowModules,
 }: {
   onShowModules: () => void;
 }) {
-  const { modulesEnabled, importProjectFile } = useProject();
+  const { modulesEnabled, importProjectFile, backToProjects } = useProject();
   const inputRef = useRef<HTMLInputElement>(null);
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const [exporting, setExporting] = useState(false);
@@ -64,6 +66,20 @@ export default function ProjectActionsMenu({
         <MenuIcon />
       </Button>
       <Menu anchorEl={anchor} open={anchor !== null} onClose={close}>
+        <MenuItem
+          component={Link}
+          href="/"
+          onClick={() => {
+            close();
+            void backToProjects();
+          }}
+        >
+          <ListItemIcon>
+            <ArrowBack fontSize="small" />
+          </ListItemIcon>
+          <ListItemText>Projects</ListItemText>
+        </MenuItem>
+        <Divider />
         <MenuItem
           onClick={() => {
             close();
