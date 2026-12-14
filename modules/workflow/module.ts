@@ -1,5 +1,5 @@
 import { comparer } from "mobx";
-import { addMiddleware, cast, destroy, getEnv, getRoot, getSnapshot, hasEnv, hasParent, type IAnyStateTreeNode, type Instance, types } from "mobx-state-tree";
+import { addMiddleware, cast, destroy, getEnv, getRoot, getSnapshot, hasEnv, hasParent, type IAnyStateTreeNode, type Instance, recordPatches, types } from "mobx-state-tree";
 
 import { UserFacingError } from "lib/errors";
 import { uuid } from "utilities";
@@ -206,7 +206,7 @@ export interface Scope {
   takeOut(ids: string[]): MovedItem[];
   putIn(register: string, moved: readonly MovedItem[]): void;
   restoreSigned(itemId: string): void;
-  /** Apply changes as far as they go, returning their problems: on a trial copy, as a write tries them before making them, for a thread, `forThread`, or for none. */
+  /** Apply changes as far as they go, returning their problems: on a trial copy, as a check tries them before a change is made, for a thread, `forThread`, or for none. */
   applyChanges(changes: readonly ItemChange[], forThread?: string | null): { outcome: ChangeOutcome; problems: string[] };
   answerProblem(answers: readonly ThreadAnswer[]): string | null;
   recordCompletions(registers: readonly string[]): void;
@@ -1428,6 +1428,28 @@ export function workflowModuleModel(workflow: Workflow) {
           return project();
         },
         withTrialCopy,
+        /**
+         * What `attempt` gives, made on this scope itself; when it throws, every
+         * change it made to the scope is taken back whole, and so are the views
+         * it first read, which would otherwise stay kept for keys, such as the
+         * ids of items it added, the scope never came to hold.
+         */
+        takenBackOnFailure<Result>(attempt: () => Result): Result {
+          const mark = views.mark();
+          const recorder = recordPatches(self);
+          let made = false;
+          try {
+            const result = attempt();
+            made = true;
+            return result;
+          } finally {
+            recorder.stop();
+            if (!made) {
+              recorder.undo();
+              views.endSince(mark);
+            }
+          }
+        },
         /** The project's scopes other than this one, in page order. */
         get otherScopes(): ProjectScope[] {
           return otherScopes();
@@ -2583,30 +2605,29 @@ export function workflowModuleModel(workflow: Workflow) {
             const once = forThread == null ? `${earlierLabel} is complete again` : `what the thread holds in ${earlierLabel} is signed`;
             throw new UserFacingError(`This write changes ${earlierLabel} and ${laterLabel}, which builds on it. Change ${earlierLabel} first; change ${laterLabel} once ${once}.`);
           }
-          const closed = self.withTrialCopy((trial) => {
-            const { problems } = trial.applyChanges(changes, forThread);
-            if (problems.length > 0) throw new UserFacingError(problems.join("\n"));
-            // Each answer passed above, so one that fails now is in a stage this write closes.
-            return answering.find((answer) => trial.answerProblem([answer]) != null);
-          });
-          if (closed != null) {
-            const label = workflow.register(self.threads.find(({ id }) => id === closed.threadId)!.register).label;
-            throw new UserFacingError(
-              `This write closes ${label}, where thread ${closed.threadId} is. Write without answering it, and answer it once ${label} is open again.`,
-            );
-          }
           // What the write removes as a thread's own work, for that thread or of what a thread holds, stays kept for that work to bring back.
           const rules = self.project?.threadRules ?? null;
           const ownWork = (id: string) => forThread != null || rules?.holdingThread(id) != null;
           const keptRemovals = changes.flatMap((change) => (change.type === "remove" && ownWork(change.item) ? [change.item] : []));
-          const { outcome, problems } = applyAll(changes, forThread);
-          // The trial passed, and closure is decided before the write, so the write meets no problem; one would mean a change was left out.
-          if (problems.length > 0) throw new Error(`A write that passed its trial met problems: ${problems.join(" ")}`);
+          // The write is made on this scope itself and taken back whole when it meets a problem, so a copy of the scope is never built to try it first.
+          const outcome = self.takenBackOnFailure(() => {
+            const applied = applyAll(changes, forThread);
+            if (applied.problems.length > 0) throw new UserFacingError(applied.problems.join("\n"));
+            // Each answer passed above, so one that fails now is in a stage this write closes.
+            const closed = answering.find((answer) => self.answerProblem([answer]) != null);
+            if (closed != null) {
+              const label = workflow.register(self.threads.find(({ id }) => id === closed.threadId)!.register).label;
+              throw new UserFacingError(
+                `This write closes ${label}, where thread ${closed.threadId} is. Write without answering it, and answer it once ${label} is open again.`,
+              );
+            }
+            return applied.outcome;
+          });
           if (replies != null) postAnswers(replies.answers, replies.author, changes.length > 0);
           letGo(keptRemovals);
           return outcome;
         },
-        /** Apply changes as far as they go, returning their problems: on a trial copy, as a write tries them before making them, for a thread, `forThread`, or for none. */
+        /** Apply changes as far as they go, returning their problems: on a trial copy, as a check tries them before a change is made, for a thread, `forThread`, or for none. */
         applyChanges(changes: readonly ItemChange[], forThread: string | null = null) {
           return applyAll(changes, forThread);
         },

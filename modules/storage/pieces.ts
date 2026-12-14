@@ -140,6 +140,13 @@ export class PieceStore {
   private readonly pieces = new Map<Address, HeldPiece>();
   private readonly readStored: ReadStoredPiece | null;
   private readonly addresses = new WeakMap<object, Address>();
+  /**
+   * The item or thread each leaf piece was hashed from or read as, while it
+   * lives, such as one a live store still holds: a read of the piece takes
+   * it rather than reading the piece's bytes back from storage and hashing
+   * them again. Its bytes are its canonical JSON, so it is that piece.
+   */
+  private readonly leaves = new Map<Address, WeakRef<object>>();
   /** The piece of the product level or a module by its content: its address, and its identity as `identityOf` gives it. */
   private readonly scopes = new WeakMap<ModuleContent, { identity: string; address: Address }>();
   /**
@@ -269,6 +276,9 @@ export class PieceStore {
     for (const address of [...this.pieces.keys()]) {
       if (!reached.has(address)) this.pieces.delete(address);
     }
+    for (const [address, leaf] of [...this.leaves]) {
+      if (!this.pieces.has(address) || leaf.deref() == null) this.leaves.delete(address);
+    }
   }
 
   /** The held piece at an address, read; throws when it is not held. */
@@ -328,7 +338,11 @@ export class PieceStore {
       this.addresses.set(value, pieceAddress);
       return value;
     };
-    const leaf = (pieceAddress: Address): object => recognised(pieceAddress, this.read(pieceAddress));
+    const leaf = (pieceAddress: Address): object => {
+      const value = recognised(pieceAddress, this.read(pieceAddress));
+      this.holdLeaf(value, pieceAddress);
+      return value;
+    };
     const piece = this.read(address);
     const node = piece.content as Record<string, unknown>;
     const registers = Object.fromEntries(
@@ -357,14 +371,25 @@ export class PieceStore {
     if (this.scopeContents.size > KEPT_SCOPE_CONTENTS) this.scopeContents.delete(this.scopeContents.keys().next().value!);
   }
 
-  /** A thread's piece, read. */
+  /** A thread's piece, read: the thread it was made from while that lives. */
   threadAt(address: Address): Thread {
-    return this.read(address) as unknown as Thread;
+    return (this.leafAt(address) ?? this.read(address)) as unknown as Thread;
   }
 
-  /** An item's piece, read. */
+  /** An item's piece, read: the item it was made from while that lives. */
   itemAt(address: Address): StoredItem {
-    return this.read(address) as unknown as StoredItem;
+    return (this.leafAt(address) ?? this.read(address)) as unknown as StoredItem;
+  }
+
+  /** The item or thread a held leaf piece was made from or read as, while it lives; null otherwise. */
+  private leafAt(address: Address): object | null {
+    const leaf = this.leaves.get(address)?.deref() ?? null;
+    return leaf != null && this.pieces.has(address) ? leaf : null;
+  }
+
+  /** Take `value` as the leaf piece at `address`, for reads of the piece while it lives. */
+  private holdLeaf(value: object, address: Address): void {
+    if (this.leaves.get(address)?.deref() !== value) this.leaves.set(address, new WeakRef(value));
   }
 
   /** A register's piece, read: its content, with the addresses of its items' pieces, in its order, in place of its items. */
@@ -441,6 +466,7 @@ export class PieceStore {
       addresses.push([value, address]);
     }
     for (const [value, address] of addresses) this.addresses.set(value, address);
+    for (const [value] of leafPairs) this.holdLeaf(value, this.addresses.get(value)!);
     this.recognise(live, known.address);
   }
 
@@ -461,11 +487,15 @@ export class PieceStore {
   }
 
   private itemAddress(item: StoredItem): Address {
-    return this.cached(item, () => this.hold("item", item, []));
+    const address = this.cached(item, () => this.hold("item", item, []));
+    this.holdLeaf(item, address);
+    return address;
   }
 
   private threadAddress(thread: Thread): Address {
-    return this.cached(thread, () => this.hold("thread", thread, []));
+    const address = this.cached(thread, () => this.hold("thread", thread, []));
+    this.holdLeaf(thread, address);
+    return address;
   }
 
   private registerAddress(register: RegisterContent): Address {
