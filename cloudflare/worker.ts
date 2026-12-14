@@ -1,3 +1,4 @@
+import { accessIdentityOf, type AccessApplication } from "cloudflare/accessIdentity";
 import { MCP_PATH } from "cloudflare/mcpPath";
 import { LINK_PATH } from "connection";
 
@@ -16,6 +17,13 @@ export interface Env {
   /** The interface's files, from the server build. */
   ASSETS: { fetch(request: Request): Promise<Response> };
   /**
+   * The Access team's domain, such as `myteam.cloudflareaccess.com`, whose
+   * keys sign the identity Access puts on each request.
+   */
+  ACCESS_TEAM_DOMAIN?: string;
+  /** The audience tag of the Access application in front of the Worker: an identity for any other application is refused. */
+  ACCESS_AUD?: string;
+  /**
    * Who the local development server is signed in as, since it stands outside
    * the hosting layer. A deployment leaves it unset and is opened only through
    * that layer's sign-in.
@@ -28,22 +36,27 @@ const IDENTITY_HEADER = "Cf-Access-Jwt-Assertion";
 
 const TEXT = { "content-type": "text/plain; charset=utf-8" };
 
-/** The email in an identity assertion's claims; null when it carries none. */
-function identityOf(assertion: string | null): string | null {
-  const payload = assertion?.split(".")[1];
-  if (payload == null) return null;
-  const base64 = payload.replace(/-/g, "+").replace(/_/g, "/");
-  try {
-    const bytes = Uint8Array.from(atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, "=")), (character) =>
-      character.charCodeAt(0),
-    );
-    const claims = JSON.parse(new TextDecoder().decode(bytes)) as { email?: unknown };
-    if (typeof claims.email !== "string" || claims.email.length === 0) return null;
-    // Email addresses name a person regardless of their capitals.
-    return claims.email.toLowerCase();
-  } catch {
+/** The Access application the deployment names; null when it names none, as the local development server does not. */
+function accessApplicationOf(env: Env): AccessApplication | null {
+  const teamDomain = env.ACCESS_TEAM_DOMAIN?.trim() ?? "";
+  const audience = env.ACCESS_AUD?.trim() ?? "";
+  return teamDomain === "" || audience === "" ? null : { teamDomain, audience };
+}
+
+/**
+ * The email of the person Access signed the request in as, once the
+ * assertion it carries is checked against the application's keys and
+ * audience; null without an application to check it against.
+ */
+async function signedInIdentity(request: Request, env: Env): Promise<string | null> {
+  const assertion = request.headers.get(IDENTITY_HEADER);
+  if (assertion == null) return null;
+  const application = accessApplicationOf(env);
+  if (application == null) {
+    console.error(`A request carries ${IDENTITY_HEADER}, but ACCESS_TEAM_DOMAIN and ACCESS_AUD are not both set, so it cannot be checked.`);
     return null;
   }
+  return accessIdentityOf(assertion, application);
 }
 
 /** The object that keeps one spec owner's project: the same for every page they open. */
@@ -77,9 +90,10 @@ function refusedRequest(): Response {
 /**
  * The hosted project: the interface's files and the project's link, behind the
  * sign-in of the layer in front of the Worker, which authenticates every page
- * before it arrives. The Worker never authenticates anyone; it reads who the
- * layer says the page belongs to and keeps that spec owner's project apart from
- * every other's, in an object of its own.
+ * before it arrives. The Worker signs no one in; it checks the identity the
+ * layer signed against the layer's keys and keeps that spec owner's project
+ * apart from every other's, in an object of its own, so a request that reached
+ * it some other way carries no identity it accepts.
  *
  * A request the layer did not authenticate reaches no project and no interface.
  * The local development server has no such layer, so it stands in for it under
@@ -88,7 +102,7 @@ function refusedRequest(): Response {
 const hostedProject = {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
-    const identity = identityOf(request.headers.get(IDENTITY_HEADER)) ?? developmentIdentity(env);
+    const identity = (await signedInIdentity(request, env)) ?? developmentIdentity(env);
     if (identity == null) return unauthorized();
     if (url.pathname === LINK_PATH || url.pathname === MCP_PATH) {
       // Another site's page never reaches the project, even carrying the sign-in.

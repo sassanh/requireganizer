@@ -40,7 +40,7 @@ The quality workflow builds the docs through `pnpm run check`, but it does not p
 
 ## The hosted application
 
-`pnpm run cf:build` builds the server build of the interface into `dist/cf-assets/` and the Worker with its Durable Object into `dist/cf-worker.mjs`, which `wrangler.jsonc` deploys. Authentication is the Cloudflare Access application on the Worker's custom domain: Access puts the signed-in identity on every request it admits, and the Worker reads the email from it and serves nothing to a request that has none. The application does no authentication of its own.
+`pnpm run cf:build` builds the server build of the interface into `dist/cf-assets/` and the Worker with its Durable Object into `dist/cf-worker.mjs`, which `wrangler.jsonc` deploys. Authentication is the Cloudflare Access application on the Worker's custom domain: Access puts the signed-in identity on every request it admits, as a token it signs, and the Worker checks that token and serves nothing to a request without one it accepts. The application signs no one in itself.
 
 Each signed-in spec owner gets a project of their own, kept in a Durable Object of their own: its identity, its record and a row for each content-addressed piece. Opening the address again as the same person returns to the same project.
 
@@ -52,7 +52,19 @@ Points that decide whether it opens:
 - The Access application covers the whole hostname, `/connect` and `/mcp` included.
 - Only the emails the Access policy admits reach the deployment, and each of them starts with an empty project.
 
-The Worker reads the identity Access puts on a request and never checks the assertion's signature: it trusts that nothing but Access reaches it. The first two points are what makes that true.
+The Worker checks the token Access puts on a request in `Cf-Access-Jwt-Assertion`: its signature against the team's public keys, which it reads from `https://<team>.cloudflareaccess.com/cdn-cgi/access/certs`, its issuer, its audience and its expiry. So a request that reaches the Worker some other way opens no project, even carrying a token Access gave for another application. The Worker needs two values for that, both shown in the Cloudflare dashboard:
+
+- `ACCESS_TEAM_DOMAIN`: the team's domain, such as `myteam.cloudflareaccess.com`, under **Zero Trust → Settings → Custom Pages**.
+- `ACCESS_AUD`: the application's audience tag, under **Zero Trust → Access → Applications**, in the application's **Overview**.
+
+Neither is a secret, but keep them as secrets so a deploy never drops them:
+
+```bash
+wrangler secret put ACCESS_TEAM_DOMAIN
+wrangler secret put ACCESS_AUD
+```
+
+Without both, every request is refused, and the Worker's log says which values are missing.
 
 Deploy with:
 
