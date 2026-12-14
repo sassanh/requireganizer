@@ -594,15 +594,19 @@ export class ProjectSession {
 
   /**
    * Keep what a module holds beside the open project and apart from its
-   * history, so that no undo, redo or step gone to changes it. A storage
-   * that keeps each beside value on its own stores it before this returns,
-   * so what a caller keeps here is not lost with the process that kept it;
-   * one that does not keeps it with the next project write.
+   * history, so that no undo, redo or step gone to changes it. The agents'
+   * names are written at once, before this returns, since a coding agent's
+   * name is kept before name_yourself answers. Every other value is written
+   * with the project when its debounce runs: written on its own, it could
+   * outlive the write of the project it goes with, and a process stopped
+   * between the two would hold a value ahead of its project. A storage that
+   * keeps no beside value on its own writes the agents' names with the
+   * project too.
    */
   keepBeside = (key: KeptBesideKey, value: unknown): void => {
     const state = this.readyState();
     if (state == null || value === this.beside[key]) return;
-    const writeBeside = this.persistence.record.writeBeside;
+    const writeBeside = key === "agents" ? this.persistence.record.writeBeside : null;
     if (writeBeside == null) {
       this.beside = { ...this.beside, [key]: value };
       this.scheduleWrite();
