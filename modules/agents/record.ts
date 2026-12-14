@@ -135,5 +135,17 @@ export function parseStoredAgents(value: unknown): StoredAgent[] {
   return value.agents.flatMap((entry) => agentOf(entry) ?? []);
 }
 
-/** The agents as a project's record keeps them. */
-export const storedAgentsRecord = (agents: readonly StoredAgent[]): unknown => ({ agents });
+/**
+ * The sessionless coding agents the spec owner let in, by id, as a project's
+ * record keeps them; none for a record from before it kept them.
+ */
+export function parseLetIn(value: unknown): AgentId[] {
+  if (!isRecord(value) || !Array.isArray(value.letIn)) return [];
+  return value.letIn.filter(text);
+}
+
+/**
+ * The agents as a project's record keeps them, with the sessionless coding
+ * agents among them that the spec owner let in.
+ */
+export const storedAgentsRecord = (agents: readonly StoredAgent[], letIn: readonly AgentId[]): unknown => ({ agents, letIn });

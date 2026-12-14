@@ -1,7 +1,7 @@
 import { UserFacingError } from "lib/errors";
 import { uuid } from "utilities";
 
-import { AgentEventKind, type AgentId, type ConnectionDetails, type ContextPart, isArchived, parseStoredAgents, type StoredAgent, storedAgentsRecord } from "./record";
+import { AgentEventKind, type AgentId, type ConnectionDetails, type ContextPart, isArchived, parseLetIn, parseStoredAgents, type StoredAgent, storedAgentsRecord } from "./record";
 import type { SessionsSource } from "./sessions";
 import { type Template, type TemplatesSource, templateView } from "./templates";
 import { agentLabel, type AgentsView, type AgentView, identifierOf, labelOfId, sameName } from "./view";
@@ -47,6 +47,8 @@ export interface Naming {
   sessionless: boolean;
   /** It asks for the name of a coding agent not connected, which the spec owner is asked about. */
   asksForName: boolean;
+  /** It is a sessionless coding agent the spec owner let in before, which stays let in, so they are not asked again. */
+  letIn: boolean;
 }
 
 type CodingAgent = StoredAgent & { kind: "coding" };
@@ -70,6 +72,18 @@ const WRONG_AGENT_TEXT = "The spec owner may be talking to the wrong agent: tell
 const now = () => new Date().toISOString();
 
 /**
+ * Of the coding agents let in, those the project keeps as let in: the
+ * sessionless ones not archived. Such an agent shows itself by nothing but
+ * the id the system gave it, the same id before and after its MCP session or
+ * the process serving the project ends, so it stays let in until the spec
+ * owner archives it. A coding agent with a session is asked about each time
+ * its session connects again, so its letting in is not kept.
+ */
+function keptLetIn(stored: readonly StoredAgent[], letIn: ReadonlySet<AgentId>): AgentId[] {
+  return stored.filter((agent) => agent.kind === "coding" && agent.session == null && !isArchived(agent.timeline) && letIn.has(agent.id)).map(({ id }) => id);
+}
+
+/**
  * The agents of the open project: the internal agents and the named coding
  * agents it keeps, each connection of a coding agent while it is open, the
  * agents not named yet, and whom the spec owner let in. Every rule on names,
@@ -80,8 +94,12 @@ export class AgentRegistry {
   private readonly connections = new Map<string, LiveConnection>();
   /** The agent of each session whose coding agent has no name yet, while a connection of it is open. */
   private readonly unnamedSessions = new Map<string, AgentId>();
-  /** Coding agents the spec owner let in since they last named themselves or their session last connected. */
-  private readonly letIn = new Set<AgentId>();
+  /**
+   * Coding agents the spec owner let in: one with a session since its session
+   * last connected or it last named itself, and a sessionless one until it is
+   * archived, which the project keeps with its agents.
+   */
+  private letIn = new Set<AgentId>();
   /** Coding agents the spec owner is asked whether to let in. */
   private readonly asking = new Set<AgentId>();
   /**
@@ -145,26 +163,36 @@ export class AgentRegistry {
     }
   }
 
-  private save(stored: StoredAgent[]): void {
+  /** Save the agents, with whom the spec owner let in as `letIn` gives, the agents let in now unless given. */
+  private save(stored: StoredAgent[], letIn: ReadonlySet<AgentId> = this.letIn): void {
     // Kept before it is taken as saved: a storage that cannot keep it throws,
-    // so the registry never holds an agent the project does not.
-    this.keep(storedAgentsRecord(stored));
+    // so the registry never holds an agent, or lets one in, as the project
+    // does not.
+    this.keep(storedAgentsRecord(stored, keptLetIn(stored, letIn)));
     this.stored = stored;
+    this.letIn = new Set(letIn);
     this.changed();
   }
 
-  private update(agentId: AgentId, change: (agent: StoredAgent) => StoredAgent): void {
-    this.save(this.stored.map((agent) => (agent.id === agentId ? change(agent) : agent)));
+  private update(agentId: AgentId, change: (agent: StoredAgent) => StoredAgent, letIn?: ReadonlySet<AgentId>): void {
+    this.save(this.stored.map((agent) => (agent.id === agentId ? change(agent) : agent)), letIn);
+  }
+
+  /** The agents let in now, and `agentId` with them. */
+  private letInWith(agentId: AgentId): Set<AgentId> {
+    return new Set(this.letIn).add(agentId);
   }
 
   /**
-   * A project opened, with the agents its record keeps. No coding agent is
-   * let in; each whose session is connected now is asked about, as its
-   * session connected again.
+   * A project opened, with the agents its record keeps. The sessionless
+   * coding agents it keeps as let in are let in again, so one that passes its
+   * id goes on as before, whether its MCP session or the process that let it
+   * in ended since or not. No other coding agent is let in; each whose
+   * session is connected now is asked about, as its session connected again.
    */
   load(record: unknown): void {
     this.stored = parseStoredAgents(record);
-    this.letIn.clear();
+    this.letIn = new Set(keptLetIn(this.stored, new Set(parseLetIn(record))));
     this.asking.clear();
     this.nameRequests.clear();
     this.unnamedSessions.clear();
@@ -434,10 +462,13 @@ export class AgentRegistry {
    * A coding agent names itself through a connection, or names itself again,
    * such as after its session connected again; the spec owner is then asked
    * whether to let it in. A sessionless one is given an id of its own the
-   * first time, and gets the same id back each time it passes it. An agent
-   * with no name may give itself the name of a coding agent not connected:
-   * the spec owner is then asked whether to archive that agent, so that this
-   * one has its name as a new agent, or to let this one go on as that agent.
+   * first time, and gets the same id back each time it passes it; once let
+   * in, it stays let in when it names itself again by that id, such as from
+   * a new MCP session after its last one was lost, since every call it makes
+   * shows the same id. An agent with no name may give itself the name of a
+   * coding agent not connected: the spec owner is then asked whether to
+   * archive that agent, so that this one has its name as a new agent, or to
+   * let this one go on as that agent.
    */
   nameSelf(connection: string, name: string, givenId: unknown): Naming {
     const live = this.connections.get(connection);
@@ -451,9 +482,10 @@ export class AgentRegistry {
         throw new UserFacingError(`You already have the name “${existing.name}”, and an agent keeps its name. ${WRONG_AGENT_TEXT}`);
       }
       if (sessionless) live.sessionless.add(existing.id);
-      this.ask(existing.id);
+      const staysLetIn = sessionless && this.letIn.has(existing.id);
+      if (!staysLetIn) this.ask(existing.id);
       this.update(existing.id, (agent) => ({ ...agent, details: live.details }));
-      return { agentId: existing.id, sessionless, asksForName: false };
+      return { agentId: existing.id, sessionless, asksForName: false, letIn: staysLetIn };
     }
     if (trimmed.length === 0) throw new UserFacingError("A name cannot be empty.");
     const id = live.session != null ? this.unnamedOfSession(live.session) : typeof given === "string" ? given : uuid();
@@ -471,12 +503,12 @@ export class AgentRegistry {
       }
       this.nameRequests.set(holder.id, { asker: id, name: trimmed });
       this.changed();
-      return { agentId: id, sessionless, asksForName: true };
+      return { agentId: id, sessionless, asksForName: true, letIn: false };
     }
     if (live.session != null) this.unnamedSessions.delete(live.session);
     this.ask(id);
     this.save([...this.stored, { id, kind: "coding", name: trimmed, session: live.session, namedAt: now(), timeline: [], details: live.details }]);
-    return { agentId: id, sessionless, asksForName: false };
+    return { agentId: id, sessionless, asksForName: false, letIn: false };
   }
 
   /**
@@ -497,8 +529,7 @@ export class AgentRegistry {
     if (session == null) throw new UserFacingError("That coding agent is no longer connected, so it names itself when it connects again.");
     const details = this.latestDetails(agentId);
     this.unnamedSessions.delete(session);
-    this.letIn.add(agentId);
-    this.save([...this.stored, { id: agentId, kind: "coding", name: trimmed, session, namedAt: now(), timeline: [], details }]);
+    this.save([...this.stored, { id: agentId, kind: "coding", name: trimmed, session, namedAt: now(), timeline: [], details }], this.letInWith(agentId));
     for (const listener of this.letInListeners) listener(agentId);
   }
 
@@ -508,8 +539,7 @@ export class AgentRegistry {
     if (agent == null || agent.kind !== "coding" || agent.archived) throw new UserFacingError("That coding agent is archived.");
     if (!this.asking.delete(agentId)) throw new UserFacingError(`“${agentLabel(agent)}” is no longer asking to be let in.`);
     if (letIn) {
-      this.letIn.add(agentId);
-      this.changed();
+      this.save(this.stored, this.letInWith(agentId));
       this.tell(agentId, { content: `The spec owner let you in as “${agent.name}”: the project is open to you.`, meta: { letIn: "true" } });
       for (const listener of this.letInListeners) listener(agentId);
       return;
@@ -547,8 +577,7 @@ export class AgentRegistry {
     this.nameRequests.delete(holderId);
     this.archive(holderId);
     if (connection.session != null) this.unnamedSessions.delete(connection.session);
-    this.letIn.add(asker);
-    this.save([...this.stored, { id: asker, kind: "coding", name, session: connection.session, namedAt: now(), timeline: [], details: connection.details }]);
+    this.save([...this.stored, { id: asker, kind: "coding", name, session: connection.session, namedAt: now(), timeline: [], details: connection.details }], this.letInWith(asker));
     const id = connection.session == null ? ` Your id is ${asker}: pass it as agentId with every call.` : "";
     this.tell(asker, { content: `The spec owner archived the agent that had the name “${name}” and let you in by it, as a new agent: none of that agent's work is yours.${id}`, meta: { letIn: "true" } });
     for (const listener of this.letInListeners) listener(asker);
@@ -568,8 +597,7 @@ export class AgentRegistry {
     if (connection.session != null) this.unnamedSessions.delete(connection.session);
     for (const live of this.connections.values()) if (live.sessionless.delete(asker)) live.sessionless.add(holderId);
     this.asking.delete(holderId);
-    this.letIn.add(holderId);
-    this.update(holderId, (agent) => (agent.kind === "coding" ? { ...agent, session: connection.session, details: connection.details } : agent));
+    this.update(holderId, (agent) => (agent.kind === "coding" ? { ...agent, session: connection.session, details: connection.details } : agent), this.letInWith(holderId));
     const id = connection.session == null ? ` Your id is now ${holderId}: pass it as agentId with every call.` : "";
     this.tell(holderId, {
       content: `The spec owner let you go on as “${name}”: its threads and its work are yours, but not its earlier conversation, so read what it was doing before you carry on.${id}`,
