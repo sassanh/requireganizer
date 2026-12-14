@@ -10,12 +10,16 @@ import type { ProjectHost } from "project-host";
 
 /**
  * How many MCP sessions one object keeps. Each holds a coding agent's client
- * of the modules, not a replica of the project's store, so the oldest only
- * makes room when a client goes without ending its sessions; an evicted
- * client is told the session is not found and starts a new one, as the
- * protocol asks.
+ * of the modules, not a replica of the project's store, so a session costs
+ * little and the object keeps enough for several agents working at once and
+ * the sessions their clients left without ending. When it holds as many as
+ * it may, the session that went longest without a request makes room, so a
+ * session left behind goes before one an agent is using. An evicted client is
+ * told the session is not found and starts a new one, as the protocol asks;
+ * a sessionless agent the spec owner let in goes on by its id there, without
+ * being let in again.
  */
-const MAX_SESSIONS = 4;
+const MAX_SESSIONS = 16;
 
 /** One coding agent's MCP session, with the server that answers it. */
 interface HostedSession {
@@ -69,6 +73,9 @@ export class HostedMcp {
       await request.arrayBuffer();
       return jsonError(404, -32001, "Session not found");
     }
+    // Moved to the end, which the map keeps last used: the first session is the one to make room.
+    this.sessions.delete(sessionId);
+    this.sessions.set(sessionId, session);
     return session.transport.handleRequest(request);
   }
 
@@ -126,9 +133,9 @@ export class HostedMcp {
   private keep(sessionId: string, transport: WebStandardStreamableHTTPServerTransport, service: McpService): void {
     this.sessions.set(sessionId, { transport, service });
     while (this.sessions.size > MAX_SESSIONS) {
-      const oldest = this.sessions.keys().next().value;
-      if (oldest == null) return;
-      this.forget(oldest);
+      const leastUsed = this.sessions.keys().next().value;
+      if (leastUsed == null) return;
+      this.forget(leastUsed);
     }
   }
 
