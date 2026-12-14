@@ -9,12 +9,10 @@ import {
   type BesideProject,
   type BesideProjectKey,
   NOTHING_BESIDE,
-  type PieceLevel,
   PieceStore,
   parseProjectRecord,
   projectDocument,
   type ProjectRecord,
-  type ProjectState,
 } from "storage";
 
 import type {
@@ -316,24 +314,14 @@ export class SqlPersistenceAdapter implements PersistenceAdapter {
     return typeof row?.bytes === "string" ? row.bytes : null;
   }
 
-  /**
-   * The state at an address, put together from the pieces the store holds.
-   * Throws when one is missing or damaged, so a project is never shown from
-   * part of itself.
-   */
-  private stateAt(root: Address): ProjectState {
-    const pieces = new PieceStore();
-    const pending: (readonly [Address, PieceLevel])[] = [[root, "project"]];
-    while (pending.length > 0) {
-      const [address, level] = pending.pop()!;
-      if (pieces.has(address)) continue;
-      const bytes = this.readPiece(address);
-      if (bytes == null || !pieces.adopt(address, bytes, level)) {
-        throw new Error(`The project's stored data is missing or damaged: piece ${address}.`);
-      }
-      pending.push(...pieces.get(address)!.children);
-    }
-    return pieces.stateAt(root);
+  /** The address of the state the record names, last written or being written; null when the store holds no such project. */
+  private storedAddress(projectId: string): Address | null {
+    const project = this.readProject();
+    if (project == null || project.id !== projectId) return null;
+    const row = this.rows("SELECT last_written, writing FROM record WHERE id = 1")[0];
+    if (row == null) return null;
+    const { lastWritten, writing } = parseProjectRecord({ lastWritten: row.last_written ?? null, writing: row.writing ?? null });
+    return lastWritten ?? writing;
   }
 
   readonly projects: ProjectPersistence = {
@@ -342,11 +330,11 @@ export class SqlPersistenceAdapter implements PersistenceAdapter {
       return project == null ? [] : [project];
     },
     load: async (projectId) => {
-      const project = this.readProject();
-      if (project == null || project.id !== projectId) return null;
-      const record = this.readRecord();
-      const root = record?.lastWritten ?? record?.writing ?? null;
-      return root == null ? null : projectDocument(this.stateAt(root));
+      const root = this.storedAddress(projectId);
+      if (root == null) return null;
+      const pieces = new PieceStore((address) => this.readPiece(address));
+      pieces.adoptStored(root);
+      return projectDocument(pieces.stateAt(root));
     },
     create: async (write) => this.store(write, true),
     write: async (write) => this.store(write, false),
@@ -370,6 +358,10 @@ export class SqlPersistenceAdapter implements PersistenceAdapter {
         typeof row.address === "string" ? [row.address] : [],
       ),
     readPiece: async (_projectId, address) => this.readPiece(address),
+    readsAtOnce: {
+      stateAddress: (projectId) => this.storedAddress(projectId),
+      readPiece: (_projectId, address) => this.readPiece(address),
+    },
     deletePieces: async (_projectId, addresses) => {
       for (let start = 0; start < addresses.length; start += PIECES_PER_STATEMENT) {
         const chunk = addresses.slice(start, start + PIECES_PER_STATEMENT);

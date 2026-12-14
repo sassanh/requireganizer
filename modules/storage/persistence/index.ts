@@ -2,6 +2,7 @@ export type {
   ClientPersistence,
   OutsideChanges,
   PersistenceAdapter,
+  PiecesReadAtOnce,
   ProjectPersistence,
   ProjectWrite,
   RecordPersistence,

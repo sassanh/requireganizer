@@ -59,7 +59,7 @@ import {
   type StoredProject,
   storedProjectChange,
 } from "storage";
-import type { OutsideChanges, PersistenceAdapter } from "storage/persistence";
+import type { OutsideChanges, PersistenceAdapter, PiecesReadAtOnce } from "storage/persistence";
 import type { Store } from "store";
 import { uuid } from "utilities";
 import { recordCompletions } from "workflow";
@@ -371,6 +371,8 @@ export class ProjectSession {
   private pieces = new PieceStore();
   /** The pieces storage holds for the open project, as far as this session knows. */
   private storedPieces = new Set<Address>();
+  /** How many writes issued and not settled hold each piece; its bytes stay held until none does. */
+  private readonly piecesWriting = new Map<Address, number>();
   /** The last clean-up's finding of what restore points keep, so the next one reads only new restore points' pieces. */
   private restorePointPieces: RestorePointPieces | null = null;
   private keeper = new HistoryKeeper(this.pieces);
@@ -685,7 +687,17 @@ export class ProjectSession {
     const pieces = [...this.pieces.reachable([address, ...this.keeper.roots()])]
       .filter((piece) => !this.storedPieces.has(piece))
       .map((piece) => [piece, this.pieces.get(piece)!.bytes] as const);
-    for (const [piece] of pieces) this.storedPieces.add(piece);
+    for (const [piece] of pieces) {
+      this.storedPieces.add(piece);
+      this.piecesWriting.set(piece, (this.piecesWriting.get(piece) ?? 0) + 1);
+    }
+    const writtenPieces = (): Address[] =>
+      pieces.flatMap(([piece]) => {
+        const writing = (this.piecesWriting.get(piece) ?? 1) - 1;
+        if (writing > 0) this.piecesWriting.set(piece, writing);
+        else this.piecesWriting.delete(piece);
+        return writing > 0 ? [] : [piece];
+      });
     const { lastWritten } = this.written;
     this.written = { ...this.written, writing: address };
     const sequence = ++this.projectWriteSequence;
@@ -705,13 +717,17 @@ export class ProjectSession {
       })
       .then(
         () => {
+          const written = writtenPieces();
           if (this.readyState()?.project.id !== projectId) return;
+          // A piece clean-up let go of meanwhile, or a later write still writes, keeps its bytes.
+          this.pieces.stored(written.filter((piece) => this.storedPieces.has(piece)));
           this.written = { lastWritten: address, writing: this.written.writing === address ? null : this.written.writing };
           if (!isLatest()) return;
           this.setPersistenceNotice("write", null);
           if (this.cleanUpDue) void this.cleanUp(projectId, generation);
         },
         (error: unknown) => {
+          writtenPieces();
           for (const [piece] of pieces) this.storedPieces.delete(piece);
           if (isLatest()) this.issued = null;
           if (over != null && this.outsideChange == null && this.readyState()?.project.id === projectId) {
@@ -819,9 +835,9 @@ export class ProjectSession {
       for (const address of batch.keys()) reached.add(address);
       await Promise.all(
         [...batch].map(async ([address, level]) => {
-          const held = this.pieces.get(address);
+          const held = this.pieces.childrenAt(address);
           if (held != null) {
-            pending.push(...held.children);
+            pending.push(...held);
             return;
           }
           const bytes = await this.persistence.record.readPiece(projectId, address);
@@ -1011,12 +1027,15 @@ export class ProjectSession {
     const arranged = arrangement ?? (same == null ? [] : getSnapshot(same.store).arrangement);
     this.beginOperation();
     if (same == null || !isOpenable(shown, same.store.idOf(same.shown))) {
-      this.showStore(project, shownProject(shown, arranged, null, this.threadRules));
+      const showing = shownProject(shown, arranged, null, this.threadRules);
+      this.pieces.recogniseLive(showing.store.state, shown);
+      this.showStore(project, showing);
       return;
     }
     // What is shown stays shown in the project's store, which takes only
     // what differs and so sends the page only that.
     takeState(same.store, shown, arranged);
+    this.pieces.recogniseLive(same.store.state, shown);
     this.scheduleWrite();
     this.publish();
   }
@@ -1036,6 +1055,8 @@ export class ProjectSession {
    * state when it can be opened and its pieces held.
    */
   private async readStoredProject(project: ProjectIdentity): Promise<ReadStoredProject> {
+    const atOnce = this.persistence.record.readsAtOnce;
+    if (atOnce != null) return this.readStoredPieces(project, atOnce);
     let document: unknown;
     try {
       document = await this.persistence.projects.load(project.id);
@@ -1053,6 +1074,38 @@ export class ProjectSession {
       };
     }
     return { kind: "readable", address: this.pieces.addressOf(state), state };
+  }
+
+  /**
+   * The stored project as `readStoredProject` reads it, from a storage that
+   * reads pieces at once: its state put together from its pieces, each read,
+   * checked and parsed once and held from then on without its bytes.
+   */
+  private readStoredPieces(project: ProjectIdentity, atOnce: PiecesReadAtOnce): ReadStoredProject {
+    let address: Address | null;
+    try {
+      address = atOnce.stateAddress(project.id);
+      if (address != null) this.pieces.adoptStored(address);
+    } catch (error) {
+      return { kind: "unreadable", problem: error instanceof Error ? error.message : String(error) };
+    }
+    if (address == null) return { kind: "missing" };
+    try {
+      const state = this.pieces.stateAt(address);
+      this.pieces.stored(this.pieces.reachable([address]));
+      return { kind: "readable", address, state };
+    } catch (error) {
+      return {
+        kind: "unreadable",
+        problem: `${project.name} cannot be opened because its stored data is invalid: ${error instanceof Error ? error.message : String(error)}`,
+      };
+    }
+  }
+
+  /** The store of pieces for a project: with a storage that reads pieces at once, one that reads their bytes from it rather than holding them. */
+  private pieceStoreFor(projectId: string): PieceStore {
+    const atOnce = this.persistence.record.readsAtOnce;
+    return new PieceStore(atOnce == null ? null : (address) => atOnce.readPiece(projectId, address));
   }
 
   /**
@@ -1152,7 +1205,7 @@ export class ProjectSession {
         this.publish();
         return;
       }
-      this.pieces = new PieceStore();
+      this.pieces = this.pieceStoreFor(project.id);
       this.restorePointPieces = null;
       const stored = await this.readStoredProject(project);
       const record = await this.persistence.record.load(project.id).catch((error: unknown) => {

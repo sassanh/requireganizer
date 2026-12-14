@@ -33,6 +33,14 @@ export interface Piece {
   children: readonly (readonly [Address, PieceLevel])[];
 }
 
+/** A piece as a store holds it: its bytes, or null while storage holds them for it. */
+interface HeldPiece extends Omit<Piece, "bytes"> {
+  bytes: string | null;
+}
+
+/** Reads a stored piece's bytes before it returns; null when storage does not hold it. */
+export type ReadStoredPiece = (address: Address) => string | null;
+
 export function addressOfBytes(bytes: string): Address {
   return bytesToHex(sha256(utf8ToBytes(bytes)));
 }
@@ -99,6 +107,22 @@ function identityOf({ content: _content, ...identity }: ScopePiece): string {
   return serializeCanonical(identity);
 }
 
+/** Whether two values JSON holds are equal, read as JSON: objects by their entries whatever their order, arrays by their elements in order. */
+function sameJson(first: unknown, second: unknown): boolean {
+  if (first === second) return true;
+  if (typeof first !== "object" || typeof second !== "object" || first === null || second === null) return false;
+  if (Array.isArray(first)) {
+    return Array.isArray(second) && first.length === second.length && first.every((entry, index) => sameJson(entry, second[index]));
+  }
+  if (Array.isArray(second)) return false;
+  const firstEntries = Object.entries(first).filter(([, value]) => value !== undefined);
+  const secondRecord = second as Record<string, unknown>;
+  return (
+    firstEntries.length === Object.values(second).filter((value) => value !== undefined).length &&
+    firstEntries.every(([key, value]) => Object.hasOwn(secondRecord, key) && sameJson(value, secondRecord[key]))
+  );
+}
+
 /**
  * The pieces of the states a session keeps, by address. A state's address
  * is its project piece's. Equal values make equal pieces, so a state shares
@@ -107,9 +131,14 @@ function identityOf({ content: _content, ...identity }: ScopePiece): string {
  * Subtrees are recognised by object: store snapshots share every object
  * that did not change, so an unchanged item, thread, register or module costs a
  * lookup, never a new hash.
+ *
+ * With `readStored`, a piece storage holds is held without its bytes, which
+ * are read from storage each time they are needed; only a piece storage does
+ * not hold yet keeps its bytes, until `stored` says storage has it.
  */
 export class PieceStore {
-  private readonly pieces = new Map<Address, Piece>();
+  private readonly pieces = new Map<Address, HeldPiece>();
+  private readonly readStored: ReadStoredPiece | null;
   private readonly addresses = new WeakMap<object, Address>();
   /** The piece of the product level or a module by its content: its address, and its identity as `identityOf` gives it. */
   private readonly scopes = new WeakMap<ModuleContent, { identity: string; address: Address }>();
@@ -120,8 +149,37 @@ export class PieceStore {
    */
   private readonly scopeContents = new Map<Address, ModuleContent>();
 
+  constructor(readStored: ReadStoredPiece | null = null) {
+    this.readStored = readStored;
+  }
+
+  /** The held piece at an address, its bytes read from storage when it holds them; throws when storage lost them. */
   get(address: Address): Piece | undefined {
-    return this.pieces.get(address);
+    const piece = this.pieces.get(address);
+    return piece == null ? undefined : { ...piece, bytes: this.bytesOf(address, piece) };
+  }
+
+  /** The pieces a held piece names, with their levels, without reading its bytes; undefined when it is not held. */
+  childrenAt(address: Address): readonly (readonly [Address, PieceLevel])[] | undefined {
+    return this.pieces.get(address)?.children;
+  }
+
+  /** Storage holds these pieces now: with `readStored`, their bytes are read from it from now on, rather than held. */
+  stored(addresses: Iterable<Address>): void {
+    if (this.readStored == null) return;
+    for (const address of addresses) {
+      const piece = this.pieces.get(address);
+      if (piece != null) piece.bytes = null;
+    }
+  }
+
+  /** A held piece's bytes, read from storage when it holds them, checked to be the ones its address names; throws when they are not. */
+  private bytesOf(address: Address, piece: HeldPiece): string {
+    if (piece.bytes != null) return piece.bytes;
+    const bytes = this.readStored?.(address) ?? null;
+    if (bytes == null) throw new Error(`The piece ${address} is missing.`);
+    if (addressOfBytes(bytes) !== address) throw new Error(`The piece ${address} is damaged.`);
+    return bytes;
   }
 
   has(address: Address): boolean {
@@ -146,8 +204,30 @@ export class PieceStore {
   adopt(address: Address, bytes: string, level: PieceLevel): boolean {
     if (this.pieces.has(address)) return true;
     if (addressOfBytes(bytes) !== address) return false;
-    this.pieces.set(address, { bytes, level, children: childrenOf(level, bytes) });
+    this.pieces.set(address, { bytes: this.readStored == null ? bytes : null, level, children: childrenOf(level, bytes) });
     return true;
+  }
+
+  /**
+   * Hold every piece of the state at an address that storage holds, reading
+   * each once and checking each is the piece its address names, with its
+   * bytes, so the state is put together without reading or checking them
+   * again; `stored` lets them go after. Throws when one is missing or
+   * damaged; needs `readStored`.
+   */
+  adoptStored(address: Address): void {
+    const pending: (readonly [Address, PieceLevel])[] = [[address, "project"]];
+    while (pending.length > 0) {
+      const [pieceAddress, level] = pending.pop()!;
+      if (!this.pieces.has(pieceAddress)) {
+        const bytes = this.readStored?.(pieceAddress) ?? null;
+        if (bytes == null || addressOfBytes(bytes) !== pieceAddress) {
+          throw new Error(`The project's stored data is missing or damaged: piece ${pieceAddress}.`);
+        }
+        this.pieces.set(pieceAddress, { bytes, level, children: childrenOf(level, bytes) });
+      }
+      pending.push(...this.pieces.get(pieceAddress)!.children);
+    }
   }
 
   /** Every held piece the given states consist of. */
@@ -195,7 +275,7 @@ export class PieceStore {
   private read(address: Address): Record<string, unknown> {
     const piece = this.pieces.get(address);
     if (piece == null) throw new Error(`The piece ${address} is missing.`);
-    return parseJson(piece.bytes, "A stored piece") as Record<string, unknown>;
+    return parseJson(this.bytesOf(address, piece), "A stored piece") as Record<string, unknown>;
   }
 
   /**
@@ -312,6 +392,56 @@ export class PieceStore {
     this.recognise({ level: "product level", content: state.productLevel }, productLevelAddress);
     state.modules.forEach((module, index) => this.recognise({ level: "module", ...module }, moduleAddresses[index]!));
     return state;
+  }
+
+  /**
+   * Recognise a live store's state, `live`, by the state `read` it was made
+   * from, put together by `stateAt`: each part of `live` equal to its part in
+   * `read` takes that part's address, so the next write of `live` hashes
+   * nothing it shares with `read`, and the contents kept by address become
+   * the live ones, so `read` is not kept beside them. A part that differs is
+   * left to be hashed when written.
+   */
+  recogniseLive(live: ProjectState, read: ProjectState): void {
+    this.recogniseScope({ level: "product level", content: live.productLevel }, { level: "product level", content: read.productLevel });
+    const readModules = new Map(read.modules.map((module) => [module.id, module]));
+    for (const liveModule of live.modules) {
+      const from = readModules.get(liveModule.id);
+      if (from != null) this.recogniseScope({ level: "module", ...liveModule }, { level: "module", ...from });
+    }
+  }
+
+  private recogniseScope(live: ScopePiece, read: ScopePiece): void {
+    if (live.content === read.content || this.scopes.has(live.content)) return;
+    const known = this.scopes.get(read.content);
+    if (known == null || !this.pieces.has(known.address) || identityOf(live) !== known.identity) return;
+    const { registers, threads, ...rest } = live.content;
+    const { registers: readRegisters, threads: readThreads, ...readRest } = read.content;
+    if (!sameJson(rest, readRest) || !sameJson(Object.keys(registers).sort(), Object.keys(readRegisters).sort())) return;
+    // Each register is compared by its own fields, each item and thread whole.
+    const registerPairs: (readonly [object, object])[] = [];
+    const leafPairs: (readonly [object, object])[] = [];
+    for (const [register, content] of Object.entries(registers)) {
+      const readContent = readRegisters[register]!;
+      const { items, ...own } = content;
+      const { items: readItems, ...readOwn } = readContent;
+      if (!sameJson(own, readOwn) || items.length !== readItems.length) return;
+      registerPairs.push([content, readContent]);
+      leafPairs.push(...items.map((item, index) => [item, readItems[index]!] as const));
+    }
+    if (threads.length !== readThreads.length) return;
+    leafPairs.push(...threads.map((thread, index) => [thread, readThreads[index]!] as const));
+    const addresses: (readonly [object, Address])[] = [];
+    for (const [value, readValue, same] of [
+      ...registerPairs.map(([value, readValue]) => [value, readValue, true] as const),
+      ...leafPairs.map(([value, readValue]) => [value, readValue, sameJson(value, readValue)] as const),
+    ]) {
+      const address = this.addresses.get(readValue);
+      if (!same || address == null || !this.pieces.has(address)) return;
+      addresses.push([value, address]);
+    }
+    for (const [value, address] of addresses) this.addresses.set(value, address);
+    this.recognise(live, known.address);
   }
 
   private hold(level: PieceLevel, node: unknown, children: (readonly [Address, PieceLevel])[]): Address {

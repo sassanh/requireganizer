@@ -92,7 +92,27 @@ export interface RecordPersistence {
   pieceAddresses(projectId: string): Promise<Address[]>;
   /** One stored piece's bytes; null when it is not stored. */
   readPiece(projectId: string, address: Address): Promise<string | null>;
+  /**
+   * Reading the stored project and its pieces before each read returns, for
+   * a storage that does so cheaply, such as a host's SQLite. With it, the
+   * session puts the stored state together from its pieces itself, reading
+   * each once, and reads a piece's bytes when it needs them, to bring a state
+   * back or write one, rather than holding them.
+   */
+  readsAtOnce?: PiecesReadAtOnce;
   deletePieces(projectId: string, addresses: readonly Address[]): Promise<void>;
+}
+
+/** A project and its pieces as a storage that reads them at once reads them. */
+export interface PiecesReadAtOnce {
+  /**
+   * The address of the state `projects.load` would read: the project is
+   * that state's pieces. Null when nothing is stored for the project.
+   * Throws when it cannot be read.
+   */
+  stateAddress(projectId: string): Address | null;
+  /** One stored piece's bytes; null when it is not stored. */
+  readPiece(projectId: string, address: Address): string | null;
 }
 
 /** What the interface needs to know about a storage to describe it. */
