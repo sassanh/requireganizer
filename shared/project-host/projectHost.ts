@@ -108,6 +108,8 @@ export class ProjectHost implements HostEndpoint {
   /** The project store clients replicate, with the id of its image. */
   private observed: { id: string; store: ProjectStore; stopObserving: () => void } | null =
     null;
+  /** Stops collecting the observed store's patches, while no connected client takes the store. */
+  private stopPatches: (() => void) | null = null;
   private sentHostInfo: HostInfo;
   private pendingPatches: IJsonPatch[] = [];
   private flushScheduled = false;
@@ -242,8 +244,8 @@ export class ProjectHost implements HostEndpoint {
   }
 
   /**
-   * Observe the session and the project's store. Only while a
-   * client is connected: a host nobody connected to holds no subscriptions.
+   * Observe the session and the project's store. Only while a client is
+   * connected: a host nobody connected to holds no subscriptions.
    */
   private startObserving(): void {
     const initial = this.session.getSnapshot();
@@ -257,6 +259,7 @@ export class ProjectHost implements HostEndpoint {
   }
 
   private stopObserving(): void {
+    this.stopCollectingPatches();
     this.observed?.stopObserving();
     this.observed = null;
     for (const dispose of this.disposers.splice(0)) dispose();
@@ -269,6 +272,8 @@ export class ProjectHost implements HostEndpoint {
     // image the new client starts from, so they go out first.
     this.flushUpdate();
     this.links.set(send, { store });
+    // Patches are collected for a client that takes the store, so the first one starts it.
+    if (store) this.startCollectingPatches();
     // Names this client to what it takes up, so that it ends with the connection.
     const connection = uuid();
     const snapshot = this.session.getSnapshot();
@@ -288,6 +293,7 @@ export class ProjectHost implements HostEndpoint {
       receive: (message: ClientMessage) => this.receive(send, message, connection),
       close: () => {
         if (!this.links.delete(send)) return;
+        if (!this.takesStore()) this.stopCollectingPatches();
         this.agents.connectionEnded(connection);
         if (this.links.size === 0) this.stopObserving();
       },
@@ -411,11 +417,8 @@ export class ProjectHost implements HostEndpoint {
   /** Observe another project store; what the previous one still had pending goes with it. */
   private observe(store: ProjectStore): void {
     this.observed?.stopObserving();
-    this.pendingPatches = [];
+    this.stopCollectingPatches();
 
-    const stopPatches = onPatch(store, (patch) => {
-      this.pendingPatches.push(patch);
-    });
     // Flushed when the change finishes; what waits may have changed with it.
     const stopSnapshots = onSnapshot(store, () => {
       this.flushUpdate();
@@ -426,11 +429,28 @@ export class ProjectHost implements HostEndpoint {
     this.observed = {
       id: uuid(),
       store,
-      stopObserving: () => {
-        stopPatches();
-        stopSnapshots();
-      },
+      stopObserving: stopSnapshots,
     };
+    if (this.takesStore()) this.startCollectingPatches();
+  }
+
+  /**
+   * Collect the observed store's patches for the clients that replicate it.
+   * Without one connected, a patch would be collected for nobody.
+   */
+  private startCollectingPatches(): void {
+    const observed = this.observed;
+    if (observed == null || this.stopPatches != null) return;
+    this.pendingPatches = [];
+    this.stopPatches = onPatch(observed.store, (patch) => {
+      this.pendingPatches.push(patch);
+    });
+  }
+
+  private stopCollectingPatches(): void {
+    this.stopPatches?.();
+    this.stopPatches = null;
+    this.pendingPatches = [];
   }
 
   private storeImage(): StoreImage {
