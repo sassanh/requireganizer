@@ -24,6 +24,7 @@ import type {
   RecordPersistence,
   StorageTraits,
 } from "./adapter";
+import { HEAD_PART, isPartsHead, joinParts, partsOf } from "./recordParts";
 
 /** A value a SQL statement binds or returns. */
 export type SqlValue = string | number | ArrayBuffer | null;
@@ -46,10 +47,12 @@ export interface HostedSqlStorage {
 }
 
 /**
- * The project's one row, its record's row, a row per value the record keeps
- * beside the project, and a row per piece. The record's values are opaque to
- * storage and can each be large, so each gets a row of its own rather than
- * sharing the record's row with the others. A piece is kept as the bytes every
+ * The project's one row, its record's row, rows for the parts of each value
+ * the record keeps beside the project, and a row per piece. The record's
+ * values can each be large and grow, so each is kept in parts, and a part
+ * longer than a row holds in several rows, rather than in the record's row.
+ * `record_value` holds values as they were stored before, one row each,
+ * until each is written again. A piece is kept as the bytes every
  * other adapter keeps, because its address is the hash of those bytes; the
  * whole project is its pieces, never one value, so a project larger than a
  * value's limit is still held whole.
@@ -69,6 +72,13 @@ CREATE TABLE IF NOT EXISTS record_value (
   name TEXT PRIMARY KEY,
   value TEXT
 );
+CREATE TABLE IF NOT EXISTS record_part (
+  name TEXT NOT NULL,
+  part TEXT NOT NULL,
+  chunk INTEGER NOT NULL,
+  text TEXT NOT NULL,
+  PRIMARY KEY (name, part, chunk)
+);
 CREATE TABLE IF NOT EXISTS piece (
   address TEXT PRIMARY KEY,
   bytes TEXT NOT NULL
@@ -78,20 +88,29 @@ CREATE TABLE IF NOT EXISTS piece (
 /** How many pieces one statement writes or deletes, under the host's bound-parameter limit. */
 const PIECES_PER_STATEMENT = 40;
 
-/** The record's values, each kept whole in a row of its own: the history and what modules keep beside the project. */
+/**
+ * The record's values: the history and what modules keep beside the
+ * project. Each is kept in parts, a row per part, and a part longer than
+ * a row may hold in rows of its own, so no value outgrows a row and a
+ * write rewrites only the parts that changed. Values stored before that,
+ * whole in `record_value`, are read from there until next written.
+ */
 const RECORD_VALUES: readonly (keyof ProjectRecord)[] = [
   "history",
   ...(Object.keys(NOTHING_BESIDE) as (keyof BesideProject)[]),
 ];
 
-/** A stored value kept as JSON text; null for a value storage holds no JSON for. */
-function jsonText(value: unknown): string | null {
-  return value == null ? null : JSON.stringify(value);
+/** The most characters one row of a part holds: well under the host's limit on a row, however many bytes a character takes. */
+const PART_CHUNK = 500_000;
+
+/** A record value as last stored or read: its head's text, null for no value, and each part, the very value it was stored from. */
+interface StoredParts {
+  head: string | null;
+  parts: ReadonlyMap<string, unknown>;
 }
 
-/** A stored JSON value, read; null when it holds none. */
-function jsonValue(text: SqlValue): unknown {
-  return typeof text === "string" ? (JSON.parse(text) as unknown) : null;
+function isRecordValue(name: string): name is keyof ProjectRecord {
+  return (RECORD_VALUES as readonly string[]).includes(name);
 }
 
 function addressOf(column: SqlValue): Address | null {
@@ -115,12 +134,12 @@ export class SqlPersistenceAdapter implements PersistenceAdapter {
   private readonly storage: HostedSqlStorage;
   private readonly now: () => Date;
   /**
-   * Each record value as last stored, by name. A value is replaced, never
-   * changed in place, so a write whose value is the one stored leaves its row
-   * as it is: a change that keeps a large value, such as the cascades, writes
-   * only what it changed.
+   * Each record value as last stored or read, by name; one not here is
+   * written whole the next time, over whatever is stored for it. A value is
+   * replaced, never changed in place, so a part that is the value it was
+   * stored from is stored as it is and is not written again.
    */
-  private readonly storedValues = new Map<keyof ProjectRecord, unknown>();
+  private readonly storedParts = new Map<keyof ProjectRecord, StoredParts>();
 
   constructor(storage: HostedSqlStorage, options: { now?: () => Date } = {}) {
     this.storage = storage;
@@ -146,25 +165,85 @@ export class SqlPersistenceAdapter implements PersistenceAdapter {
   private readRecord(): ProjectRecord | null {
     const row = this.rows("SELECT last_written, writing FROM record WHERE id = 1")[0];
     if (row == null) return null;
-    const values = new Map(
-      this.rows("SELECT name, value FROM record_value").flatMap((value) =>
-        typeof value.name === "string" ? [[value.name, value.value] as const] : [],
-      ),
-    );
+    const values = new Map<string, unknown>();
+    for (const [name, texts] of this.partTexts()) {
+      const head = JSON.parse(texts.get(HEAD_PART) ?? "null") as unknown;
+      if (!isPartsHead(head)) continue;
+      const parts = new Map([...texts].flatMap(([part, text]) => (part === HEAD_PART ? [] : [[part, JSON.parse(text) as unknown] as const])));
+      values.set(name, joinParts(head, parts));
+      if (isRecordValue(name)) this.storedParts.set(name, { head: texts.get(HEAD_PART)!, parts });
+    }
+    for (const old of this.rows("SELECT name, value FROM record_value")) {
+      if (typeof old.name !== "string" || values.has(old.name)) continue;
+      values.set(old.name, typeof old.value === "string" ? (JSON.parse(old.value) as unknown) : null);
+      if (isRecordValue(old.name)) this.storedParts.delete(old.name);
+    }
     // One entry per name the record defines, so a value added beside the project is read without naming it here.
-    const beside = Object.fromEntries(
-      Object.keys(NOTHING_BESIDE).map((name) => [name, jsonValue(values.get(name) ?? null)]),
-    ) as unknown as BesideProject;
+    const beside = Object.fromEntries(Object.keys(NOTHING_BESIDE).map((name) => [name, values.get(name) ?? null])) as unknown as BesideProject;
     return parseProjectRecord({
       lastWritten: addressOf(row.last_written),
       writing: addressOf(row.writing),
-      history: jsonValue(values.get("history") ?? null),
+      history: values.get("history") ?? null,
       ...beside,
     });
   }
 
-  /** Write the record, each value but those stored as they are; returns the values written, for `storedValues` once the transaction holds. */
-  private writeRecord(record: ProjectRecord): (readonly [keyof ProjectRecord, unknown])[] {
+  /** The text of every stored part of every record value, its rows joined, by value and part. */
+  private partTexts(): Map<string, Map<string, string>> {
+    const texts = new Map<string, Map<string, string>>();
+    for (const row of this.rows("SELECT name, part, text FROM record_part ORDER BY name, part, chunk")) {
+      if (typeof row.name !== "string" || typeof row.part !== "string" || typeof row.text !== "string") continue;
+      const parts = texts.get(row.name) ?? new Map<string, string>();
+      parts.set(row.part, (parts.get(row.part) ?? "") + row.text);
+      texts.set(row.name, parts);
+    }
+    return texts;
+  }
+
+  /** Store one part's text, over what was stored for it, in as many rows as it needs. */
+  private writePart(name: string, part: string, text: string): void {
+    this.storage.sql.exec("DELETE FROM record_part WHERE name = ? AND part = ?", name, part);
+    for (let chunk = 0; chunk * PART_CHUNK < text.length || chunk === 0; chunk += 1) {
+      this.storage.sql.exec(
+        "INSERT INTO record_part (name, part, chunk, text) VALUES (?, ?, ?, ?)",
+        name,
+        part,
+        chunk,
+        text.slice(chunk * PART_CHUNK, (chunk + 1) * PART_CHUNK),
+      );
+    }
+  }
+
+  /**
+   * Store a record value, writing only the parts it does not share with the
+   * value last stored, and removing those it no longer has. Runs within the
+   * caller's transaction; returns what is stored once it holds.
+   */
+  private writeValue(name: keyof ProjectRecord, value: unknown): StoredParts {
+    const previous = this.storedParts.get(name) ?? null;
+    if (previous == null) {
+      this.storage.sql.exec("DELETE FROM record_part WHERE name = ?", name);
+      this.storage.sql.exec("DELETE FROM record_value WHERE name = ?", name);
+    }
+    if (value == null) {
+      if (previous?.head != null) this.storage.sql.exec("DELETE FROM record_part WHERE name = ?", name);
+      return { head: null, parts: new Map() };
+    }
+    const { head, parts } = partsOf(value);
+    const headText = JSON.stringify(head);
+    if (previous?.head !== headText) this.writePart(name, HEAD_PART, headText);
+    for (const [part, entry] of parts) {
+      if (previous?.parts.has(part) === true && previous.parts.get(part) === entry) continue;
+      this.writePart(name, part, JSON.stringify(entry) ?? "null");
+    }
+    for (const part of previous?.parts.keys() ?? []) {
+      if (!parts.has(part)) this.storage.sql.exec("DELETE FROM record_part WHERE name = ? AND part = ?", name, part);
+    }
+    return { head: headText, parts };
+  }
+
+  /** Write the record and each of its values; returns what is stored of each, for `storedParts` once the transaction holds. */
+  private writeRecord(record: ProjectRecord): (readonly [keyof ProjectRecord, StoredParts])[] {
     this.storage.sql.exec(
       `INSERT INTO record (id, last_written, writing) VALUES (1, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
@@ -173,23 +252,11 @@ export class SqlPersistenceAdapter implements PersistenceAdapter {
       record.lastWritten,
       record.writing,
     );
-    const written: (readonly [keyof ProjectRecord, unknown])[] = [];
-    for (const name of RECORD_VALUES) {
-      const value = record[name];
-      if (this.storedValues.has(name) && this.storedValues.get(name) === value) continue;
-      this.storage.sql.exec(
-        `INSERT INTO record_value (name, value) VALUES (?, ?)
-         ON CONFLICT(name) DO UPDATE SET value = excluded.value`,
-        name,
-        jsonText(value),
-      );
-      written.push([name, value]);
-    }
-    return written;
+    return RECORD_VALUES.map((name) => [name, this.writeValue(name, record[name])] as const);
   }
 
   /**
-   * Store one beside value in the row of its own, so that keeping it writes
+   * Store one beside value in rows of its own, so that keeping it writes
    * nothing of the project. The record stays as it is otherwise, naming the
    * state it named before.
    */
@@ -201,17 +268,13 @@ export class SqlPersistenceAdapter implements PersistenceAdapter {
     if (this.rows("SELECT id FROM record WHERE id = 1").length === 0) {
       throw new ProjectStorageError(`${this.traits.name} holds no record to keep that beside in.`);
     }
+    let stored: StoredParts;
     try {
-      this.storage.sql.exec(
-        `INSERT INTO record_value (name, value) VALUES (?, ?)
-         ON CONFLICT(name) DO UPDATE SET value = excluded.value`,
-        name,
-        jsonText(value),
-      );
+      stored = this.storage.transactionSync(() => this.writeValue(name, value));
     } catch (error) {
       throw new ProjectStorageError(PROJECT_SAVE_ERROR_MESSAGE, error);
     }
-    this.storedValues.set(name, value);
+    this.storedParts.set(name, stored);
   }
 
   private writePieces(pieces: ProjectWrite["pieces"]): void {
@@ -241,7 +304,7 @@ export class SqlPersistenceAdapter implements PersistenceAdapter {
         );
         return values;
       });
-      for (const [name, value] of written) this.storedValues.set(name, value);
+      for (const [name, stored] of written) this.storedParts.set(name, stored);
     } catch (error) {
       if (error instanceof ProjectStorageError) throw error;
       throw new ProjectStorageError(PROJECT_SAVE_ERROR_MESSAGE, error);
@@ -290,9 +353,9 @@ export class SqlPersistenceAdapter implements PersistenceAdapter {
     delete: async () => {
       try {
         this.storage.transactionSync(() => {
-          for (const table of ["project", "record", "record_value", "piece"]) this.storage.sql.exec(`DELETE FROM ${table}`);
+          for (const table of ["project", "record", "record_value", "record_part", "piece"]) this.storage.sql.exec(`DELETE FROM ${table}`);
         });
-        this.storedValues.clear();
+        this.storedParts.clear();
       } catch (error) {
         throw new ProjectStorageError(PROJECT_DELETE_ERROR_MESSAGE, error);
       }
