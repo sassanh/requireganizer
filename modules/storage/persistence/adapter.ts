@@ -101,6 +101,12 @@ export interface StorageTraits {
   singleProject: boolean;
   /** How messages name the storage, such as "browser storage". */
   name: string;
+  /**
+   * A write is cheap and done before it returns, as in a host's SQLite: the
+   * project is written with each change rather than after a pause, so a
+   * process that stops loses nothing that was changed.
+   */
+  writesAtOnce?: boolean;
 }
 
 /**

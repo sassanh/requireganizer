@@ -111,9 +111,16 @@ function addressOf(column: SqlValue): Address | null {
  * changes outside it.
  */
 export class SqlPersistenceAdapter implements PersistenceAdapter {
-  readonly traits: StorageTraits = { singleProject: true, name: "the hosted store" };
+  readonly traits: StorageTraits = { singleProject: true, name: "the hosted store", writesAtOnce: true };
   private readonly storage: HostedSqlStorage;
   private readonly now: () => Date;
+  /**
+   * Each record value as last stored, by name. A value is replaced, never
+   * changed in place, so a write whose value is the one stored leaves its row
+   * as it is: a change that keeps a large value, such as the cascades, writes
+   * only what it changed.
+   */
+  private readonly storedValues = new Map<keyof ProjectRecord, unknown>();
 
   constructor(storage: HostedSqlStorage, options: { now?: () => Date } = {}) {
     this.storage = storage;
@@ -156,7 +163,8 @@ export class SqlPersistenceAdapter implements PersistenceAdapter {
     });
   }
 
-  private writeRecord(record: ProjectRecord): void {
+  /** Write the record, each value but those stored as they are; returns the values written, for `storedValues` once the transaction holds. */
+  private writeRecord(record: ProjectRecord): (readonly [keyof ProjectRecord, unknown])[] {
     this.storage.sql.exec(
       `INSERT INTO record (id, last_written, writing) VALUES (1, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
@@ -165,14 +173,19 @@ export class SqlPersistenceAdapter implements PersistenceAdapter {
       record.lastWritten,
       record.writing,
     );
+    const written: (readonly [keyof ProjectRecord, unknown])[] = [];
     for (const name of RECORD_VALUES) {
+      const value = record[name];
+      if (this.storedValues.has(name) && this.storedValues.get(name) === value) continue;
       this.storage.sql.exec(
         `INSERT INTO record_value (name, value) VALUES (?, ?)
          ON CONFLICT(name) DO UPDATE SET value = excluded.value`,
         name,
-        jsonText(record[name]),
+        jsonText(value),
       );
+      written.push([name, value]);
     }
+    return written;
   }
 
   /**
@@ -198,6 +211,7 @@ export class SqlPersistenceAdapter implements PersistenceAdapter {
     } catch (error) {
       throw new ProjectStorageError(PROJECT_SAVE_ERROR_MESSAGE, error);
     }
+    this.storedValues.set(name, value);
   }
 
   private writePieces(pieces: ProjectWrite["pieces"]): void {
@@ -212,12 +226,12 @@ export class SqlPersistenceAdapter implements PersistenceAdapter {
   /** Write the pieces, the record and the identity in one transaction. */
   private store(write: ProjectWrite, creating: boolean): void {
     try {
-      this.storage.transactionSync(() => {
+      const written = this.storage.transactionSync(() => {
         if (creating && this.readProject() != null) {
           throw new ProjectStorageError(`${this.traits.name} already holds a project.`);
         }
         this.writePieces(write.pieces);
-        this.writeRecord(write.written);
+        const values = this.writeRecord(write.written);
         this.storage.sql.exec(
           `INSERT INTO project (id, name, updated_at) VALUES (?, ?, ?)
            ON CONFLICT(id) DO UPDATE SET name = excluded.name, updated_at = excluded.updated_at`,
@@ -225,7 +239,9 @@ export class SqlPersistenceAdapter implements PersistenceAdapter {
           write.project.name,
           this.now().toISOString(),
         );
+        return values;
       });
+      for (const [name, value] of written) this.storedValues.set(name, value);
     } catch (error) {
       if (error instanceof ProjectStorageError) throw error;
       throw new ProjectStorageError(PROJECT_SAVE_ERROR_MESSAGE, error);
@@ -276,6 +292,7 @@ export class SqlPersistenceAdapter implements PersistenceAdapter {
         this.storage.transactionSync(() => {
           for (const table of ["project", "record", "record_value", "piece"]) this.storage.sql.exec(`DELETE FROM ${table}`);
         });
+        this.storedValues.clear();
       } catch (error) {
         throw new ProjectStorageError(PROJECT_DELETE_ERROR_MESSAGE, error);
       }

@@ -65,7 +65,11 @@ import { uuid } from "utilities";
 import { recordCompletions } from "workflow";
 
 
-/** Streaming mutates the store every ~80ms; coalesce writes behind this delay. */
+/**
+ * Streaming mutates the store every ~80ms; a storage whose writes are slow or
+ * asynchronous, such as files or the browser's, gets them coalesced behind
+ * this delay. One that writes at once gets each change as it ends.
+ */
 export const PROJECT_SAVE_DEBOUNCE_MS = 800;
 
 
@@ -378,6 +382,8 @@ export class ProjectSession {
   /** A change is running in the gate; writes it asks for wait until its step is recorded. */
   private changing = false;
   private writeAfterChange = false;
+  /** A write waits for what runs now to end, for a storage that writes at once. */
+  private writeQueued = false;
   /** Where the spec owner's focus is, as their page last reported it; null until it did. */
   private focus: FocusPlace | null = null;
   /** What the coding agent named for the spec owner's attention in the change running. */
@@ -597,7 +603,8 @@ export class ProjectSession {
    * history, so that no undo, redo or step gone to changes it. The agents'
    * names are written at once, before this returns, since a coding agent's
    * name is kept before name_yourself answers. Every other value is written
-   * with the project when its debounce runs: written on its own, it could
+   * with the project's next write, as each change ends where storage writes
+   * at once and after the debounce elsewhere: written on its own, it could
    * outlive the write of the project it goes with, and a process stopped
    * between the two would hold a value ahead of its project. A storage that
    * keeps no beside value on its own writes the agents' names with the
@@ -729,6 +736,19 @@ export class ProjectSession {
   }
 
   private scheduleWrite(): void {
+    if (this.persistence.traits.writesAtOnce === true) {
+      // What runs now may ask for a write more than once, as undo does before
+      // and after its step moves; it is written once, as soon as it ends, and
+      // before the request it serves is answered.
+      if (this.writeQueued) return;
+      this.writeQueued = true;
+      queueMicrotask(() => {
+        if (!this.writeQueued) return;
+        this.writeQueued = false;
+        this.persistProject();
+      });
+      return;
+    }
     if (this.saveTimer != null) return;
     this.saveTimer = setTimeout(() => {
       this.saveTimer = null;
@@ -744,6 +764,10 @@ export class ProjectSession {
 
   /** Stop waiting to write; whether a write waited. */
   private dropPendingWrite(): boolean {
+    if (this.writeQueued) {
+      this.writeQueued = false;
+      return true;
+    }
     if (this.saveTimer == null) return false;
     clearTimeout(this.saveTimer);
     this.saveTimer = null;

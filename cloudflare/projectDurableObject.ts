@@ -82,8 +82,8 @@ export class ProjectDurableObject {
     server.addEventListener("close", () => {
       served.close();
       // The runtime answers the page's close by itself; the host only has to let the link go.
-      // The page takes its last change with it, and a write waits for the debounce: the object may
-      // stop before it runs, so what waits is written now. A write that throws while it is asked for
+      // The page takes its last change with it. Each change is written as it ends, so this writes
+      // only a write still waiting for the turn to end. A write that throws while it is asked for
       // must not escape the listener and reset the object, and one that fails is reported here.
       this.ctx.waitUntil(
         Promise.resolve()
