@@ -190,14 +190,11 @@ export class ProjectCascades implements ThreadWorkRules {
     const byUnit = new Map<string, Hold>();
     const byThread = new Map<string, Hold>();
     const byItem = new Map<string, Hold>();
-    const linkers = new Map<string, string[]>();
-    for (const store of this.project.allScopes) {
-      for (const [linked, linking] of store.linkingItems()) linkers.set(linked, [...(linkers.get(linked) ?? []), ...linking]);
-    }
     const holding = this.allOpen()
       .filter(({ parked }) => parked == null)
       .sort((left, right) => (left.firstAt ?? "").localeCompare(right.firstAt ?? ""));
-    const linkersOf = (itemId: string) => linkers.get(itemId) ?? [];
+    if (holding.length === 0) return { byUnit, byThread };
+    const linkersOf = this.linkersOf();
     for (const cascade of holding) {
       const hold: Hold = { cascade, items: new Set(), units: new Map() };
       const take = (itemId: string) => {
@@ -228,6 +225,17 @@ export class ProjectCascades implements ThreadWorkRules {
     return { byUnit, byThread };
   }
 
+  /**
+   * The items linking to an item, in every module and the product level, in
+   * the order the project keeps them. Each scope's own index is read only
+   * for the items asked about, so a change in one module does not build a
+   * merged index of all of them again.
+   */
+  private linkersOf(): (itemId: string) => string[] {
+    const scopes = this.project.allScopes;
+    return (itemId) => scopes.flatMap((store) => store.linkingItems().get(itemId) ?? []);
+  }
+
   // The rules the workflow follows for threads and the units cascades hold.
 
   blocksWhatItIsOn(threadId: string): boolean {
@@ -249,14 +257,11 @@ export class ProjectCascades implements ThreadWorkRules {
     const hold = this.holdOf(threadId);
     const through = new Map<string, Set<string>>();
     if (hold == null) return new Map();
-    const linkers = new Map<string, string[]>();
-    for (const store of this.project.allScopes) {
-      for (const [linked, linking] of store.linkingItems()) linkers.set(linked, [...(linkers.get(linked) ?? []), ...linking]);
-    }
+    const linkersOf = this.linkersOf();
     const changed = new Set(hold.cascade.unsigned.map(({ itemId }) => itemId));
     // Through every item the cascade changed: an unsigned change holds what rests on it, a signed one what it put out of date.
     for (const root of hold.cascade.changed.map(({ itemId }) => itemId)) {
-      for (const itemId of restingClosure([root], (linked) => linkers.get(linked) ?? [], (linked) => linked === root || hold.items.has(linked))) {
+      for (const itemId of restingClosure([root], linkersOf, (linked) => linked === root || hold.items.has(linked))) {
         if (itemId !== root && !changed.has(itemId)) through.set(itemId, new Set([...(through.get(itemId) ?? []), root]));
       }
     }

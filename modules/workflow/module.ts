@@ -1606,10 +1606,23 @@ export function workflowModuleModel(workflow: Workflow) {
 
       /** Every item a new link of an item of a register may name as a dependency, of this module, another or the product level. */
       const dependableItems = views.keyedView(
-        (register: string): string[] =>
-          linkableItems()
-            .filter((linkable) => workflow.mayDependOn(register, self.reader, { register: linkable.workflow.register(linkable.listed.register), scope: linkable.reader }))
-            .map(({ listed }) => listed.id),
+        (register: string): string[] => {
+          // Whether an item may depend on another turns on the other's scope and register alone, so it is asked once for each.
+          const allowed = new Map<ModuleReader, Map<string, boolean>>();
+          const mayDependOnItemAt = ({ listed, workflow: itsWorkflow, reader }: ReturnType<typeof linkableItems>[number]): boolean => {
+            const byRegister = allowed.get(reader) ?? new Map<string, boolean>();
+            allowed.set(reader, byRegister);
+            let answer = byRegister.get(listed.register);
+            if (answer == null) {
+              answer = workflow.mayDependOn(register, self.reader, { register: itsWorkflow.register(listed.register), scope: reader });
+              byRegister.set(listed.register, answer);
+            }
+            return answer;
+          };
+          return linkableItems()
+            .filter(mayDependOnItemAt)
+            .map(({ listed }) => listed.id);
+        },
         comparer.structural,
       );
 

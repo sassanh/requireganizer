@@ -3,7 +3,7 @@ import { type CascadesHost, notedUnitId, type ThreadPlace, threadKey } from "cas
 import { UserFacingError } from "lib/errors";
 import { PRODUCT_LEVEL_ID, type ProjectStore, scopeDisplayName } from "modules";
 import { uuid } from "utilities";
-import { revisionOf, type Scope, type Thread } from "workflow";
+import { parseUnitId, revisionOf, type Scope, type Thread } from "workflow";
 
 import type { Ask } from "./annotations";
 import { type Assignment, type AssignmentEnd, type DelegationRecord, EMPTY_RECORD, parseDelegationRecord, type Wait, type WaitEnd, type Written } from "./record";
@@ -231,7 +231,12 @@ export class Desk {
 
   /** The scope holding a unit of the open project; null for a unit no longer there. */
   holderOfUnit(unitId: string): OpenScope | null {
-    return this.scopes().find(({ store }) => store.unitState(unitId) != null) ?? null;
+    const scopes = this.scopes();
+    // The scope storing the unit's item holds it, if any does; only for a unit whose item none stores are all asked.
+    const storing = scopes.length === 0 ? null : this.cascades.desk.live().storeOfItem(parseUnitId(unitId).itemId);
+    const holder = storing == null ? null : scopes.find(({ store }) => store === storing);
+    if (holder != null && holder.store.unitState(unitId) != null) return holder;
+    return scopes.find(({ store }) => store.unitState(unitId) != null) ?? null;
   }
 
   /**
@@ -409,11 +414,11 @@ export class Desk {
     return new Set(this.cascades.desk.cascade(place).writes.flatMap(({ by }) => (by.kind === "agent" ? [by.agentId] : [])));
   }
 
-  /** The agents that took part in any of these units. */
-  takersOfUnits(units: readonly string[]): Set<AgentId> {
+  /** The agents that took part in any of these units; `holder`, when given, is the scope holding all of them. */
+  takersOfUnits(units: readonly string[], holder?: Scope): Set<AgentId> {
     return new Set(units.flatMap((unitId) => {
-      const holder = this.holderOfUnit(unitId);
-      return holder == null ? [] : this.takersOf(holder.store, unitId);
+      const store = holder ?? this.holderOfUnit(unitId)?.store;
+      return store == null ? [] : this.takersOf(store, unitId);
     }));
   }
 
@@ -423,8 +428,8 @@ export class Desk {
    * a change for the thread, and each that took part in a unit the request
    * covers.
    */
-  ownWorkAgents(place: ThreadPlace | null, covered: readonly string[]): Set<AgentId> {
-    return new Set([...(place == null ? [] : this.changersOf(place)), ...this.takersOfUnits(covered)]);
+  ownWorkAgents(place: ThreadPlace | null, covered: readonly string[], holder?: Scope): Set<AgentId> {
+    return new Set([...(place == null ? [] : this.changersOf(place)), ...this.takersOfUnits(covered, holder)]);
   }
 
   /**

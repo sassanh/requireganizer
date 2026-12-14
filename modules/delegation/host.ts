@@ -654,7 +654,7 @@ export class DelegationHost {
     const threadReviews: Record<string, ThreadReviewView> = {};
     const registerOwnWork: Record<string, AgentId[]> = {};
     for (const scope of scopes) {
-      for (const register of scope.store.workflow.registerIds) registerOwnWork[`${scope.id}/${register}`] = [...desk.ownWorkAgents(null, scope.store.registerUnits(register).map(({ unitId }) => unitId))];
+      for (const register of scope.store.workflow.registerIds) registerOwnWork[`${scope.id}/${register}`] = [...desk.ownWorkAgents(null, scope.store.registerUnits(register).map(({ unitId }) => unitId), scope.store)];
       for (const thread of scope.store.threads) {
         if (thread.resolution != null) continue;
         const place = { scopeId: scope.id, threadId: thread.id };
@@ -664,7 +664,7 @@ export class DelegationHost {
         threadReviews[threadKey(place)] = {
           answered: desk.reviewAnswersOf(place).size > 0,
           held,
-          parts: parts.map(({ scopeId, register, units, changed }) => ({ scopeId, register, units: units.length, changed: changed.length, takers: [...desk.takersOfUnits(units)] })),
+          parts: parts.map(({ scopeId, register, units, changed }) => ({ scopeId, register, units: units.length, changed: changed.length, takers: [...desk.takersOfUnits(units, desk.scopes().find(({ id }) => id === scopeId)?.store)] })),
           changers: [...desk.changersOf(place)],
         };
       }
