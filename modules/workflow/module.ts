@@ -67,14 +67,17 @@ import {
   type UnitAddress,
 } from "./units";
 
+/** A list of item ids, kept whole as it is set: frozen, and still refused unless it is a list of strings. */
+const ItemIds = types.refinement("ItemIds", types.frozen<readonly string[]>(), (value) => Array.isArray(value) && value.every((id) => typeof id === "string"));
+
 export const ItemModel = types.model("Item", {
   id: types.identifier,
   kind: types.string,
   content: types.frozen<ItemContent>(),
   /** Items of a stage this item's stage builds on directly, by id. */
-  references: types.array(types.string),
+  references: types.optional(ItemIds, []),
   /** Items it relies on, of its own scope, another or the product level, by id. */
-  dependencies: types.array(types.string),
+  dependencies: types.optional(ItemIds, []),
   /** The version of each item it references or depends on, as it was last written or signed against. */
   basis: types.optional(types.frozen<Basis>(), {}),
   /** The last signature on the item; it counts only while it covers the item's current version. */
@@ -84,6 +87,21 @@ export const ItemModel = types.model("Item", {
 });
 
 export type Item = Instance<typeof ItemModel>;
+
+/** Whether two lists of item ids are the same, in the same order. */
+function sameIds(left: readonly string[], right: readonly string[]): boolean {
+  return left.length === right.length && left.every((id, index) => id === right[index]);
+}
+
+/**
+ * Set an item's references and dependencies, each only where it changes: a
+ * list set again, even the same, would reach every reader of it and go to the
+ * page as a change.
+ */
+function setLinks(item: Item, references: readonly string[], dependencies: readonly string[]): void {
+  if (!sameIds(item.references, references)) item.references = [...references];
+  if (!sameIds(item.dependencies, dependencies)) item.dependencies = [...dependencies];
+}
 
 /** A register of any register kind: its items, and when it last became complete. */
 export const RegisterModel = types.model("Register", {
@@ -182,6 +200,8 @@ export interface Scope {
   ownItem(id: string): OwnItem | null;
   /** Every item of it not yet removed, in page order. */
   listedItems(): ListedItem[];
+  /** Its items as the texts of another scope mark them mentioned, where the project names it `moduleName`. */
+  mentionCandidatesAs(moduleName: string): ScopeMentionCandidate[];
   /** Every item one of its items depends on. */
   dependenciesOf(item: Item): string[];
   /** Every item one of its items links to now, referencing or depending on it. */
@@ -343,6 +363,9 @@ export function scopeProject({ scopes, scopeIdOf, displayNameOf, heldScopes, inP
   };
 }
 
+/** A mention candidate as a scope keeps it, with whether an item's text may mention it. */
+type ScopeMentionCandidate = MentionCandidate & { mentionableInItemText: boolean };
+
 /** An item a text may mark as mentioned, as the list of items for marked mentions offers and finds it. */
 export interface MentionCandidate {
   id: string;
@@ -391,6 +414,19 @@ export function afterMark(mark: string | null, text: string): string {
 export function markedName(item: { mark: string | null; shownName: string }): string {
   return afterMark(item.mark, item.shownName);
 }
+
+/** How many shares a scope's units fall in for the views of their threads. */
+const THREAD_SHARES = 32;
+
+/** The share of the units a unit falls in, by its id. */
+function shareOf(unitId: string): number {
+  let hash = 0;
+  for (let index = 0; index < unitId.length; index += 1) hash = (hash * 31 + unitId.charCodeAt(index)) | 0;
+  return (hash >>> 0) % THREAD_SHARES;
+}
+
+/** The threads of a unit that has none. */
+const NO_THREADS: readonly Thread[] = Object.freeze([]);
 
 /** How the page and agents read an item named: its code, or "Module/CODE" for an item of another module than the one read. */
 function itemName(code: string, moduleName: string | null): string {
@@ -786,10 +822,11 @@ export function workflowModuleModel(workflow: Workflow) {
         return stored == null ? null : versionIn(ownId(), stored.item);
       }, comparer.structural);
 
-      const revisionById = views.keyedView((id: string): string | null => {
+      /** An item's revision: worked out once for each version, which stays the same object while the item is unchanged. */
+      const revisionById = (id: string): string | null => {
         const version = versionById(id);
         return version == null ? null : revisionOf(version);
-      });
+      };
 
       /** A register's items: those it stores that have not left it. */
       const itemsOf = views.keyedView((register: string): readonly Item[] => registerNode(register).items.filter((item) => !hasLeft(item, revisionById(item.id)!)), comparer.shallow);
@@ -808,14 +845,14 @@ export function workflowModuleModel(workflow: Workflow) {
       /** Each item's place among the module's items: by register, then as its register holds it. */
       const itemPlaces = views.cachedView(() => new Map([...index().keys()].map((id, place) => [id, place])));
 
-      /** Every item's code in a register, worked out in one pass over it. */
-      const registerCodes = views.keyedView((register: string): ReadonlyMap<string, string> => workflow.codesOf(itemsOf(register)));
+      /** Every item's code in a register, worked out in one pass over it. Compared by content, so a write that leaves the register's items as they were reaches none of its readers. */
+      const registerCodes = views.keyedView((register: string): ReadonlyMap<string, string> => workflow.codesOf(itemsOf(register)), comparer.structural);
 
       /** An item's code; null for one that is not in its register. */
-      const codeById = views.keyedView((id: string): string | null => {
+      const codeById = (id: string): string | null => {
         const located = locate(id);
         return located == null ? null : registerCodes(located.register).get(id)!;
-      });
+      };
 
       /** Each item this scope stores, with the fingerprint it goes by. */
       const fingerprinted = views.cachedView(() =>
@@ -859,10 +896,19 @@ export function workflowModuleModel(workflow: Workflow) {
       });
 
       /**
-       * Every thread on a unit, oldest first. Compared by content, so a
-       * message in one unit's thread reaches only what reads that unit.
+       * The threads on the units of one share of the units, `share`, by unit:
+       * each unit falls in one share by its id. Compared by content, so a
+       * message in one unit's thread reaches only what reads a unit of its
+       * share, without a view kept for every unit.
        */
-      const threadsOf = views.keyedView((unitId: string): Thread[] => threadsOfUnit().get(unitId) ?? [], comparer.structural);
+      const threadShare = views.keyedView((share: number): ReadonlyMap<string, Thread[]> => {
+        const map = new Map<string, Thread[]>();
+        for (const [unitId, threads] of threadsOfUnit()) if (shareOf(unitId) === share) map.set(unitId, threads);
+        return map;
+      }, comparer.structural);
+
+      /** Every thread on a unit, oldest first. */
+      const threadsOf = (unitId: string): readonly Thread[] => threadShare(shareOf(unitId)).get(unitId) ?? NO_THREADS;
 
       function openThreadOf(unitId: string): Thread | null {
         return threadsOf(unitId).find(({ resolution }) => resolution == null) ?? null;
@@ -1068,19 +1114,39 @@ export function workflowModuleModel(workflow: Workflow) {
       /** A register's items that are not removed. */
       const activeItems = views.keyedView((register: string): Item[] => itemsOf(register).filter(({ removed }) => !removed), comparer.shallow);
 
-      /** One unit of those a register's coverages or impacts are derived as, compared by content. */
+      /** One unit of those a register's coverages or impacts are derived as, found through one index for the register rather than a view for each unit. */
       function unitOf<State extends UnitStateBase>(kind: "coverage" | "impact", derived: (register: string) => State[]): (unitId: string) => State | null {
-        return views.keyedView((unitId: string): State | null => {
+        const byUnit = views.keyedView((register: string): ReadonlyMap<string, State> => new Map(derived(register).map((state) => [state.unitId, state])));
+        return (unitId) => {
           const address = parseUnitId(unitId);
           if (address.kind !== kind || !workflow.isStage(address.stage)) return null;
-          return derived(address.stage).find((state) => state.unitId === unitId) ?? null;
-        }, comparer.structural);
+          return byUnit(address.stage).get(unitId) ?? null;
+        };
       }
 
-      /** A register's coverages or impacts, each the object `unitOf` keeps for it. */
-      function unitsOf<State extends UnitStateBase>(derived: (register: string) => State[], one: (unitId: string) => State | null): (register: string) => State[] {
-        return views.keyedView((register: string): State[] => derived(register).map(({ unitId }) => one(unitId)!), comparer.shallow);
+      /**
+       * The units of a register as derived again, each that is found as it
+       * was the very same object as before, so a change reaches only what
+       * reads the units it changes: a register's units are kept, not a view
+       * for each unit.
+       */
+      function keptAlike<State extends UnitStateBase>(): (register: string, states: State[]) => State[] {
+        const before = new Map<string, ReadonlyMap<string, State>>();
+        return (register, states) => {
+          const was = before.get(register);
+          const now = new Map<string, State>();
+          const kept = states.map((state) => {
+            const old = was?.get(state.unitId);
+            const same = old != null && comparer.structural(old, state) ? old : state;
+            now.set(state.unitId, same);
+            return same;
+          });
+          before.set(register, now);
+          return kept;
+        };
       }
+      const keptCoverages = keptAlike<CoverageState>();
+      const keptImpacts = keptAlike<ImpactState>();
 
       /** A stage's coverages, derived together: each rests on which of the stage's items reference what; none for a register of another register kind. */
       const derivedCoverages = views.keyedView((register: string): CoverageState[] => {
@@ -1093,7 +1159,7 @@ export function workflowModuleModel(workflow: Workflow) {
         const stage = workflow.asStage(register);
         const stored = stageNode(register)?.coverages;
         if (stage == null || stored == null) return [];
-        return stage.buildsOn.flatMap((basis) =>
+        return keptCoverages(register, stage.buildsOn.flatMap((basis) =>
           activeItems(basis)
             .filter(({ kind }) => workflow.coveredKinds(stage, basis).includes(kind))
             .map((covered) => {
@@ -1122,11 +1188,11 @@ export function workflowModuleModel(workflow: Workflow) {
                 reasons,
               });
             }),
-        );
-      });
+        ));
+      }, comparer.shallow);
 
       const coverageState = unitOf("coverage", derivedCoverages);
-      const coverageStates = unitsOf(derivedCoverages, coverageState);
+      const coverageStates = derivedCoverages;
 
       /**
        * A stage's impacts, derived together from what it took in and the
@@ -1154,7 +1220,7 @@ export function workflowModuleModel(workflow: Workflow) {
         const places = itemPlaces();
         const placeOf = (id: string) => places.get(id) ?? Number.POSITIVE_INFINITY;
         const ordered = [...asked, ...discussed].sort((left, right) => placeOf(left.id) - placeOf(right.id) || left.id.localeCompare(right.id));
-        return ordered.map(({ id, before, after }) => {
+        return keptImpacts(register, ordered.map(({ id, before, after }) => {
           const covers = revisionOf(after);
           const unitId = impactUnitId(register, id);
           const signature = stage.impacts.get(id) ?? null;
@@ -1176,11 +1242,11 @@ export function workflowModuleModel(workflow: Workflow) {
             openThread,
             reasons,
           });
-        });
-      });
+        }));
+      }, comparer.shallow);
 
       const impactState = unitOf("impact", derivedImpacts);
-      const impactStates = unitsOf(derivedImpacts, impactState);
+      const impactStates = derivedImpacts;
 
       /** Every unit a register asks for: its items, its coverages and its impacts. */
       const registerUnits = views.keyedView(
@@ -1543,6 +1609,7 @@ export function workflowModuleModel(workflow: Workflow) {
     })
     .views((self) => {
       const views = viewsOf(self);
+      const thisScope = self as unknown as Scope;
 
       const progress = (register: string): RegisterProgress => {
         if (self.registerComplete(register)) return "complete";
@@ -1613,37 +1680,41 @@ export function workflowModuleModel(workflow: Workflow) {
         return workflow.mayDependOn(register, self.reader, { register: place.scope.workflow.register(place.register), scope: place.scope.reader });
       }
 
+      /** The scopes whose items a new link may name: this one first, then each other in page order. */
+      const linkableScopes = (): Scope[] => [thisScope, ...self.otherScopes.map(({ scope }) => scope)];
+
       /**
-       * Every item of the project a new link may name, this scope's first,
-       * then each other scope's in page order: none removed. Each comes with
-       * whether this scope holds it, and with the workflow and reader of the
-       * scope that does.
+       * The registers of each scope an item of `register` may depend on an
+       * item in. Whether it may turns on the other item's scope and register
+       * alone, so it is asked once for each, and no list of the project's
+       * items is kept for every scope and register.
        */
-      const linkableItems = views.cachedView(() =>
-        [
-          ...listedItems().map((listed) => ({ listed, own: true, workflow, reader: self.reader })),
-          ...self.otherScopes.flatMap(({ scope }) => scope.listedItems().map((listed) => ({ listed, own: false, workflow: scope.workflow, reader: scope.reader }))),
-        ].filter(({ listed }) => !listed.removed),
-      );
+      const dependablePlaces = views.keyedView((register: string): ReadonlyMap<Scope, ReadonlySet<string>> => {
+        const places = new Map<Scope, ReadonlySet<string>>();
+        for (const scope of linkableScopes()) {
+          const registers = new Set(scope.workflow.registerIds.filter((place) => mayDependOn(register, { register: place, scope })));
+          if (registers.size > 0) places.set(scope, registers);
+        }
+        return places;
+      });
+
+      /** Whether an item of `register` may name `id` as a dependency: an item of this module, another or the product level, not removed. */
+      function isDependable(register: string, id: string): boolean {
+        for (const [scope, registers] of dependablePlaces(register)) {
+          const located = scope.locate(id);
+          if (located != null) return !located.item.removed && registers.has(located.register);
+        }
+        return false;
+      }
 
       /** Every item a new link of an item of a register may name as a dependency, of this module, another or the product level. */
       const dependableItems = views.keyedView(
         (register: string): string[] => {
-          // Whether an item may depend on another turns on the other's scope and register alone, so it is asked once for each.
-          const allowed = new Map<ModuleReader, Map<string, boolean>>();
-          const mayDependOnItemAt = ({ listed, workflow: itsWorkflow, reader }: ReturnType<typeof linkableItems>[number]): boolean => {
-            const byRegister = allowed.get(reader) ?? new Map<string, boolean>();
-            allowed.set(reader, byRegister);
-            let answer = byRegister.get(listed.register);
-            if (answer == null) {
-              answer = workflow.mayDependOn(register, self.reader, { register: itsWorkflow.register(listed.register), scope: reader });
-              byRegister.set(listed.register, answer);
-            }
-            return answer;
-          };
-          return linkableItems()
-            .filter(mayDependOnItemAt)
-            .map(({ listed }) => listed.id);
+          const places = dependablePlaces(register);
+          return linkableScopes().flatMap((scope) => {
+            const registers = places.get(scope);
+            return registers == null ? [] : scope.listedItems().filter((listed) => !listed.removed && registers.has(listed.register)).map(({ id }) => id);
+          });
         },
         comparer.structural,
       );
@@ -1655,10 +1726,13 @@ export function workflowModuleModel(workflow: Workflow) {
        * depend on them.
        */
       function choosableItems(register: string, field: ItemsFieldDefinition): string[] {
-        const dependable = new Set(field.otherScopesToo === true ? dependableItems(register) : []);
-        return linkableItems()
-          .filter(({ listed, own }) => listed.kind === field.of && (own || dependable.has(listed.id)))
-          .map(({ listed }) => listed.id);
+        const places = field.otherScopesToo === true ? dependablePlaces(register) : null;
+        return linkableScopes().flatMap((scope) => {
+          const own = Object.is(scope, thisScope);
+          const registers = own ? null : places?.get(scope);
+          if (!own && registers == null) return [];
+          return scope.listedItems().filter((listed) => !listed.removed && listed.kind === field.of && (registers?.has(listed.register) ?? true)).map(({ id }) => id);
+        });
       }
 
       /**
@@ -1731,29 +1805,48 @@ export function workflowModuleModel(workflow: Workflow) {
        * order, none whose removal is signed; with whether an item's text
        * may mention it.
        */
-      const mentionCandidates = views.cachedView((): (MentionCandidate & { mentionableInItemText: boolean })[] => [
-        ...listedItems().map(({ id, code, name, foundBy, mark, mentionableInItemText }) => ({ id, code, name, foundBy, mark, ownModule: true, mentionableInItemText })),
-        ...self.otherScopes.flatMap((linked) =>
-          linked.scope.listedItems().map(({ id, code, name, foundBy, mark, mentionableInItemText }) => ({
-            id,
-            code: itemName(code, linked.name),
-            name,
-            foundBy,
-            mark,
-            ownModule: false,
-            mentionableInItemText,
-          })),
-        ),
+      const mentionCandidates = views.cachedView((): ScopeMentionCandidate[] => [
+        ...ownMentionCandidates(),
+        ...self.otherScopes.flatMap((linked) => linked.scope.mentionCandidatesAs(linked.name)),
       ]);
 
-      /** The items an item's text in a register may mark as mentioned: of kinds item text may mention, that the item may depend on, apart from itself. */
-      const itemTextMentionCandidates = views.keyedView((place: string): MentionCandidate[] => {
-        const [register, itemId] = JSON.parse(place) as [string, string | null];
-        const dependable = new Set(dependableItems(register));
-        return mentionCandidates()
-          .filter(({ id, mentionableInItemText }) => mentionableInItemText && id !== itemId && dependable.has(id))
-          .map(({ mentionableInItemText: _mentionable, ...candidate }) => candidate);
-      }, comparer.structural);
+      /** This scope's items as its own texts mark them mentioned, by their codes alone. */
+      const ownMentionCandidates = views.cachedView((): ScopeMentionCandidate[] =>
+        listedItems().map(({ id, code, name, foundBy, mark, mentionableInItemText }) => ({ id, code, name, foundBy, mark, ownModule: true, mentionableInItemText })),
+      );
+
+      /**
+       * This scope's items as the texts of another scope mark them mentioned,
+       * where the project names this scope `moduleName`. Made once for the
+       * name, whichever scope reads them, rather than once for each scope.
+       */
+      const mentionCandidatesAs = views.keyedView((moduleName: string): ScopeMentionCandidate[] =>
+        listedItems().map(({ id, code, name, foundBy, mark, mentionableInItemText }) => ({
+          id,
+          code: itemName(code, moduleName),
+          name,
+          foundBy,
+          mark,
+          ownModule: false,
+          mentionableInItemText,
+        })),
+      );
+
+      /** Whether an item's text in `register`, of `itemId` or a new item for null, may mark `id` as mentioned: an item of a kind item text may mention, that the item may depend on, other than itself. */
+      function mayMentionInItemText(register: string, itemId: string | null, id: string): boolean {
+        if (id === itemId || !isDependable(register, id)) return false;
+        const holder = linkableScopes().find((scope) => scope.locate(id) != null);
+        return holder != null && holder.workflow.mentionableInItemText(holder.locate(id)!.item.kind);
+      }
+
+      /** The items an item's text in a register may mark as mentioned, an item's own among them: of kinds item text may mention, that the item may depend on. */
+      const itemTextMentionCandidates = views.keyedView(
+        (register: string): MentionCandidate[] =>
+          mentionCandidates()
+            .filter(({ id, mentionableInItemText }) => mentionableInItemText && isDependable(register, id))
+            .map(({ mentionableInItemText: _mentionable, ...candidate }) => candidate),
+        comparer.structural,
+      );
 
       /**
        * Every unit a register shows, in the order its tabs show them: its items
@@ -1884,8 +1977,11 @@ export function workflowModuleModel(workflow: Workflow) {
         },
         /** The items the text of an item of `register`, `itemId` or a new one for null, may mark as mentioned. */
         itemTextMentionCandidates(register: string, itemId: string | null): MentionCandidate[] {
-          return itemTextMentionCandidates(JSON.stringify([register, itemId]));
+          const candidates = itemTextMentionCandidates(register);
+          return itemId == null ? candidates : candidates.filter(({ id }) => id !== itemId);
         },
+        mentionCandidatesAs,
+        mayMentionInItemText,
         /** How the page and agents read an item of this module or another named, by its code, "Module/CODE" for an item of another module; null once it no longer exists. */
         itemNameOf(id: string): string | null {
           const holder = self.holderOf(id);
@@ -2281,9 +2377,8 @@ export function workflowModuleModel(workflow: Workflow) {
           const refusal = referenceRefusal(reference, before.has(reference));
           if (refusal != null) problems.push(`${name} lists ${self.linkName(reference)} in its references; ${refusal}.`);
         }
-        const mentionable = new Set(self.itemTextMentionCandidates(register, itemId).map(({ id }) => id));
         for (const mentioned of workflow.mentionedItems(kind, content)) {
-          if (before.has(mentioned) || mentionable.has(mentioned)) continue;
+          if (before.has(mentioned) || self.mayMentionInItemText(register, itemId, mentioned)) continue;
           problems.push(
             self.itemNameOf(mentioned) == null
               ? `${name}'s text mentions ${self.linkName(mentioned)}, which is not an item of this project.`
@@ -2361,8 +2456,7 @@ export function workflowModuleModel(workflow: Workflow) {
       function linkAdded(change: Extract<ItemChange, { type: "add" }>, item: Item, label: string, single: boolean): string[] {
         const problems = linkProblems(change.register, change.kind, item.content, change.references, change.dependencies, new Set(), item.id, addedName(change, label, single));
         if (problems.length > 0) return problems;
-        item.references = cast([...change.references]);
-        item.dependencies = cast([...change.dependencies]);
+        setLinks(item, change.references, change.dependencies);
         return [];
       }
 
@@ -2392,8 +2486,7 @@ export function workflowModuleModel(workflow: Workflow) {
           return [];
         }
         item.content = content;
-        item.references = cast(references);
-        item.dependencies = cast(dependencies);
+        setLinks(item, references, dependencies);
         item.basis = self.currentBasisOf(item);
         takeIn(register, false);
         outcome.changed.push(item.id);
@@ -2739,8 +2832,7 @@ export function workflowModuleModel(workflow: Workflow) {
           const item = self.locate(itemId)!.item;
           item.removed = signed.removed;
           item.content = signed.content;
-          item.references = cast([...signed.references]);
-          item.dependencies = cast([...signed.dependencies]);
+          setLinks(item, signed.references, signed.dependencies);
           item.basis = state.signature.basis;
           letGo();
         },
@@ -2829,8 +2921,7 @@ export function workflowModuleModel(workflow: Workflow) {
             }
             const { item } = stored;
             item.content = version.content;
-            item.references = cast([...version.references]);
-            item.dependencies = cast([...version.dependencies]);
+            setLinks(item, version.references, version.dependencies);
             item.removed = version.removed;
             returned.push(item);
           }

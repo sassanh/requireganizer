@@ -45,7 +45,7 @@ const OVERLAY_MIN_HEIGHT = 360;
 export const THREAD_BUTTON = "data-thread-button";
 
 /** The threads at a place, as `threadPlace` names it: a unit's, one thread on the register itself, or those of a unit that is gone. */
-export function threadsAt(module: WorkflowModule, register: string, place: string): Thread[] {
+export function threadsAt(module: WorkflowModule, register: string, place: string): readonly Thread[] {
   return module.unitState(place) != null ? module.threadsOf(place) : module.threadsOfRegister(register).filter((thread) => threadPlace(thread) === place);
 }
 
