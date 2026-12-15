@@ -29,8 +29,8 @@ import {
   PieceStore,
   type ProjectRecord,
   projectDocument,
-  serializeCanonical,
   serializeCanonicalInSlices,
+  serializeCompact,
   type StoredProject,
   storedProjectChange,
 } from "storage";
@@ -118,7 +118,9 @@ function messageOf(error: unknown): string {
  * live in a separate state directory, since they are local work rather than
  * part of the project, with the identity of the project last written, so a
  * project file removed outside Requireganizer still opens, from its
- * history, for the spec owner to write back or leave removed.
+ * history, for the spec owner to write back or leave removed. What the state
+ * directory holds is written compact, with no whitespace, since no one
+ * reads or diffs it.
  *
  * Reads and writes run one after another, in the order they were issued, so
  * a read observes every write issued before it. A write first turns the
@@ -277,7 +279,7 @@ export class FilePersistenceAdapter implements PersistenceAdapter {
   }
 
   private writeRecord(record: ProjectRecord): void {
-    writeAtomically(this.recordPath(), serializeCanonical(record));
+    writeAtomically(this.recordPath(), serializeCompact(record));
   }
 
   /**
@@ -309,7 +311,7 @@ export class FilePersistenceAdapter implements PersistenceAdapter {
         file: { identity: write.project, document: { ...projectDocument(write.state) }, address: write.address },
         fingerprint: fingerprintOf(this.projectFile)!,
       };
-      writeAtomically(this.identityPath(), serializeCanonical({ id: write.project.id, name: write.project.name }));
+      writeAtomically(this.identityPath(), serializeCompact({ id: write.project.id, name: write.project.name }));
       this.heldProjectId = write.project.id;
       this.writeRecord(write.written);
     } catch (error) {

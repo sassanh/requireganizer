@@ -1,5 +1,5 @@
 import { type ProjectMeta, ProjectStorageError } from "lib/projectStorage";
-import { type Address, parseProjectRecord, type ProjectRecord, serializeCanonical, serializeProject } from "storage";
+import { type Address, parseProjectRecord, projectDocument, type ProjectRecord, serializeCompact } from "storage";
 
 import type { PersistenceAdapter, ProjectPersistence, ProjectWrite, RecordPersistence } from "./adapter";
 
@@ -31,8 +31,8 @@ export class MemoryPersistenceAdapter implements PersistenceAdapter {
     for (const [address, bytes] of write.pieces) pieces.set(address, bytes);
     this.stored.set(write.project.id, {
       meta: { ...write.project, updatedAt: this.now().toISOString() },
-      source: serializeProject(write.state),
-      record: serializeCanonical(write.written),
+      source: serializeCompact(projectDocument(write.state)),
+      record: serializeCompact(write.written),
       pieces,
     });
   }

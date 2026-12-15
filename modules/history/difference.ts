@@ -1,6 +1,6 @@
 import { exactRecord, InvalidJsonError, isRecord, readFlag, readText } from "lib/json";
 import { createProjectStore, PRODUCT_LEVEL_ID, type ProjectStore, scopeDisplayName, workflowOf } from "modules";
-import { type Address, type ContentPieces, isAddress, type PieceStore, serializeCanonical, type StageContent, type StoredItem } from "storage";
+import { type Address, type ContentPieces, isAddress, type PieceStore, serializeCompact, type StageContent, type StoredItem } from "storage";
 import type { Store } from "store";
 import {
   coverageUnitId,
@@ -351,11 +351,11 @@ interface ThreadsRead {
 
 /** What a comparison reads of an item as its content and as its signature: what differs for it to change. */
 function contentOf(item: StoredItem): string {
-  return serializeCanonical({ kind: item.kind, content: item.content, references: item.references, dependencies: item.dependencies, removed: item.removed });
+  return serializeCompact({ kind: item.kind, content: item.content, references: item.references, dependencies: item.dependencies, removed: item.removed });
 }
 
 function signatureOf(item: StoredItem): string {
-  return serializeCanonical(item.signature);
+  return serializeCompact(item.signature);
 }
 
 function addressesOf(threads: readonly ThreadRead[] | undefined): string {
@@ -553,7 +553,7 @@ export class StateComparer {
         .sort((left, right) => placeOf(left) - placeOf(right) || left.localeCompare(right))
         .flatMap((itemId): StoredUnitDifference[] => {
           const unitId = unitIdOf(register, itemId);
-          const signature = serializeCanonical(signatures(now)[itemId] ?? null) !== serializeCanonical(signatures(then)[itemId] ?? null);
+          const signature = serializeCompact(signatures(now)[itemId] ?? null) !== serializeCompact(signatures(then)[itemId] ?? null);
           const threads = threadsDiffer(unitId);
           if (!signature && !threads) return [];
           return [{ scopeId, register, unitId, unitKind: kind, itemKind: null, change: "change", content: false, signature, threads, scope: null, place: null, itemNow: null }];
@@ -573,14 +573,14 @@ export class StateComparer {
       const inNow = now.get(threadId) ?? null;
       const shown = (inThen ?? inNow)!.thread;
       if (shown.register !== register || (shown.unitId != null && holds(shown.unitId))) return [];
-      const messages = (read: ThreadRead | null) => read?.thread.messages.map((message) => serializeCanonical(message)) ?? [];
+      const messages = (read: ThreadRead | null) => read?.thread.messages.map((message) => serializeCompact(message)) ?? [];
       const only = (read: ThreadRead | null, other: ThreadRead | null) => {
         const others = messages(other);
         return messages(read).flatMap((message, index) => (others.includes(message) ? [] : [index]));
       };
       const messagesAdded = only(inThen, inNow);
       const messagesRemoved = only(inNow, inThen);
-      const resolutionDiffers = serializeCanonical(inThen?.thread.resolution ?? null) !== serializeCanonical(inNow?.thread.resolution ?? null);
+      const resolutionDiffers = serializeCompact(inThen?.thread.resolution ?? null) !== serializeCompact(inNow?.thread.resolution ?? null);
       if (messagesAdded.length === 0 && messagesRemoved.length === 0 && !resolutionDiffers) return [];
       return [{ scopeId, register, threadId, earlier: inThen?.address ?? null, now: inNow?.address ?? null, messagesAdded, messagesRemoved, resolutionDiffers }];
     });

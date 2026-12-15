@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { serializeCanonical, serializeCanonicalInSlices } from "../modules/storage/canonicalJson";
+import { serializeCanonical, serializeCanonicalInSlices, serializeCompact } from "../modules/storage/canonicalJson";
 
 /** The canonical text as it was written before it was written in runs: every piece in one list, joined once. */
 function reference(value: unknown, indent = ""): string {
@@ -44,5 +44,20 @@ describe("the canonical text", () => {
   it("is the same text written in slices", async () => {
     const value = largeValue();
     assert.equal(await serializeCanonicalInSlices(value), serializeCanonical(value));
+  });
+});
+
+describe("compact canonical JSON", () => {
+  it("is the canonical value with no whitespace, keys in the same order", () => {
+    const value = { b: [1, { "2": "x", a: null, z: "é\n" }], a: {}, c: [], "10": true, d: undefined };
+    const compact = serializeCompact(value);
+    assert.equal(compact, '{"10":true,"a":{},"b":[1,{"2":"x","a":null,"z":"é\\n"}],"c":[]}');
+    assert.deepEqual(JSON.parse(compact), JSON.parse(serializeCanonical(value)));
+    assert.equal(serializeCompact(null), "null");
+    assert.equal(serializeCompact("a b"), '"a b"');
+  });
+
+  it("gives equal values equal bytes whatever order their keys came in", () => {
+    assert.equal(serializeCompact({ a: 1, b: { c: 2, d: 3 } }), serializeCompact({ b: { d: 3, c: 2 }, a: 1 }));
   });
 });

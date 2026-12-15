@@ -4,7 +4,7 @@ import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 import { isRecord, parseJson } from "lib/json";
 import type { Thread } from "workflow";
 
-import { serializeCanonical } from "./canonicalJson";
+import { serializeCompact } from "./canonicalJson";
 import { parseModuleEntry, parseProject } from "./parseProject";
 import {
   PROJECT_SCHEMA_VERSION,
@@ -102,9 +102,9 @@ const KEPT_SCOPE_CONTENTS = 64;
 /** The product level's content, or a module, as its piece holds it: a module's piece holds its id, name and archivedAt besides its content. */
 type ScopePiece = { level: "product level"; content: ModuleContent } | ({ level: "module" } & ModuleState);
 
-/** A piece's level and what it holds besides its content, as canonical JSON: what tells apart two pieces of one content. */
+/** A piece's level and what it holds besides its content, as compact canonical JSON: what tells apart two pieces of one content. */
 function identityOf({ content: _content, ...identity }: ScopePiece): string {
-  return serializeCanonical(identity);
+  return serializeCompact(identity);
 }
 
 /** Whether two values JSON holds are equal, read as JSON: objects by their entries whatever their order, arrays by their elements in order. */
@@ -329,7 +329,7 @@ export class PieceStore {
   /** Whether a content of the product level or of a module is the one `pieces` names: the same registers and threads, held from then on. */
   namesContent(pieces: ContentPieces, content: ModuleContent): boolean {
     const held = this.contentPieces(content);
-    return serializeCanonical(held.registers) === serializeCanonical(pieces.registers) && held.threads.join(" ") === pieces.threads.join(" ");
+    return serializeCompact(held.registers) === serializeCompact(pieces.registers) && held.threads.join(" ") === pieces.threads.join(" ");
   }
 
   /** The piece of a module or of the product level put together, its content whole, unchecked: only for a piece of a state the parser read. */
@@ -471,7 +471,7 @@ export class PieceStore {
   }
 
   private hold(level: PieceLevel, node: unknown, children: (readonly [Address, PieceLevel])[]): Address {
-    const bytes = serializeCanonical(node);
+    const bytes = serializeCompact(node);
     const address = addressOfBytes(bytes);
     if (!this.pieces.has(address)) this.pieces.set(address, { bytes, level, children });
     return address;

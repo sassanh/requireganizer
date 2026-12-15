@@ -4,7 +4,7 @@ import {
   type ProjectMeta,
   ProjectStorageError,
 } from "lib/projectStorage";
-import { parseProjectRecord, serializeCanonical, serializeProject } from "storage";
+import { parseProjectRecord, projectDocument, serializeCompact } from "storage";
 
 import type { PersistenceAdapter, ProjectPersistence, ProjectWrite, RecordPersistence } from "./adapter";
 
@@ -114,8 +114,8 @@ export class WebPersistenceAdapter implements PersistenceAdapter {
         const record: ProjectRecord = { ...write.project, createdAt: existing?.createdAt ?? now, updatedAt: now };
         projects.put(record);
       };
-      transaction.objectStore(DOCUMENTS).put(serializeProject(write.state), write.project.id);
-      transaction.objectStore(RECORDS).put(serializeCanonical(write.written), write.project.id);
+      transaction.objectStore(DOCUMENTS).put(serializeCompact(projectDocument(write.state)), write.project.id);
+      transaction.objectStore(RECORDS).put(serializeCompact(write.written), write.project.id);
       const pieces = transaction.objectStore(PIECES);
       for (const [address, bytes] of write.pieces) pieces.put(bytes, [write.project.id, address]);
     });

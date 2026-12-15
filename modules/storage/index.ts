@@ -1,5 +1,5 @@
 export { type AuthorityClaim, type ProjectAuthority, webProjectAuthority } from "./authority";
-export { serializeCanonical, serializeCanonicalInSlices } from "./canonicalJson";
+export { serializeCanonical, serializeCanonicalInSlices, serializeCompact } from "./canonicalJson";
 export { type BesideOfExport, buildExport, DEFAULT_EXPORT_OPTIONS, type ExportedBeside, NOTHING_EXPORTED_BESIDE, type ExportedThread, type ExportOptions, readExport, type ReadExport, threadsOf } from "./exportProject";
 export { parseItemVersion, parseProject } from "./parseProject";
 export { type BesideProject, type BesideProjectKey, NOTHING_BESIDE, parseProjectRecord, type ProjectRecord } from "./record";

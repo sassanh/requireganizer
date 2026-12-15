@@ -1,17 +1,31 @@
 /**
- * The one way Requireganizer writes a project as JSON: keys sorted by UTF-16
- * code unit, two spaces of indent and a closing newline. Equal values always
- * have equal bytes, whatever order their keys were inserted in, so the file,
- * every export and every piece change only where the project changed.
+ * The one way Requireganizer writes a project as JSON for people: keys sorted
+ * by UTF-16 code unit, two spaces of indent and a closing newline. Equal
+ * values always have equal bytes, whatever order their keys were inserted
+ * in, so the project file and every export change only where the project
+ * changed.
  *
  * It writes the text itself rather than sorting an object for
  * `JSON.stringify`, since objects list keys that look like integers first.
  */
 export function serializeCanonical(value: unknown): string {
   const text = newText();
-  const now: WriteEntry = (entry, indent, into) => write(entry, indent, into, now);
-  write(value, "", text, now);
+  const now: WriteEntry = (entry, indent, into) => write(entry, indent, into, now, INDENTED);
+  write(value, "", text, now, INDENTED);
   return `${joined(text)}\n`;
+}
+
+/**
+ * The same values as `serializeCanonical`, with keys in the same order, but
+ * with no whitespace and no closing newline: for what storage keeps and no
+ * one reads or diffs, such as pieces and records, and for comparing values.
+ * Equal values still have equal bytes.
+ */
+export function serializeCompact(value: unknown): string {
+  const text = newText();
+  const now: WriteEntry = (entry, indent, into) => write(entry, indent, into, now, COMPACT);
+  write(value, "", text, now, COMPACT);
+  return joined(text);
 }
 
 /** How long a write in slices keeps the thread before letting other work run. */
@@ -29,9 +43,9 @@ export async function serializeCanonicalInSlices(value: unknown): Promise<string
   const inSlices: WriteEntry = (entry, indent, into) => {
     const part = newText();
     keepPlace(into, part);
-    later.push(() => write(entry, indent, part, inSlices));
+    later.push(() => write(entry, indent, part, inSlices, INDENTED));
   };
-  write(value, "", text, inSlices);
+  write(value, "", text, inSlices, INDENTED);
   let sliceStart = performance.now();
   for (let next = 0; next < later.length; next += 1) {
     later[next]!();
@@ -91,24 +105,44 @@ function joined(text: Text): string {
 /** Write an entry of a list into `text`, at `indent`. */
 type WriteEntry = (value: unknown, indent: string, text: Text) => void;
 
+/** Where whitespace goes: indented for people and version control, compact for storage. */
+interface Layout {
+  /** What a list or object opens with after its bracket, and what separates its entries, at `inner`. */
+  first: (inner: string) => string;
+  between: (inner: string) => string;
+  /** What comes before its closing bracket, at `indent`. */
+  last: (indent: string) => string;
+  /** What follows a key. */
+  colon: string;
+}
+
+const INDENTED: Layout = {
+  first: (inner) => `\n${inner}`,
+  between: (inner) => `,\n${inner}`,
+  last: (indent) => `\n${indent}`,
+  colon: ": ",
+};
+
+const COMPACT: Layout = { first: () => "", between: () => ",", last: () => "", colon: ":" };
+
 /** Write `value` into `text`, handing each entry of a list to `entry`, which writes it now or keeps its place to write it later. */
-function write(value: unknown, indent: string, text: Text, entry: WriteEntry): void {
+function write(value: unknown, indent: string, text: Text, entry: WriteEntry, layout: Layout): void {
   if (value === null || typeof value !== "object") {
     push(text, JSON.stringify(value) ?? "null");
     return;
   }
-  const inner = `${indent}  `;
+  const inner = layout === COMPACT ? "" : `${indent}  `;
   if (Array.isArray(value)) {
     if (value.length === 0) {
       push(text, "[]");
       return;
     }
-    push(text, "[\n");
+    push(text, "[");
     for (let index = 0; index < value.length; index += 1) {
-      push(text, index === 0 ? inner : `,\n${inner}`);
+      push(text, index === 0 ? layout.first(inner) : layout.between(inner));
       entry(value[index] ?? null, inner, text);
     }
-    push(text, `\n${indent}]`);
+    push(text, `${layout.last(indent)}]`);
     return;
   }
   const keys = Object.keys(value)
@@ -118,10 +152,10 @@ function write(value: unknown, indent: string, text: Text, entry: WriteEntry): v
     push(text, "{}");
     return;
   }
-  push(text, "{\n");
+  push(text, "{");
   for (let index = 0; index < keys.length; index += 1) {
-    push(text, `${index === 0 ? "" : ",\n"}${inner}${JSON.stringify(keys[index])}: `);
-    write((value as Record<string, unknown>)[keys[index]!], inner, text, entry);
+    push(text, `${index === 0 ? layout.first(inner) : layout.between(inner)}${JSON.stringify(keys[index])}${layout.colon}`);
+    write((value as Record<string, unknown>)[keys[index]!], inner, text, entry, layout);
   }
-  push(text, `\n${indent}}`);
+  push(text, `${layout.last(indent)}}`);
 }
