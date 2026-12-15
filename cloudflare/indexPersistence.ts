@@ -77,12 +77,16 @@ export class IndexPersistence implements PersistenceAdapter {
     this.sql.exec("UPDATE listed_project SET name = ?, updated_at = ? WHERE id = ?", name, updatedAt, id);
   }
 
-  /** Send a project's object a request, throwing what it refused with. */
-  private async send(projectId: string, path: string, body: unknown): Promise<void> {
+  /**
+   * Send a project's object a request, throwing what it refused with. With
+   * `goneIsDone`, an object that no longer holds the project counts as having
+   * done what was asked, as a delete it already did before the list heard.
+   */
+  private async send(projectId: string, path: string, body: unknown, options: { goneIsDone?: boolean } = {}): Promise<void> {
     const response = await this.projectObject(projectId).fetch(
       internalRequest(path, this.account(), { projectId, body }),
     );
-    if (response.ok) {
+    if (response.ok || (options.goneIsDone === true && response.status === 404)) {
       await response.arrayBuffer();
       return;
     }
@@ -131,7 +135,8 @@ export class IndexPersistence implements PersistenceAdapter {
       this.sql.exec("UPDATE listed_project SET name = ? WHERE id = ?", name, projectId);
     },
     delete: async (projectId, options: DeleteOptions = {}) => {
-      if (this.holds(projectId)) await this.send(projectId, INTERNAL.delete, { closeOpen: options.closeOpen === true });
+      // A delete the object did whose answer never reached the list leaves the row behind; deleting again lets it go.
+      if (this.holds(projectId)) await this.send(projectId, INTERNAL.delete, { closeOpen: options.closeOpen === true }, { goneIsDone: true });
       this.sql.exec("DELETE FROM listed_project WHERE id = ?", projectId);
     },
   };
