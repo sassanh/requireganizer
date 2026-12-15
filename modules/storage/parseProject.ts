@@ -46,13 +46,18 @@ function checkContent(value: unknown, label: string): void {
   }
 }
 
+/** Versions already checked: a version read from its piece is one object wherever the project holds it, so it is checked once. */
+const checkedVersions = new WeakSet<object>();
+
 function checkVersion(value: unknown, label: string): void {
+  if (typeof value === "object" && value !== null && checkedVersions.has(value)) return;
   const version = exactRecord(value, label, ["scope", "content", "references", "dependencies", "removed"]);
   if (version.scope !== null) readText(version.scope, `${label} scope`);
   checkContent(version.content, `${label} content`);
   readTexts(version.references, `${label} references`);
   readTexts(version.dependencies, `${label} dependencies`);
   readFlag(version.removed, `${label} removed`);
+  checkedVersions.add(version);
 }
 
 /** An item's version as stored, read; throws what is wrong with it. */

@@ -21,6 +21,7 @@ import {
   type NoteBody,
   type ParkRequest,
   parseCascadesRecord,
+  storedCascadesRecord,
   type ThreadPlace,
   threadKey,
 } from "./record";
@@ -79,9 +80,17 @@ export class CascadesDesk {
   constructor(
     /** The open project; null while none is open. */
     private readonly project: () => ProjectStore | null,
-    /** Keep the record beside the open project. */
-    private readonly keep: (record: CascadesRecord) => void,
+    /** Keep the record beside the open project, as storage keeps it. */
+    private readonly keep: (stored: unknown) => void,
   ) {}
+
+  /** The record as this desk last kept it or loaded it, as storage holds it. */
+  private storedValue: unknown = null;
+
+  /** Whether a value kept beside the project is the record this desk last kept or loaded. */
+  holds(stored: unknown): boolean {
+    return stored === this.storedValue;
+  }
 
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
@@ -98,13 +107,15 @@ export class CascadesDesk {
 
   private save(record: CascadesRecord): void {
     runInAction(() => this.box.set(record));
-    this.keep(record);
+    this.storedValue = storedCascadesRecord(record);
+    this.keep(this.storedValue);
     this.changed();
   }
 
   /** A project opened, with what its record keeps. */
   load(value: unknown): void {
     runInAction(() => this.box.set(parseCascadesRecord(value)));
+    this.storedValue = value;
     this.changed();
   }
 

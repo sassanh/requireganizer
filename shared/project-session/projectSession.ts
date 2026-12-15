@@ -1,7 +1,7 @@
 import { getSnapshot, onSnapshot } from "mobx-state-tree";
 
 import { exportedAgents } from "agents/record";
-import { exportedCascades, type PointedPlace, withImportedCascades } from "cascades";
+import { exportedCascades, type PointedPlace, storedCascadesRecord, withImportedCascades } from "cascades";
 import { exportedDelegation } from "delegation/record";
 import {
   type ChangeKind,
@@ -232,7 +232,7 @@ function importedProject(text: string, fileName: string): ReadExport {
     return {
       state: read.state,
       beside: {
-        cascades: Object.keys(cascades).length === 0 ? null : cascades,
+        cascades: Object.keys(cascades).length === 0 ? null : storedCascadesRecord(cascades),
         agents: exportedAgents(read.beside.agents),
         delegation: exportedDelegation(read.beside.delegation, threads),
       },
@@ -1768,7 +1768,7 @@ export class ProjectSession {
     // keeps every other cascade, so the threads shown until then keep theirs.
     const previous = this.beside.cascades;
     if (imported.beside.cascades != null) {
-      this.keepBeside("cascades", withImportedCascades(previous, imported.beside.cascades));
+      this.keepBeside("cascades", storedCascadesRecord(withImportedCascades(previous, imported.beside.cascades)));
       this.publish();
     }
     try {

@@ -2,7 +2,7 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 
 import { isRecord, parseJson } from "lib/json";
-import type { Thread } from "workflow";
+import type { CoverageSignature, ImpactSignature, ItemVersion, Thread } from "workflow";
 
 import { serializeCompact } from "./canonicalJson";
 import { parseModuleEntry, parseProject } from "./parseProject";
@@ -22,9 +22,12 @@ export type Address = string;
 /**
  * Where a piece sits in a state: the project without the product level and
  * its modules, the product level or a module without its registers and
- * threads, a register without its items, an item, or a thread.
+ * threads, a register without its items, an item, a thread, or an item
+ * version. A version is held once however many signatures, bases, intakes,
+ * coverages and impacts hold it: an item's or a register's piece names it
+ * by its address in its place.
  */
-export type PieceLevel = "project" | "product level" | "module" | "register" | "item" | "thread";
+export type PieceLevel = "project" | "product level" | "module" | "register" | "item" | "thread" | "version";
 
 export interface Piece {
   bytes: string;
@@ -55,21 +58,68 @@ function textsOf(value: unknown): string[] {
 
 /** The pieces a piece names, read from its bytes. */
 export function childrenOf(level: PieceLevel, bytes: string): (readonly [Address, PieceLevel])[] {
-  if (level === "item" || level === "thread") return [];
+  if (level === "thread" || level === "version") return [];
   const node = parseJson(bytes, "A stored piece");
   if (!isRecord(node)) return [];
   switch (level) {
+    case "item":
+      return versionChildren(found((version) => withItemVersions(node, version)));
     case "project":
       return [
         ...(typeof node.productLevel === "string" ? [[node.productLevel, "product level"] as const] : []),
         ...textsOf(node.modules).map((address) => [address, "module"] as const),
       ];
     case "register":
-      return textsOf(node.items).map((address) => [address, "item"] as const);
+      return [...textsOf(node.items).map((address) => [address, "item"] as const), ...versionChildren(found((version) => withRegisterVersions(node, version)))];
     case "product level":
     case "module":
       return contentChildren(node.content);
   }
+}
+
+/** Each address a piece names a version by, once, as its children. */
+function versionChildren(addresses: Iterable<unknown>): (readonly [Address, PieceLevel])[] {
+  return [...new Set([...addresses].filter(isAddress))].map((address) => [address, "version"] as const);
+}
+
+/** Each value `walk` hands the function it is given. */
+function found(walk: (version: MapVersion) => unknown): unknown[] {
+  const values: unknown[] = [];
+  walk((value) => {
+    values.push(value);
+    return value;
+  });
+  return values;
+}
+
+/** Each value an item or a register holds a version in, as `version` makes it, with the rest as it is: a stored piece's addresses, or a held item's versions. */
+type MapVersion = (value: unknown) => unknown;
+
+const mapValues = (value: unknown, map: (entry: unknown) => unknown): unknown =>
+  isRecord(value) ? Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, map(entry)])) : value;
+
+/** An item with each version it holds, in its basis and its signature, made by `version`. */
+function withItemVersions(item: Record<string, unknown>, version: MapVersion): Record<string, unknown> {
+  const signature = item.signature;
+  return {
+    ...item,
+    basis: mapValues(item.basis, version),
+    signature: isRecord(signature) ? { ...signature, version: version(signature.version), basis: mapValues(signature.basis, version) } : signature,
+  };
+}
+
+/** A register with each version its stage holds, in its intake, coverages and impacts, made by `version`; a register of no stage as it is. */
+function withRegisterVersions(register: Record<string, unknown>, version: MapVersion): Record<string, unknown> {
+  if (!("intake" in register)) return register;
+  const linked = (entry: unknown): unknown => (isRecord(entry) ? { ...entry, version: version(entry.version) } : entry);
+  return {
+    ...register,
+    intake: mapValues(register.intake, version),
+    coverages: mapValues(register.coverages, (coverage) =>
+      isRecord(coverage) ? { ...coverage, item: linked(coverage.item), referencing: Array.isArray(coverage.referencing) ? coverage.referencing.map(linked) : coverage.referencing } : coverage,
+    ),
+    impacts: mapValues(register.impacts, (impact) => (isRecord(impact) ? { ...impact, before: version(impact.before), after: version(impact.after) } : impact)),
+  };
 }
 
 /** The pieces a content's piece names: its registers and its threads. */
@@ -144,9 +194,12 @@ export class PieceStore {
    * The item or thread each leaf piece was hashed from or read as, while it
    * lives, such as one a live store still holds: a read of the piece takes
    * it rather than reading the piece's bytes back from storage and hashing
-   * them again. Its bytes are its canonical JSON, so it is that piece.
+   * them again. Its bytes are its compact JSON, with its versions' addresses
+   * in their place, so it is that piece.
    */
   private readonly leaves = new Map<Address, WeakRef<object>>();
+  /** Each version read from its piece, by address, while it lives: one object however many items and registers hold it. */
+  private readonly versions = new Map<Address, WeakRef<ItemVersion>>();
   /** The piece of the product level or a module by its content: its address, and its identity as `identityOf` gives it. */
   private readonly scopes = new WeakMap<ModuleContent, { identity: string; address: Address }>();
   /**
@@ -279,6 +332,9 @@ export class PieceStore {
     for (const [address, leaf] of [...this.leaves]) {
       if (!this.pieces.has(address) || leaf.deref() == null) this.leaves.delete(address);
     }
+    for (const [address, version] of [...this.versions]) {
+      if (!this.pieces.has(address) || version.deref() == null) this.versions.delete(address);
+    }
   }
 
   /** The held piece at an address, read; throws when it is not held. */
@@ -338,20 +394,22 @@ export class PieceStore {
       this.addresses.set(value, pieceAddress);
       return value;
     };
-    const leaf = (pieceAddress: Address): object => {
-      const value = recognised(pieceAddress, this.read(pieceAddress));
+    const leaf = (pieceAddress: Address, read: (address: Address) => object): object => {
+      const value = recognised(pieceAddress, read(pieceAddress));
       this.holdLeaf(value, pieceAddress);
       return value;
     };
+    const item = (itemAddress: Address): object => leaf(itemAddress, (address) => this.readItem(address));
+    const thread = (threadAddress: Address): object => leaf(threadAddress, (address) => this.read(address));
     const piece = this.read(address);
     const node = piece.content as Record<string, unknown>;
     const registers = Object.fromEntries(
       Object.entries(node.registers as Record<string, Address>).map(([register, registerAddress]) => {
-        const stored = this.read(registerAddress);
-        return [register, recognised(registerAddress, { ...stored, items: textsOf(stored.items).map(leaf) })];
+        const stored = this.readRegister(registerAddress);
+        return [register, recognised(registerAddress, { ...stored, items: textsOf(stored.items).map(item) })];
       }),
     );
-    return { ...piece, content: { ...node, registers, threads: textsOf(node.threads).map(leaf) } };
+    return { ...piece, content: { ...node, registers, threads: textsOf(node.threads).map(thread) } };
   }
 
   /** One module of a held state, put together from its pieces and read by the one project parser. */
@@ -378,8 +436,29 @@ export class PieceStore {
 
   /** An item's piece, read: the item it was made from while that lives. */
   itemAt(address: Address): StoredItem {
-    return (this.leafAt(address) ?? this.read(address)) as unknown as StoredItem;
+    return (this.leafAt(address) ?? this.readItem(address)) as unknown as StoredItem;
   }
+
+  /** An item's piece, read, with its versions in place of their addresses. */
+  private readItem(address: Address): Record<string, unknown> {
+    return withItemVersions(this.read(address), this.storedVersion);
+  }
+
+  /** A register's piece, read, with its stage's versions in place of their addresses. */
+  private readRegister(address: Address): Record<string, unknown> {
+    return withRegisterVersions(this.read(address), this.storedVersion);
+  }
+
+  /** The version a piece names by its address, read once while it lives; anything else, such as a version a piece held whole, as it is. */
+  private readonly storedVersion = (value: unknown): unknown => {
+    if (!isAddress(value)) return value;
+    const known = this.versions.get(value)?.deref();
+    if (known != null) return known;
+    const version = this.read(value) as unknown as ItemVersion;
+    this.addresses.set(version, value);
+    this.versions.set(value, new WeakRef(version));
+    return version;
+  };
 
   /** The item or thread a held leaf piece was made from or read as, while it lives; null otherwise. */
   private leafAt(address: Address): object | null {
@@ -394,7 +473,7 @@ export class PieceStore {
 
   /** A register's piece, read: its content, with the addresses of its items' pieces, in its order, in place of its items. */
   registerAt(address: Address): (Omit<RegisterContent, "items"> | Omit<StageContent, "items">) & { items: Address[] } {
-    const node = this.read(address);
+    const node = this.readRegister(address);
     return { ...(node as unknown as Omit<RegisterContent, "items"> | Omit<StageContent, "items">), items: textsOf(node.items) };
   }
 
@@ -487,7 +566,11 @@ export class PieceStore {
   }
 
   private itemAddress(item: StoredItem): Address {
-    const address = this.cached(item, () => this.hold("item", item, []));
+    const address = this.cached(item, () => {
+      const versions: Address[] = [];
+      const node = withItemVersions(item as unknown as Record<string, unknown>, this.heldVersion(versions));
+      return this.hold("item", node, versionChildren(versions));
+    });
     this.holdLeaf(item, address);
     return address;
   }
@@ -501,8 +584,19 @@ export class PieceStore {
   private registerAddress(register: RegisterContent): Address {
     return this.cached(register, () => {
       const items = register.items.map((item) => this.itemAddress(item));
-      return this.hold("register", { ...register, items }, items.map((address) => [address, "item"] as const));
+      const versions: Address[] = [];
+      const node = withRegisterVersions({ ...register, items }, this.heldVersion(versions));
+      return this.hold("register", node, [...items.map((address) => [address, "item"] as const), ...versionChildren(versions)]);
     });
+  }
+
+  /** What puts a version's address in its place, holding its piece, and adds the address to `into`. */
+  private heldVersion(into: Address[]): MapVersion {
+    return (version) => {
+      const address = this.cached(version as ItemVersion, () => this.hold("version", version, []));
+      into.push(address);
+      return address;
+    };
   }
 
   /** The address of the piece of the product level or a module, holding its pieces: its content, with what else a module's piece holds. */

@@ -9,5 +9,5 @@ export { type CascadesRequest, CascadesClient, type ConfirmedSend } from "./clie
 export { type GivenReply, type ParkedChangeNow, type ReachedHold } from "./desk";
 export { type CascadesHostApi, type CascadesHostEvent, CascadesHost, type ItemSetTo, type ThreadsGuard } from "./host";
 export { notedUnitId, type Choice, type Finding, type NotedUnit, type PointedPlace, type ProposedUnit } from "./notes";
-export { type CascadeNote, type ChangeAuthor, exportedCascades, type MadeChange, type NoteBody, type ParkRequest, parseThreadKey, type Pointer, type ThreadPlace, threadKey, withImportedCascades } from "./record";
+export { type CascadeNote, type ChangeAuthor, exportedCascades, type MadeChange, type NoteBody, type ParkRequest, parseThreadKey, type Pointer, storedCascadesRecord, type ThreadPlace, threadKey, withImportedCascades } from "./record";
 export { type CascadesView, type CascadeView, EMPTY_CASCADES_VIEW, type NamedThread, type NoteView, type ReachedThread } from "./view";

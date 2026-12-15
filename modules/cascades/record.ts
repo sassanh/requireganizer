@@ -1,7 +1,7 @@
 import type { AgentId } from "agents/record";
 import { isFocusPlace } from "history";
 import { isRecord } from "lib/json";
-import type { ItemVersion } from "workflow";
+import { type ItemVersion, revisionOf } from "workflow";
 
 import type { Choice, Finding, NotedUnit, PointedPlace, ProposedUnit } from "./notes";
 
@@ -136,10 +136,28 @@ function authorOf(value: unknown): ChangeAuthor | null {
   return value.kind === "agent" && text(value.agentId) ? { kind: "agent", agentId: value.agentId } : null;
 }
 
-function madeChangeOf(value: unknown): MadeChange | null {
+/** A cascade's versions as stored, by revision, each read once; what a change names by revision is taken from them. */
+type StoredVersions = ReadonlyMap<string, ItemVersion>;
+
+function storedVersionsOf(value: unknown): StoredVersions {
+  if (!isRecord(value)) return new Map();
+  return new Map(Object.entries(value).flatMap(([revision, entry]) => {
+    const version = versionOf(entry);
+    return version == null ? [] : [[revision, version] as const];
+  }));
+}
+
+/** A version a change holds whole, as an export holds it, or names by its revision among the cascade's stored versions; null for neither. */
+function changedVersionOf(value: unknown, versions: StoredVersions): ItemVersion | null {
+  return text(value) ? (versions.get(value) ?? null) : versionOf(value);
+}
+
+function madeChangeOf(value: unknown, versions: StoredVersions): MadeChange | null {
   if (!isRecord(value) || !text(value.itemId) || !text(value.kind)) return null;
-  const after = versionOf(value.after);
-  return after == null ? null : { itemId: value.itemId, kind: value.kind, before: versionOf(value.before), after };
+  const after = changedVersionOf(value.after, versions);
+  if (after == null) return null;
+  const before = value.before === null ? null : changedVersionOf(value.before, versions);
+  return before == null && value.before !== null ? null : { itemId: value.itemId, kind: value.kind, before, after };
 }
 
 function notedUnitOf(value: Record<string, unknown>): NotedUnit | null {
@@ -197,10 +215,10 @@ function reviewAnswerOf(value: unknown): ReviewAnswer | null {
   return { messageId: value.messageId, agentId: value.agentId, at: value.at, checked: list(value.checked, checkedOf), proposable: list(value.proposable, proposableOf) };
 }
 
-function writeOf(value: unknown): CascadeWrite | null {
+function writeOf(value: unknown, versions: StoredVersions): CascadeWrite | null {
   if (!isRecord(value) || !text(value.at) || !textOrNull(value.messageId)) return null;
   const by = authorOf(value.by);
-  return by == null ? null : { by, at: value.at, messageId: value.messageId, changes: list(value.changes, madeChangeOf) };
+  return by == null ? null : { by, at: value.at, messageId: value.messageId, changes: list(value.changes, (change) => madeChangeOf(change, versions)) };
 }
 
 function parkRequestOf(value: unknown): ParkRequest | null {
@@ -212,10 +230,49 @@ function parkRequestOf(value: unknown): ParkRequest | null {
 
 function cascadeOf(value: unknown): CascadeRecord | null {
   if (!isRecord(value)) return null;
-  return { writes: list(value.writes, writeOf), notes: list(value.notes, noteOf), reviewAnswers: list(value.reviewAnswers, reviewAnswerOf), parkRequests: list(value.parkRequests, parkRequestOf) };
+  const versions = storedVersionsOf(value.versions);
+  return {
+    writes: list(value.writes, (write) => writeOf(write, versions)),
+    notes: list(value.notes, noteOf),
+    reviewAnswers: list(value.reviewAnswers, reviewAnswerOf),
+    parkRequests: list(value.parkRequests, parkRequestOf),
+  };
 }
 
-/** What a project's record keeps of Cascades; what cannot be read is left out. */
+/** Each cascade as stored, made once for it: a cascade that did not change is the same stored value, which storage recognises as unchanged. */
+const storedCascades = new WeakMap<CascadeRecord, unknown>();
+
+/**
+ * A cascade as storage keeps it: each version its changes hold, once, by its
+ * revision, and each change naming its versions by revision, since a cascade
+ * holds the same version many times, as one change's after and the next
+ * one's before. An export holds each version whole, as `parseCascadesRecord`
+ * reads it too.
+ */
+function storedCascade(cascade: CascadeRecord): unknown {
+  const known = storedCascades.get(cascade);
+  if (known !== undefined) return known;
+  const versions: Record<string, ItemVersion> = {};
+  const named = (version: ItemVersion): string => {
+    const revision = revisionOf(version);
+    versions[revision] ??= version;
+    return revision;
+  };
+  const writes = cascade.writes.map((write) => ({
+    ...write,
+    changes: write.changes.map((change) => ({ ...change, before: change.before == null ? null : named(change.before), after: named(change.after) })),
+  }));
+  const stored = Object.keys(versions).length === 0 ? cascade : { ...cascade, writes, versions };
+  storedCascades.set(cascade, stored);
+  return stored;
+}
+
+/** What storage keeps of a record: each cascade as `storedCascade` gives it. */
+export function storedCascadesRecord(record: CascadesRecord): Readonly<Record<string, unknown>> {
+  return Object.fromEntries(Object.entries(record).map(([key, cascade]) => [key, storedCascade(cascade)]));
+}
+
+/** What a project's record keeps of Cascades, as storage or an export holds it; what cannot be read is left out. */
 export function parseCascadesRecord(value: unknown): CascadesRecord {
   if (!isRecord(value)) return EMPTY_RECORD;
   return Object.fromEntries(Object.entries(value).flatMap(([key, entry]) => {

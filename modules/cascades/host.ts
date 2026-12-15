@@ -380,7 +380,7 @@ export class CascadesHost {
     const snapshot = this.session.getSnapshot();
     const projectId = snapshot.status === "ready" ? snapshot.activeProject.id : null;
     const kept = projectId == null ? null : this.session.keptBeside("cascades");
-    if (projectId !== this.openProjectId || (kept !== this.desk.kept && kept !== this.loadedFrom)) {
+    if (projectId !== this.openProjectId || (!this.desk.holds(kept) && kept !== this.loadedFrom)) {
       this.openProjectId = projectId;
       this.loadedFrom = kept;
       this.desk.load(kept);
