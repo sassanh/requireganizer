@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { exportedCascades, threadKey, withImportedCascades } from "../modules/cascades";
+import { exportedCascades, importedCascades, storedCascadesRecord, threadKey, withImportedCascades } from "../modules/cascades";
+import type { CascadesRecord } from "../modules/cascades/record";
 import { blankProjectState, createProjectStore, LEGACY_MODULE_ID } from "../modules/modules";
 import { buildExport, DEFAULT_EXPORT_OPTIONS, NOTHING_EXPORTED_BESIDE, readExport, serializeProject, threadsOf } from "../modules/storage";
 
@@ -22,14 +23,15 @@ function projectWithThreads() {
   const resolvedKey = threadKey({ scopeId: lending.id, threadId: resolved });
   const goneKey = threadKey({ scopeId: lending.id, threadId: "gone" });
   const emptyKey = threadKey({ scopeId: lending.id, threadId: open.replace(/.$/, (last) => (last === "0" ? "1" : "0")) });
-  const record = { [openKey]: cascadeAt("2026-12-01T00:00:00.000Z"), [resolvedKey]: cascadeAt("2026-12-02T00:00:00.000Z"), [goneKey]: cascadeAt("2026-12-03T00:00:00.000Z"), [emptyKey]: EMPTY };
-  return { state: project.state, record, openKey, resolvedKey, goneKey };
+  const record = { [openKey]: cascadeAt("2026-12-01T00:00:00.000Z"), [resolvedKey]: cascadeAt("2026-12-02T00:00:00.000Z"), [goneKey]: cascadeAt("2026-12-03T00:00:00.000Z"), [emptyKey]: EMPTY } as CascadesRecord;
+  // The record as storage keeps it, which an export reads.
+  return { state: project.state, record, stored: storedCascadesRecord(record), openKey, resolvedKey, goneKey };
 }
 
 describe("exports carry cascades", () => {
   it("hold the cascade of each thread they hold, and an import reads them back with the project", () => {
-    const { state, record, openKey, resolvedKey } = projectWithThreads();
-    const text = buildExport(state, DEFAULT_EXPORT_OPTIONS, (exported) => ({ ...NOTHING_EXPORTED_BESIDE, cascades: exportedCascades(record, threadsOf(exported)) }));
+    const { state, record, stored, openKey, resolvedKey } = projectWithThreads();
+    const text = buildExport(state, DEFAULT_EXPORT_OPTIONS, (exported) => ({ ...NOTHING_EXPORTED_BESIDE, cascades: exportedCascades(stored, threadsOf(exported)) }));
     const read = readExport(JSON.parse(text));
     assert.equal(serializeProject(read.state), serializeProject(state));
     assert.deepEqual(Object.keys(read.beside.cascades ?? {}).sort(), [openKey, resolvedKey].sort());
@@ -37,10 +39,10 @@ describe("exports carry cascades", () => {
   });
 
   it("leave out the cascades of the threads an export leaves out", () => {
-    const { state, record, openKey } = projectWithThreads();
-    const openOnly = buildExport(state, { ...DEFAULT_EXPORT_OPTIONS, threads: { which: "open", withTimes: true } }, (exported) => ({ ...NOTHING_EXPORTED_BESIDE, cascades: exportedCascades(record, threadsOf(exported)) }));
+    const { state, stored, openKey } = projectWithThreads();
+    const openOnly = buildExport(state, { ...DEFAULT_EXPORT_OPTIONS, threads: { which: "open", withTimes: true } }, (exported) => ({ ...NOTHING_EXPORTED_BESIDE, cascades: exportedCascades(stored, threadsOf(exported)) }));
     assert.deepEqual(Object.keys(readExport(JSON.parse(openOnly)).beside.cascades ?? {}), [openKey]);
-    const none = buildExport(state, { ...DEFAULT_EXPORT_OPTIONS, threads: "none" }, (exported) => ({ ...NOTHING_EXPORTED_BESIDE, cascades: exportedCascades(record, threadsOf(exported)) }));
+    const none = buildExport(state, { ...DEFAULT_EXPORT_OPTIONS, threads: "none" }, (exported) => ({ ...NOTHING_EXPORTED_BESIDE, cascades: exportedCascades(stored, threadsOf(exported)) }));
     assert.equal(none, buildExport(state, { ...DEFAULT_EXPORT_OPTIONS, threads: "none" }));
     assert.equal(readExport(JSON.parse(none)).beside.cascades, null);
   });
@@ -54,8 +56,8 @@ describe("exports carry cascades", () => {
   });
 
   it("hold no cascades without thread times or without signatures", () => {
-    const { state, record } = projectWithThreads();
-    const besideOf = (exported: Parameters<typeof threadsOf>[0]) => ({ ...NOTHING_EXPORTED_BESIDE, cascades: exportedCascades(record, threadsOf(exported)) });
+    const { state, stored } = projectWithThreads();
+    const besideOf = (exported: Parameters<typeof threadsOf>[0]) => ({ ...NOTHING_EXPORTED_BESIDE, cascades: exportedCascades(stored, threadsOf(exported)) });
     for (const options of [
       { ...DEFAULT_EXPORT_OPTIONS, threads: { which: "all", withTimes: false } } as const,
       { ...DEFAULT_EXPORT_OPTIONS, signatures: "none" } as const,
@@ -68,7 +70,7 @@ describe("exports carry cascades", () => {
     const { state, record, openKey, resolvedKey } = projectWithThreads();
     const file = JSON.parse(buildExport(state, DEFAULT_EXPORT_OPTIONS, () => ({ ...NOTHING_EXPORTED_BESIDE, cascades: record })));
     const read = readExport(file);
-    assert.deepEqual(Object.keys(exportedCascades(read.beside.cascades, threadsOf(read.state))).sort(), [openKey, resolvedKey].sort());
+    assert.deepEqual(Object.keys(importedCascades(read.beside.cascades, threadsOf(read.state))).sort(), [openKey, resolvedKey].sort());
   });
 
   it("merge an imported cascade with the same thread's, losing nothing kept since the export, and keep every other", () => {
@@ -79,12 +81,12 @@ describe("exports carry cascades", () => {
     const later = { by: { kind: "spec owner" }, at: "2026-12-05T00:00:00.000Z", messageId: null, changes: [] };
     const closed = { ...note, closed: { how: "dismissed", at: "2026-12-05T00:00:00.000Z" } };
     const kept = { [openKey]: { ...exported, writes: [...exported.writes, later], notes: [closed] }, [goneKey]: record[goneKey] };
-    const merged = withImportedCascades(kept, imported);
+    const merged = withImportedCascades(storedCascadesRecord(kept as CascadesRecord), storedCascadesRecord(imported as CascadesRecord));
     assert.deepEqual(merged[openKey]?.writes, [...exported.writes, later]);
     assert.deepEqual(merged[openKey]?.notes, [closed]);
     assert.deepEqual(merged[goneKey], record[goneKey]);
     assert.equal(merged[resolvedKey], undefined);
-    const fresh = withImportedCascades({}, imported);
+    const fresh = withImportedCascades({}, storedCascadesRecord(imported as CascadesRecord));
     assert.deepEqual(fresh[openKey]?.notes, [note]);
   });
 });

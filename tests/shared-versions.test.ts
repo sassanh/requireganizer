@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { storedCascadesRecord } from "../modules/cascades";
-import { parseCascadesRecord } from "../modules/cascades/record";
+import { parseCascadesRecord, parseStoredCascades } from "../modules/cascades/record";
 import { blankProjectState, createProjectStore, LEGACY_MODULE_ID } from "../modules/modules";
 import { type Address, addressOfBytes, PieceStore, type StoredItem, serializeProject } from "../modules/storage";
 import { revisionOf } from "../modules/workflow";
@@ -92,20 +92,29 @@ describe("stored cascades", () => {
   const write = (before: typeof first | null, after: typeof first) => ({ by: { kind: "spec owner" as const }, at: "2026-12-01T00:00:00.000Z", messageId: null, changes: [{ itemId: "i", kind: "purpose", before, after }] });
   const record = { "m/t": { writes: [write(null, first), write(first, second)], notes: [], reviewAnswers: [], parkRequests: [] } };
 
-  it("keep each version of a cascade once, by revision, and read back the same record", () => {
-    const stored = storedCascadesRecord(record) as Record<string, { versions: Record<string, unknown>; writes: { changes: { before: unknown; after: unknown }[] }[] }>;
-    const cascade = stored["m/t"]!;
-    assert.deepEqual(Object.keys(cascade.versions).sort(), [revisionOf(first), revisionOf(second)].sort());
-    assert.equal(cascade.writes[1]!.changes[0]!.before, revisionOf(first));
-    const read = parseCascadesRecord(stored);
+  it("keep each write and each version of a cascade on its own, each version once, by revision, and read back the same record", () => {
+    const stored = storedCascadesRecord(record);
+    const key = (kind: string, id: string | number) => JSON.stringify(["m/t", kind, id]);
+    assert.deepEqual(Object.keys(stored).sort(), [key("write", 0), key("write", 1), key("version", revisionOf(first)), key("version", revisionOf(second))].sort());
+    assert.equal((stored[key("write", 1)] as { changes: { before: unknown }[] }).changes[0]!.before, revisionOf(first));
+    assert.equal(stored[key("version", revisionOf(first))], first);
+    const read = parseStoredCascades(stored);
     assert.deepEqual(read, record);
     assert.equal(read["m/t"]!.writes[0]!.changes[0]!.after, read["m/t"]!.writes[1]!.changes[0]!.before);
     // An export holds versions whole, and reads the same.
     assert.deepEqual(parseCascadesRecord(JSON.parse(JSON.stringify(record))), record);
   });
 
+  it("store a cascade read back from storage as the very values it was read from", () => {
+    const stored = JSON.parse(JSON.stringify(storedCascadesRecord(record))) as Record<string, unknown>;
+    const again = storedCascadesRecord(parseStoredCascades(stored));
+    for (const [key, value] of Object.entries(stored)) assert.equal(again[key], value, key);
+  });
+
   it("give an unchanged cascade the same stored value, so storage leaves it as it is", () => {
     const cascade = record["m/t"];
-    assert.equal(storedCascadesRecord({ "m/t": cascade })["m/t"], storedCascadesRecord({ "m/t": cascade, other: cascade })["m/t"]);
+    const alone = storedCascadesRecord({ "m/t": cascade });
+    const withOther = storedCascadesRecord({ "m/t": cascade, other: cascade });
+    for (const [key, value] of Object.entries(alone)) assert.equal(withOther[key], value, key);
   });
 });

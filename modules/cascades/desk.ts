@@ -20,7 +20,7 @@ import {
   type MadeChange,
   type NoteBody,
   type ParkRequest,
-  parseCascadesRecord,
+  parseStoredCascades,
   storedCascadesRecord,
   type ThreadPlace,
   threadKey,
@@ -114,7 +114,7 @@ export class CascadesDesk {
 
   /** A project opened, with what its record keeps. */
   load(value: unknown): void {
-    runInAction(() => this.box.set(parseCascadesRecord(value)));
+    runInAction(() => this.box.set(parseStoredCascades(value)));
     this.storedValue = value;
     this.changed();
   }

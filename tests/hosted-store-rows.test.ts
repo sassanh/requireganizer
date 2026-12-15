@@ -121,6 +121,27 @@ async function rowsOfChange(size: number, count: number): Promise<Map<string, nu
 }
 
 describe("a change in the hosted store", () => {
+  it("writes the same rows however large its thread's cascade has grown", async () => {
+    const small = await rowsOfChange(2_000, 30);
+    // 30 versions of 50,000 characters: a cascade of about 1.5M characters, more than one row of a part holds.
+    const large = await rowsOfChange(50_000, 30);
+    assert.deepEqual(large, small);
+    // The cascade's head, the new write and the new version.
+    assert.equal(large.get("record_part cascades"), 3);
+    assert.ok(total(large) <= 20, `${total(large)} rows`);
+  });
+
+  it("writes no more of the cascade once the project is opened again", async () => {
+    const { storage, take } = countedStorage();
+    const { change, reopen } = await projectWithAgent(storage);
+    for (let n = 0; n < 5; n += 1) await change(2_000);
+    await reopen();
+    take();
+    await change(2_000);
+    // What was read back is stored as it was read, so only what the change adds is written.
+    assert.equal(take().get("record_part cascades"), 3);
+  });
+
   it("rewrites a part in its rows rather than removing and adding them", async () => {
     const rows = await rowsOfChange(2_000, 3);
     // The delegation record's writers, one part, take one row however often they are rewritten.

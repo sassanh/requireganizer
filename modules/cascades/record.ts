@@ -136,16 +136,10 @@ function authorOf(value: unknown): ChangeAuthor | null {
   return value.kind === "agent" && text(value.agentId) ? { kind: "agent", agentId: value.agentId } : null;
 }
 
-/** A cascade's versions as stored, by revision, each read once; what a change names by revision is taken from them. */
+/** A cascade's versions as stored, by revision; what a stored change names by revision is taken from them. */
 type StoredVersions = ReadonlyMap<string, ItemVersion>;
 
-function storedVersionsOf(value: unknown): StoredVersions {
-  if (!isRecord(value)) return new Map();
-  return new Map(Object.entries(value).flatMap(([revision, entry]) => {
-    const version = versionOf(entry);
-    return version == null ? [] : [[revision, version] as const];
-  }));
-}
+const NO_VERSIONS: StoredVersions = new Map();
 
 /** A version a change holds whole, as an export holds it, or names by its revision among the cascade's stored versions; null for neither. */
 function changedVersionOf(value: unknown, versions: StoredVersions): ItemVersion | null {
@@ -228,51 +222,148 @@ function parkRequestOf(value: unknown): ParkRequest | null {
   return { id: value.id, agentId: value.agentId, at: value.at, threads: list(value.threads, placeOf), decided: decided == null ? null : { how: decided.how as ParkDecision["how"], at: decided.at as string } };
 }
 
+/** A thread's cascade as an export holds it, each version whole. */
 function cascadeOf(value: unknown): CascadeRecord | null {
   if (!isRecord(value)) return null;
-  const versions = storedVersionsOf(value.versions);
   return {
-    writes: list(value.writes, (write) => writeOf(write, versions)),
+    writes: list(value.writes, (write) => writeOf(write, NO_VERSIONS)),
     notes: list(value.notes, noteOf),
     reviewAnswers: list(value.reviewAnswers, reviewAnswerOf),
     parkRequests: list(value.parkRequests, parkRequestOf),
   };
 }
 
-/** Each cascade as stored, made once for it: a cascade that did not change is the same stored value, which storage recognises as unchanged. */
-const storedCascades = new WeakMap<CascadeRecord, unknown>();
+/** What one entry of a stored record holds of a thread's cascade. */
+type StoredKind = "write" | "version" | "note" | "reviewAnswer" | "parkRequest";
+
+const STORED_KINDS: readonly StoredKind[] = ["write", "version", "note", "reviewAnswer", "parkRequest"];
+
+/** The key of one entry of a stored record: the thread, what the entry holds, and its id among the thread's entries of that kind; a write's id is its place among the thread's writes. */
+const storedKey = (key: string, kind: StoredKind, id: string | number): string => JSON.stringify([key, kind, id]);
+
+function parseStoredKey(stored: string): { key: string; kind: StoredKind; id: string | number } | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stored);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(parsed) || parsed.length !== 3) return null;
+  const [key, kind, id] = parsed as unknown[];
+  if (!text(key) || !STORED_KINDS.includes(kind as StoredKind) || (!text(id) && typeof id !== "number")) return null;
+  return { key, kind: kind as StoredKind, id };
+}
 
 /**
- * A cascade as storage keeps it: each version its changes hold, once, by its
- * revision, and each change naming its versions by revision, since a cascade
- * holds the same version many times, as one change's after and the next
- * one's before. An export holds each version whole, as `parseCascadesRecord`
- * reads it too.
+ * The stored value of each write, note, Review answer and request to park
+ * read from storage, or made for one, by the object a cascade holds: an
+ * entry that did not change is the same stored value, which storage
+ * recognises as unchanged and does not write again.
  */
-function storedCascade(cascade: CascadeRecord): unknown {
-  const known = storedCascades.get(cascade);
-  if (known !== undefined) return known;
-  const versions: Record<string, ItemVersion> = {};
-  const named = (version: ItemVersion): string => {
-    const revision = revisionOf(version);
-    versions[revision] ??= version;
-    return revision;
-  };
-  const writes = cascade.writes.map((write) => ({
-    ...write,
-    changes: write.changes.map((change) => ({ ...change, before: change.before == null ? null : named(change.before), after: named(change.after) })),
-  }));
-  const stored = Object.keys(versions).length === 0 ? cascade : { ...cascade, writes, versions };
-  storedCascades.set(cascade, stored);
+const storedValues = new WeakMap<object, unknown>();
+
+/** A write as storage keeps it: each version it changed named by its revision. */
+function storedWrite(write: CascadeWrite, named: (version: ItemVersion) => string): unknown {
+  const known = storedValues.get(write);
+  if (known !== undefined) {
+    for (const { before, after } of write.changes) {
+      if (before != null) named(before);
+      named(after);
+    }
+    return known;
+  }
+  const stored = { ...write, changes: write.changes.map((change) => ({ ...change, before: change.before == null ? null : named(change.before), after: named(change.after) })) };
+  storedValues.set(write, stored);
   return stored;
 }
 
-/** What storage keeps of a record: each cascade as `storedCascade` gives it. */
-export function storedCascadesRecord(record: CascadesRecord): Readonly<Record<string, unknown>> {
-  return Object.fromEntries(Object.entries(record).map(([key, cascade]) => [key, storedCascade(cascade)]));
+/** The entries one cascade is stored as, made once for it. */
+const storedEntries = new WeakMap<CascadeRecord, readonly (readonly [string, unknown])[]>();
+
+/**
+ * A thread's cascade as storage keeps it: an entry for each write, each
+ * version its writes hold, once, by its revision, each note, Review answer
+ * and request to park, so that a change to the cascade writes only the
+ * entries it adds or changes. A write names its versions by revision, since
+ * a cascade holds the same version many times, as one change's after and the
+ * next one's before. An export holds each version whole, in its write.
+ */
+function storedCascade(key: string, cascade: CascadeRecord): readonly (readonly [string, unknown])[] {
+  const known = storedEntries.get(cascade);
+  if (known !== undefined) return known;
+  const versions = new Map<string, ItemVersion>();
+  const named = (version: ItemVersion): string => {
+    const revision = revisionOf(version);
+    if (!versions.has(revision)) versions.set(revision, version);
+    return revision;
+  };
+  const writes = cascade.writes.map((write, index) => [storedKey(key, "write", index), storedWrite(write, named)] as const);
+  const entries = [
+    ...writes,
+    ...[...versions].map(([revision, version]) => [storedKey(key, "version", revision), version] as const),
+    ...cascade.notes.map((note) => [storedKey(key, "note", note.id), storedValues.get(note) ?? note] as const),
+    ...cascade.reviewAnswers.map((answer) => [storedKey(key, "reviewAnswer", answer.messageId), storedValues.get(answer) ?? answer] as const),
+    ...cascade.parkRequests.map((request) => [storedKey(key, "parkRequest", request.id), storedValues.get(request) ?? request] as const),
+  ];
+  storedEntries.set(cascade, entries);
+  return entries;
 }
 
-/** What a project's record keeps of Cascades, as storage or an export holds it; what cannot be read is left out. */
+/** What storage keeps of a record: an entry for each part of each thread's cascade, as `storedCascade` gives them. */
+export function storedCascadesRecord(record: CascadesRecord): Readonly<Record<string, unknown>> {
+  return Object.fromEntries(Object.entries(record).flatMap(([key, cascade]) => storedCascade(key, cascade)));
+}
+
+/** Read one stored entry, none when it cannot be read, keeping the stored value as the one to store for what it reads, so that it is not written again. */
+function readStored<Value extends object>(raw: unknown, read: (value: unknown) => Value | null): Value[] {
+  const value = read(raw);
+  if (value == null) return [];
+  storedValues.set(value, raw);
+  return [value];
+}
+
+/** What a project's record keeps of Cascades, as storage holds it; what cannot be read is left out. */
+export function parseStoredCascades(value: unknown): CascadesRecord {
+  if (!isRecord(value)) return EMPTY_RECORD;
+  type Read = { writes: [number, unknown][]; versions: Map<string, ItemVersion>; notes: CascadeNote[]; reviewAnswers: ReviewAnswer[]; parkRequests: ParkRequest[] };
+  const threads = new Map<string, Read>();
+  for (const [stored, raw] of Object.entries(value)) {
+    const parsed = parseStoredKey(stored);
+    if (parsed == null) continue;
+    const thread: Read = threads.get(parsed.key) ?? { writes: [], versions: new Map(), notes: [], reviewAnswers: [], parkRequests: [] };
+    threads.set(parsed.key, thread);
+    switch (parsed.kind) {
+      case "write":
+        if (typeof parsed.id === "number") thread.writes.push([parsed.id, raw]);
+        break;
+      case "version": {
+        const version = versionOf(raw);
+        if (version != null && text(parsed.id)) thread.versions.set(parsed.id, version);
+        break;
+      }
+      case "note":
+        thread.notes.push(...readStored(raw, noteOf));
+        break;
+      case "reviewAnswer":
+        thread.reviewAnswers.push(...readStored(raw, reviewAnswerOf));
+        break;
+      case "parkRequest":
+        thread.parkRequests.push(...readStored(raw, parkRequestOf));
+        break;
+    }
+  }
+  return Object.fromEntries([...threads].map(([key, { writes, versions, notes, reviewAnswers, parkRequests }]) => [
+    key,
+    {
+      writes: writes.sort(([left], [right]) => left - right).flatMap(([, raw]) => readStored(raw, (each) => writeOf(each, versions))),
+      notes,
+      reviewAnswers,
+      parkRequests,
+    },
+  ]));
+}
+
+/** What an export holds of Cascades: each thread's cascade, each version whole; what cannot be read is left out. */
 export function parseCascadesRecord(value: unknown): CascadesRecord {
   if (!isRecord(value)) return EMPTY_RECORD;
   return Object.fromEntries(Object.entries(value).flatMap(([key, entry]) => {
@@ -285,18 +376,27 @@ export function parseCascadesRecord(value: unknown): CascadesRecord {
 const keepsNothing = ({ writes, notes, reviewAnswers, parkRequests }: CascadeRecord): boolean =>
   writes.length === 0 && notes.length === 0 && reviewAnswers.length === 0 && parkRequests.length === 0;
 
-/**
- * What an export holds of a record: the cascade of each thread the export
- * holds that keeps anything, so that importing it brings each cascade back
- * with its thread, and nothing of a thread it leaves out.
- */
-export function exportedCascades(value: unknown, threads: readonly ThreadPlace[]): CascadesRecord {
-  const record = parseCascadesRecord(value);
+/** The cascade of each of `threads` that keeps anything, by thread key. */
+function cascadesOfThreads(record: CascadesRecord, threads: readonly ThreadPlace[]): CascadesRecord {
   return Object.fromEntries(threads.flatMap((place): [string, CascadeRecord][] => {
     const key = threadKey(place);
     const cascade = record[key];
     return cascade == null || keepsNothing(cascade) ? [] : [[key, cascade]];
   }));
+}
+
+/**
+ * What an export holds of a stored record: the cascade of each thread the
+ * export holds that keeps anything, so that importing it brings each cascade
+ * back with its thread, and nothing of a thread it leaves out.
+ */
+export function exportedCascades(stored: unknown, threads: readonly ThreadPlace[]): CascadesRecord {
+  return cascadesOfThreads(parseStoredCascades(stored), threads);
+}
+
+/** What an import takes of the cascades an export holds: those of the threads the file holds, as `exportedCascades` gives them. */
+export function importedCascades(exported: unknown, threads: readonly ThreadPlace[]): CascadesRecord {
+  return cascadesOfThreads(parseCascadesRecord(exported), threads);
 }
 
 /** Each entry of two lists once, by `key`, an entry of `taken` in place of the same entry of `kept` where `wins` says so, in the order of `kept` and then of `taken`. */
@@ -336,7 +436,7 @@ function mergedCascade(kept: CascadeRecord, taken: CascadeRecord): CascadeRecord
  * import brings back the threads it replaced.
  */
 export function withImportedCascades(kept: unknown, imported: unknown): CascadesRecord {
-  const record = parseCascadesRecord(kept);
-  const taken = parseCascadesRecord(imported);
+  const record = parseStoredCascades(kept);
+  const taken = parseStoredCascades(imported);
   return { ...record, ...Object.fromEntries(Object.entries(taken).map(([key, cascade]) => [key, record[key] == null ? cascade : mergedCascade(record[key], cascade)])) };
 }
