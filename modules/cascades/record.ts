@@ -223,3 +223,63 @@ export function parseCascadesRecord(value: unknown): CascadesRecord {
     return parsed == null ? [] : [[key, parsed]];
   }));
 }
+
+/** Whether a cascade keeps nothing: no write, note, Review answer or request to park. */
+const keepsNothing = ({ writes, notes, reviewAnswers, parkRequests }: CascadeRecord): boolean =>
+  writes.length === 0 && notes.length === 0 && reviewAnswers.length === 0 && parkRequests.length === 0;
+
+/**
+ * What an export holds of a record: the cascade of each thread the export
+ * holds that keeps anything, so that importing it brings each cascade back
+ * with its thread, and nothing of a thread it leaves out.
+ */
+export function exportedCascades(value: unknown, threads: readonly ThreadPlace[]): CascadesRecord {
+  const record = parseCascadesRecord(value);
+  return Object.fromEntries(threads.flatMap((place): [string, CascadeRecord][] => {
+    const key = threadKey(place);
+    const cascade = record[key];
+    return cascade == null || keepsNothing(cascade) ? [] : [[key, cascade]];
+  }));
+}
+
+/** Each entry of two lists once, by `key`, an entry of `taken` in place of the same entry of `kept` where `wins` says so, in the order of `kept` and then of `taken`. */
+function unionBy<Entry>(kept: readonly Entry[], taken: readonly Entry[], key: (entry: Entry) => string, wins: (taken: Entry, kept: Entry) => boolean): Entry[] {
+  const merged = new Map<string, Entry>();
+  for (const entry of kept) merged.set(key(entry), entry);
+  for (const entry of taken) {
+    const known = merged.get(key(entry));
+    if (known == null || wins(entry, known)) merged.set(key(entry), entry);
+  }
+  return [...merged.values()];
+}
+
+/**
+ * One thread's cascade as it is kept and as an export brought it: every write
+ * of either, each once, oldest first, as a run of changes reads them; each
+ * note, Review answer and request to park once, a closed note in place of the
+ * same note open and a decided request in place of the same request waiting.
+ * The import of an export of the same project loses nothing made since the
+ * export, which an undo of the import brings back with its threads.
+ */
+function mergedCascade(kept: CascadeRecord, taken: CascadeRecord): CascadeRecord {
+  const writes = unionBy(kept.writes, taken.writes, (write) => JSON.stringify(write), () => false);
+  return {
+    // Stable, so writes made at the same time keep the order they were kept in.
+    writes: writes.sort((left, right) => left.at.localeCompare(right.at)),
+    notes: unionBy(kept.notes, taken.notes, ({ id }) => id, (note, known) => known.closed == null && note.closed != null),
+    reviewAnswers: unionBy(kept.reviewAnswers, taken.reviewAnswers, ({ messageId }) => messageId, () => false),
+    parkRequests: unionBy(kept.parkRequests, taken.parkRequests, ({ id }) => id, (request, known) => known.decided == null && request.decided != null),
+  };
+}
+
+/**
+ * The record once an export is imported over a project: each cascade the
+ * export holds merged with the cascade of the same thread, and every other
+ * cascade as it was, since the record is never undone and an undo of the
+ * import brings back the threads it replaced.
+ */
+export function withImportedCascades(kept: unknown, imported: unknown): CascadesRecord {
+  const record = parseCascadesRecord(kept);
+  const taken = parseCascadesRecord(imported);
+  return { ...record, ...Object.fromEntries(Object.entries(taken).map(([key, cascade]) => [key, record[key] == null ? cascade : mergedCascade(record[key], cascade)])) };
+}

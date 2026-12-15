@@ -1,6 +1,6 @@
 import { getSnapshot, onSnapshot } from "mobx-state-tree";
 
-import type { PointedPlace } from "cascades";
+import { exportedCascades, type PointedPlace, withImportedCascades } from "cascades";
 import {
   type ChangeKind,
   EMPTY_HISTORY,
@@ -43,6 +43,7 @@ import {
   type BesideProject,
   type BesideProjectKey,
   type ProjectAuthority,
+  type BesideOfExport,
   buildExport,
   childrenOf,
   type ExportOptions,
@@ -52,6 +53,9 @@ import {
   openingOf,
   type OutsideChange,
   parseProject,
+  readExport,
+  type ReadExport,
+  threadsOf,
   type PieceLevel,
   PieceStore,
   type ProjectRecord,
@@ -213,12 +217,15 @@ function arrangedState(state: ProjectState, arrangement: readonly string[]): Pro
 
 /**
  * The project an exported file holds, read by the one project parser and
- * nothing else. Throws what is wrong with the file and where, so that an
+ * nothing else, with Cascades' record the file holds beside it. Throws what is wrong with the file and where, so that an
  * import of it changes nothing.
  */
-function importedProject(text: string, fileName: string): ProjectState {
+function importedProject(text: string, fileName: string): ReadExport {
   try {
-    return parseProject(parseJson(text, "The file"));
+    const read = readExport(parseJson(text, "The file"));
+    // Only the cascades of the threads the file holds come with it, each as Cascades reads it.
+    const cascades = read.beside.cascades == null ? {} : exportedCascades(read.beside.cascades, threadsOf(read.state));
+    return { state: read.state, beside: { cascades: Object.keys(cascades).length === 0 ? null : cascades } };
   } catch (error) {
     const problem = error instanceof Error ? error.message : String(error);
     throw new UserFacingError(
@@ -1675,7 +1682,7 @@ export class ProjectSession {
         return found == null ? null : this.keptState(found.state);
       }
       case "import":
-        return importedProject(action.text, action.fileName);
+        return importedProject(action.text, action.fileName).state;
       case "restore": {
         const address = await this.heldRestorePoint(state.project.id, action.restorePointId, "restored");
         return address == null ? null : this.keptState(address);
@@ -1742,19 +1749,40 @@ export class ProjectSession {
    */
   importProjectFile = (text: string, fileName: string): void => {
     const state = this.changeableState();
-    this.showState(state.project, importedProject(text, fileName), []);
+    const imported = importedProject(text, fileName);
+    // The cascades of the threads the file holds come with them, kept beside
+    // the project and taken by Cascades before the project shows. The record
+    // keeps every other cascade, so the threads shown until then keep theirs.
+    const previous = this.beside.cascades;
+    if (imported.beside.cascades != null) {
+      this.keepBeside("cascades", withImportedCascades(previous, imported.beside.cascades));
+      this.publish();
+    }
+    try {
+      this.showState(state.project, imported.state, []);
+    } catch (error) {
+      // An import that shows nothing leaves the record as it was.
+      if (this.beside.cascades !== previous) {
+        this.beside = { ...this.beside, cascades: previous };
+        this.publish();
+      }
+      throw error;
+    }
   };
+
+  /** What an export of a state holds beside it: the cascades of the threads it holds, as Cascades keeps them now. */
+  private readonly besideOfExport: BesideOfExport = (exported) => ({ cascades: exportedCascades(this.beside.cascades, threadsOf(exported)) });
 
   /** The bytes of an export of the open project, or of one of its restore points, with the options given. */
   exportProject = async (options: ExportOptions, restorePointId?: string): Promise<string> => {
     const state = this.readyState();
     if (state == null) throw new UserFacingError("Export once the project has finished opening.");
-    if (restorePointId == null) return buildExport(arrangedState(state.store.state, getSnapshot(state.store).arrangement), options);
+    if (restorePointId == null) return buildExport(arrangedState(state.store.state, getSnapshot(state.store).arrangement), options, this.besideOfExport);
     const address = await this.heldRestorePoint(state.project.id, restorePointId, "exported");
     if (address == null) throw new UserFacingError("The project was closed before the restore point was exported. Open it and export again.");
     const ready = this.readyState();
     const arrangement = ready == null ? [] : getSnapshot(ready.store).arrangement;
-    return buildExport(arrangedState(this.keptState(address), arrangement), options);
+    return buildExport(arrangedState(this.keptState(address), arrangement), options, this.besideOfExport);
   };
 
   /** Create an empty project. Rejects when the name is empty or another project has it. */
@@ -1780,12 +1808,12 @@ export class ProjectSession {
     let name = baseName;
     for (let suffix = 1; hasProjectName(projects, name); suffix += 1) name = `${baseName} (${suffix})`;
     const project = { id: crypto.randomUUID(), name };
-    await this.storeNewProject(project, imported);
+    await this.storeNewProject(project, imported.state, { ...NOTHING_BESIDE, cascades: imported.beside.cascades });
     return project;
   };
 
   /** Store a project storage does not hold yet, with a record that names it as written. */
-  private storeNewProject(project: ProjectIdentity, state: ProjectState): Promise<void> {
+  private storeNewProject(project: ProjectIdentity, state: ProjectState, beside: KeptBeside = NOTHING_BESIDE): Promise<void> {
     const pieces = new PieceStore();
     const address = pieces.addressOf(state);
     const history: ProjectHistory = { ...EMPTY_HISTORY, currentState: address, timeZone: this.reportedTimeZone };
@@ -1794,8 +1822,8 @@ export class ProjectSession {
       state,
       address,
       pieces: [...pieces.reachable([address])].map((piece) => [piece, pieces.get(piece)!.bytes] as const),
-      writing: { lastWritten: null, writing: address, history, ...NOTHING_BESIDE },
-      written: { lastWritten: address, writing: null, history, ...NOTHING_BESIDE },
+      writing: { lastWritten: null, writing: address, history, ...NOTHING_BESIDE, ...beside },
+      written: { lastWritten: address, writing: null, history, ...NOTHING_BESIDE, ...beside },
       overOutsideChange: false,
     });
   }
