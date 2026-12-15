@@ -1,6 +1,8 @@
 import { getSnapshot, onSnapshot } from "mobx-state-tree";
 
+import { exportedAgents } from "agents/record";
 import { exportedCascades, type PointedPlace, withImportedCascades } from "cascades";
+import { exportedDelegation } from "delegation/record";
 import {
   type ChangeKind,
   EMPTY_HISTORY,
@@ -217,15 +219,24 @@ function arrangedState(state: ProjectState, arrangement: readonly string[]): Pro
 
 /**
  * The project an exported file holds, read by the one project parser and
- * nothing else, with Cascades' record the file holds beside it. Throws what is wrong with the file and where, so that an
- * import of it changes nothing.
+ * nothing else, with what the file holds beside it: Cascades' record, the
+ * agents and Delegation's record. Throws what is wrong with the file and
+ * where, so that an import of it changes nothing.
  */
 function importedProject(text: string, fileName: string): ReadExport {
   try {
     const read = readExport(parseJson(text, "The file"));
-    // Only the cascades of the threads the file holds come with it, each as Cascades reads it.
-    const cascades = read.beside.cascades == null ? {} : exportedCascades(read.beside.cascades, threadsOf(read.state));
-    return { state: read.state, beside: { cascades: Object.keys(cascades).length === 0 ? null : cascades } };
+    // Only what goes with the threads the file holds comes with it, each as its module reads it.
+    const threads = threadsOf(read.state);
+    const cascades = read.beside.cascades == null ? {} : exportedCascades(read.beside.cascades, threads);
+    return {
+      state: read.state,
+      beside: {
+        cascades: Object.keys(cascades).length === 0 ? null : cascades,
+        agents: exportedAgents(read.beside.agents),
+        delegation: exportedDelegation(read.beside.delegation, threads),
+      },
+    };
   } catch (error) {
     const problem = error instanceof Error ? error.message : String(error);
     throw new UserFacingError(
@@ -1745,7 +1756,9 @@ export class ProjectSession {
    * Replace the open project with the one an exported file holds, its
    * modules arranged in the file's order. Run inside the gate as an import,
    * it is one step undo takes back. Throws what is wrong with the file,
-   * changing nothing.
+   * changing nothing. The open project keeps its own agents and what
+   * Delegation keeps, which work goes on with: only importing a file as a
+   * new project brings the agents it holds.
    */
   importProjectFile = (text: string, fileName: string): void => {
     const state = this.changeableState();
@@ -1770,8 +1783,15 @@ export class ProjectSession {
     }
   };
 
-  /** What an export of a state holds beside it: the cascades of the threads it holds, as Cascades keeps them now. */
-  private readonly besideOfExport: BesideOfExport = (exported) => ({ cascades: exportedCascades(this.beside.cascades, threadsOf(exported)) });
+  /** What an export of a state holds beside it, as the modules keep it now: the cascades of the threads it holds, the agents, and what Delegation keeps of those threads. */
+  private readonly besideOfExport: BesideOfExport = (exported) => {
+    const threads = threadsOf(exported);
+    return {
+      cascades: exportedCascades(this.beside.cascades, threads),
+      agents: exportedAgents(this.beside.agents),
+      delegation: exportedDelegation(this.beside.delegation, threads),
+    };
+  };
 
   /** The bytes of an export of the open project, or of one of its restore points, with the options given. */
   exportProject = async (options: ExportOptions, restorePointId?: string): Promise<string> => {
@@ -1808,7 +1828,8 @@ export class ProjectSession {
     let name = baseName;
     for (let suffix = 1; hasProjectName(projects, name); suffix += 1) name = `${baseName} (${suffix})`;
     const project = { id: crypto.randomUUID(), name };
-    await this.storeNewProject(project, imported.state, { ...NOTHING_BESIDE, cascades: imported.beside.cascades });
+    const { cascades, agents, delegation } = imported.beside;
+    await this.storeNewProject(project, imported.state, { ...NOTHING_BESIDE, cascades, agents, delegation });
     return project;
   };
 

@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 
 import { exportedCascades, threadKey, withImportedCascades } from "../modules/cascades";
 import { blankProjectState, createProjectStore, LEGACY_MODULE_ID } from "../modules/modules";
-import { buildExport, DEFAULT_EXPORT_OPTIONS, readExport, serializeProject, threadsOf } from "../modules/storage";
+import { buildExport, DEFAULT_EXPORT_OPTIONS, NOTHING_EXPORTED_BESIDE, readExport, serializeProject, threadsOf } from "../modules/storage";
 
 /** A cascade that keeps one write of the spec owner's, with no item changes, made at `at`. */
 const cascadeAt = (at: string) => ({ writes: [{ by: { kind: "spec owner" }, at, messageId: null, changes: [] }], notes: [], reviewAnswers: [], parkRequests: [] });
@@ -29,7 +29,7 @@ function projectWithThreads() {
 describe("exports carry cascades", () => {
   it("hold the cascade of each thread they hold, and an import reads them back with the project", () => {
     const { state, record, openKey, resolvedKey } = projectWithThreads();
-    const text = buildExport(state, DEFAULT_EXPORT_OPTIONS, (exported) => ({ cascades: exportedCascades(record, threadsOf(exported)) }));
+    const text = buildExport(state, DEFAULT_EXPORT_OPTIONS, (exported) => ({ ...NOTHING_EXPORTED_BESIDE, cascades: exportedCascades(record, threadsOf(exported)) }));
     const read = readExport(JSON.parse(text));
     assert.equal(serializeProject(read.state), serializeProject(state));
     assert.deepEqual(Object.keys(read.beside.cascades ?? {}).sort(), [openKey, resolvedKey].sort());
@@ -38,9 +38,9 @@ describe("exports carry cascades", () => {
 
   it("leave out the cascades of the threads an export leaves out", () => {
     const { state, record, openKey } = projectWithThreads();
-    const openOnly = buildExport(state, { ...DEFAULT_EXPORT_OPTIONS, threads: { which: "open", withTimes: true } }, (exported) => ({ cascades: exportedCascades(record, threadsOf(exported)) }));
+    const openOnly = buildExport(state, { ...DEFAULT_EXPORT_OPTIONS, threads: { which: "open", withTimes: true } }, (exported) => ({ ...NOTHING_EXPORTED_BESIDE, cascades: exportedCascades(record, threadsOf(exported)) }));
     assert.deepEqual(Object.keys(readExport(JSON.parse(openOnly)).beside.cascades ?? {}), [openKey]);
-    const none = buildExport(state, { ...DEFAULT_EXPORT_OPTIONS, threads: "none" }, (exported) => ({ cascades: exportedCascades(record, threadsOf(exported)) }));
+    const none = buildExport(state, { ...DEFAULT_EXPORT_OPTIONS, threads: "none" }, (exported) => ({ ...NOTHING_EXPORTED_BESIDE, cascades: exportedCascades(record, threadsOf(exported)) }));
     assert.equal(none, buildExport(state, { ...DEFAULT_EXPORT_OPTIONS, threads: "none" }));
     assert.equal(readExport(JSON.parse(none)).beside.cascades, null);
   });
@@ -55,7 +55,7 @@ describe("exports carry cascades", () => {
 
   it("hold no cascades without thread times or without signatures", () => {
     const { state, record } = projectWithThreads();
-    const besideOf = (exported: Parameters<typeof threadsOf>[0]) => ({ cascades: exportedCascades(record, threadsOf(exported)) });
+    const besideOf = (exported: Parameters<typeof threadsOf>[0]) => ({ ...NOTHING_EXPORTED_BESIDE, cascades: exportedCascades(record, threadsOf(exported)) });
     for (const options of [
       { ...DEFAULT_EXPORT_OPTIONS, threads: { which: "all", withTimes: false } } as const,
       { ...DEFAULT_EXPORT_OPTIONS, signatures: "none" } as const,
@@ -66,7 +66,7 @@ describe("exports carry cascades", () => {
 
   it("take from a file only the cascades of the threads it holds", () => {
     const { state, record, openKey, resolvedKey } = projectWithThreads();
-    const file = JSON.parse(buildExport(state, DEFAULT_EXPORT_OPTIONS, () => ({ cascades: record })));
+    const file = JSON.parse(buildExport(state, DEFAULT_EXPORT_OPTIONS, () => ({ ...NOTHING_EXPORTED_BESIDE, cascades: record })));
     const read = readExport(file);
     assert.deepEqual(Object.keys(exportedCascades(read.beside.cascades, threadsOf(read.state))).sort(), [openKey, resolvedKey].sort());
   });

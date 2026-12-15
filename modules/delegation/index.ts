@@ -5,3 +5,4 @@
 export { type AssignTarget, type DelegationHostApi, type DelegationHostEvent, DelegationHost, type DelegationView, EMPTY_DELEGATION_VIEW, type ReplacingAction, type RegisterAsks, type ReviewRequest, type ThreadDefaults, type WaitingView } from "./host";
 export { type ConfirmationRequest, type Confirmer, DelegationClient, type DelegationRequest, storeActionName } from "./client";
 export { type ConfirmationNote, ConfirmationNeededError, type WaitingThreadState } from "./desk";
+export { exportedDelegation } from "./record";

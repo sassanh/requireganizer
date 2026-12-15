@@ -149,3 +149,14 @@ export function parseLetIn(value: unknown): AgentId[] {
  * agents among them that the spec owner let in.
  */
 export const storedAgentsRecord = (agents: readonly StoredAgent[], letIn: readonly AgentId[]): unknown => ({ agents, letIn });
+
+/**
+ * What an export holds of the agents a project's record keeps: every agent,
+ * archived or not, with the sessionless coding agents the spec owner let in,
+ * so the threads, cascades and assignments that name an agent still name one
+ * after an import; null when the record keeps none.
+ */
+export function exportedAgents(value: unknown): unknown {
+  const agents = parseStoredAgents(value);
+  return agents.length === 0 ? null : storedAgentsRecord(agents, parseLetIn(value));
+}

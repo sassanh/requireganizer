@@ -1,5 +1,5 @@
 import type { AgentId } from "agents/record";
-import type { ThreadPlace } from "cascades";
+import { type ThreadPlace, threadKey } from "cascades";
 import { isRecord } from "lib/json";
 
 /**
@@ -109,4 +109,31 @@ export function parseDelegationRecord(value: unknown): DelegationRecord {
     writers: list(value.writers, (entry) => (isRecord(entry) && text(entry.itemId) && text(entry.revision) && text(entry.agentId) ? { itemId: entry.itemId, revision: entry.revision, agentId: entry.agentId } : null)),
     startedIn: entries(value.startedIn, (entry) => (isRecord(entry) && text(entry.scopeId) && text(entry.threadId) ? { scopeId: entry.scopeId, threadId: entry.threadId } : null)),
   };
+}
+
+/**
+ * What an export holds of Delegation's record: what it keeps of the threads
+ * the export holds, their waits, assignments and failures and the agents
+ * started in them, with each module's agent and which agent wrote which
+ * version; null when that is nothing.
+ */
+export function exportedDelegation(value: unknown, threads: readonly ThreadPlace[]): DelegationRecord | null {
+  const record = parseDelegationRecord(value);
+  const held = new Set(threads.map(threadKey));
+  const exported: DelegationRecord = {
+    waits: record.waits.filter((wait) => held.has(threadKey(wait))),
+    assignments: record.assignments.filter((assignment) => held.has(threadKey(assignment))),
+    failures: Object.fromEntries(Object.entries(record.failures).filter(([key]) => held.has(key))),
+    scopeAgents: record.scopeAgents,
+    writers: record.writers,
+    startedIn: Object.fromEntries(Object.entries(record.startedIn).filter(([, place]) => held.has(threadKey(place)))),
+  };
+  const empty =
+    exported.waits.length === 0 &&
+    exported.assignments.length === 0 &&
+    Object.keys(exported.failures).length === 0 &&
+    Object.keys(exported.scopeAgents).length === 0 &&
+    exported.writers.length === 0 &&
+    Object.keys(exported.startedIn).length === 0;
+  return empty ? null : exported;
 }

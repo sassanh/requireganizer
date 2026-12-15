@@ -14,12 +14,15 @@ export interface ExportOptions {
    */
   threads: { which: "all" | "open"; withTimes: boolean } | "none";
   signatures: "with times" | "without times" | "none";
+  /** Whether it holds the project's agents, with which threads and modules they have and which versions they wrote. */
+  agents: boolean;
 }
 
 /** The whole project, as an export holds it unless asked otherwise. */
 export const DEFAULT_EXPORT_OPTIONS: ExportOptions = {
   threads: { which: "all", withTimes: true },
   signatures: "with times",
+  agents: true,
 };
 
 function exportedThreads(threads: readonly Thread[], options: ExportOptions["threads"]): Thread[] {
@@ -103,12 +106,19 @@ export function threadsOf(state: ProjectState): ExportedThread[] {
 
 /**
  * What an export holds beside the project, worked out from the project the
- * export holds: Cascades' record of the cascades of its threads, which the
- * project cannot be rebuilt into, as a JSON object; null for none.
+ * export holds, each as a JSON object, null for none: Cascades' record of the
+ * cascades of its threads, which the project cannot be rebuilt into; the
+ * project's agents; and Delegation's record of what of its threads, modules
+ * and items goes with them.
  */
 export interface ExportedBeside {
   cascades: Readonly<Record<string, unknown>> | null;
+  agents: unknown;
+  delegation: unknown;
 }
+
+/** An export that holds nothing beside the project. */
+export const NOTHING_EXPORTED_BESIDE: ExportedBeside = { cascades: null, agents: null, delegation: null };
 
 /** What modules keep beside a project, as an export holds it, for the threads the export holds. */
 export type BesideOfExport = (exported: ProjectState) => ExportedBeside;
@@ -124,8 +134,8 @@ function keepsCascades(options: ExportOptions): boolean {
   return options.threads !== "none" && options.threads.withTimes && options.signatures !== "none";
 }
 
-/** The key an export holds Cascades' record under, beside the project's own keys. */
-const CASCADES_KEY = "cascades";
+/** The keys an export holds what it keeps beside the project under, beside the project's own keys. */
+const BESIDE_KEYS = ["cascades", "agents", "delegation"] as const satisfies readonly (keyof ExportedBeside)[];
 
 /**
  * The bytes of an export of a state: the project with the threads and
@@ -147,8 +157,15 @@ export function buildExport(state: ProjectState, options: ExportOptions, besideO
   // A removed item that left its register, such as every removed one once signatures are left out, is held only while something names it.
   letGoOfUnnamed(exported.heldScopes);
   const document = projectDocument(exported.state);
-  const cascades = keepsCascades(options) ? (besideOf?.(exported.state).cascades ?? null) : null;
-  return serializeCanonical(cascades == null || Object.keys(cascades).length === 0 ? document : { ...document, [CASCADES_KEY]: cascades });
+  const wanted = { cascades: keepsCascades(options), agents: options.agents, delegation: options.agents };
+  const beside = wanted.cascades || wanted.agents ? (besideOf?.(exported.state) ?? NOTHING_EXPORTED_BESIDE) : NOTHING_EXPORTED_BESIDE;
+  const held = Object.fromEntries(BESIDE_KEYS.flatMap((key) => (wanted[key] && keepsSomething(beside[key]) ? [[key, beside[key]]] : [])));
+  return serializeCanonical({ ...document, ...held });
+}
+
+/** Whether a value kept beside the project holds anything an export should carry. */
+function keepsSomething(value: unknown): boolean {
+  return value != null && !(isRecord(value) && Object.keys(value).length === 0);
 }
 
 /** What an exported file holds: its project, and what it holds beside it, as storage reads nothing of what it means. */
@@ -159,12 +176,20 @@ export interface ReadExport {
 
 /**
  * Read an exported file: the project through the one project reader, and
- * Cascades' record beside it, which an export holds only when some thread
- * has a cascade, and which must be a JSON object. Throws what is wrong.
+ * what the file holds beside it, Cascades' record, the agents and
+ * Delegation's record, each only when the export held it, and each a JSON
+ * object. Throws what is wrong.
  */
 export function readExport(value: unknown): ReadExport {
-  if (!isRecord(value) || !(CASCADES_KEY in value)) return { state: parseProject(value), beside: { cascades: null } };
-  const { [CASCADES_KEY]: cascades, ...document } = value;
-  if (!isRecord(cascades)) throw new InvalidJsonError("The project's cascades must be an object.");
-  return { state: parseProject(document), beside: { cascades } };
+  if (!isRecord(value)) return { state: parseProject(value), beside: NOTHING_EXPORTED_BESIDE };
+  const document: Record<string, unknown> = { ...value };
+  const beside: { -readonly [Key in keyof ExportedBeside]: ExportedBeside[Key] } = { ...NOTHING_EXPORTED_BESIDE };
+  for (const key of BESIDE_KEYS) {
+    if (!(key in document)) continue;
+    const kept = document[key];
+    delete document[key];
+    if (!isRecord(kept)) throw new InvalidJsonError(`The project's ${key} must be an object.`);
+    beside[key] = kept;
+  }
+  return { state: parseProject(document), beside };
 }
