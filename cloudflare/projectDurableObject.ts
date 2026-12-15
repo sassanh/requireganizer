@@ -16,6 +16,9 @@ import packageJson from "../package.json";
 /** The close code for a connection that fails after the page reached the host. */
 const INTERNAL_ERROR = 1011;
 
+/** The ready state of a socket that is open, which the runtime gives only on its WebSocket class. */
+const SOCKET_OPEN = 1;
+
 /**
  * One project's authority in a Durable Object, which keeps it in the object's
  * own storage. The Worker passes this object the page's link and the coding
@@ -69,10 +72,21 @@ export class ProjectDurableObject {
     }
     const transport: LinkTransport = {
       send: (data) => {
+        if (server.readyState !== SOCKET_OPEN) {
+          // The page is gone; its close ends the link, and a link with no page has nothing left to say.
+          return;
+        }
         try {
           server.send(data);
-        } catch {
-          // The page is gone; its close ends the link, and a link with no page has nothing left to say.
+        } catch (error) {
+          // A page still there that misses a message no longer holds what the host holds,
+          // so the link ends and the page connects again, rather than waiting on an answer.
+          console.error("Could not send a message to the page.", error);
+          try {
+            server.close(INTERNAL_ERROR, "A message could not be sent.");
+          } catch {
+            // The socket closed as it failed.
+          }
         }
       },
       close: (code, reason) => server.close(code, reason),

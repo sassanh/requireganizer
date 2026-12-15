@@ -1,3 +1,4 @@
+import { FrameJoiner, framesOf } from "./pieces";
 import {
   type ClientConnection,
   type ClientConnectionListener,
@@ -64,6 +65,7 @@ export function connectWebSocket(
   const socket = open(url);
   const listeners = new Set<ClientConnectionListener>();
   const waiting: string[] = [];
+  const joiner = new FrameJoiner();
   let ended = false;
 
   const end = (reason: LinkClosed) => {
@@ -81,8 +83,18 @@ export function connectWebSocket(
     if (ended) return;
     let message: HostMessage;
     try {
-      message = JSON.parse(String(event.data)) as HostMessage;
-    } catch {
+      if (typeof event.data !== "string") throw new Error("A frame was not text.");
+      const wire = joiner.receive(event.data);
+      if (wire == null) return;
+      message = JSON.parse(wire) as HostMessage;
+    } catch (error) {
+      // What the frame was tells whoever looks at the console why the link ended.
+      const data = event.data;
+      console.error(
+        "The project server sent a message this page cannot read.",
+        typeof data === "string" ? `${data.length} characters, starting ${JSON.stringify(data.slice(0, 40))}` : typeof data,
+        error,
+      );
       socket.close();
       end({
         retry: false,
@@ -97,9 +109,9 @@ export function connectWebSocket(
   return {
     send(message: ClientMessage): void {
       if (ended) throw new Error("The connection to the project host is closed.");
-      const wire = JSON.stringify(message);
-      if (socket.readyState === socket.OPEN) socket.send(wire);
-      else waiting.push(wire);
+      const frames = framesOf(JSON.stringify(message));
+      if (socket.readyState === socket.OPEN) for (const frame of frames) socket.send(frame);
+      else waiting.push(...frames);
     },
     subscribe(listener: ClientConnectionListener): () => void {
       listeners.add(listener);

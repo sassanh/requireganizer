@@ -14,6 +14,7 @@ import type { SignatureFocusMove } from "workflow";
  * The messages between a project host (the authority) and its clients
  * (replicas). Every message is plain JSON: the in-process link round-trips
  * each one through JSON so that nothing works here that a socket would break.
+ * Over a socket, a message too long for one frame goes in pieces (see pieces.ts).
  */
 
 /**
@@ -21,7 +22,7 @@ import type { SignatureFocusMove } from "workflow";
  * different builds checks it before any message is exchanged; change it
  * whenever a message changes shape.
  */
-export const PROTOCOL_VERSION = 22;
+export const PROTOCOL_VERSION = 23;
 
 /**
  * WebSocket close codes a host server ends a connection with when connecting
