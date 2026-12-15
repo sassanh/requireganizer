@@ -342,7 +342,7 @@ function Home() {
         </Stack>
         <PreviewControls />
         <ThreadsControls />
-        <AgentsButton tabs={[{ label: "Agents of the product level and modules", content: <ScopeAgentsTab /> }]} />
+        <AgentsButton tabs={[{ label: "Modules", content: <ScopeAgentsTab /> }]} />
         <HistoryControls />
         <RestorePointsControls />
         </Toolbar>
