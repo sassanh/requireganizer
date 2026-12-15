@@ -146,3 +146,9 @@ export const usePersistence = (): ClientPersistence =>
 /** The open project's id; null outside a project page, where links into it make no sense. */
 export const useOpenProjectId = (): string | null =>
   useContext(projectContext)?.activeProject?.id ?? null;
+
+/** Whether the page's link to the project host is open now. */
+export const linkOpenContext = createContext(false);
+
+/** Whether the page's link to the project host is open now; while it is not, the host may restart and open the project as it would afresh. */
+export const useLinkOpen = (): boolean => useContext(linkOpenContext);

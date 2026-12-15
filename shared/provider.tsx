@@ -27,7 +27,7 @@ import { type ExportOptions, webProjectAuthority } from "storage";
 import { webPersistence } from "storage/persistence";
 import { storeContext } from "store";
 
-import { projectContext, type ProjectContextValue } from "./projectContext";
+import { linkOpenContext, projectContext, type ProjectContextValue } from "./projectContext";
 import { theme } from "./theme";
 
 /** One visible module as the interface sees it. */
@@ -311,13 +311,15 @@ export default observer(function Providers({ children }: { children: React.React
           <cascadesContext.Provider value={cascadesValue}>
             {/* The shell's theme reaches what the modules' slots show beside the page too, such as going through a cascade. */}
             <PageShell connection={connection}>
-              <DelegationWorkflowSlots>
-                <CascadesWorkflowSlots>
-                  <DomainModelWorkflowSlots>
-                    <storeContext.Provider value={shown}>{children}</storeContext.Provider>
-                  </DomainModelWorkflowSlots>
-                </CascadesWorkflowSlots>
-              </DelegationWorkflowSlots>
+              <linkOpenContext.Provider value={connection.state === "open"}>
+                <DelegationWorkflowSlots>
+                  <CascadesWorkflowSlots>
+                    <DomainModelWorkflowSlots>
+                      <storeContext.Provider value={shown}>{children}</storeContext.Provider>
+                    </DomainModelWorkflowSlots>
+                  </CascadesWorkflowSlots>
+                </DelegationWorkflowSlots>
+              </linkOpenContext.Provider>
             </PageShell>
           </cascadesContext.Provider>
         </delegationContext.Provider>

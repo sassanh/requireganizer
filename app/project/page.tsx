@@ -34,7 +34,7 @@ import { previewHref, previewOf } from "lib/routes";
 import { rememberedModule, rememberModule } from "lib/viewState";
 import { scopeDisplayName } from "modules";
 import { EnableModulesDialog, ModulesPage } from "modules/ui";
-import { usePersistence, useProject } from "projectContext";
+import { useLinkOpen, usePersistence, useProject } from "projectContext";
 import { Factory } from "screens";
 import { OutsideChangeDialog } from "storage/ui";
 import { Store, useStore } from "store";
@@ -152,6 +152,14 @@ function Home() {
   // module (deep link, back button) switches to it; whenever the interface
   // itself switches, the effect below writes the pointer back.
   const seenModuleParamRef = useRef<string | null>(null);
+  // A host that restarts opens the project on its first module. While the
+  // link is down, the address is forgotten as seen, so once the link opens
+  // again the page goes back to the module it names, not writing the first
+  // one over it.
+  const linkOpen = useLinkOpen();
+  useEffect(() => {
+    if (!linkOpen) seenModuleParamRef.current = null;
+  }, [linkOpen]);
   const pendingUrlModuleRef = useRef<string | null>(null);
   const [refusedUrlModules, noteRefusedUrlModule] = useReducer(
     (count: number) => count + 1,
