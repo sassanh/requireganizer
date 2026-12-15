@@ -106,14 +106,14 @@ const ProjectModel = types
     };
   })
   .actions((self) => ({
-    /** Turn modules on, the module `shownId` names, the only one, taking `name`; nothing while they are on already. Throws when the name is refused. */
-    enableModules(shownId: string, name: string) {
+    /** Turn modules on, the one module listed until then taking `name`; nothing while they are on already. Throws when the name is refused. */
+    enableModules(name: string) {
       if (self.modulesEnabled) return;
       const trimmed = normalizeModuleName(name);
       assertModuleNameAvailable(trimmed, self.modules);
+      const only = listedModules(self)[0];
       self.modulesEnabled = true;
-      const shown = self.modules.find((module) => module.id === shownId);
-      if (shown != null) shown.name = trimmed;
+      if (only != null) only.name = trimmed;
     },
     /** Add an empty module named `name`, returning its id. Throws when the name is refused. */
     addModule(name: string): string {
@@ -131,10 +131,10 @@ const ProjectModel = types
       assertModuleNameAvailable(trimmed, self.modules.filter((other) => other !== renamed));
       renamed.name = trimmed;
     },
-    /** Archive a module at `at`; nothing for the shown one, `shownId`, the last visible one, or one not visible. */
-    archiveModule(id: string, shownId: string, at: string) {
+    /** Archive a module at `at`; nothing for the last visible one, or one not visible. */
+    archiveModule(id: string, at: string) {
       const archived = visibleModuleWithId(self, id);
-      if (id === shownId || archived == null || visibleModules(self).length <= 1) return;
+      if (archived == null || visibleModules(self).length <= 1) return;
       archived.archivedAt = at;
     },
     /** Bring an archived module back at the end of the list, as it was when it was archived. */

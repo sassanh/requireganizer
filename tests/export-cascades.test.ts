@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 
 import { exportedCascades, importedCascades, storedCascadesRecord, threadKey, withImportedCascades } from "../modules/cascades";
 import type { CascadesRecord } from "../modules/cascades/record";
-import { blankProjectState, createProjectStore, LEGACY_MODULE_ID } from "../modules/modules";
+import { blankProjectState, createProjectStore } from "../modules/modules";
 import { buildExport, DEFAULT_EXPORT_OPTIONS, NOTHING_EXPORTED_BESIDE, readExport, serializeProject, threadsOf } from "../modules/storage";
 
 /** A cascade that keeps one write of the spec owner's, with no item changes, made at `at`. */
@@ -14,7 +14,7 @@ const EMPTY = { writes: [], notes: [], reviewAnswers: [], parkRequests: [] };
 /** A project with modules and two threads on Lending's Module Overview, the second resolved, and the record keeping a cascade for each, one for a thread it no longer holds, and an empty one. */
 function projectWithThreads() {
   const project = createProjectStore(blankProjectState(), []);
-  project.enableModules(LEGACY_MODULE_ID, "Lending");
+  project.enableModules("Lending");
   const lending = project.listedModules[0]!;
   const open = lending.content.openRegisterThread("module-overview", "Write the purpose.");
   const resolved = lending.content.openRegisterThread("module-overview", "Check the purpose.");

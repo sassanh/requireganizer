@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { blankProjectState, createProjectStore, LEGACY_MODULE_ID } from "../modules/modules";
+import { blankProjectState, createProjectStore } from "../modules/modules";
 import { PieceStore, serializeProject } from "../modules/storage";
 
 describe("stored pieces", () => {
   it("are compact, and give back the project they hold", () => {
     const project = createProjectStore(blankProjectState(), []);
-    project.enableModules(LEGACY_MODULE_ID, "Lending");
+    project.enableModules("Lending");
     project.listedModules[0]!.content.openRegisterThread("module-overview", "Write the purpose.");
     const state = project.state;
     const pieces = new PieceStore();

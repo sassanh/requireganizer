@@ -17,7 +17,7 @@ async function renderList(slot: (scopeId: string) => unknown) {
     archivedModules: [],
     shownId: "lending",
     moduleStore: () => null,
-    addModule: async () => undefined,
+    addModule: async () => "added",
     renameModule: async () => undefined,
     archiveModule: async () => undefined,
     bringBackModule: async () => undefined,
@@ -31,7 +31,7 @@ async function renderList(slot: (scopeId: string) => unknown) {
       React.createElement(
         projectContext.Provider,
         { value: project as never },
-        React.createElement(ModulesPage, { onOpen: (id: string) => opened.push(id), cardSlot: slot as never }),
+        React.createElement(ModulesPage, { onOpen: (id: string) => opened.push(id), onAdded: () => undefined, cardSlot: slot as never }),
       ),
     );
   });

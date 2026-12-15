@@ -57,16 +57,14 @@ type RecordContent = ItemContent;
 
 /**
  * What agents work on: the open project's modules and its product level,
- * the one the spec owner has open, and the threads waiting for an agent.
- * Nothing here moves the spec owner's page.
+ * and the threads waiting for an agent. Nothing here moves the spec owner's
+ * page.
  */
 export interface AgentWork {
   /** The threads waiting for an agent and the agents that have them, and the modules and the product level they are in. */
   desk: Desk;
   /** Each thread's cascade. */
   cascades: CascadesHost;
-  /** The module or the product level the spec owner has open, which a call naming none works on. */
-  shownId: string;
   labelOf: (agentId: AgentId) => string;
   /** Name, in the step the change running now records, the units an agent pointed the spec owner to. */
   pointOut: (places: readonly PointedPlace[]) => void;
@@ -93,7 +91,7 @@ function agentReading({ scope, fingerprints, work }: ToolCall): AgentReading {
   return { scope: scopeName(scope), productLevel: productLevel == null ? null : scopeName(productLevel), fingerprints };
 }
 
-/** A read tool another module gives agents. It works on the module or the product level a call names, or the open one, as get_items does. */
+/** A read tool another module gives agents. It works on the module or the product level a call names, as get_items does. */
 export interface AgentReadTool {
   description: AgentToolDescription;
   run(store: Store, args: Record<string, unknown>, reading: AgentReading): string;
@@ -108,30 +106,46 @@ export interface AgentInterfaceAddition {
 
 type Arguments = Record<string, unknown>;
 
-/** One call of a tool: the module or the product level it works on, the items of the project as agents name them, the calling agent, and the assignment of a thread to it that the call is about, if any. */
-interface ToolCall {
-  scope: OpenScope;
-  fingerprints: FingerprintIndex;
+/** One call of a tool that works on no module or product level: the calling agent, and the assignment of a thread to it that the call is about, if any. */
+interface ScopelessCall {
   work: AgentWork;
   agent: CallingAgent;
   assigned: HeldThread | null;
 }
 
-interface AgentTool {
+/** One call of a tool: the module or the product level it works on, the items of the project as agents name them, the calling agent, and the assignment of a thread to it that the call is about, if any. */
+interface ToolCall extends ScopelessCall {
+  scope: OpenScope;
+  fingerprints: FingerprintIndex;
+}
+
+interface ToolBasics {
   description: AgentToolDescription;
-  /** Takes `scope`, to work on another module or the product level than the open one; its schema gets the property. */
-  takesScope?: boolean;
   /**
    * The argument naming, by its id, the assignment of a thread to the
    * calling agent that this call is about. The call then works on that
-   * thread's module or product level, whatever the spec owner has open or
-   * the call names.
+   * thread's module or product level.
    */
   assigned?: { argument: string };
   /** The kind of change a call makes, as its step names it; null for a tool that only reads. */
   makes: ChangeKind | null;
-  run(args: Arguments, call: ToolCall): string;
 }
+
+/** A tool that works on one module or the product level, which `scope` names, or the thread an assignment names; its schema gets the property. */
+interface ScopedTool extends ToolBasics {
+  takesScope: true;
+  run(args: Arguments, call: ToolCall): string;
+  /** The answer to a call that names neither; without it, such a call is refused. */
+  runWithoutScope?(args: Arguments, call: ScopelessCall): string;
+}
+
+/** A tool that works on no module or product level. */
+interface ScopelessTool extends ToolBasics {
+  takesScope: false;
+  run(args: Arguments, call: ScopelessCall): string;
+}
+
+type AgentTool = ScopedTool | ScopelessTool;
 
 function stringArgument(args: Arguments, name: string): string {
   const value = args[name];
@@ -1014,10 +1028,11 @@ const workflowStateTool: AgentTool = {
   description: {
     name: "get_workflow_state",
     description:
-      "Get the workflow state of a module or the product level: the one the spec owner has open, or the one scope names. It says whether every register is complete, and for each register its registerKind (stage, or another register kind, which is never closed), for a stage whether it is open (every stage it builds on is complete) or closed: a closed stage takes no write or signature made outside a thread, while a thread takes messages in it at any time and writes made for it as long as everything its cascade holds in the stages it builds on is signed, its progress (empty, in progress, complete), how many of its items, coverages and impacts are approved out of how many, what in it is signable, whether its items, and whether its coverages and impacts, can be signed in a set (signedInSet), and its open threads. Its open threads include those on the register itself. threadsAssignedToYou lists the threads of what you read that the spec owner assigned to you, each with the id of its assignment, which you pass back, its thread and what it asks: an answer to the spec owner's message, the update of the thread's register, a review, or unparking the thread. scope names what it reads, and otherScopes each other module and the product level, each by the id to pass as scope, a module with its name too. Each item it names comes with its code and its fingerprint.",
+      "Get the workflow state of the module or the product level scope names. Called with no scope, it reads none and lists the modules and the product level under scopes, each by the id to pass as scope, a module with its name too. It says whether every register is complete, and for each register its registerKind (stage, or another register kind, which is never closed), for a stage whether it is open (every stage it builds on is complete) or closed: a closed stage takes no write or signature made outside a thread, while a thread takes messages in it at any time and writes made for it as long as everything its cascade holds in the stages it builds on is signed, its progress (empty, in progress, complete), how many of its items, coverages and impacts are approved out of how many, what in it is signable, whether its items, and whether its coverages and impacts, can be signed in a set (signedInSet), and its open threads. Its open threads include those on the register itself. threadsAssignedToYou lists the threads of what you read that the spec owner assigned to you, each with the id of its assignment, which you pass back, its thread and what it asks: an answer to the spec owner's message, the update of the thread's register, a review, or unparking the thread. scope names what it reads, and otherScopes each other module and the product level, each by the id to pass as scope, a module with its name too. Each item it names comes with its code and its fingerprint.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
   },
   takesScope: true,
+  runWithoutScope: (_args, { work }) => JSON.stringify({ scopes: work.desk.scopes().map(scopeName) }),
   run: (_args, { scope, fingerprints, work, agent }) => {
     const { store } = scope;
     const mine = assignedToCaller(scope, work, agent);
@@ -1074,7 +1089,7 @@ const registerRulesTool: AgentTool = {
   description: {
     name: "get_register_rules",
     description:
-      "Read the published rules of each kind of item one register holds, the same the spec owner reads and signs against, and the shared rules every kind follows. For each kind: the question its items answer, which decides what belongs in an item of it; its own rules; its code and fields; the kinds of the stages it builds on whose coverage its items give; what it must reference: for each entry, at least one item of any of its kinds, and with when only an item whose field holds that option, such as a requirement whose type is constraint; the kinds it never references; the single items it counts as referencing or depending on without listing them; an example of its fields where the shape is not plain; and examples: one item of the kind, then items of other kinds, or wrong items of the same kind, that could pass for one, each with why it is not. Each field has a type: text; choice, one of its options; flag, true or false; texts, a list of texts; items, a list of fingerprints of items of the kind it chooses, or one fingerprint, never a list, when single, which count as the item's references when that kind is in a stage this stage builds on, or as its dependencies when it is in this register or in a register whose items this register's items may depend on, and are never listed again in references or dependencies; module, the id of one module of the product, as get_workflow_state gives it; record, an object of its own fields, or null for none; one of, an object holding exactly one of its alternatives under that alternative's name, or null for none; records, a list of such objects, one per entry. A field with shownAfter holds only what follows those words. A refused write names the field by its place, such as \"AT-01, Then step 2: Comparison\". Read them before writing a register. Pass scope for a register of another module or the product level.",
+      "Read the published rules of each kind of item one register holds, the same the spec owner reads and signs against, and the shared rules every kind follows. For each kind: the question its items answer, which decides what belongs in an item of it; its own rules; its code and fields; the kinds of the stages it builds on whose coverage its items give; what it must reference: for each entry, at least one item of any of its kinds, and with when only an item whose field holds that option, such as a requirement whose type is constraint; the kinds it never references; the single items it counts as referencing or depending on without listing them; an example of its fields where the shape is not plain; and examples: one item of the kind, then items of other kinds, or wrong items of the same kind, that could pass for one, each with why it is not. Each field has a type: text; choice, one of its options; flag, true or false; texts, a list of texts; items, a list of fingerprints of items of the kind it chooses, or one fingerprint, never a list, when single, which count as the item's references when that kind is in a stage this stage builds on, or as its dependencies when it is in this register or in a register whose items this register's items may depend on, and are never listed again in references or dependencies; module, the id of one module of the product, as get_workflow_state gives it; record, an object of its own fields, or null for none; one of, an object holding exactly one of its alternatives under that alternative's name, or null for none; records, a list of such objects, one per entry. A field with shownAfter holds only what follows those words. A refused write names the field by its place, such as \"AT-01, Then step 2: Comparison\". Read them before writing a register.",
     inputSchema: { type: "object", properties: { register: REGISTER_PROPERTY }, required: ["register"], additionalProperties: false },
   },
   takesScope: true,
@@ -1129,7 +1144,7 @@ const itemsTool: AgentTool = {
   description: {
     name: "get_items",
     description:
-      `List one register's items in the order the page shows them: each with its code and fingerprint, kind, whether it is approved and if not why, its text as the spec owner reads it, its fields, its references and dependencies, what makes it out of date, which items it makes out of date, who signed it, what its last signature covered where that differs from it now (sinceSigned), and its open thread; each item it names, in an items field, a link or a marked mention, by its code and fingerprint. Read without items to also get the register's coverages and impacts. Pass items, as fingerprints, to read only those. Pass scope to read a register of another module or the product level without opening it. ${FINGERPRINT_RULE}`,
+      `List one register's items in the order the page shows them: each with its code and fingerprint, kind, whether it is approved and if not why, its text as the spec owner reads it, its fields, its references and dependencies, what makes it out of date, which items it makes out of date, who signed it, what its last signature covered where that differs from it now (sinceSigned), and its open thread; each item it names, in an items field, a link or a marked mention, by its code and fingerprint. Read without items to also get the register's coverages and impacts. Pass items, as fingerprints, to read only those. ${FINGERPRINT_RULE}`,
     inputSchema: {
       type: "object",
       properties: {
@@ -1614,6 +1629,7 @@ const unparkTool: AgentTool = {
 };
 
 const createModuleTool: AgentTool = {
+  takesScope: false,
   makes: "module change",
   description: {
     name: "create_module",
@@ -1665,7 +1681,7 @@ const openThreadTool: AgentTool = {
   description: {
     name: "open_thread",
     description:
-      "Open a thread on a register, for work the spec owner asked of you outside the project, such as in your conversation with them, while you make changes for no thread; a coding agent brings such work into the thread it makes changes for with continue_thread. It starts with your message saying, in your words, what they asked, and it is assigned to you. Every write you make for that work names this thread, and its changes join the thread's cascade; you answer it with a reply once the work is done. Pass scope for a register of another module or the product level.",
+      "Open a thread on a register, for work the spec owner asked of you outside the project, such as in your conversation with them, while you make changes for no thread; a coding agent brings such work into the thread it makes changes for with continue_thread. It starts with your message saying, in your words, what they asked, and it is assigned to you. Every write you make for that work names this thread, and its changes join the thread's cascade; you answer it with a reply once the work is done.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1697,7 +1713,7 @@ const continueThreadTool: AgentTool = {
   description: {
     name: "continue_thread",
     description:
-      "For a coding agent: bring work the spec owner asked of you outside the project, such as in your conversation with them, into the thread you make changes for, the open thread whose cascade is not parked and holds an unsigned change of yours: it adds your message saying, in your words, what they asked, and the thread is assigned to you again. You make changes for one thread at a time, so open a thread with open_thread only while you have no such thread. When what they asked has nothing to do with that thread's work, tell them in your conversation instead: they resolve that thread or park it, or let the work join it. Pass scope for a thread of another module or the product level.",
+      "For a coding agent: bring work the spec owner asked of you outside the project, such as in your conversation with them, into the thread you make changes for, the open thread whose cascade is not parked and holds an unsigned change of yours: it adds your message saying, in your words, what they asked, and the thread is assigned to you again. You make changes for one thread at a time, so open a thread with open_thread only while you have no such thread. When what they asked has nothing to do with that thread's work, tell them in your conversation instead: they resolve that thread or park it, or let the work join it.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1736,7 +1752,7 @@ const READ_TOOLS: readonly AgentTool[] = [workflowStateTool, registerRulesTool, 
 /** The read tools other modules give, each working on the module or the product level a call names, as get_items does. */
 function addedReadTools(set: ToolSet): AgentTool[] {
   return set.additions.flatMap(({ readTools = [] }) =>
-    readTools.map((tool): AgentTool => ({
+    readTools.map((tool): ScopedTool => ({
       description: tool.description,
       takesScope: true,
       makes: null,
@@ -1783,7 +1799,7 @@ export function agentToolDescriptions(set: ToolSet): AgentToolDescription[] {
 
 const SCOPE_PROPERTY = {
   type: "string",
-  description: "The id of another module, or of the product level, to work on, as get_workflow_state gives it under otherScopes or a thread assigned to you gives it; the one the spec owner has open when left out. Working on it does not move the spec owner's page.",
+  description: "The id of the module, or of the product level, to work on, as get_workflow_state called with no scope lists them or a thread assigned to you gives it. Needed unless the call names a thread assigned to you, whose module or product level it works on. Working on it does not move the spec owner's page.",
 };
 
 /** A tool as it is listed: one that works on any module or the product level takes scope. */
@@ -1795,20 +1811,19 @@ function describedTool(tool: AgentTool): AgentToolDescription {
 
 /**
  * The module or the product level a call works on: that of the assigned
- * thread it names, if it names one, else the one `scope` names by its id,
- * else the one the spec owner has open. Another is read or changed without
- * being shown.
+ * thread it names, if it names one, else the one `scope` names by its id;
+ * null for a call that names neither.
  */
-function scopeOfCall(tool: AgentTool, named: unknown, work: AgentWork, assigned: HeldThread | null): OpenScope {
+function scopeOfCall(named: unknown, work: AgentWork, assigned: HeldThread | null): OpenScope | null {
   if (named != null && typeof named !== "string") throw new UserFacingError("scope must be the id of a module or of the product level.");
   if (assigned != null) {
     const held = work.desk.scope(assigned.scopeId);
     if (named != null && named !== held.id) throw new UserFacingError(`The thread this call is about is in ${scopeText(held)}, not in scope ${JSON.stringify(named)}.`);
     return held;
   }
-  if (named == null || !tool.takesScope) return work.desk.scope(work.shownId);
+  if (named == null) return null;
   const found = work.desk.scopes().find(({ id }) => id === named);
-  if (found == null) throw new UserFacingError(`There is no scope ${JSON.stringify(named)}. get_workflow_state gives each other module and the product level under otherScopes, by its id.`);
+  if (found == null) throw new UserFacingError(`There is no scope ${JSON.stringify(named)}. get_workflow_state called with no scope lists each module and the product level under scopes, by its id.`);
   return found;
 }
 
@@ -1820,6 +1835,11 @@ export function callAgentTool(name: string, args: Arguments, work: AgentWork, ag
   const tool = toolNamed(name, work);
   const assigned = assignedNamedBy(tool, args, work, agent);
   const { scope: named, ...rest } = args;
-  const scope = scopeOfCall(tool, named, work, assigned);
+  if (!tool.takesScope) return tool.run(rest, { work, agent, assigned });
+  const scope = scopeOfCall(named, work, assigned);
+  if (scope == null) {
+    if (tool.runWithoutScope != null) return tool.runWithoutScope(rest, { work, agent, assigned });
+    throw new UserFacingError("Pass scope, the id of the module or of the product level to work on. get_workflow_state called with no scope lists each by its id.");
+  }
   return tool.run(rest, { scope, fingerprints: new FingerprintIndex(work.desk.scopes(), scope.store), work, agent, assigned });
 }

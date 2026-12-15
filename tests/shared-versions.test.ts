@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 
 import { storedCascadesRecord } from "../modules/cascades";
 import { parseCascadesRecord, parseStoredCascades } from "../modules/cascades/record";
-import { blankProjectState, createProjectStore, LEGACY_MODULE_ID } from "../modules/modules";
+import { blankProjectState, createProjectStore } from "../modules/modules";
 import { type Address, addressOfBytes, PieceStore, type StoredItem, serializeProject } from "../modules/storage";
 import { revisionOf } from "../modules/workflow";
 import { newId } from "../shared/utilities";
@@ -21,7 +21,7 @@ function signAll(content: Content, register: string): void {
 /** A project whose Lending module has a signed purpose, capability and feature, the feature resting on the capability. */
 function signedProject() {
   const project = createProjectStore(blankProjectState(), []);
-  project.enableModules(LEGACY_MODULE_ID, "Lending");
+  project.enableModules("Lending");
   const content = project.listedModules[0]!.content;
   content.writeItems([{ type: "add", id: newId(), register: "module-overview", kind: "purpose", content: { text: "Owners get a trusted spec." }, references: [], dependencies: [] }]);
   signAll(content, "module-overview");

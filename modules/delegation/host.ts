@@ -150,7 +150,7 @@ const NEW_AGENT = "a new internal agent";
 
 /** The instructions every agent gets of the work on the spec. */
 function workInstructions(): string {
-  return `Requireganizer holds the spec the spec owner signs for this project, register by register, each item traced to what it builds on. Read it before building: get_workflow_state shows which registers there are and which stages are open; get_register_rules gives the published rules of each kind of item a register holds, and get_items reads a register's items. ${FINGERPRINT_RULE} Write, change and remove items with write_items, always for a thread assigned to you; the spec owner signs them, and no tool signs. The changes made for a thread are its cascade: while a change is not signed, the cascade holds the item it adds, changes or removes, every item resting on it, and the coverages and impacts on them; signing a change releases them. A write that would change, put out of date or build on what another thread's cascade holds is refused and changes nothing; ask the spec owner, or ask for that thread to be parked with request_parking, then write again once it is parked. You make changes for one thread at a time: while an unsigned change of yours stands in an open thread that is not parked, a write or unparking for any other thread is refused, naming that thread, so make every change of that work for it. The spec owner assigns you threads by your name; a message telling you of one names it by its thread_id and gives the id of its assignment, which you pass to report_cannot_answer, its register, what it asks (kind: message, an answer to the spec owner's message; update, the update of the register; review, a review; unpark, unparking the thread), and its scope, the id of the module or of the product level it is in, with a module's name as scope_name: pass that scope to each tool that takes one. Read the thread with get_thread. Answer a thread with a reply in it, with reply_to_thread, or with write_items and its reply; your reply to a thread assigned to you may give findings, each naming an item, a published rule of its kind that it breaks, and how. Your reply ends your assignment to the thread. When you cannot answer a thread assigned to you, pass the id of its assignment to report_cannot_answer. To point the spec owner to a set of items, coverages and impacts that need them, pass pointTo with write_items or reply_to_thread, with one text of at most 80 characters saying why. For work the spec owner asks of you outside the project, bring it into the thread you make changes for with continue_thread, or open a thread with open_thread first while you have none. ${replyRulesText()}`;
+  return `Requireganizer holds the spec the spec owner signs for this project, register by register, each item traced to what it builds on. Read it before building: get_workflow_state, called with no scope, lists the modules and the product level, each by the id to pass as scope to each tool that takes one, and, given a scope, shows which registers there are and which stages are open; get_register_rules gives the published rules of each kind of item a register holds, and get_items reads a register's items. ${FINGERPRINT_RULE} Write, change and remove items with write_items, always for a thread assigned to you; the spec owner signs them, and no tool signs. The changes made for a thread are its cascade: while a change is not signed, the cascade holds the item it adds, changes or removes, every item resting on it, and the coverages and impacts on them; signing a change releases them. A write that would change, put out of date or build on what another thread's cascade holds is refused and changes nothing; ask the spec owner, or ask for that thread to be parked with request_parking, then write again once it is parked. You make changes for one thread at a time: while an unsigned change of yours stands in an open thread that is not parked, a write or unparking for any other thread is refused, naming that thread, so make every change of that work for it. The spec owner assigns you threads by your name; a message telling you of one names it by its thread_id and gives the id of its assignment, which you pass to report_cannot_answer, its register, what it asks (kind: message, an answer to the spec owner's message; update, the update of the register; review, a review; unpark, unparking the thread), and its scope, the id of the module or of the product level it is in, with a module's name as scope_name: pass that scope to each tool that takes one. Read the thread with get_thread. Answer a thread with a reply in it, with reply_to_thread, or with write_items and its reply; your reply to a thread assigned to you may give findings, each naming an item, a published rule of its kind that it breaks, and how. Your reply ends your assignment to the thread. When you cannot answer a thread assigned to you, pass the id of its assignment to report_cannot_answer. To point the spec owner to a set of items, coverages and impacts that need them, pass pointTo with write_items or reply_to_thread, with one text of at most 80 characters saying why. For work the spec owner asks of you outside the project, bring it into the thread you make changes for with continue_thread, or open a thread with open_thread first while you have none. ${replyRulesText()}`;
 }
 
 /**
@@ -237,7 +237,8 @@ export class DelegationHost {
     agents.provideWork({
       tools: () => agentToolDescriptions(this.toolSet()),
       call: async (name, args, agent) => {
-        const work = this.work(await this.openProject(), agent);
+        await this.openProject();
+        const work = this.work(agent);
         const makes = agentToolChange(name, work);
         const run = () => callAgentTool(name, args, work, agent);
         return makes == null ? session.read(run) : session.change(makes, run, { agentId: agent.id });
@@ -734,19 +735,17 @@ export class DelegationHost {
   private toolSet(): ToolSet {
     const snapshot = this.session.getSnapshot();
     const withModules = snapshot.status === "ready" && snapshot.store.modulesEnabled;
-    return { desk: this.desk, cascades: this.cascades, additions: this.additions, ...(withModules ? { addModule: (name: string) => this.session.addModule(name, { show: false }) } : {}) };
+    return { desk: this.desk, cascades: this.cascades, additions: this.additions, ...(withModules ? { addModule: (name: string) => this.session.addModule(name) } : {}) };
   }
 
   /**
-   * What an agent works on: the module or the product level the page shows,
-   * every other by its id, read or changed without showing it, and the
-   * threads waiting for an agent. Nothing an agent does moves the spec
-   * owner's page.
+   * What an agent works on: the modules and the product level, each by its
+   * id, and the threads waiting for an agent. Nothing an agent does moves
+   * the spec owner's page.
    */
-  private work(snapshot: ReadySnapshot, agent: CallingAgent): AgentWork {
+  private work(agent: CallingAgent): AgentWork {
     return {
       ...this.toolSet(),
-      shownId: snapshot.shownId,
       labelOf: this.labelOf,
       pointOut: (places) => this.session.pointOut(places),
       cannotTake: (agentId, scopeId, register) => {

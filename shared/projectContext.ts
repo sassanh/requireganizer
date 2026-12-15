@@ -91,15 +91,15 @@ export interface ProjectContextValue {
   /** Visible modules of the open project, in creation order. */
   modules: ModuleSummary[];
   modulesEnabled: boolean;
-  /** The id of what is shown: a module's, or `PRODUCT_LEVEL_ID` for the product level. */
+  /** The id of what this page shows: a module's, or `PRODUCT_LEVEL_ID` for the product level. */
   shownId: string;
   /** Rejects when the name is empty or taken. */
   enableModules: (name: string) => Promise<void>;
-  /** Rejects when the name is empty or taken. */
-  addModule: (name: string) => Promise<void>;
-  /** Show a module, or the product level by `PRODUCT_LEVEL_ID`; false when the id names nothing openable, such as an unknown or archived module. */
-  switchModule: (id: string) => Promise<boolean>;
-  /** Archive a module other than the open one. */
+  /** Resolves with the id of the module added; rejects when the name is empty or taken. */
+  addModule: (name: string) => Promise<string>;
+  /** Show a module, or the product level by `PRODUCT_LEVEL_ID`, on this page alone; false when the id names nothing openable, such as an unknown or archived module. */
+  switchModule: (id: string) => boolean;
+  /** Archive a module; nothing for the last visible one. */
   archiveModule: (id: string) => Promise<void>;
   /** Archived modules of the open project, most recently archived first. */
   archivedModules: ModuleSummary[];
@@ -146,9 +146,3 @@ export const usePersistence = (): ClientPersistence =>
 /** The open project's id; null outside a project page, where links into it make no sense. */
 export const useOpenProjectId = (): string | null =>
   useContext(projectContext)?.activeProject?.id ?? null;
-
-/** Whether the page's link to the project host is open now. */
-export const linkOpenContext = createContext(false);
-
-/** Whether the page's link to the project host is open now; while it is not, the host may restart and open the project as it would afresh. */
-export const useLinkOpen = (): boolean => useContext(linkOpenContext);

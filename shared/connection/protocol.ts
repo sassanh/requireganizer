@@ -22,7 +22,7 @@ import type { SignatureFocusMove } from "workflow";
  * different builds checks it before any message is exchanged; change it
  * whenever a message changes shape.
  */
-export const PROTOCOL_VERSION = 26;
+export const PROTOCOL_VERSION = 27;
 
 /**
  * WebSocket close codes a host server ends a connection with when connecting
@@ -111,9 +111,8 @@ export interface HostApi extends AgentsHostApi, CascadesHostApi, DelegationHostA
   backToProjects(): void;
   clearPersistenceError(): void;
   enableModules(name: string): void;
-  addModule(name: string): void;
-  /** False when the id names no openable module. */
-  switchModule(id: string): boolean;
+  /** Gives the id of the module added. */
+  addModule(name: string): string;
   archiveModule(id: string): void;
   /** Bring an archived module back into the list of modules. */
   bringBackModule(id: string): void;
@@ -197,10 +196,10 @@ export type ResponseMessage = { type: "response"; id: number } & (
 );
 
 type WithoutStore<Snapshot> = Snapshot extends unknown
-  ? Omit<Snapshot, "store" | "shown">
+  ? Omit<Snapshot, "store">
   : never;
 
-/** The session as a client sees it, naming what it shows by `shownId`; the store travels separately. */
+/** The session as a client sees it; the store travels separately. */
 export type SessionView = WithoutStore<ProjectSessionSnapshot>;
 
 /**

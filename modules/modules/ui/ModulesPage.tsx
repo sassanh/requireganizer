@@ -144,7 +144,9 @@ const WaitingBadges = observer(function WaitingBadges({ store }: { store: Store 
 
 /** A module of the list: its name, how far its spec has come and what waits; it opens the module, and the open one is framed. */
 function ModuleCard({ module, onOpen, onError, slot }: { module: ModuleSummary; onOpen: (id: string, register?: string) => void; onError: (message: string) => void; slot: CardSlot | undefined }) {
-  const { moduleStore, renameModule, archiveModule } = useProject();
+  const { moduleStore, renameModule, archiveModule, modules } = useProject();
+  // The project keeps at least one module.
+  const only = modules.length <= 1;
   const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null);
   const [renaming, setRenaming] = useState(false);
   /** Rename waits for the menu to close: the menu gives the focus back to its button as it closes, which would close the name field. */
@@ -233,8 +235,8 @@ function ModuleCard({ module, onOpen, onError, slot }: { module: ModuleSummary; 
         >
           Rename
         </MenuItem>
-        <MenuItem disabled={module.active} onClick={archive}>
-          <ListItemText primary="Archive" secondary={module.active ? "Open another module first" : null} />
+        <MenuItem disabled={only} onClick={archive}>
+          <ListItemText primary="Archive" secondary={only ? "Add another module first" : null} />
         </MenuItem>
       </Menu>
     </Paper>
@@ -290,14 +292,14 @@ const ProductLevelCard = observer(function ProductLevelCard({ onOpen, slot }: { 
 });
 
 /** The field that adds a module; Enter adds, Escape cancels. */
-function NewModuleCard({ onError }: { onError: (message: string | null) => void }) {
+function NewModuleCard({ onAdded, onError }: { onAdded: (id: string) => void; onError: (message: string | null) => void }) {
   const { addModule } = useProject();
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
   const add = async () => {
     try {
-      await addModule(draft);
+      onAdded(await addModule(draft));
       setDraft("");
       setAdding(false);
       setError(null);
@@ -682,7 +684,7 @@ function ArchivedModules({ onError }: { onError: (message: string) => void }) {
  * each opening its module, with the archived ones on request; arranging
  * turns the cards into tiles to drag into another order.
  */
-export default function ModulesPage({ onOpen, cardSlot }: { onOpen: (id: string, register?: string) => void; cardSlot?: CardSlot }) {
+export default function ModulesPage({ onOpen, onAdded, cardSlot }: { onOpen: (id: string, register?: string) => void; onAdded: (id: string) => void; cardSlot?: CardSlot }) {
   const { activeProject, modules: listed, shownId } = useProject();
   // While units are shown alone, only the modules and the product level showing any of them are listed.
   const alone = useWorkflowSlots().shownAlone?.scopes ?? null;
@@ -842,7 +844,7 @@ export default function ModulesPage({ onOpen, cardSlot }: { onOpen: (id: string,
             {modules.map((module) => (
               <ModuleCard key={module.id} module={module} onOpen={onOpen} onError={setError} slot={cardSlot} />
             ))}
-            {alone == null && <NewModuleCard onError={setError} />}
+            {alone == null && <NewModuleCard onAdded={onAdded} onError={setError} />}
           </Box>
           {alone == null && <ArchivedModules onError={setError} />}
         </>

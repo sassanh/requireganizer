@@ -4,7 +4,7 @@ import { describe, it } from "node:test";
 import { getObserverTree, isComputedProp, isObservableArray, isObservableMap, isObservableProp } from "mobx";
 import { getMembers, type IAnyStateTreeNode, walk } from "mobx-state-tree";
 
-import { blankProjectState, createProjectStore, LEGACY_MODULE_ID, PRODUCT_LEVEL_ID } from "../modules/modules";
+import { blankProjectState, createProjectStore, PRODUCT_LEVEL_ID } from "../modules/modules";
 import { newId } from "../shared/utilities";
 
 /** How many derivations observe the observables of a project's whole tree directly: its properties, views, arrays and maps. */
@@ -27,7 +27,7 @@ function observersOf(project: IAnyStateTreeNode): number {
 describe("trial copies", () => {
   it("leave nothing of a write's, a try's or a move's trial copies observing the live project", () => {
     const project = createProjectStore(blankProjectState(), []);
-    project.enableModules(LEGACY_MODULE_ID, "Lending");
+    project.enableModules("Lending");
     project.addModule("Catalog");
     const [lending, catalog] = project.listedModules.map(({ content }) => content);
     const productLevel = project.productLevel;

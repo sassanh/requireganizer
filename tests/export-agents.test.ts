@@ -4,7 +4,7 @@ import { describe, it } from "node:test";
 import { exportedAgents } from "../modules/agents";
 import { threadKey } from "../modules/cascades";
 import { exportedDelegation } from "../modules/delegation";
-import { blankProjectState, createProjectStore, LEGACY_MODULE_ID } from "../modules/modules";
+import { blankProjectState, createProjectStore } from "../modules/modules";
 import { buildExport, DEFAULT_EXPORT_OPTIONS, NOTHING_EXPORTED_BESIDE, readExport, serializeProject, threadsOf } from "../modules/storage";
 
 const AT = "2026-12-01T00:00:00.000Z";
@@ -12,7 +12,7 @@ const AT = "2026-12-01T00:00:00.000Z";
 /** A project with modules and two threads on Lending's Module Overview, the second resolved, with agents and Delegation's record of both threads and of one gone. */
 function projectWithAgents() {
   const project = createProjectStore(blankProjectState(), []);
-  project.enableModules(LEGACY_MODULE_ID, "Lending");
+  project.enableModules("Lending");
   const lending = project.listedModules[0]!;
   const open = lending.content.openRegisterThread("module-overview", "Write the purpose.");
   const resolved = lending.content.openRegisterThread("module-overview", "Check the purpose.");

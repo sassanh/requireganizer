@@ -14,7 +14,7 @@ import {
 import { observer } from "mobx-react-lite";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { ActionTooltip } from "actions/ActionHint";
 import { switchModuleShortcut } from "actions/actions";
@@ -31,10 +31,9 @@ import {
 } from "hooks/shortcuts";
 import { getUserFacingErrorMessage } from "lib/errors";
 import { previewHref, previewOf } from "lib/routes";
-import { rememberedModule, rememberModule } from "lib/viewState";
 import { scopeDisplayName } from "modules";
 import { EnableModulesDialog, ModulesPage } from "modules/ui";
-import { useLinkOpen, usePersistence, useProject } from "projectContext";
+import { usePersistence, useProject } from "projectContext";
 import { Factory } from "screens";
 import { OutsideChangeDialog } from "storage/ui";
 import { Store, useStore } from "store";
@@ -95,9 +94,17 @@ function Home() {
     };
   }, [projectId, activeProject, selectProject, router, persistence]);
 
-  // `?view=modules` shows the list of modules in place of the open module,
-  // so the browser's back returns to the module it was opened from.
+  // `?module=` names the module this page shows, or the product level; each
+  // page shows its own, and nothing else keeps it. `?view=modules` shows the
+  // list of modules in its place, so the browser's back returns to the
+  // module it was opened from.
+  const moduleParam = searchParams.get("module");
   const showingModules = modulesEnabled && searchParams.get("view") === "modules";
+  const previewParam = searchParams.get("preview");
+  // Until the page shows the module its address names, it shows no module,
+  // so none it did not ask for is shown, told the host as focused or handed
+  // the address's unit and thread.
+  const moduleSettled = !modulesEnabled || showingModules || preview != null || shownId === moduleParam;
   const openModules = useCallback(() => {
     if (!modulesEnabled) {
       setEnablingModules(true);
@@ -109,12 +116,12 @@ function Home() {
   }, [modulesEnabled, pathname, router]);
   const closeEnablingModules = useCallback(() => setEnablingModules(false), []);
   // Opening a module from the list lands on the register asked for, or else
-  // on the register this page remembers for it.
+  // on its first register.
   const openModule = useCallback(
     (id: string, register?: string) => {
       const next = new URLSearchParams(window.location.search);
       next.delete("view");
-      if (id !== shownId) {
+      if (id !== next.get("module")) {
         next.set("module", id);
         next.delete("step");
         next.delete("unit");
@@ -125,7 +132,18 @@ function Home() {
       }
       router.push(`${pathname}?${next.toString()}`);
     },
-    [shownId, pathname, router],
+    [pathname, router],
+  );
+  // A module added from the list becomes the one the list goes back to.
+  const moduleAdded = useCallback(
+    (id: string) => {
+      const next = new URLSearchParams(window.location.search);
+      next.set("module", id);
+      next.delete("step");
+      next.delete("unit");
+      router.replace(`${pathname}?${next.toString()}`);
+    },
+    [pathname, router],
   );
 
   // The shortcut and the module's name in the header go to the list of modules, and from it back to the open module.
@@ -148,86 +166,38 @@ function Home() {
   );
   useShortcut(modulesBinding);
 
-  // `?module=` is the open project's module pointer: navigation into a
-  // module (deep link, back button) switches to it; whenever the interface
-  // itself switches, the effect below writes the pointer back.
-  const seenModuleParamRef = useRef<string | null>(null);
-  // A host that restarts opens the project on its first module. While the
-  // link is down, the address is forgotten as seen, so once the link opens
-  // again the page goes back to the module it names, not writing the first
-  // one over it.
-  const linkOpen = useLinkOpen();
+  // The page shows the module its address names. With none named, or one
+  // that cannot show, such as an archived one, it shows the list of modules.
+  // When modules are turned on, the module shown until then is the only one,
+  // and it stays shown. An earlier state may lack the module: while one is
+  // shown or asked for, the address keeps it for when the project shows as
+  // it is now again.
+  const modulesWereOnRef = useRef<{ projectId: string; on: boolean } | null>(null);
   useEffect(() => {
-    if (!linkOpen) seenModuleParamRef.current = null;
-  }, [linkOpen]);
-  const pendingUrlModuleRef = useRef<string | null>(null);
-  const [refusedUrlModules, noteRefusedUrlModule] = useReducer(
-    (count: number) => count + 1,
-    0,
-  );
-  // The module this page last showed comes back once when the project
-  // opens here without a module in the address. Until that switch lands,
-  // the pointer effects wait, so they never undo it.
-  const restoringRef = useRef<{ projectId: string; scopeId: string | null } | null>(null);
-  useEffect(() => {
-    if (activeProject?.id !== projectId || !modulesEnabled) return;
-    if (restoringRef.current?.projectId === projectId) return;
-    const remembered = rememberedModule(projectId);
-    const wanted = searchParams.get("module") == null && remembered != null && remembered !== shownId ? remembered : null;
-    restoringRef.current = { projectId, scopeId: wanted };
-    if (wanted == null) return;
-    void switchModule(wanted).finally(() => {
-      if (restoringRef.current?.scopeId === wanted) restoringRef.current = { projectId, scopeId: null };
-      noteRefusedUrlModule();
-    });
-  }, [activeProject, projectId, modulesEnabled, searchParams, shownId, switchModule]);
-  const restoring = () => restoringRef.current?.scopeId != null;
-  useEffect(() => {
-    if (activeProject?.id !== projectId || !modulesEnabled || restoring()) return;
-    rememberModule(projectId, shownId);
-  }, [activeProject, projectId, modulesEnabled, shownId, refusedUrlModules]);
-  useEffect(() => {
-    if (activeProject?.id !== projectId || !modulesEnabled || restoring()) return;
-    const inUrl = searchParams.get("module");
-    const seen = seenModuleParamRef.current;
-    seenModuleParamRef.current = inUrl;
-    if (inUrl === seen) return;
-    if (inUrl == null || inUrl === shownId) return;
-    pendingUrlModuleRef.current = inUrl;
-    void switchModule(inUrl).then((switched) => {
-      if (switched || pendingUrlModuleRef.current !== inUrl) return;
-      // Unknown id: the state-owns-URL effect below rewrites the pointer.
-      pendingUrlModuleRef.current = null;
-      noteRefusedUrlModule();
-    });
-  }, [activeProject, projectId, modulesEnabled, searchParams, shownId, switchModule]);
-
-  useEffect(() => {
-    if (activeProject?.id !== projectId || !modulesEnabled || restoring()) return;
-    const inUrl = searchParams.get("module");
-    if (inUrl === shownId) {
-      pendingUrlModuleRef.current = null;
-      return;
-    }
-    // A URL-driven switch is landing: the URL already names the destination.
-    if (pendingUrlModuleRef.current != null && pendingUrlModuleRef.current === inUrl) {
-      return;
-    }
+    if (activeProject?.id !== projectId || status !== "ready") return;
+    const before = modulesWereOnRef.current;
+    modulesWereOnRef.current = { projectId, on: modulesEnabled };
+    if (!modulesEnabled) return;
+    if (moduleParam != null && switchModule(moduleParam)) return;
+    if (moduleParam == null && searchParams.get("view") === "modules") return;
+    if (previewParam != null || preview != null) return;
     const next = new URLSearchParams(searchParams.toString());
-    next.set("module", shownId);
-    // Arriving from another module lands on the register this page remembers
-    // for it, with no unit of the other module focused.
-    if (inUrl != null) {
-      next.delete("step");
-      next.delete("unit");
+    next.delete("step");
+    next.delete("unit");
+    next.delete("thread");
+    next.delete("message");
+    if (moduleParam == null && before?.projectId === projectId && !before.on) {
+      next.set("module", shownId);
+    } else {
+      next.delete("module");
+      next.set("view", "modules");
     }
     router.replace(`${pathname}?${next.toString()}`);
-  }, [activeProject, projectId, modulesEnabled, searchParams, shownId, router, pathname, refusedUrlModules]);
+  }, [activeProject, projectId, status, modulesEnabled, modules, moduleParam, searchParams, previewParam, preview, shownId, switchModule, router, pathname]);
 
   // `?preview=` names the earlier state the page shows in place of the
   // project now, so a preview survives a reload and the browser's back and
   // forward reach it. One that is no longer kept shows the project now.
-  const previewParam = searchParams.get("preview");
   useEffect(() => {
     if (activeProject?.id !== projectId || status !== "ready") return;
     const target = previewOf(previewParam);
@@ -381,7 +351,9 @@ function Home() {
         >
           <Box sx={{ flexGrow: 1, minHeight: 0, minWidth: 0, display: "flex" }}>
             {showingModules ? (
-              <ModulesPage onOpen={openModule} cardSlot={workingSignOf} />
+              <ModulesPage onOpen={openModule} onAdded={moduleAdded} cardSlot={workingSignOf} />
+            ) : !moduleSettled ? (
+              <LoadingBar label="Opening the module" />
             ) : (
               <Suspense fallback={null}>
                 <Factory />

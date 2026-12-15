@@ -89,16 +89,20 @@ async function projectWithAgent(storage: HostedSqlStorage) {
   let { agent, agentId } = await connectedAgent(host);
   await page.agents.answerLetIn(agentId, true);
   await settle();
-  const opened = await agent.agents.callAgentTool("open_thread", { agentId, register: "domain-model", text: "Write the domain." });
+  // Called with no scope, the workflow state lists the scopes; the project has one, as it has no modules.
+  const { scopes } = JSON.parse(await agent.agents.callAgentTool("get_workflow_state", { agentId })) as { scopes: { id: string }[] };
+  assert.equal(scopes.length, 1);
+  const scope = scopes[0]!.id;
+  const opened = await agent.agents.callAgentTool("open_thread", { agentId, scope, register: "domain-model", text: "Write the domain." });
   const thread = /Opened thread (\S+)/.exec(opened)?.[1];
   assert.ok(thread != null, opened);
-  const added = await agent.agents.callAgentTool("write_items", { agentId, thread, changes: [{ action: "add", register: "domain-model", kind: "thing", fields: { name: "Loan", description: "A loan." } }] });
+  const added = await agent.agents.callAgentTool("write_items", { agentId, scope, thread, changes: [{ action: "add", register: "domain-model", kind: "thing", fields: { name: "Loan", description: "A loan." } }] });
   let fingerprint = /fingerprint (\w+)/.exec(added)?.[1] ?? assert.fail(added);
   let changes = 0;
   const change = async (size: number): Promise<void> => {
     changes += 1;
     const description = `${changes} `.repeat(size).slice(0, size);
-    const written = await agent.agents.callAgentTool("write_items", { agentId, thread, changes: [{ action: "change", item: fingerprint, fields: { description } }] });
+    const written = await agent.agents.callAgentTool("write_items", { agentId, scope, thread, changes: [{ action: "change", item: fingerprint, fields: { description } }] });
     fingerprint = /fingerprint (\w+)/.exec(written)?.[1] ?? assert.fail(written);
     await settle();
   };

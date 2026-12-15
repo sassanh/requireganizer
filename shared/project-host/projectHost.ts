@@ -72,7 +72,7 @@ function isPageAction(name: string): name is PageAction {
 }
 
 function sessionView(snapshot: ProjectSessionSnapshot) {
-  const { store: _store, shown: _shown, ...view } = snapshot;
+  const { store: _store, ...view } = snapshot;
   return view;
 }
 
@@ -165,7 +165,6 @@ export class ProjectHost implements HostEndpoint {
       clearPersistenceError: () => session.clearPersistenceError(),
       enableModules: (name) => moduleChange(() => session.enableModules(name)),
       addModule: (name) => moduleChange(() => session.addModule(name)),
-      switchModule: (id) => moduleChange(() => session.switchModule(id)),
       archiveModule: (id) => moduleChange(() => session.archiveModule(id)),
       bringBackModule: (id) => moduleChange(() => session.bringBackModule(id)),
       renameModule: (id, name) => moduleChange(() => session.renameModule(id, name)),

@@ -8,7 +8,6 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import { previewMarksOf } from "history/ui";
 import { noteShownFocus, subscribePlaceRequests } from "lib/placeRequests";
 import { stepHref, unitHref } from "lib/routes";
-import { rememberedRegister, rememberedUnit, rememberRegister, rememberUnit } from "lib/viewState";
 import { useProject } from "projectContext";
 import { useStore } from "store";
 import { currentEntryKey, currentOpener, ItemPreviewProvider, type OpenUnit, type RevealRequest, recordOpener, returnToOpener, RegisterNavigation, RegisterView, subscribeToEntries, unitOpenerContext, type WorkflowNavigation, workflowNavigationContext, workflowViewContext } from "workflow/ui";
@@ -26,30 +25,14 @@ function revealRequestOf(search: URLSearchParams): RevealRequest | null {
 /** What is open, a module or the product level: its registers beside the one the page shows. */
 const Factory = observer(function Factory() {
   const store = useStore();
-  const { activeProject, modulesEnabled, shownId, preview, reportFocus, withFocusMove } = useProject();
-  const projectId = activeProject?.id ?? "";
+  const { modulesEnabled, shownId, preview, reportFocus, withFocusMove } = useProject();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const router = useRouter();
   const workflow = store.workflow;
 
   const requested = searchParams.get("step");
-  const remembered = modulesEnabled ? rememberedRegister(projectId, shownId) : null;
-  const register = workflow.isRegister(requested)
-    ? requested
-    : workflow.isRegister(remembered)
-      ? remembered
-      : workflow.firstRegister;
-
-  // This page remembers the register each module shows, so reopening or
-  // switching back lands there. Only while modules are on: until then the
-  // project keeps opening at the first register. Skipped while the URL still
-  // names another module: that render belongs to a switch in flight.
-  const moduleParam = searchParams.get("module");
-  useEffect(() => {
-    if (!modulesEnabled || moduleParam !== shownId) return;
-    rememberRegister(projectId, shownId, register);
-  }, [register, modulesEnabled, moduleParam, shownId, projectId]);
+  const register = workflow.isRegister(requested) ? requested : workflow.firstRegister;
 
   // The address focuses a unit when the page opens on it, when an item is
   // opened where it is named, and when the browser goes back or forward.
@@ -59,17 +42,6 @@ const Factory = observer(function Factory() {
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
-
-  // Opening a module again focuses the unit that last had the focus there,
-  // unless the address names one. Once per module shown.
-  const revealedModule = useRef<string | null>(null);
-  useEffect(() => {
-    if (!modulesEnabled || moduleParam !== shownId || revealedModule.current === shownId) return;
-    revealedModule.current = shownId;
-    if (searchParams.get("unit") != null) return;
-    const unitId = rememberedUnit(projectId, shownId);
-    if (unitId != null) setRevealRequest({ unitId, message: null });
-  }, [modulesEnabled, moduleParam, shownId, projectId, searchParams]);
 
   // A place asked for from elsewhere on the page, such as after undo, shows in its module and register, focused.
   const [registerFocusRequest, setRegisterFocusRequest] = useState<object | null>(null);
@@ -97,13 +69,12 @@ const Factory = observer(function Factory() {
     () => (unitId: string | null) => {
       const place = { scopeId: shownId, register, unitId };
       noteShownFocus(place);
-      if (modulesEnabled && moduleParam === shownId) rememberUnit(projectId, shownId, unitId);
       const key = JSON.stringify(place);
       if (key === reported.current) return;
       reported.current = key;
       reportFocus(place);
     },
-    [shownId, register, reportFocus, modulesEnabled, moduleParam, projectId],
+    [shownId, register, reportFocus],
   );
 
   // The entry shown, so the way back to where it was opened from follows the browser's history.

@@ -30,7 +30,6 @@ import { type DeleteOptions, hasProjectName, ProjectOpenError, type ProjectIdent
 import {
   blankProjectState,
   createProjectStore,
-  isOpenable,
   listedModules,
   scopeIdsInPageOrder,
   parseModuleArrangement,
@@ -67,7 +66,6 @@ import {
   storedProjectChange,
 } from "storage";
 import type { OutsideChanges, PersistenceAdapter, PiecesReadAtOnce } from "storage/persistence";
-import type { Store } from "store";
 import { newId } from "utilities";
 import { recordCompletions } from "workflow";
 
@@ -82,13 +80,9 @@ export const PROJECT_SAVE_DEBOUNCE_MS = 800;
 
 export type ProjectSessionStatus = "idle" | "loading" | "failed" | "elsewhere" | "ready";
 
-/**
- * The project store a session holds and the scope in it the page shows: a
- * visible module, or the product level while the project has modules.
- */
-export interface ShownProject {
+/** The project store a session holds, its own or, until a project is ready, a blank project's or the last project's. */
+export interface HeldProject {
   store: ProjectStore;
-  shown: Store;
 }
 
 /**
@@ -99,10 +93,11 @@ export interface ShownProject {
  * it, and a ready session has the project's store to render, and where the
  * project is in its history. A ready project whose stored project changed
  * outside the session names that change until the spec owner chooses which
- * of the two to keep. Every one has a store and the scope of it shown, which
- * until a project is ready are a blank project's or the last project's.
+ * of the two to keep. Every one has a store, which until a project is ready
+ * is a blank project's or the last project's. What a page shows of it, a
+ * module or the product level, is the page's own: the session keeps none.
  */
-export type ProjectSessionSnapshot = ShownProject & { shownId: string } & (
+export type ProjectSessionSnapshot = HeldProject & (
     | {
         status: "idle";
         activeProject: null;
@@ -135,10 +130,9 @@ type ReadStoredProject =
   | Exclude<StoredProject, { kind: "readable" }>
   | { kind: "readable"; address: Address; state: ProjectState };
 
-/** A project store of `state`, its modules in `arrangement`, showing what `shownId` names where the state can show it, else its first listed module. */
-function shownProject(state: ProjectState, arrangement: readonly string[], shownId: string | null, threadRules: ThreadRulesOf | null = null): ShownProject {
-  const store = createProjectStore(state, arrangement, { threadRules });
-  return { store, shown: store.shownScope(shownId) };
+/** A project store of `state`, its modules in `arrangement`. */
+function heldProject(state: ProjectState, arrangement: readonly string[], threadRules: ThreadRulesOf | null = null): HeldProject {
+  return { store: createProjectStore(state, arrangement, { threadRules }) };
 }
 
 interface PendingOverviewSeed {
@@ -163,37 +157,37 @@ function shownNotice(notices: PersistenceNotices): string | null {
   return messages.length === 0 ? null : messages.join(" ");
 }
 
-type IdleSessionState = ShownProject & {
+type IdleSessionState = HeldProject & {
   status: "idle";
 };
 
-type LoadingProjectSessionState = ShownProject & {
+type LoadingProjectSessionState = HeldProject & {
   status: "loading-project";
   project: ProjectIdentity;
 };
 
 /** The project's load failed; it stays named so the page can offer a retry. */
-type FailedProjectSessionState = ShownProject & {
+type FailedProjectSessionState = HeldProject & {
   status: "load-failed";
   project: ProjectIdentity;
   message: string;
 };
 
 /** Another session, such as another browser tab, is the project's authority; this one offers to take it over. */
-type HeldElsewhereSessionState = ShownProject & {
+type HeldElsewhereSessionState = HeldProject & {
   status: "held-elsewhere";
   project: ProjectIdentity;
 };
 
-type ReadySessionState = ShownProject & {
+type ReadySessionState = HeldProject & {
   status: "ready";
   project: ProjectIdentity;
   persistenceNotices: PersistenceNotices;
 };
 
-/** The store and the scope shown of a state, which a session keeps showing as its status moves on. */
-function shownOf({ store, shown }: ShownProject): ShownProject {
-  return { store, shown };
+/** The store of a state, which a session keeps holding as its status moves on. */
+function heldOf({ store }: HeldProject): HeldProject {
+  return { store };
 }
 
 type SessionState =
@@ -223,18 +217,18 @@ function snapshotOf(
   outsideChange: OutsideChange | null,
   history: HistoryPosition,
 ): ProjectSessionSnapshot {
-  const shown = { ...shownOf(state), shownId: state.store.idOf(state.shown) };
+  const held = heldOf(state);
   switch (state.status) {
     case "idle":
-      return { ...shown, status: "idle", activeProject: null, persistenceError: null, outsideChange: null };
+      return { ...held, status: "idle", activeProject: null, persistenceError: null, outsideChange: null };
     case "loading-project":
     case "held-elsewhere":
-      return { ...shown, status: state.status === "loading-project" ? "loading" : "elsewhere", activeProject: state.project, persistenceError: null, outsideChange: null };
+      return { ...held, status: state.status === "loading-project" ? "loading" : "elsewhere", activeProject: state.project, persistenceError: null, outsideChange: null };
     case "load-failed":
-      return { ...shown, status: "failed", activeProject: state.project, persistenceError: state.message, outsideChange: null };
+      return { ...held, status: "failed", activeProject: state.project, persistenceError: state.message, outsideChange: null };
     case "ready":
       return {
-        ...shown,
+        ...held,
         status: "ready",
         activeProject: state.project,
         persistenceError: shownNotice(state.persistenceNotices),
@@ -321,12 +315,12 @@ interface RestorePointPieces {
 }
 
 /**
- * A project's authority-side session: the live project store and what of
- * it is shown, the history of changes and the pieces of its states, and the
- * pending project write. Framework-free so a later phase can host the same
- * orchestration in a local Node process or a Durable Object. Subscribers
- * observe changes to the session (store, shown scope, project, persistence
- * error), not every store mutation.
+ * A project's authority-side session: the live project store, the history
+ * of changes and the pieces of its states, and the pending project write.
+ * Framework-free so a later phase can host the same orchestration in a
+ * local Node process or a Durable Object. Subscribers observe changes to
+ * the session (store, project, persistence error), not every store
+ * mutation.
  */
 export class ProjectSession {
   readonly persistence: PersistenceAdapter;
@@ -431,7 +425,7 @@ export class ProjectSession {
       rename: (name) => this.renameProject(name),
       timeZone: () => this.reportedTimeZone,
     });
-    this.state = { status: "idle", ...shownProject(blankProjectState(), [], null) };
+    this.state = { status: "idle", ...heldProject(blankProjectState(), []) };
     this.snapshot = snapshotOf(this.state, this.outsideChange, this.keeper.position);
   }
 
@@ -965,7 +959,7 @@ export class ProjectSession {
     if (!("project" in state) || state.project.id !== projectId) return;
     this.beginOperation();
     this.detachStoreSubscription({ write: false });
-    this.state = { status: "held-elsewhere", project: state.project, ...shownOf(state) };
+    this.state = { status: "held-elsewhere", project: state.project, ...heldOf(state) };
     this.publish();
   }
 
@@ -1015,7 +1009,7 @@ export class ProjectSession {
   };
 
   /** Show a project store and persist it. */
-  private showStore(project: ProjectIdentity, shown: ShownProject): void {
+  private showStore(project: ProjectIdentity, shown: HeldProject): void {
     const previous = this.readyState();
     this.detachStoreSubscription();
     const state: ReadySessionState = {
@@ -1031,26 +1025,23 @@ export class ProjectSession {
   }
 
   /**
-   * Show a state of a project and write it like any other change. What is
-   * shown, the product level or a module, stays shown while the state still
-   * has it to show; otherwise, and when the project was not shown yet, its
-   * first visible module shows. Opening, importing, undo, redo and going to
-   * a step all show a state this way. The modules keep the arrangement they
-   * have, or take `arrangement` where one is given.
+   * Show a state of a project and write it like any other change. Opening,
+   * importing, undo, redo and going to a step all show a state this way.
+   * The modules keep the arrangement they have, or take `arrangement` where
+   * one is given.
    */
   private showState(project: ProjectIdentity, shown: ProjectState, arrangement?: readonly string[]): void {
     const previous = this.readyState();
     const same = previous?.project.id === project.id ? previous : null;
     const arranged = arrangement ?? (same == null ? [] : getSnapshot(same.store).arrangement);
     this.beginOperation();
-    if (same == null || !isOpenable(shown, same.store.idOf(same.shown))) {
-      const showing = shownProject(shown, arranged, null, this.threadRules);
+    if (same == null) {
+      const showing = heldProject(shown, arranged, this.threadRules);
       this.pieces.recogniseLive(showing.store.state, shown);
       this.showStore(project, showing);
       return;
     }
-    // What is shown stays shown in the project's store, which takes only
-    // what differs and so sends the page only that.
+    // The project's store takes only what differs, and so sends the page only that.
     takeState(same.store, shown, arranged);
     this.pieces.recogniseLive(same.store.state, shown);
     this.scheduleWrite();
@@ -1194,7 +1185,7 @@ export class ProjectSession {
     const generation = this.beginOperation();
     this.detachStoreSubscription();
     if (this.claim != null && this.claim.projectId !== project.id) this.releaseClaim();
-    this.state = { status: "loading-project", project, ...shownOf(this.state) };
+    this.state = { status: "loading-project", project, ...heldOf(this.state) };
     this.publish();
     this.projectLoad = this.loadProject(project, generation, options.takeOver);
     return this.projectLoad;
@@ -1218,7 +1209,7 @@ export class ProjectSession {
         return;
       }
       if (!claimed) {
-        this.state = { status: "held-elsewhere", project, ...shownOf(this.state) };
+        this.state = { status: "held-elsewhere", project, ...heldOf(this.state) };
         this.publish();
         return;
       }
@@ -1255,7 +1246,7 @@ export class ProjectSession {
         status: "load-failed",
         project,
         message: getUserFacingErrorMessage(error, PROJECT_LOAD_ERROR_MESSAGE),
-        ...shownOf(this.state),
+        ...heldOf(this.state),
       };
       this.publish();
     }
@@ -1273,7 +1264,7 @@ export class ProjectSession {
   /** Rebuild the store from its own snapshot, e.g. after a code reload. */
   reloadStore = (): void => {
     const state = this.state;
-    const rebuilt = shownProject(state.store.state, getSnapshot(state.store).arrangement, state.store.idOf(state.shown), this.threadRules);
+    const rebuilt = heldProject(state.store.state, getSnapshot(state.store).arrangement, this.threadRules);
     if (state.status !== "ready") {
       this.state = { ...state, ...rebuilt };
       this.publish();
@@ -1612,7 +1603,7 @@ export class ProjectSession {
   private projectDeletedElsewhere(projectId: string): void {
     const state = this.state;
     if (state.status !== "held-elsewhere" || state.project.id !== projectId) return;
-    this.state = { status: "load-failed", project: state.project, message: "It was deleted in another tab.", ...shownOf(state) };
+    this.state = { status: "load-failed", project: state.project, message: "It was deleted in another tab.", ...heldOf(state) };
     this.publish();
   }
 
@@ -1627,7 +1618,7 @@ export class ProjectSession {
     this.pendingOverviewSeed = null;
     this.detachStoreSubscription(options);
     this.releaseClaim();
-    this.state = { status: "idle", ...shownOf(this.state) };
+    this.state = { status: "idle", ...heldOf(this.state) };
     this.publish();
   }
 
@@ -1641,26 +1632,11 @@ export class ProjectSession {
   enableModules = (name: string): void => {
     const state = this.readyState();
     if (state == null) return;
-    state.store.enableModules(state.store.idOf(state.shown), name);
+    state.store.enableModules(name);
   };
 
-  /** Show a visible module, or the product level by `PRODUCT_LEVEL_ID` while modules are enabled, in place of what is shown; false for an id that names neither. */
-  switchModule = (id: string): boolean => {
-    const state = this.readyState();
-    const shown = state?.store.openableScope(id) ?? null;
-    if (state == null || shown == null) return false;
-    if (shown === state.shown) return true;
-    this.state = { ...state, shown };
-    this.publish();
-    return true;
-  };
-
-  /** Add a module, giving its id; the spec owner's addition shows it, an agent's leaves the shown module shown. */
-  addModule = (name: string, options: { show: boolean } = { show: true }): string => {
-    const id = this.changeableState().store.addModule(name);
-    if (options.show) this.switchModule(id);
-    return id;
-  };
+  /** Add a module, giving its id. */
+  addModule = (name: string): string => this.changeableState().store.addModule(name);
 
   /**
    * The project as an action by the spec owner that shows another state
@@ -1734,7 +1710,7 @@ export class ProjectSession {
 
   archiveModule = (id: string): void => {
     const state = this.readyState();
-    state?.store.archiveModule(id, state.store.idOf(state.shown), new Date().toISOString());
+    state?.store.archiveModule(id, new Date().toISOString());
   };
 
   /** Bring an archived module back to the end of the list, as it was when it was archived. */

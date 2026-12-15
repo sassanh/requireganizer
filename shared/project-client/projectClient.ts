@@ -87,11 +87,16 @@ function receivedModules(sent: readonly SentModuleEntry[], heldContent: (scopeId
   });
 }
 
-/** The session as a client shows it: the view the host sent, with the project store the client holds and the scope of it the view names as shown. */
-function snapshotFrom(view: SessionView, store: ProjectStore): ProjectSessionSnapshot {
-  const shown = store.openableScope(view.shownId);
-  if (shown == null) throw new Error(`The project host shows ${view.shownId}, which the project it sent does not hold.`);
-  return { ...view, store, shown };
+/**
+ * The session as a page shows it: what the host holds, with the module or the
+ * product level this page looks at, `shown`, named by `shownId`.
+ */
+export type ShownSnapshot = ProjectSessionSnapshot & { shown: Store; shownId: string };
+
+/** The session as a client shows it: the view the host sent, with the project store the client holds and the scope of it `asked` names where the store can show it, else its first listed module. */
+function snapshotFrom(view: SessionView, store: ProjectStore, asked: string | null): ShownSnapshot {
+  const shown = store.shownScope(asked);
+  return { ...view, store, shown, shownId: store.idOf(shown) };
 }
 
 /** An earlier state of the project a client shows in place of the project now, and how it differs from now. */
@@ -100,10 +105,9 @@ export interface ShownPreview {
   difference: StateDifference;
 }
 
-/** An earlier state as a client shows it, read only, with the module or the product level looked at. */
+/** An earlier state as a client shows it, read only. */
 interface Preview extends ShownPreview {
   store: ProjectStore;
-  shown: Store;
 }
 
 const PREVIEW_REFUSAL = "This is a preview of an earlier state. Close it to change the project.";
@@ -481,7 +485,9 @@ export class ProjectClient extends HostClient {
   private shownPreview: ShownPreview | null = null;
   /** How many requests are bringing another state of the project to the page. */
   private bringingCount = 0;
-  private snapshot: ProjectSessionSnapshot;
+  private snapshot: ShownSnapshot;
+  /** The module or the product level this page asked to look at; null until it asks. */
+  private askedScope: string | null = null;
   private applyingLocally = false;
 
   /**
@@ -522,13 +528,13 @@ export class ProjectClient extends HostClient {
     // Parking and unparking threads agents have are confirmed so too.
     this.cascades.setGate(this.delegation.confirmed);
     this.replica = this.createReplica({ ...blankProjectState(), arrangement: [] }, () => Promise.reject(new UserFacingError(NOT_OPEN_REFUSAL)));
-    this.view = { status: "idle", activeProject: null, persistenceError: null, outsideChange: null, shownId: this.replica.idOf(this.replica.shownScope(null)) };
-    this.snapshot = snapshotFrom(this.view, this.replica);
+    this.view = { status: "idle", activeProject: null, persistenceError: null, outsideChange: null };
+    this.snapshot = snapshotFrom(this.view, this.replica, null);
     this.persistence = this.remotePersistence();
   }
 
   /** What the page shows: the host's session and the replica, with the preview in place of the project while one is open. */
-  getSnapshot = (): ProjectSessionSnapshot => this.snapshot;
+  getSnapshot = (): ShownSnapshot => this.snapshot;
 
   /** On a host that serves each project at a link of its own, the project is opened at its link. */
   selectProject = (
@@ -612,18 +618,21 @@ export class ProjectClient extends HostClient {
   enableModules = (name: string): Promise<void> =>
     this.request("enableModules", name);
 
-  addModule = (name: string): Promise<void> => this.request("addModule", name);
+  /** Resolves with the id of the module added. */
+  addModule = (name: string): Promise<string> => this.request("addModule", name);
 
-  /** While a preview is shown, the module or the product level looked at changes in the preview alone. */
-  switchModule = (id: string): Promise<boolean> => {
-    const preview = this.preview;
-    if (preview == null) return this.request("switchModule", id);
-    const shown = preview.store.openableScope(id);
-    if (shown != null) {
-      this.preview = { ...preview, shown };
-      this.publishSnapshot();
-    }
-    return Promise.resolve(shown != null);
+  /**
+   * Look at a visible module, or at the product level by `PRODUCT_LEVEL_ID`
+   * while modules are enabled, in what this page shows, the project now or a
+   * preview; false for an id that names neither there. Only this page looks
+   * at it: the host and other pages are not told.
+   */
+  switchModule = (id: string): boolean => {
+    const shown = (this.preview?.store ?? this.replica).openableScope(id);
+    if (shown == null) return false;
+    this.askedScope = id;
+    if (shown !== this.snapshot.shown) this.publishSnapshot();
+    return true;
   };
 
   archiveModule = (id: string): Promise<void> =>
@@ -752,7 +761,7 @@ export class ProjectClient extends HostClient {
       const { state, difference } = await this.bringing(this.request("preview", target));
       // A later open or close wins over this one.
       if (request !== this.previewRequest) return;
-      this.showPreview(target, this.receivedPreviewState(state), difference, this.snapshot.shownId);
+      this.showPreview(target, this.receivedPreviewState(state), difference);
     } catch (error) {
       if (request !== this.previewRequest) return;
       this.closePreview();
@@ -898,12 +907,8 @@ export class ProjectClient extends HostClient {
     };
   }
 
-  /**
-   * Show an earlier state, its modules arranged as they are now, with the
-   * product level or one of its modules looked at: the one asked for, or the
-   * first module listed.
-   */
-  private showPreview(target: PreviewTarget, state: ProjectState, difference: StateDifference, shownId: string): void {
+  /** Show an earlier state, its modules arranged as they are now. */
+  private showPreview(target: PreviewTarget, state: ProjectState, difference: StateDifference): void {
     const store = createProjectStore(state, getSnapshot(this.replica).arrangement, { inPreview: true });
     addMiddleware(
       store,
@@ -914,7 +919,7 @@ export class ProjectClient extends HostClient {
       false,
     );
     const kept = this.preview;
-    this.preview = { target, difference, store, shown: store.shownScope(shownId) };
+    this.preview = { target, difference, store };
     if (kept?.target !== target || kept.difference !== difference) this.shownPreview = { target, difference };
     this.publishSnapshot();
   }
@@ -922,10 +927,7 @@ export class ProjectClient extends HostClient {
   /** Work out what the client shows, an earlier state in place of the project now while one is previewed, and tell every listener. */
   private publishSnapshot(): void {
     const { preview } = this;
-    this.snapshot =
-      preview != null && this.view.status === "ready"
-        ? { ...this.view, store: preview.store, shown: preview.shown, shownId: preview.store.idOf(preview.shown) }
-        : snapshotFrom(this.view, this.replica);
+    this.snapshot = snapshotFrom(this.view, preview != null && this.view.status === "ready" ? preview.store : this.replica, this.askedScope);
     this.notify();
   }
 
@@ -974,7 +976,10 @@ export class ProjectClient extends HostClient {
     }
     // An event holds copies; a part left as it was stays the one held, so what reads it sees no change.
     const previousHistory = this.view.status === "ready" ? this.view.history : null;
+    const previousProject = this.view.activeProject?.id ?? null;
     this.view = this.shownView(sharedWith(this.view, event.session));
+    // What the page looked at in another project names nothing in this one.
+    if ((this.view.activeProject?.id ?? null) !== previousProject) this.askedScope = null;
     if (this.linked.projectId != null && this.view.activeProject?.id === this.linked.projectId) this.linkedName = this.view.activeProject.name;
     const preview = this.preview;
     if (this.view.status !== "ready") {
@@ -988,7 +993,7 @@ export class ProjectClient extends HostClient {
       // The project now moved, or the restore points changed: what the preview marks is read again, and a state no longer kept ends it.
       this.bringing(this.request("preview", preview.target)).then(
         ({ state, difference }) => {
-          if (this.preview?.target === preview.target) this.showPreview(preview.target, this.receivedPreviewState(state), difference, this.preview.store.idOf(this.preview.shown));
+          if (this.preview?.target === preview.target) this.showPreview(preview.target, this.receivedPreviewState(state), difference);
         },
         () => {
           if (this.preview?.target === preview.target) this.closePreview();
@@ -1006,5 +1011,7 @@ export class ProjectClient extends HostClient {
         if (update.patches.length > 0) applyPatch(replica, update.patches);
       });
     });
+    // What the page looked at can no longer show, as when undo took its module away: it shows the first listed module, in the same render.
+    if (this.preview == null && this.snapshot.store === replica && replica.openableScope(this.snapshot.shownId) !== this.snapshot.shown) this.publishSnapshot();
   }
 }
