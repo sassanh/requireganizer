@@ -1,6 +1,6 @@
 export { linkInProcess } from "./inProcess";
 export { parseClientMessage } from "./messages";
-export { FrameJoiner, framesOf, PIECE_LENGTH } from "./pieces";
+export { FrameJoiner, framesOf, framesOfParts, jsonStringParts, PIECE_LENGTH } from "./pieces";
 export { addressOf, resolveAddress } from "./nodeAddress";
 export * from "./protocol";
 export { serveHostLink, type LinkTransport, type ServedHostLink } from "./servedLink";

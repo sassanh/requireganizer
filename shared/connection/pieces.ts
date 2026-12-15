@@ -37,6 +37,47 @@ export function framesOf(wire: string, pieceLength: number = PIECE_LENGTH): stri
   return frames;
 }
 
+/**
+ * The frames of a message given as parts of its text, in order, so a long
+ * message is never held whole as one string: each frame is made as the parts
+ * come, the same frames `framesOf` makes of the parts joined.
+ */
+export function* framesOfParts(parts: Iterable<string>, pieceLength: number = PIECE_LENGTH): Generator<string> {
+  if (pieceLength < 2) throw new RangeError("A piece takes at least two code units.");
+  let rest = "";
+  let split = false;
+  for (const part of parts) {
+    rest += part;
+    while (rest.length > pieceLength) {
+      let end = pieceLength;
+      // As in `framesOf`, a character outside the basic plane stays in one piece.
+      if (isHighSurrogate(rest.charCodeAt(end - 1))) end -= 1;
+      yield MORE + rest.slice(0, end);
+      rest = rest.slice(end);
+      split = true;
+    }
+  }
+  yield split ? LAST + rest : rest;
+}
+
+/**
+ * The text of a long string as a JSON string literal, quotes and all, in
+ * parts, so the escaped copy of the string is never held whole beside it.
+ * Each part escapes a stretch of `stretch` code units, never ending in half
+ * a character, so the parts joined are `JSON.stringify(value)`.
+ */
+export function* jsonStringParts(value: string, stretch: number = PIECE_LENGTH): Generator<string> {
+  yield '"';
+  let start = 0;
+  while (start < value.length) {
+    let end = Math.min(start + stretch, value.length);
+    if (end < value.length && isHighSurrogate(value.charCodeAt(end - 1))) end -= 1;
+    yield JSON.stringify(value.slice(start, end)).slice(1, -1);
+    start = end;
+  }
+  yield '"';
+}
+
 /** Puts the frames of one side's messages back together, in the order they came. */
 export class FrameJoiner {
   private pieces: string[] = [];

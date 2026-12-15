@@ -1,6 +1,6 @@
 import { parseClientMessage } from "./messages";
-import { FrameJoiner, framesOf } from "./pieces";
-import type { HostEndpoint, HostLink } from "./protocol";
+import { FrameJoiner, framesOfParts, jsonStringParts, PIECE_LENGTH } from "./pieces";
+import type { HostEndpoint, HostLink, HostMessage } from "./protocol";
 
 /** The part of a socket a served host link uses, which a server's WebSocket and a Durable Object's both provide. */
 export interface LinkTransport {
@@ -16,6 +16,25 @@ export interface ServedHostLink {
   close(): void;
 }
 
+/**
+ * The text of a host message, in parts. An answer whose value is a long
+ * string, such as a whole project's export, goes with that string escaped a
+ * stretch at a time, rather than as one string holding an escaped copy of it
+ * beside the string itself, which a Durable Object has no memory for.
+ */
+function* messageParts(message: HostMessage): Generator<string> {
+  if (message.type !== "response" || !message.ok || typeof message.value !== "string" || message.value.length <= PIECE_LENGTH) {
+    yield JSON.stringify(message);
+    return;
+  }
+  // The answer with a stand-in for its value, which no other part of it can hold, split where the value goes.
+  const standIn = `\u0000${crypto.randomUUID()}`;
+  const [before, after] = JSON.stringify({ ...message, value: standIn }).split(JSON.stringify(standIn));
+  yield before!;
+  yield* jsonStringParts(message.value);
+  yield after!;
+}
+
 /** The close code for a message that is not a request. */
 const UNREADABLE_MESSAGE = 1007;
 
@@ -28,7 +47,7 @@ const UNREADABLE_MESSAGE = 1007;
  */
 export function serveHostLink(transport: LinkTransport, host: HostEndpoint): ServedHostLink {
   const link: HostLink = host.connect((message) => {
-    for (const frame of framesOf(JSON.stringify(message))) transport.send(frame);
+    for (const frame of framesOfParts(messageParts(message))) transport.send(frame);
   });
   const joiner = new FrameJoiner();
   return {

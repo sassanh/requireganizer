@@ -5,10 +5,12 @@ import {
   connectWebSocket,
   FrameJoiner,
   framesOf,
+  framesOfParts,
   type ClientMessage,
   type HostEndpoint,
   type HostMessage,
   type LinkClosed,
+  jsonStringParts,
   type LinkSocket,
   PIECE_LENGTH,
   serveHostLink,
@@ -123,5 +125,36 @@ describe("a link's long messages go in pieces", () => {
     }
     assert.equal(ended.length, 1);
     assert.equal(ended[0].retry, false);
+  });
+});
+
+describe("a long answer goes out without an escaped copy of it", () => {
+  it("makes the frames framesOf makes of the parts joined", () => {
+    const parts = [longText(1000), longText(PIECE_LENGTH * 2), "", "x", longText(PIECE_LENGTH)];
+    assert.deepEqual([...framesOfParts(parts)], framesOf(parts.join("")));
+    assert.deepEqual([...framesOfParts(["{}"])], ["{}"]);
+  });
+
+  it("escapes a string in stretches to what JSON.stringify gives", () => {
+    const value = `${longText(PIECE_LENGTH + 5)}"\\\n\u0000 ${longText(PIECE_LENGTH)}`;
+    assert.equal([...jsonStringParts(value, 1000)].join(""), JSON.stringify(value));
+    assert.equal([...jsonStringParts("")].join(""), '""');
+  });
+
+  it("carries an answer with quotes, line breaks and characters outside the basic plane to the page as it was", () => {
+    const value = `{\n  "a": "${longText(PIECE_LENGTH * 2)}\\"\n}\n`;
+    let sendToPage: (message: HostMessage) => void = () => undefined;
+    const host = {
+      connect(send: (message: HostMessage) => void) {
+        sendToPage = send;
+        return { receive: () => undefined, close: () => undefined };
+      },
+    } as unknown as HostEndpoint;
+    const toPage: string[] = [];
+    serveHostLink({ send: (data) => toPage.push(data), close: () => undefined }, host);
+    sendToPage({ type: "response", id: 7, ok: true, value });
+    const joiner = new FrameJoiner();
+    const wire = toPage.map((frame) => joiner.receive(frame)).at(-1);
+    assert.deepEqual(JSON.parse(wire!), { type: "response", id: 7, ok: true, value });
   });
 });
