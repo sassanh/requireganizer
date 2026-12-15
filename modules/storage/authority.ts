@@ -20,6 +20,10 @@ export interface ProjectAuthority {
    * `takeOver`, which asks that session to give it up and takes it.
    */
   claim(projectId: string, options: { takeOver: boolean }): Promise<AuthorityClaim | null>;
+  /** Tell every other session that the project was deleted, such as one that gave it up for the deletion. */
+  announceDeleted?(projectId: string): void;
+  /** Call `listener` with each project another session deleted. Returns a function that stops listening. */
+  watchDeleted?(listener: (projectId: string) => void): () => void;
 }
 
 /** How long a session asked to give a project up has before it is taken anyway, such as one in a frozen tab. */
@@ -29,6 +33,11 @@ const CHANNEL_NAME = "requireganizer-authority";
 
 interface TakeOverMessage {
   type: "take-over";
+  projectId: string;
+}
+
+interface DeletedMessage {
+  type: "deleted";
   projectId: string;
 }
 
@@ -123,5 +132,19 @@ export const webProjectAuthority: ProjectAuthority = {
       asking.postMessage({ type: "take-over", projectId } satisfies TakeOverMessage);
       asking.close();
     });
+  },
+  announceDeleted: (projectId) => {
+    if (typeof BroadcastChannel === "undefined") return;
+    const telling = new BroadcastChannel(CHANNEL_NAME);
+    telling.postMessage({ type: "deleted", projectId } satisfies DeletedMessage);
+    telling.close();
+  },
+  watchDeleted: (listener) => {
+    if (typeof BroadcastChannel === "undefined") return () => {};
+    const channel = new BroadcastChannel(CHANNEL_NAME);
+    channel.onmessage = (event: MessageEvent<TakeOverMessage | DeletedMessage>) => {
+      if (event.data?.type === "deleted" && typeof event.data.projectId === "string") listener(event.data.projectId);
+    };
+    return () => channel.close();
   },
 };

@@ -439,6 +439,25 @@ export class FilePersistenceAdapter implements PersistenceAdapter {
         this.store(write, contents);
       }),
     write: (write) => this.queued(async () => this.store(write, await this.contentsOf(write))),
+    rename: (projectId, name) =>
+      this.queued(async () => {
+        const stored = this.readProjectFile();
+        if (stored == null || stored.identity.id !== projectId) {
+          throw new ProjectStorageError(`${PROJECT_SAVE_ERROR_MESSAGE} ${this.traits.name} does not hold that project.`);
+        }
+        const identity = { id: projectId, name };
+        const contents = await serializeCanonicalInSlices({ ...stored.document, ...identity });
+        try {
+          writeAtomically(this.projectFile, contents);
+          // Known as written, so the new name reads as no outside change.
+          this.lastRead = { source: contents, file: { ...stored, identity }, fingerprint: fingerprintOf(this.projectFile)! };
+          writeAtomically(this.identityPath(), serializeCompact(identity));
+        } catch (error) {
+          throw new ProjectStorageError(PROJECT_SAVE_ERROR_MESSAGE, error);
+        } finally {
+          this.checkOutsideChange();
+        }
+      }),
     delete: () =>
       this.queued(() => {
         if (this.storedProject().kind !== "missing") {

@@ -1,35 +1,10 @@
 import { accessIdentityOf, type AccessApplication } from "cloudflare/accessIdentity";
-import { MCP_PATH } from "cloudflare/mcpPath";
-import { LINK_PATH } from "connection";
+import type { Env } from "cloudflare/env";
+import { ACCOUNT_HEADER, indexOf, PROJECT_HEADER, projectObjectOf } from "cloudflare/internal";
+import { projectOfMcpPath } from "cloudflare/mcpPath";
+import { LINK_PATH, LINK_PROJECT_PARAMETER } from "connection";
 
-/**
- * The bindings the deployment gives the Worker. The Workers types describe
- * these objects as their own runtime describes them, with `Request` and
- * `Response` of their own, which cannot be mixed with the ones the interface is
- * written in; the Worker names the parts it calls.
- */
-export interface Env {
-  /** The Durable Objects, one of which keeps each signed-in spec owner's project. */
-  PROJECT: {
-    idFromName(name: string): unknown;
-    get(id: unknown): { fetch(request: Request): Promise<Response> };
-  };
-  /** The interface's files, from the server build. */
-  ASSETS: { fetch(request: Request): Promise<Response> };
-  /**
-   * The Access team's domain, such as `myteam.cloudflareaccess.com`, whose
-   * keys sign the identity Access puts on each request.
-   */
-  ACCESS_TEAM_DOMAIN?: string;
-  /** The audience tag of the Access application in front of the Worker: an identity for any other application is refused. */
-  ACCESS_AUD?: string;
-  /**
-   * Who the local development server is signed in as, since it stands outside
-   * the hosting layer. A deployment leaves it unset and is opened only through
-   * that layer's sign-in.
-   */
-  DEV_IDENTITY?: string;
-}
+export type { Env } from "cloudflare/env";
 
 /** The signed identity the hosting layer puts on every request it authenticated. */
 const IDENTITY_HEADER = "Cf-Access-Jwt-Assertion";
@@ -59,11 +34,23 @@ async function signedInIdentity(request: Request, env: Env): Promise<string | nu
   return accessIdentityOf(assertion, application);
 }
 
-/** The object that keeps one spec owner's project: the same for every page they open. */
-async function objectNameOf(identity: string): Promise<string> {
+/** The account of one spec owner, which names their index and their projects' objects: the same for every page they open. */
+async function accountOf(identity: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(identity));
-  const hex = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
-  return `spec:${hex}`;
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * The request as an object takes it: naming the account, and the project for
+ * a project's object, in headers only the Worker sets, over any the request
+ * came with.
+ */
+function forwarded(request: Request, account: string, projectId: string | null): Request {
+  const headers = new Headers(request.headers);
+  headers.set(ACCOUNT_HEADER, account);
+  if (projectId == null) headers.delete(PROJECT_HEADER);
+  else headers.set(PROJECT_HEADER, projectId);
+  return new Request(request, { headers });
 }
 
 /**
@@ -104,12 +91,16 @@ const hostedProject = {
     const url = new URL(request.url);
     const identity = (await signedInIdentity(request, env)) ?? developmentIdentity(env);
     if (identity == null) return unauthorized();
-    if (url.pathname === LINK_PATH || url.pathname === MCP_PATH) {
-      // Another site's page never reaches the project, even carrying the sign-in.
+    const mcpProject = projectOfMcpPath(url.pathname);
+    if (url.pathname === LINK_PATH || mcpProject != null) {
+      // Another site's page never reaches a project, even carrying the sign-in.
       const origin = request.headers.get("origin");
       if (origin != null && origin !== url.origin) return refusedRequest();
-      const project = env.PROJECT.get(env.PROJECT.idFromName(await objectNameOf(identity)));
-      return project.fetch(request);
+      const account = await accountOf(identity);
+      // The projects overview links to the account's index; a project's page and its MCP address, to that project's object.
+      const projectId = mcpProject ?? url.searchParams.get(LINK_PROJECT_PARAMETER);
+      if (projectId == null || projectId === "") return indexOf(env, account).fetch(forwarded(request, account, null));
+      return projectObjectOf(env, account, projectId).fetch(forwarded(request, account, projectId));
     }
     return env.ASSETS.fetch(request);
   },
@@ -117,5 +108,6 @@ const hostedProject = {
 
 export default hostedProject;
 
-// The project's authority, which the deployment binds as PROJECT.
+// Each project's authority, which the deployment binds as PROJECT, and each account's index of them, bound as INDEX.
 export { ProjectDurableObject } from "cloudflare/projectDurableObject";
+export { ProjectIndexDurableObject } from "cloudflare/projectIndexDurableObject";

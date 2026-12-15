@@ -14,12 +14,17 @@
         // Every request goes through the Worker first, so no file is served without a signed-in identity.
         "run_worker_first": true
     },
-    // One project for each signed-in spec owner, each in an object with its own SQLite storage.
+    // Each project of each signed-in spec owner in an object with its own SQLite storage,
+    // and each spec owner's list of projects, agent templates and providers' keys in an index of their own.
     "durable_objects": {
         "bindings": [
             {
                 "name": "PROJECT",
                 "class_name": "ProjectDurableObject"
+            },
+            {
+                "name": "INDEX",
+                "class_name": "ProjectIndexDurableObject"
             }
         ]
     },
@@ -28,6 +33,12 @@
             "tag": "v1",
             "new_sqlite_classes": [
                 "ProjectDurableObject"
+            ]
+        },
+        {
+            "tag": "v2",
+            "new_sqlite_classes": [
+                "ProjectIndexDurableObject"
             ]
         }
     ]

@@ -18,6 +18,7 @@ import {
   type HostMessage,
   PERSISTENCE_METHODS,
   type PersistenceCall,
+  type ProjectLinks,
   type RequestMessage,
   resolveAddress,
   type ResponseMessage,
@@ -42,8 +43,8 @@ function wireError(error: unknown): WireError {
     : { name: "Error", message: String(error) };
 }
 
-function hostInfo(storage: StorageTraits): HostInfo {
-  return { storage };
+function hostInfo(storage: StorageTraits, projectLinks: ProjectLinks | null): HostInfo {
+  return projectLinks == null ? { storage } : { storage, projectLinks };
 }
 
 /**
@@ -120,9 +121,18 @@ export class ProjectHost implements HostEndpoint {
   /** The threads assigned to agents and the work agents do on the spec. */
   readonly delegation: DelegationHost;
 
-  constructor(session: ProjectSession, templates: TemplatesSource, sessions: SessionsSource) {
+  /** How this host's projects are reached, for a host that serves each at a link of its own; null for one that serves them all. */
+  private readonly projectLinks: ProjectLinks | null;
+
+  constructor(
+    session: ProjectSession,
+    templates: TemplatesSource,
+    sessions: SessionsSource,
+    options: { projectLinks?: ProjectLinks } = {},
+  ) {
     this.session = session;
-    this.sentHostInfo = hostInfo(session.persistence.traits);
+    this.projectLinks = options.projectLinks ?? null;
+    this.sentHostInfo = hostInfo(session.persistence.traits, this.projectLinks);
     const agentsSession = {
       openProjectId: () => {
         const snapshot = session.getSnapshot();
@@ -161,8 +171,9 @@ export class ProjectHost implements HostEndpoint {
       renameModule: (id, name) => moduleChange(() => session.renameModule(id, name)),
       moveModule: (id, place) => moduleChange(() => session.moveModule(id, place)),
       renameProject: (name) => session.renameProject(name),
+      renameListedProject: (projectId, name) => session.renameListedProject(projectId, name),
       createProject: (name) => session.createProject(name),
-      importNewProject: (text, fileName) => session.importNewProject(text, fileName),
+      importNewProject: (text, fileName, name) => session.importNewProject(text, fileName, name),
       takeOverProject: () => session.takeOverProject(),
       importProjectFile: async (text, fileName, confirmed) => {
         await replacing({ kind: "import", text, fileName }, confirmed);
@@ -210,7 +221,7 @@ export class ProjectHost implements HostEndpoint {
       unpinRestorePoint: (restorePointId) => session.unpinRestorePoint(restorePointId),
       deleteRestorePoint: (restorePointId) => session.deleteRestorePoint(restorePointId),
       reportTimeZone: (timeZone) => session.reportTimeZone(timeZone),
-      deleteProject: (projectId) => session.deleteProject(projectId),
+      deleteProject: (projectId, options) => session.deleteProject(projectId, options),
       runStoreAction: (call) => {
         const { name } = call;
         if (!isPageAction(name)) throw new Error(`${name} is not an action the page takes.`);
@@ -249,7 +260,7 @@ export class ProjectHost implements HostEndpoint {
    */
   private startObserving(): void {
     const initial = this.session.getSnapshot();
-    this.sentHostInfo = hostInfo(this.session.persistence.traits);
+    this.sentHostInfo = hostInfo(this.session.persistence.traits, this.projectLinks);
     this.observe(initial.store);
     // The modules learn which project is open now, which may have opened before anyone was connected.
     this.agents.sessionChanged();

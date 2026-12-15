@@ -338,6 +338,15 @@ export class SqlPersistenceAdapter implements PersistenceAdapter {
     },
     create: async (write) => this.store(write, true),
     write: async (write) => this.store(write, false),
+    rename: async (projectId, name) => {
+      const project = this.readProject();
+      if (project == null || project.id !== projectId) throw new ProjectStorageError(`${this.traits.name} holds no such project.`);
+      try {
+        this.storage.sql.exec("UPDATE project SET name = ? WHERE id = ?", name, projectId);
+      } catch (error) {
+        throw new ProjectStorageError(PROJECT_SAVE_ERROR_MESSAGE, error);
+      }
+    },
     delete: async () => {
       try {
         this.storage.transactionSync(() => {

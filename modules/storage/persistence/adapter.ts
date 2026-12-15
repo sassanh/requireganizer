@@ -1,4 +1,4 @@
-import type { ProjectIdentity, ProjectMeta } from "lib/projectStorage";
+import type { DeleteOptions, ProjectIdentity, ProjectMeta } from "lib/projectStorage";
 import type { Address, BesideProjectKey, OutsideChange, ProjectRecord, ProjectState } from "storage";
 
 
@@ -63,12 +63,21 @@ export interface ProjectPersistence {
   write(write: ProjectWrite): Promise<void>;
 
   /**
+   * Give a stored project another name, writing nothing else of it. Rejects
+   * with `ProjectStorageError` when it holds no such project or cannot keep
+   * the name.
+   */
+  rename(projectId: string, name: string): Promise<void>;
+
+  /**
    * Remove everything stored for the project: itself, its record and its
    * pieces. A storage whose project is a file a person keeps, such as one in
    * a repository, never removes that file: it rejects while the file is
    * there, and once the file is gone it removes the record and pieces.
+   * `options` are for a storage that keeps each project where another
+   * session serves it: it passes them to that session.
    */
-  delete(projectId: string): Promise<void>;
+  delete(projectId: string, options?: DeleteOptions): Promise<void>;
 }
 
 /**

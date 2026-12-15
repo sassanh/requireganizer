@@ -42,14 +42,14 @@ The quality workflow builds the docs through `pnpm run check`, but it does not p
 
 `pnpm run cf:build` builds the server build of the interface into `dist/cf-assets/` and the Worker with its Durable Object into `dist/cf-worker.mjs`, which `wrangler.jsonc` deploys. Authentication is the Cloudflare Access application on the Worker's custom domain: Access puts the signed-in identity on every request it admits, as a token it signs, and the Worker checks that token and serves nothing to a request without one it accepts. The application signs no one in itself.
 
-Each signed-in spec owner gets a project of their own, kept in a Durable Object of their own: its identity, its record and a row for each content-addressed piece. Opening the address again as the same person returns to the same project.
+Each signed-in spec owner gets an index of their own, a Durable Object that lists their projects and keeps the agent templates and providers' keys every project of theirs shares. Each project is kept in a Durable Object of its own: its identity, its record, a row for each content-addressed piece, and the coding agents' sessions on it. The projects overview links to the index, which creates, renames and deletes each project through the project's own object; a project's page links to that object. Opening the address again as the same person returns to the same projects.
 
-The same host serves the project to a coding agent over MCP at `https://<host>/mcp`, using the Streamable HTTP transport. A tool call reaches the same project the page shows, and the page hears of the change through its own link. The endpoint sits behind the same Access application as the page, so it serves the same spec owner's project: give the connector the endpoint's full URL, such as `https://requireganizer.sassanh.com/mcp`, and let it sign in through Access.
+The same host serves each project to a coding agent over MCP at `https://<host>/mcp/<project id>`, using the Streamable HTTP transport; **Copy MCP address** on the project's card in the projects overview copies it. A tool call reaches the same project the page shows, and the page hears of the change through its own link. The endpoint sits behind the same Access application as the page, so it serves only the signed-in spec owner's projects, and an id they hold no project by is answered 404: give the connector the endpoint's full URL, such as `https://requireganizer.sassanh.com/mcp/<project id>`, and let it sign in through Access.
 
 Points that decide whether it opens:
 
 - The Worker answers on its custom domain, `requireganizer.sassanh.com`, attached to it in the Cloudflare dashboard, with `workers_dev` off in `wrangler.jsonc` so no other address reaches it.
-- The Access application covers the whole hostname, `/connect` and `/mcp` included.
+- The Access application covers the whole hostname, `/connect` and `/mcp/` included.
 - Only the emails the Access policy admits reach the deployment, and each of them starts with an empty project.
 
 The Worker checks the token Access puts on a request in `Cf-Access-Jwt-Assertion`: its signature against the team's public keys, which it reads from `https://<team>.cloudflareaccess.com/cdn-cgi/access/certs`, its issuer, its audience and its expiry. So a request that reaches the Worker some other way opens no project, even carrying a token Access gave for another application. The Worker needs two values for that, both shown in the Cloudflare dashboard:

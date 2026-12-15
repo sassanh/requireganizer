@@ -31,7 +31,7 @@ import {
 import { type AssignTarget, ConfirmationNeededError, DelegationClient, type DelegationHostApi, type DelegationRequest, storeActionName } from "delegation";
 import type { FocusPlace, ListedRestorePoint, ListedSteps, PreviewTarget, StateDifference, StepListTarget } from "history";
 import { UserFacingError } from "lib/errors";
-import type { ProjectIdentity } from "lib/projectStorage";
+import { type DeleteOptions, type ProjectIdentity, ProjectOpenError } from "lib/projectStorage";
 import { blankProjectState, createProjectStore, type ProjectStore } from "modules";
 import type { ProjectSessionSnapshot } from "project-session";
 import { type ExportOptions, type ModuleContent, moduleContentOf, type ModuleState, type ProjectState, sharedWith } from "storage";
@@ -57,6 +57,7 @@ const MAX_RECONNECT_DELAY_MS = 8000;
 function errorFromWire(error: WireError): Error {
   if (error.confirmation != null) return new ConfirmationNeededError(error.confirmation.threads, error.confirmation.notes);
   if (error.name === "UserFacingError") return new UserFacingError(error.message);
+  if (error.name === "ProjectOpenError") return new ProjectOpenError(error.message);
   const rebuilt = new Error(error.message);
   rebuilt.name = error.name;
   return rebuilt;
@@ -277,7 +278,32 @@ export class HostClient {
     this.pending.clear();
   }
 
+  /**
+   * Connect again at once, to the link `connect` now gives, as a page that
+   * goes from one project's link to another's does. Requests sent and not
+   * yet answered fail as they would with a lost connection; those made from
+   * now on wait for the new link.
+   */
+  protected relink(): void {
+    if (!this.opened) return;
+    this.clearReconnect();
+    this.detach(new ConnectionLostError("The page moved to another project's connection before this was answered."));
+    this.reconnectDelay = FIRST_RECONNECT_DELAY_MS;
+    this.setConnectionStatus({ state: "connecting" });
+    this.attach();
+  }
+
+  /**
+   * Called when the link named a project its host does not hold; true when
+   * this client connected elsewhere instead. One that connects to one host
+   * only has nowhere else to go.
+   */
+  protected linkMissing(): boolean {
+    return false;
+  }
+
   private linkClosed(reason: LinkClosed): void {
+    if (reason.missing === true && this.linkMissing()) return;
     if (!reason.retry) {
       this.setConnectionStatus({ state: "failed", message: reason.message });
       const failure = new UserFacingError(reason.message);
@@ -436,8 +462,31 @@ export class ProjectClient extends HostClient {
   private snapshot: ProjectSessionSnapshot;
   private applyingLocally = false;
 
-  constructor(connect: () => ClientConnection, options: { timeZone?: string } = {}) {
-    super(connect, options);
+  /**
+   * The project whose link this client connects to, for a host that serves
+   * each project at a link of its own; null for the project list's link.
+   */
+  private readonly linked: { projectId: string | null };
+  /** Going back to the project list, while the host has not answered yet: the list's link waits for it. */
+  private leaving: Promise<unknown> | null = null;
+  /** The name of the project at the link this client connects to, as the host last showed it. */
+  private linkedName: string | null = null;
+  /** The project whose link the host stopped serving, as it was deleted: shown as one that could not be opened until another is opened or the list is shown. */
+  private removed: ProjectIdentity | null = null;
+
+  /**
+   * `connect` makes a link to the host, to the link of the project it is
+   * given, or the project list's for null; a host that serves all its
+   * projects at one link reads nothing of it. `linkedProject` is the project
+   * the page opens on, such as the one its address names.
+   */
+  constructor(
+    connect: (projectId: string | null) => ClientConnection,
+    options: { timeZone?: string; linkedProject?: string | null } = {},
+  ) {
+    const linked = { projectId: options.linkedProject ?? null };
+    super(() => connect(linked.projectId), options);
+    this.linked = linked;
     this.cascades = new CascadesClient(
       ((name: keyof CascadesHostApi, ...args: unknown[]) => this.request(name, ...(args as never))) as CascadesRequest,
       () => this.notify(),
@@ -459,13 +508,81 @@ export class ProjectClient extends HostClient {
   /** What the page shows: the host's session and the replica, with the preview in place of the project while one is open. */
   getSnapshot = (): ProjectSessionSnapshot => this.snapshot;
 
+  /** On a host that serves each project at a link of its own, the project is opened at its link. */
   selectProject = (
     id: string,
     name: string,
     options?: { overviewSeed?: string },
-  ): Promise<void> => this.request("selectProject", id, name, options);
+  ): Promise<void> => {
+    this.forgetRemoved();
+    this.linkTo(id);
+    return this.request("selectProject", id, name, options);
+  };
 
-  backToProjects = (): Promise<void> => this.request("backToProjects");
+  /** On a host that serves each project at a link of its own, the page then moves to the project list's link. */
+  backToProjects = (): Promise<void> => {
+    this.forgetRemoved();
+    const answer = this.request("backToProjects");
+    if (this.hostInfo.projectLinks != null) {
+      const leaving = answer.catch(() => undefined);
+      this.leaving = leaving;
+      void leaving.then(() => {
+        if (this.leaving !== leaving) return;
+        this.leaving = null;
+        this.linkTo(null);
+      });
+    }
+    return answer;
+  };
+
+  /**
+   * Make the project list the one this client reaches, before it is read:
+   * on a host that serves each project at a link of its own, the list is at
+   * the link that names none, which the page moves to once going back to
+   * the list, when it is under way, is answered.
+   */
+  showProjects = async (): Promise<void> => {
+    if (this.leaving != null) await this.leaving;
+    this.forgetRemoved();
+    this.linkTo(null);
+  };
+
+  /** Connect to a project's link, or to the project list's for null, when the host serves each at a link of its own and this client is elsewhere. */
+  private linkTo(projectId: string | null): void {
+    if (this.hostInfo.projectLinks == null || this.linked.projectId === projectId) return;
+    this.linked.projectId = projectId;
+    this.linkedName = null;
+    this.relink();
+  }
+
+  /** A project's link the host no longer serves leaves the page at the project list's link, which tells it the project is gone. */
+  protected override linkMissing(): boolean {
+    const projectId = this.linked.projectId;
+    if (projectId == null) return false;
+    this.removed = { id: projectId, name: this.linkedName ?? "This project" };
+    this.linked.projectId = null;
+    this.linkedName = null;
+    this.relink();
+    this.view = this.shownView(this.view);
+    this.publishSnapshot();
+    return true;
+  }
+
+  /** Stop showing the deleted project, showing what the host shows: no project open. */
+  private forgetRemoved(): void {
+    if (this.removed == null) return;
+    this.removed = null;
+    if (this.view.status !== "failed") return;
+    this.view = { ...this.view, status: "idle", activeProject: null, persistenceError: null, outsideChange: null };
+    this.publishSnapshot();
+  }
+
+  /** The session as the page shows it: with no project open after its link went missing, the deleted project, as one that could not be opened. */
+  private shownView(view: SessionView): SessionView {
+    const removed = this.removed;
+    if (removed == null || view.status !== "idle") return view;
+    return { ...view, status: "failed", activeProject: removed, persistenceError: "It was deleted.", outsideChange: null };
+  }
 
   clearPersistenceError = (): Promise<void> =>
     this.request("clearPersistenceError");
@@ -502,10 +619,13 @@ export class ProjectClient extends HostClient {
   renameProject = (name: string): Promise<void> =>
     this.request("renameProject", name);
 
+  renameListedProject = (projectId: string, name: string): Promise<void> =>
+    this.request("renameListedProject", projectId, name);
+
   createProject = (name: string): Promise<ProjectIdentity> => this.request("createProject", name);
 
-  importNewProject = (text: string, fileName: string): Promise<ProjectIdentity> =>
-    this.request("importNewProject", text, fileName);
+  importNewProject = (text: string, fileName: string, name?: string): Promise<ProjectIdentity> =>
+    this.request("importNewProject", text, fileName, name);
 
   takeOverProject = (): Promise<void> => this.request("takeOverProject");
 
@@ -636,7 +756,7 @@ export class ProjectClient extends HostClient {
 
   deleteRestorePoint = (restorePointId: string): Promise<void> => this.request("deleteRestorePoint", restorePointId);
 
-  deleteProject = (projectId: string): Promise<void> => this.request("deleteProject", projectId);
+  deleteProject = (projectId: string, options?: DeleteOptions): Promise<void> => this.request("deleteProject", projectId, options);
 
   /**
    * Send a request to the host. One that repeats the last request made while
@@ -823,7 +943,8 @@ export class ProjectClient extends HostClient {
     }
     // An event holds copies; a part left as it was stays the one held, so what reads it sees no change.
     const previousHistory = this.view.status === "ready" ? this.view.history : null;
-    this.view = sharedWith(this.view, event.session);
+    this.view = this.shownView(sharedWith(this.view, event.session));
+    if (this.linked.projectId != null && this.view.activeProject?.id === this.linked.projectId) this.linkedName = this.view.activeProject.name;
     const preview = this.preview;
     if (this.view.status !== "ready") {
       // A preview is of the open project's history, so it ends when no project is open.

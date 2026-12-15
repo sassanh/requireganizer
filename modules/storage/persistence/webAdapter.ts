@@ -151,6 +151,24 @@ export class WebPersistenceAdapter implements PersistenceAdapter {
       this.store(write, false).catch((error: unknown) => {
         throw new ProjectStorageError(PROJECT_SAVE_ERROR_MESSAGE, error);
       }),
+    rename: async (projectId, name) => {
+      try {
+        await this.transact([PROJECTS], "readwrite", (transaction) => {
+          const projects = transaction.objectStore(PROJECTS);
+          const lookup = projects.get(projectId);
+          lookup.onsuccess = () => {
+            const existing = lookup.result as ProjectRecord | undefined;
+            if (existing == null) {
+              transaction.abort();
+              return;
+            }
+            projects.put({ ...existing, name });
+          };
+        });
+      } catch (error) {
+        throw new ProjectStorageError(PROJECT_SAVE_ERROR_MESSAGE, error);
+      }
+    },
     delete: async (projectId) => {
       try {
         await this.transact(ALL_STORES, "readwrite", (transaction) => {

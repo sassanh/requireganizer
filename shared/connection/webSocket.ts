@@ -6,6 +6,7 @@ import {
   type HostMessage,
   LINK_CLOSE_CODES,
   LINK_PATH,
+  LINK_PROJECT_PARAMETER,
   type LinkClosed,
   PROTOCOL_VERSION,
 } from "./protocol";
@@ -23,6 +24,12 @@ export function linkClosedFor(code: number): LinkClosed {
         retry: false,
         message: "The project server was updated. Reload this page.",
       };
+    case LINK_CLOSE_CODES.missing:
+      return {
+        retry: false,
+        missing: true,
+        message: "This project no longer exists.",
+      };
     case LINK_CLOSE_CODES.refused:
       return {
         retry: false,
@@ -33,11 +40,16 @@ export function linkClosedFor(code: number): LinkClosed {
   }
 }
 
-/** The address of the link a server serves alongside the page at `pageUrl`. */
-export function linkUrlFor(pageUrl: string): string {
+/**
+ * The address of the link a server serves alongside the page at `pageUrl`,
+ * naming `projectId` for a host that serves each project at a link of its own.
+ */
+export function linkUrlFor(pageUrl: string, projectId: string | null = null): string {
   const url = new URL(LINK_PATH, pageUrl);
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-  url.search = new URLSearchParams({ protocol: String(PROTOCOL_VERSION) }).toString();
+  const query = new URLSearchParams({ protocol: String(PROTOCOL_VERSION) });
+  if (projectId != null) query.set(LINK_PROJECT_PARAMETER, projectId);
+  url.search = query.toString();
   return url.toString();
 }
 

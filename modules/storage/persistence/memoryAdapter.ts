@@ -50,6 +50,11 @@ export class MemoryPersistenceAdapter implements PersistenceAdapter {
     write: async (write) => {
       this.store(write, this.stored.get(write.project.id));
     },
+    rename: async (projectId, name) => {
+      const project = this.stored.get(projectId);
+      if (project == null) throw new ProjectStorageError("The project does not exist.");
+      project.meta = { ...project.meta, name };
+    },
     delete: async (projectId) => {
       this.stored.delete(projectId);
     },

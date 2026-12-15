@@ -1,3 +1,5 @@
+import { UserFacingError } from "./errors";
+
 /** A project's identity: who it is and what the spec owner calls it. It is not part of the project's state. */
 export interface ProjectIdentity {
   id: string;
@@ -24,4 +26,28 @@ export function hasProjectName(projects: readonly ProjectIdentity[], name: strin
   return projects.some(
     (project) => project.name.localeCompare(name, undefined, { sensitivity: "base" }) === 0,
   );
+}
+
+/**
+ * The project asked to be deleted is open, here or in a session that serves
+ * it to others, such as a page or a coding agent: deleting it closes it
+ * there, which the spec owner confirms first.
+ */
+export class ProjectOpenError extends UserFacingError {
+  /** `message` says where the project is open, such as in another tab. */
+  constructor(message: string) {
+    super(message);
+    this.name = "ProjectOpenError";
+  }
+}
+
+/** Whether a request failed because the project to delete is open. */
+export function isProjectOpenError(error: unknown): boolean {
+  return error instanceof Error && error.name === "ProjectOpenError";
+}
+
+/** What deleting a project may do on the way: close it where it is open. */
+export interface DeleteOptions {
+  /** Close the project where it is open, for every page and coding agent there, then delete it. */
+  closeOpen?: boolean;
 }

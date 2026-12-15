@@ -50,11 +50,23 @@ function pageTimeZone(): string {
   return Intl.DateTimeFormat().resolvedOptions().timeZone;
 }
 
+/** The project the page's address names, which a host that serves each project at a link of its own serves at that project's link. */
+function projectOfAddress(): string | null {
+  // A page rendered ahead of time has no address; it links once it runs in a browser.
+  if (typeof window === "undefined") return null;
+  const { pathname, search } = window.location;
+  if (pathname !== "/project" && !pathname.startsWith("/project/")) return null;
+  return new URLSearchParams(search).get("id");
+}
+
 function connectProject(): ProjectConnection {
   if (PROJECT_HOST_LOCATION === "server") {
     return {
       session: null,
-      client: new ProjectClient(() => connectWebSocket(linkUrlFor(window.location.href)), { timeZone: pageTimeZone() }),
+      client: new ProjectClient((projectId) => connectWebSocket(linkUrlFor(window.location.href, projectId)), {
+        timeZone: pageTimeZone(),
+        linkedProject: projectOfAddress(),
+      }),
     };
   }
   // Every tab builds its own host; the lock makes one of them the project's writer.
@@ -159,7 +171,7 @@ export default observer(function Providers({ children }: { children: React.React
   const agents = useSyncExternalStore(client.subscribe, client.agents.getView, client.agents.getView);
   const delegation = useSyncExternalStore(client.subscribe, client.delegation.getView, client.delegation.getView);
   const cascades = useSyncExternalStore(client.subscribe, client.cascades.getView, client.cascades.getView);
-  const { storage } = useSyncExternalStore(
+  const { storage, projectLinks } = useSyncExternalStore(
     client.subscribe,
     client.getHostInfo,
     client.getHostInfo,
@@ -237,6 +249,9 @@ export default observer(function Providers({ children }: { children: React.React
     storage,
     persistence: client.persistence,
     deleteProject: client.deleteProject,
+    renameListedProject: client.renameListedProject,
+    showProjects: client.showProjects,
+    projectLinks: projectLinks ?? null,
     selectProject: client.selectProject,
     takeOverProject: client.takeOverProject,
     backToProjects: client.backToProjects,
@@ -257,7 +272,7 @@ export default observer(function Providers({ children }: { children: React.React
     importNewProject: client.importNewProject,
     importProjectFile: client.importProjectFile,
     exportProject,
-  }), [client, status, activeProject, persistenceError, outsideChange, history, preview, bringingState, storage, modules, modulesEnabled, shownId, archivedModules, exportProject]);
+  }), [client, status, activeProject, persistenceError, outsideChange, history, preview, bringingState, storage, projectLinks, modules, modulesEnabled, shownId, archivedModules, exportProject]);
 
   const agentsValue = useMemo((): AgentsPageValue => ({ client: client.agents, view: agents }), [client, agents]);
 

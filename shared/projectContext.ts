@@ -1,6 +1,7 @@
 "use client";
 import { createContext, useContext } from "react";
 
+import type { ProjectLinks } from "connection";
 import type {
   FocusPlace,
   HistoryPosition,
@@ -10,7 +11,7 @@ import type {
   StateDifference,
   StepListTarget,
 } from "history";
-import type { ProjectIdentity } from "lib/projectStorage";
+import type { DeleteOptions, ProjectIdentity } from "lib/projectStorage";
 import type { ModuleSummary } from "modules";
 import type { ShownPreview } from "project-client";
 import type { ProjectSessionStatus } from "project-session";
@@ -73,8 +74,14 @@ export interface ProjectContextValue {
   storage: StorageTraits;
   /** The host's storage, for the project list. */
   persistence: ClientPersistence;
-  /** Rejects while the project is open in another tab. */
-  deleteProject: (projectId: string) => Promise<void>;
+  /** Rejects while the project is open in another tab, and while it is open unless `closeOpen`, which closes it first. */
+  deleteProject: (projectId: string, options?: DeleteOptions) => Promise<void>;
+  /** Rename a project the list shows, open or not; rejects when the name is empty or taken. */
+  renameListedProject: (projectId: string, name: string) => Promise<void>;
+  /** Reach the project list before reading it, for a host that serves it at a link of its own. */
+  showProjects: () => Promise<void>;
+  /** How each project is reached, for a host that serves each at a link of its own, such as its MCP address; null otherwise. */
+  projectLinks: ProjectLinks | null;
   /** A starting intent drafts the overview once the project opens. */
   selectProject: (id: string, name: string, options?: { overviewSeed?: string }) => Promise<void>;
   /** Open here the project another tab holds. */
@@ -106,7 +113,7 @@ export interface ProjectContextValue {
   /** Rejects when the name is empty or taken. */
   createProject: (name: string) => Promise<ProjectIdentity>;
   /** Import a file's text as a new project; rejects with what is wrong with the file. */
-  importNewProject: (text: string, fileName: string) => Promise<ProjectIdentity>;
+  importNewProject: (text: string, fileName: string, name?: string) => Promise<ProjectIdentity>;
   /** Import a file's text in place of the open project; rejects with what is wrong with the file, changing nothing. */
   importProjectFile: (text: string, fileName: string) => Promise<void>;
   /** Save an export of the project, or of one of its restore points, as a file. */

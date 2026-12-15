@@ -1,6 +1,8 @@
 import {
   Add,
+  ContentCopy,
   Delete,
+  Edit,
   FolderOpen,
   Upload,
 } from "@mui/icons-material";
@@ -16,15 +18,16 @@ import {
   IconButton,
   Stack,
   TextField,
+  Tooltip,
   Typography,
 } from "@mui/material";
-import { observer } from "mobx-react-lite";
 import Link from "next/link";
 import { ChangeEvent, useEffect, useRef, useState } from "react";
 
 import { PersistentAlert } from "components";
+import { notify } from "components/notices";
 import { getUserFacingErrorMessage } from "lib/errors";
-import { hasProjectName, type ProjectMeta } from "lib/projectStorage";
+import { hasProjectName, isProjectOpenError, type ProjectIdentity, type ProjectMeta } from "lib/projectStorage";
 import { projectHref } from "lib/routes";
 import { useProject } from "projectContext";
 
@@ -32,15 +35,89 @@ interface ProjectSelectorProps {
   onSelect: (id: string, name: string) => void;
 }
 
+/** Why a project cannot take `name`, for the field to show; null when it can. `others` are the projects it must differ from. */
+function nameProblem(others: readonly ProjectIdentity[], name: string): string | null {
+  const trimmed = name.trim();
+  return trimmed.length > 0 && hasProjectName(others, trimmed) ? "A project with this name already exists." : null;
+}
+
+/** A dialog that asks for a project's name, shown in red while another project has it. */
+function ProjectNameDialog({
+  open,
+  title,
+  action,
+  name,
+  others,
+  onNameChange,
+  onClose,
+  onSubmit,
+}: {
+  open: boolean;
+  title: string;
+  action: string;
+  name: string;
+  /** The projects whose names this one must differ from. */
+  others: readonly ProjectIdentity[];
+  onNameChange: (name: string) => void;
+  onClose: () => void;
+  onSubmit: () => void;
+}) {
+  const problem = nameProblem(others, name);
+  const submittable = name.trim().length > 0 && problem == null;
+  return (
+    <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm">
+      <DialogTitle>{title}</DialogTitle>
+      <DialogContent>
+        <Stack sx={{ gap: 2, mt: 1 }}>
+          <TextField
+            autoFocus
+            fullWidth
+            error={problem != null}
+            helperText={problem ?? undefined}
+            label="Project name"
+            value={name}
+            onChange={(event) => onNameChange(event.target.value)}
+            onFocus={(event) => event.target.select()}
+            onKeyDown={(event) => {
+              if (event.key !== "Enter") return;
+              event.preventDefault();
+              if (submittable) onSubmit();
+            }}
+          />
+        </Stack>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose}>Cancel</Button>
+        <Button variant="contained" onClick={onSubmit} disabled={!submittable}>
+          {action}
+        </Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
+/** A file chosen to import, and the name the spec owner gives the project it holds. */
+interface PendingImport {
+  text: string;
+  fileName: string;
+  name: string;
+}
+
+/** The project the spec owner asked to delete; `openMessage` says where it is open once deleting it was refused for that, so deleting it now closes it first. */
+interface PendingDeletion {
+  project: ProjectMeta;
+  openMessage: string | null;
+}
+
 export default function ProjectSelector({ onSelect }: ProjectSelectorProps) {
-  const { persistence, storage, createProject, importNewProject, deleteProject } = useProject();
+  const { persistence, storage, projectLinks, showProjects, createProject, importNewProject, renameListedProject, deleteProject } = useProject();
   const [projects, setProjects] = useState<ProjectMeta[] | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [newName, setNewName] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [projectToDelete, setProjectToDelete] = useState<ProjectMeta | null>(
-    null,
-  );
+  const [deletion, setDeletion] = useState<PendingDeletion | null>(null);
+  const [pendingImport, setPendingImport] = useState<PendingImport | null>(null);
+  const [renaming, setRenaming] = useState<{ project: ProjectMeta; name: string } | null>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
   // Create and import await storage; a second submit meanwhile would pass
   // the duplicate-name check against the not-yet-updated list.
@@ -49,15 +126,22 @@ export default function ProjectSelector({ onSelect }: ProjectSelectorProps) {
 
   useEffect(() => {
     // Browser storage is unavailable during server rendering. Loading it after
-    // hydration keeps the initial markup deterministic.
+    // hydration keeps the initial markup deterministic. A host that serves the
+    // list at a link of its own is reached there first.
     let cancelled = false;
-    void persistence.projects.list().then((storedProjects) => {
-      if (!cancelled) setProjects(storedProjects);
-    });
+    void showProjects()
+      .then(() => persistence.projects.list())
+      .then((storedProjects) => {
+        if (!cancelled) setProjects(storedProjects);
+      })
+      .catch((listError: unknown) => {
+        console.error("Could not list the projects.", listError);
+        if (!cancelled) setProjects([]);
+      });
     return () => {
       cancelled = true;
     };
-  }, [persistence]);
+  }, [persistence, showProjects]);
 
   // A storage that holds one project has one card to open, and nothing to
   // create or import once it holds it: deleting it makes room for another.
@@ -69,14 +153,13 @@ export default function ProjectSelector({ onSelect }: ProjectSelectorProps) {
     : "Select a project to continue, or create a new one.";
 
   /** Run a creation, then open the project it made. */
-  const createThen = async (create: () => Promise<{ id: string; name: string }>, failure: string) => {
+  const createThen = async (create: () => Promise<{ id: string; name: string }>, failure: string, done: () => void) => {
     if (savingRef.current) return;
     savingRef.current = true;
     try {
       const created = await create();
       setProjects(await persistence.projects.list());
-      setDialogOpen(false);
-      setNewName("");
+      done();
       setError(null);
       onSelect(created.id, created.name);
     } catch (creationError) {
@@ -90,30 +173,80 @@ export default function ProjectSelector({ onSelect }: ProjectSelectorProps) {
   const handleCreate = async () => {
     const name = newName.trim();
     if (!name || projects == null || hasProjectName(projectList, name)) return;
-    await createThen(() => createProject(name), `The project could not be saved in ${persistence.traits.name}.`);
+    await createThen(() => createProject(name), `The project could not be saved in ${persistence.traits.name}.`, () => {
+      setDialogOpen(false);
+      setNewName("");
+    });
   };
 
-  const handleDelete = async (id: string) => {
+  const handleDelete = async ({ project, openMessage }: PendingDeletion) => {
     try {
-      await deleteProject(id);
+      await deleteProject(project.id, { closeOpen: openMessage != null });
       setProjects((current) =>
-        (current ?? []).filter((project) => project.id !== id),
+        (current ?? []).filter(({ id }) => id !== project.id),
       );
-      setProjectToDelete(null);
+      setDeletion(null);
       setError(null);
     } catch (storageError) {
+      if (openMessage == null && isProjectOpenError(storageError)) {
+        // Open somewhere: the spec owner confirms closing it there first.
+        setDeletion({ project, openMessage: storageError instanceof Error ? storageError.message : `${project.name} is open.` });
+        return;
+      }
       console.error("Could not delete project.", storageError);
+      setDeletion(null);
       setError(getUserFacingErrorMessage(storageError, `The project could not be deleted from ${persistence.traits.name}.`));
     }
   };
 
-  const handleImport = async (event: ChangeEvent<HTMLInputElement>) => {
+  const handleRename = async () => {
+    if (renaming == null || savingRef.current) return;
+    savingRef.current = true;
+    try {
+      await renameListedProject(renaming.project.id, renaming.name);
+      setProjects(await persistence.projects.list());
+      setRenaming(null);
+      setError(null);
+    } catch (renameError) {
+      console.error("Could not rename the project.", renameError);
+      setRenaming(null);
+      setError(getUserFacingErrorMessage(renameError, `The project could not be renamed in ${persistence.traits.name}.`));
+    } finally {
+      savingRef.current = false;
+    }
+  };
+
+  // A chosen file is read, then named by the spec owner, the file's name offered first.
+  const handleImportFile = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file) return;
+    try {
+      const text = await file.text();
+      setPendingImport({ text, fileName: file.name, name: file.name.replace(/\.json$/i, "").trim() });
+    } catch (readError) {
+      console.error("Could not read the file.", readError);
+      setError(`${file.name} could not be read, and nothing changed. Try again.`);
+    }
+  };
+
+  const handleImport = async () => {
+    if (pendingImport == null) return;
+    const { text, fileName, name } = pendingImport;
     await createThen(
-      async () => importNewProject(await file.text(), file.name),
-      `${file.name} was not imported, and nothing changed. Try again.`,
+      () => importNewProject(text, fileName, name),
+      `${fileName} was not imported, and nothing changed. Try again.`,
+      () => setPendingImport(null),
+    );
+  };
+
+  /** Copy where a coding agent reaches the project over MCP, for a host that serves each project at an address of its own. */
+  const copyMcpAddress = (project: ProjectMeta) => {
+    if (projectLinks == null) return;
+    const address = new URL(`${projectLinks.mcpPath}${encodeURIComponent(project.id)}`, window.location.origin).toString();
+    navigator.clipboard.writeText(address).then(
+      () => notify(`Copied the MCP address of ${project.name}.`),
+      () => notify("Could not copy the MCP address.", "error"),
     );
   };
 
@@ -158,15 +291,37 @@ export default function ProjectSelector({ onSelect }: ProjectSelectorProps) {
               >
                 Open
               </Button>
-              <IconButton
-                size="small"
-                color="error"
-                aria-label={`Delete ${project.name}`}
-                onClick={() => setProjectToDelete(project)}
-                sx={{ ml: "auto" }}
-              >
-                <Delete />
-              </IconButton>
+              <Tooltip title="Rename">
+                <IconButton
+                  size="small"
+                  aria-label={`Rename ${project.name}`}
+                  onClick={() => setRenaming({ project, name: project.name })}
+                  sx={{ ml: "auto" }}
+                >
+                  <Edit />
+                </IconButton>
+              </Tooltip>
+              {projectLinks != null && (
+                <Tooltip title="Copy MCP address">
+                  <IconButton
+                    size="small"
+                    aria-label={`Copy the MCP address of ${project.name}`}
+                    onClick={() => copyMcpAddress(project)}
+                  >
+                    <ContentCopy />
+                  </IconButton>
+                </Tooltip>
+              )}
+              <Tooltip title="Delete">
+                <IconButton
+                  size="small"
+                  color="error"
+                  aria-label={`Delete ${project.name}`}
+                  onClick={() => setDeletion({ project, openMessage: null })}
+                >
+                  <Delete />
+                </IconButton>
+              </Tooltip>
             </CardActions>
           </Card>
         ))}
@@ -213,58 +368,62 @@ export default function ProjectSelector({ onSelect }: ProjectSelectorProps) {
             ref={importInputRef}
             type="file"
             accept=".json,application/json"
-            onChange={handleImport}
+            onChange={(event) => void handleImportFile(event)}
           />
         </Stack>
       )}
 
-      <Dialog open={dialogOpen} onClose={() => setDialogOpen(false)} fullWidth maxWidth="sm">
-        <DialogTitle>New Project</DialogTitle>
-        <DialogContent>
-          <Stack sx={{ gap: 2, mt: 1 }}>
-            <TextField
-              autoFocus
-              fullWidth
-              error={newName.trim().length > 0 && hasProjectName(projectList, newName.trim())}
-              helperText={
-                newName.trim().length > 0 && hasProjectName(projectList, newName.trim())
-                  ? "A project with this name already exists."
-                  : undefined
-              }
-              label="Project name"
-              value={newName}
-              onChange={(event) => setNewName(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key !== "Enter") return;
-                event.preventDefault();
-                void handleCreate();
-              }}
-            />
-          </Stack>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setDialogOpen(false)}>Cancel</Button>
-          <Button
-            variant="contained"
-            onClick={() => void handleCreate()}
-            disabled={!newName.trim() || hasProjectName(projectList, newName.trim())}
-          >
-            Create
-          </Button>
-        </DialogActions>
-      </Dialog>
+      <ProjectNameDialog
+        open={dialogOpen}
+        title="New Project"
+        action="Create"
+        name={newName}
+        others={projectList}
+        onNameChange={setNewName}
+        onClose={() => setDialogOpen(false)}
+        onSubmit={() => void handleCreate()}
+      />
 
-      <Dialog
-        open={projectToDelete !== null}
-        onClose={() => setProjectToDelete(null)}
-      >
-        <DialogTitle>Delete project?</DialogTitle>
+      <ProjectNameDialog
+        open={pendingImport !== null}
+        title="Import Project"
+        action="Import"
+        name={pendingImport?.name ?? ""}
+        others={projectList}
+        onNameChange={(name) => setPendingImport((current) => (current == null ? null : { ...current, name }))}
+        onClose={() => setPendingImport(null)}
+        onSubmit={() => void handleImport()}
+      />
+
+      <ProjectNameDialog
+        open={renaming !== null}
+        title="Rename Project"
+        action="Rename"
+        name={renaming?.name ?? ""}
+        others={projectList.filter(({ id }) => id !== renaming?.project.id)}
+        onNameChange={(name) => setRenaming((current) => (current == null ? null : { ...current, name }))}
+        onClose={() => setRenaming(null)}
+        onSubmit={() => void handleRename()}
+      />
+
+      <Dialog open={deletion !== null} onClose={() => setDeletion(null)}>
+        <DialogTitle>{deletion?.openMessage != null ? "Close and delete project?" : "Delete project?"}</DialogTitle>
         <DialogContent>
-          <Typography>
-            {projectToDelete == null
-              ? "This project will be permanently deleted."
-              : `“${projectToDelete.name}” and all of its generated data will be permanently deleted.`}
-          </Typography>
+          {deletion?.openMessage != null ? (
+            <>
+              <Typography>{deletion.openMessage}</Typography>
+              <Typography sx={{ mt: 2 }}>
+                Deleting it closes it there first, for every page and coding agent that has it open, then deletes it
+                and all of its generated data for good.
+              </Typography>
+            </>
+          ) : (
+            <Typography>
+              {deletion == null
+                ? "This project will be permanently deleted."
+                : `“${deletion.project.name}” and all of its generated data will be permanently deleted.`}
+            </Typography>
+          )}
           {storage.singleProject && (
             <Typography sx={{ mt: 2, color: "text.secondary" }}>
               {`Only one project fits in ${storage.name}, so you can then create or import another in its place.`}
@@ -272,15 +431,15 @@ export default function ProjectSelector({ onSelect }: ProjectSelectorProps) {
           )}
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setProjectToDelete(null)}>Cancel</Button>
+          <Button onClick={() => setDeletion(null)}>Cancel</Button>
           <Button
             color="error"
             variant="contained"
             onClick={() => {
-              if (projectToDelete) void handleDelete(projectToDelete.id);
+              if (deletion) void handleDelete(deletion);
             }}
           >
-            Delete Project
+            {deletion?.openMessage != null ? "Close and Delete" : "Delete Project"}
           </Button>
         </DialogActions>
       </Dialog>

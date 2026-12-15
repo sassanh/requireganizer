@@ -4,7 +4,7 @@ import type { AgentsHostApi, AgentsHostEvent } from "agents";
 import type { CascadesHostApi, CascadesHostEvent } from "cascades";
 import type { AssignTarget, ConfirmationNote, DelegationHostApi, DelegationHostEvent, WaitingThreadState } from "delegation";
 import type { FocusPlace, ListedRestorePoint, ListedSteps, PreviewTarget, StateDifference, StepListTarget } from "history";
-import type { ProjectIdentity } from "lib/projectStorage";
+import type { DeleteOptions, ProjectIdentity } from "lib/projectStorage";
 import type { ProjectSessionSnapshot } from "project-session";
 import type { ExportOptions, ModuleContent, ModuleState, ProjectState } from "storage";
 import type { ClientPersistence, StorageTraits } from "storage/persistence";
@@ -22,7 +22,7 @@ import type { SignatureFocusMove } from "workflow";
  * different builds checks it before any message is exchanged; change it
  * whenever a message changes shape.
  */
-export const PROTOCOL_VERSION = 25;
+export const PROTOCOL_VERSION = 26;
 
 /**
  * WebSocket close codes a host server ends a connection with when connecting
@@ -33,10 +33,19 @@ export const LINK_CLOSE_CODES = {
   outdated: 4001,
   /** The server does not accept this page, such as after a token change. */
   refused: 4003,
+  /** The link names a project the server does not hold, such as one deleted meanwhile. */
+  missing: 4004,
 } as const;
 
 /** The path a host server accepts WebSocket connections on. */
 export const LINK_PATH = "/connect";
+
+/**
+ * The query parameter of the link that names the project the page shows,
+ * for a host that serves each project at a link of its own. A host that
+ * serves all its projects at one link reads no such parameter.
+ */
+export const LINK_PROJECT_PARAMETER = "project";
 
 /**
  * One step from a store node to a child: a property name or array index,
@@ -112,10 +121,12 @@ export interface HostApi extends AgentsHostApi, CascadesHostApi, DelegationHostA
   /** Move a module to another place in the list of modules, counting from 0. */
   moveModule(id: string, place: number): void;
   renameProject(name: string): Promise<void>;
+  /** Rename a project the project list shows, open or not. */
+  renameListedProject(projectId: string, name: string): Promise<void>;
   /** Create an empty project; resolves to its identity. */
   createProject(name: string): Promise<ProjectIdentity>;
-  /** Store the project an exported file's text holds as a new one, named after the file; resolves to its identity. */
-  importNewProject(text: string, fileName: string): Promise<ProjectIdentity>;
+  /** Store the project an exported file's text holds as a new one, under `name`, or named after the file without one; resolves to its identity. */
+  importNewProject(text: string, fileName: string, name?: string): Promise<ProjectIdentity>;
   /** Open here the project another session holds, once it has written what it had. */
   takeOverProject(): Promise<void>;
   /** Replace the open project with the one an exported file's text holds, as a step of kind import; refused as undo is while it concerns threads agents have. */
@@ -157,8 +168,8 @@ export interface HostApi extends AgentsHostApi, CascadesHostApi, DelegationHostA
   deleteRestorePoint(restorePointId: string): void;
   /** The page's IANA time zone, whose calendar the keeping rule of restore points reads. */
   reportTimeZone(timeZone: string): void;
-  /** Remove a project that is not open; refused while another tab holds it. */
-  deleteProject(projectId: string): Promise<void>;
+  /** Remove a project; refused while it is open unless `closeOpen`, and while another tab holds it. */
+  deleteProject(projectId: string, options?: DeleteOptions): Promise<void>;
   runStoreAction(call: StoreActionCall): StoreActionOutcome;
   runPersistence(call: PersistenceCall): unknown;
 }
@@ -220,6 +231,19 @@ export interface SentPreviewState extends Omit<ProjectState, "modules"> {
 export interface HostInfo {
   /** The storage behind the host. */
   storage: StorageTraits;
+  /**
+   * For a host that serves each project at a link of its own, and the
+   * project list at the link that names none, such as the hosted one: a
+   * page reconnects as it opens a project or goes back to the list. Absent
+   * for a host that serves everything at one link.
+   */
+  projectLinks?: ProjectLinks;
+}
+
+/** How a host that serves each project at a link of its own reaches each one. */
+export interface ProjectLinks {
+  /** The path a coding agent reaches a project at over MCP, which the project's id ends, such as `/mcp/`. */
+  mcpPath: string;
 }
 
 /** What the project's store went through since the previous update, sent as one message so a client applies a host change whole. */
@@ -254,6 +278,8 @@ export interface LinkClosed {
   retry: boolean;
   /** What happened and what to do, for the person using the page. */
   message: string;
+  /** The link named a project the host does not hold, so the project list's link is the one to use. */
+  missing?: true;
 }
 
 export interface ClientConnectionListener {

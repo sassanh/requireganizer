@@ -26,7 +26,7 @@ import {
 } from "history";
 import { getUserFacingErrorMessage, UserFacingError } from "lib/errors";
 import { InvalidJsonError, parseJson } from "lib/json";
-import { hasProjectName, type ProjectIdentity } from "lib/projectStorage";
+import { type DeleteOptions, hasProjectName, ProjectOpenError, type ProjectIdentity } from "lib/projectStorage";
 import {
   blankProjectState,
   createProjectStore,
@@ -422,6 +422,8 @@ export class ProjectSession {
   /** How the stored project differs from the one the session holds. */
   private outsideChange: OutsideChange | null = null;
   private stopWatchingOutsideChanges: (() => void) | null = null;
+  /** Stops hearing of projects other sessions delete. */
+  private stopWatchingDeletions: (() => void) | null = null;
   /** A project write was held back while an outside change stood. */
   private writeHeldBack = false;
 
@@ -980,6 +982,9 @@ export class ProjectSession {
    * store of the open project.
    */
   start = (): void => {
+    if (this.authority?.watchDeleted != null && this.stopWatchingDeletions == null) {
+      this.stopWatchingDeletions = this.authority.watchDeleted((projectId) => this.projectDeletedElsewhere(projectId));
+    }
     if (this.outsideChanges != null && this.stopWatchingOutsideChanges == null) {
       this.stopWatchingOutsideChanges = this.outsideChanges.watch((change) =>
         this.outsideChangeObserved(change),
@@ -1011,6 +1016,8 @@ export class ProjectSession {
     }
     this.stopWatchingOutsideChanges?.();
     this.stopWatchingOutsideChanges = null;
+    this.stopWatchingDeletions?.();
+    this.stopWatchingDeletions = null;
     this.beginOperation();
     this.detachStoreSubscription();
   };
@@ -1603,22 +1610,44 @@ export class ProjectSession {
   };
 
   /**
-   * Remove a project that is not open, with its history and pieces. Refused
+   * Remove a project with its history and pieces. One this session has open
+   * is refused with `ProjectOpenError`, unless `closeOpen`, which closes it
+   * first, for every page and coding agent this session serves. Refused
    * while another session, such as another tab, holds it.
    */
-  deleteProject = async (projectId: string): Promise<void> => {
+  deleteProject = async (projectId: string, options: DeleteOptions = {}): Promise<void> => {
+    const closeOpen = options.closeOpen === true;
     const state = this.state;
     if ("project" in state && state.project.id === projectId && state.status !== "held-elsewhere") {
-      throw new UserFacingError("Leave the project before deleting it.");
+      if (!closeOpen) throw new ProjectOpenError(`${state.project.name} is open.`);
+      this.flushPendingWrites();
+      this.closeProject({ write: true });
     }
-    const claim = await this.authority?.claim(projectId, { takeOver: false });
-    if (claim === null) throw new UserFacingError("This project is open in another tab. Close it there, then delete it.");
+    const authority = this.authority;
+    let claim = await authority?.claim(projectId, { takeOver: false });
+    if (claim === null) {
+      if (!closeOpen) {
+        const name = (await this.persistence.projects.list()).find(({ id }) => id === projectId)?.name ?? "This project";
+        throw new ProjectOpenError(`${name} is open in another tab.`);
+      }
+      // The other tab writes what it has and gives the project up, so nothing of it is written back once it is deleted.
+      claim = await authority!.claim(projectId, { takeOver: true });
+    }
     try {
-      await this.persistence.projects.delete(projectId);
+      await this.persistence.projects.delete(projectId, options);
     } finally {
       claim?.release();
     }
+    authority?.announceDeleted?.(projectId);
   };
+
+  /** Another session deleted a project; one this session shows as held there is now gone. */
+  private projectDeletedElsewhere(projectId: string): void {
+    const state = this.state;
+    if (state.status !== "held-elsewhere" || state.project.id !== projectId) return;
+    this.state = { status: "load-failed", project: state.project, message: "It was deleted in another tab.", ...shownOf(state) };
+    this.publish();
+  }
 
   backToProjects = (): void => {
     this.flushPendingWrites();
@@ -1733,6 +1762,34 @@ export class ProjectSession {
     this.publish();
   };
 
+  /**
+   * Rename a project the project list shows, open or not. Rejects when the
+   * name is empty or another project has it. An open project is renamed as
+   * `renameProject` renames it; one that is not is renamed in storage,
+   * refused while another session, such as another tab, holds it.
+   */
+  renameListedProject = async (projectId: string, name: string): Promise<void> => {
+    const open = this.readyState();
+    if (open?.project.id === projectId) {
+      await this.renameProject(name);
+      return;
+    }
+    const trimmed = name.trim();
+    if (trimmed.length === 0) throw new UserFacingError("Name the project.");
+    const projects = await this.persistence.projects.list();
+    if (!projects.some(({ id }) => id === projectId)) throw new UserFacingError("That project no longer exists.");
+    if (hasProjectName(projects.filter(({ id }) => id !== projectId), trimmed)) {
+      throw new UserFacingError(`A project named “${trimmed}” already exists.`);
+    }
+    const claim = await this.authority?.claim(projectId, { takeOver: false });
+    if (claim === null) throw new UserFacingError("This project is open in another tab. Rename it there.");
+    try {
+      await this.persistence.projects.rename(projectId, trimmed);
+    } finally {
+      claim?.release();
+    }
+  };
+
   archiveModule = (id: string): void => {
     const state = this.readyState();
     state?.store.archiveModule(id, state.store.idOf(state.shown), new Date().toISOString());
@@ -1817,17 +1874,25 @@ export class ProjectSession {
   };
 
   /**
-   * Store the project an exported file holds as a new one, named after the
-   * file, leaving every other project as it was. Rejects with what is wrong
-   * with the file, storing nothing.
+   * Store the project an exported file holds as a new one, under `name`, or
+   * named after the file when none is given, leaving every other project as
+   * it was. Rejects with what is wrong with the file, or when the name given
+   * is empty or another project has it, storing nothing.
    */
-  importNewProject = async (text: string, fileName: string): Promise<ProjectIdentity> => {
-    const imported = importedProject(text, fileName);
+  importNewProject = async (text: string, fileName: string, name?: string): Promise<ProjectIdentity> => {
     const projects = await this.persistence.projects.list();
-    const baseName = fileName.replace(/\.json$/i, "").trim() || "Imported project";
-    let name = baseName;
-    for (let suffix = 1; hasProjectName(projects, name); suffix += 1) name = `${baseName} (${suffix})`;
-    const project = { id: newId(), name };
+    let chosen: string;
+    if (name == null) {
+      const baseName = fileName.replace(/\.json$/i, "").trim() || "Imported project";
+      chosen = baseName;
+      for (let suffix = 1; hasProjectName(projects, chosen); suffix += 1) chosen = `${baseName} (${suffix})`;
+    } else {
+      chosen = name.trim();
+      if (chosen.length === 0) throw new UserFacingError("Name the project.");
+      if (hasProjectName(projects, chosen)) throw new UserFacingError(`A project named “${chosen}” already exists.`);
+    }
+    const imported = importedProject(text, fileName);
+    const project = { id: newId(), name: chosen };
     const { cascades, agents, delegation } = imported.beside;
     await this.storeNewProject(project, imported.state, { ...NOTHING_BESIDE, cascades, agents, delegation });
     return project;
