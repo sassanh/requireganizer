@@ -60,7 +60,7 @@ export default function ProjectSelector({ onSelect }: ProjectSelectorProps) {
   }, [persistence]);
 
   // A storage that holds one project has one card to open, and nothing to
-  // create or import once it holds it.
+  // create or import once it holds it: deleting it makes room for another.
   const holdsItsProject = storage.singleProject && projectList.length > 0;
   const introduction = storage.singleProject
     ? projects !== null && projectList.length === 0
@@ -158,17 +158,15 @@ export default function ProjectSelector({ onSelect }: ProjectSelectorProps) {
               >
                 Open
               </Button>
-              {!storage.singleProject && (
-                <IconButton
-                  size="small"
-                  color="error"
-                  aria-label={`Delete ${project.name}`}
-                  onClick={() => setProjectToDelete(project)}
-                  sx={{ ml: "auto" }}
-                >
-                  <Delete />
-                </IconButton>
-              )}
+              <IconButton
+                size="small"
+                color="error"
+                aria-label={`Delete ${project.name}`}
+                onClick={() => setProjectToDelete(project)}
+                sx={{ ml: "auto" }}
+              >
+                <Delete />
+              </IconButton>
             </CardActions>
           </Card>
         ))}
@@ -267,6 +265,11 @@ export default function ProjectSelector({ onSelect }: ProjectSelectorProps) {
               ? "This project will be permanently deleted."
               : `“${projectToDelete.name}” and all of its generated data will be permanently deleted.`}
           </Typography>
+          {storage.singleProject && (
+            <Typography sx={{ mt: 2, color: "text.secondary" }}>
+              {`Only one project fits in ${storage.name}, so you can then create or import another in its place.`}
+            </Typography>
+          )}
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setProjectToDelete(null)}>Cancel</Button>
