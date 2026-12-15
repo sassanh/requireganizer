@@ -1,6 +1,6 @@
 import { UserFacingError } from "lib/errors";
 import type { Address, PieceStore } from "storage";
-import { uuid } from "utilities";
+import { newId } from "utilities";
 import { unitInPlaceOf } from "workflow";
 
 import { ownTimeZone } from "./calendar";
@@ -139,7 +139,7 @@ export class HistoryKeeper {
   record(change: RecordedChange): void {
     if (automaticRestorePointDue(this.current, change.startedAt)) {
       this.current = withRestorePoint(this.current, {
-        id: uuid(),
+        id: newId(),
         state: change.before,
         at: change.startedAt.toISOString(),
         name: null,
@@ -149,7 +149,7 @@ export class HistoryKeeper {
     }
     const steps = this.current.steps.length;
     this.current = withStep(this.current, {
-      id: uuid(),
+      id: newId(),
       sequence: this.nextSequence,
       before: change.before,
       after: change.after,

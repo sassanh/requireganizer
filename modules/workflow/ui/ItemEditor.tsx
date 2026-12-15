@@ -5,7 +5,7 @@ import { Alert, Autocomplete, Box, Button, Checkbox, Dialog, FormControlLabel, I
 import { observer } from "mobx-react-lite";
 import { type ReactNode, useEffect, useState } from "react";
 
-import { capitalized, uuid } from "utilities";
+import { capitalized, newId } from "utilities";
 
 import type { FieldDefinition, FieldPlace, ItemsFieldDefinition } from "../definition";
 import { markedName } from "../module";
@@ -377,7 +377,7 @@ const ItemEditor = observer(function ItemEditor({
       () =>
         module.writeItems([
           itemId == null
-            ? { type: "add", id: uuid(), register, kind, content, references, dependencies }
+            ? { type: "add", id: newId(), register, kind, content, references, dependencies }
             : { type: "change", item: itemId, content, references, dependencies },
         ]),
       "The item could not be saved.",

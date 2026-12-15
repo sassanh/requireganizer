@@ -6,7 +6,7 @@ import { parseCascadesRecord } from "../modules/cascades/record";
 import { blankProjectState, createProjectStore, LEGACY_MODULE_ID } from "../modules/modules";
 import { type Address, addressOfBytes, PieceStore, type StoredItem, serializeProject } from "../modules/storage";
 import { revisionOf } from "../modules/workflow";
-import { uuid } from "../shared/utilities";
+import { newId } from "../shared/utilities";
 
 type Content = ReturnType<typeof createProjectStore>["listedModules"][number]["content"];
 
@@ -23,12 +23,12 @@ function signedProject() {
   const project = createProjectStore(blankProjectState(), []);
   project.enableModules(LEGACY_MODULE_ID, "Lending");
   const content = project.listedModules[0]!.content;
-  content.writeItems([{ type: "add", id: uuid(), register: "module-overview", kind: "purpose", content: { text: "Owners get a trusted spec." }, references: [], dependencies: [] }]);
+  content.writeItems([{ type: "add", id: newId(), register: "module-overview", kind: "purpose", content: { text: "Owners get a trusted spec." }, references: [], dependencies: [] }]);
   signAll(content, "module-overview");
-  const capability = uuid();
+  const capability = newId();
   content.writeItems([{ type: "add", id: capability, register: "capabilities", kind: "capability", content: { name: "Staging", description: "Staged workflow." }, references: [], dependencies: [] }]);
   signAll(content, "capabilities");
-  const feature = uuid();
+  const feature = newId();
   content.writeItems([
     { type: "add", id: feature, register: "features-and-target-users", kind: "feature", content: { name: "Order", description: "Stages in order.", capability: [capability] }, references: [], dependencies: [] },
   ]);

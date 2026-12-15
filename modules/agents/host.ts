@@ -1,5 +1,5 @@
 import { UserFacingError } from "lib/errors";
-import { uuid } from "utilities";
+import { newId } from "utilities";
 
 import type { AgentToolDescription, WorkInterface } from "./interface";
 import { InternalAgentRunner } from "./internal/runner";
@@ -121,7 +121,7 @@ export class AgentsHost {
       addTemplate: (template) => {
         const problems = [...templateProblems(template), ...(template.key.trim().length === 0 ? ["Give the key for the endpoint."] : [])];
         if (problems.length > 0) throw new UserFacingError(problems.join("\n"));
-        registry.addTemplate({ ...trimmed(template), id: uuid() });
+        registry.addTemplate({ ...trimmed(template), id: newId() });
       },
       changeTemplate: (templateId, template) => {
         const problems = templateProblems(template);

@@ -2,7 +2,7 @@ import { comparer } from "mobx";
 import { addMiddleware, cast, destroy, getEnv, getRoot, getSnapshot, hasEnv, hasParent, type IAnyStateTreeNode, type Instance, recordPatches, types } from "mobx-state-tree";
 
 import { UserFacingError } from "lib/errors";
-import { uuid } from "utilities";
+import { newId } from "utilities";
 
 import { OwnedViews, viewsOf } from "./cachedViews";
 import {
@@ -2561,7 +2561,7 @@ export function workflowModuleModel(workflow: Workflow) {
       function postAnswers(answers: readonly ThreadAnswer[], author: ThreadAuthor, withChanges: boolean) {
         for (const { threadId, text, annotations } of answers) {
           addMessage(threadId, {
-            id: uuid(),
+            id: newId(),
             author,
             text: keptMessageText(text),
             at: new Date().toISOString(),
@@ -2589,8 +2589,8 @@ export function workflowModuleModel(workflow: Workflow) {
         if (!workflow.isRegister(register)) throw new UserFacingError(`There is no register ${register}.`);
         requireOpenToThread(null, register, "new threads");
         if (text.trim().length === 0) throw new UserFacingError("Write a message.");
-        const message: ThreadMessage = { id: uuid(), author, text: keptMessage(text), at: new Date().toISOString(), ...(annotations == null ? {} : { annotations }) };
-        const thread: Thread = { id: uuid(), unitId: null, register, removedUnit: null, messages: [message], resolution: null };
+        const message: ThreadMessage = { id: newId(), author, text: keptMessage(text), at: new Date().toISOString(), ...(annotations == null ? {} : { annotations }) };
+        const thread: Thread = { id: newId(), unitId: null, register, removedUnit: null, messages: [message], resolution: null };
         self.threads = [...self.threads, thread];
         return thread.id;
       }
@@ -2844,12 +2844,12 @@ export function workflowModuleModel(workflow: Workflow) {
           const open = self.openThreadOf(unitId);
           requireOpenToThread(open?.id ?? null, state.register, "new messages");
           if (text.trim().length === 0) throw new UserFacingError("Write a message.");
-          const message = { id: uuid(), author: SPEC_OWNER, text: keptMessage(text), at: new Date().toISOString() };
+          const message = { id: newId(), author: SPEC_OWNER, text: keptMessage(text), at: new Date().toISOString() };
           if (open != null) {
             addMessage(open.id, message);
             return open.id;
           }
-          const thread: Thread = { id: uuid(), unitId, register: state.register, removedUnit: null, messages: [message], resolution: null };
+          const thread: Thread = { id: newId(), unitId, register: state.register, removedUnit: null, messages: [message], resolution: null };
           self.threads = [...self.threads, thread];
           return thread.id;
         },
@@ -2870,7 +2870,7 @@ export function workflowModuleModel(workflow: Workflow) {
           const thread = openThread(threadId);
           requireOpenToThread(threadId, thread.register, "thread replies");
           if (text.trim().length === 0) throw new UserFacingError("Write a reply.");
-          addMessage(threadId, { id: uuid(), author: SPEC_OWNER, text: keptMessage(text), at: new Date().toISOString(), ...(annotations == null ? {} : { annotations }) });
+          addMessage(threadId, { id: newId(), author: SPEC_OWNER, text: keptMessage(text), at: new Date().toISOString(), ...(annotations == null ? {} : { annotations }) });
         },
         /** The spec owner resolves a thread; only the spec owner does. */
         resolveThread(threadId: string) {

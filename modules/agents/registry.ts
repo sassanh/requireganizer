@@ -1,5 +1,5 @@
 import { UserFacingError } from "lib/errors";
-import { uuid } from "utilities";
+import { newId } from "utilities";
 
 import { AgentEventKind, type AgentId, type ConnectionDetails, type ContextPart, isArchived, parseLetIn, parseStoredAgents, type StoredAgent, storedAgentsRecord } from "./record";
 import type { SessionsSource } from "./sessions";
@@ -297,7 +297,7 @@ export class AgentRegistry {
   private unnamedOfSession(session: string): AgentId {
     let id = this.unnamedSessions.get(session);
     if (id == null) {
-      id = uuid();
+      id = newId();
       this.unnamedSessions.set(session, id);
     }
     return id;
@@ -488,7 +488,7 @@ export class AgentRegistry {
       return { agentId: existing.id, sessionless, asksForName: false, letIn: staysLetIn };
     }
     if (trimmed.length === 0) throw new UserFacingError("A name cannot be empty.");
-    const id = live.session != null ? this.unnamedOfSession(live.session) : typeof given === "string" ? given : uuid();
+    const id = live.session != null ? this.unnamedOfSession(live.session) : typeof given === "string" ? given : newId();
     if (sessionless) live.sessionless.add(id);
     const askedBefore = this.nameAskedForBy(id);
     if (askedBefore != null) this.nameRequests.delete(askedBefore);
@@ -629,7 +629,7 @@ export class AgentRegistry {
   /** Start a new internal agent from a template, with a name or with none. */
   startInternal(templateId: string, name: string | null): AgentId {
     const template = this.template(templateId);
-    const id = uuid();
+    const id = newId();
     if (name != null) this.refuseNameForSpecOwner(name.trim(), id);
     this.save([...this.stored, { id, kind: "internal", name: name?.trim() ?? null, templateId, templateName: template.name, startedAt: now(), timeline: [], context: [] }]);
     return id;

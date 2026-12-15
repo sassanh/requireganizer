@@ -2,7 +2,7 @@ import type { AgentId } from "agents/record";
 import { type CascadesHost, notedUnitId, type ThreadPlace, threadKey } from "cascades";
 import { UserFacingError } from "lib/errors";
 import { PRODUCT_LEVEL_ID, type ProjectStore, scopeDisplayName } from "modules";
-import { uuid } from "utilities";
+import { newId } from "utilities";
 import { parseUnitId, revisionOf, type Scope, type Thread } from "workflow";
 
 import type { Ask } from "./annotations";
@@ -295,7 +295,7 @@ export class Desk {
   /** The spec owner's message in a thread set it waiting; whatever waited in the thread before ends. Returns the wait. */
   setWaiting(scopeId: string, threadId: string, messageId: string): Wait {
     const at = now();
-    const wait: Wait = { id: uuid(), scopeId, threadId, messageId, since: at, ended: null };
+    const wait: Wait = { id: newId(), scopeId, threadId, messageId, since: at, ended: null };
     this.save({
       ...this.record,
       waits: [...this.record.waits.map((kept) => (kept.ended == null && kept.scopeId === scopeId && kept.threadId === threadId ? { ...kept, ended: { how: "set waiting anew" as const, at } } : kept)), wait],
@@ -312,7 +312,7 @@ export class Desk {
   assign(key: string, agentId: AgentId): Assignment {
     const waiting = this.waitingThread(key);
     if (waiting.holder != null) throw new UserFacingError("An agent has that thread. Stop it first.");
-    const assignment: Assignment = { id: uuid(), scopeId: waiting.scopeId, threadId: waiting.thread.id, agentId, since: now(), until: null, end: null };
+    const assignment: Assignment = { id: newId(), scopeId: waiting.scopeId, threadId: waiting.thread.id, agentId, since: now(), until: null, end: null };
     const { [threadKey({ scopeId: waiting.scopeId, threadId: waiting.thread.id })]: _shown, ...failures } = this.record.failures;
     this.save({ ...this.record, assignments: [...this.record.assignments, assignment], failures });
     return assignment;

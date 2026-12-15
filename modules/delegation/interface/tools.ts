@@ -21,7 +21,7 @@ import type { ChangeKind } from "history";
 import { UserFacingError } from "lib/errors";
 import { isRecord } from "lib/json";
 import type { Store } from "store";
-import { uuid } from "utilities";
+import { newId } from "utilities";
 import {
   authorLabel,
   type ChangeOutcome,
@@ -480,7 +480,7 @@ function sentChanges(value: unknown): SentChanges {
     }
     switch (entry.action) {
       case "add":
-        return { label, entry, action: "add", id: uuid() };
+        return { label, entry, action: "add", id: newId() };
       case "change":
       case "remove":
         return { label, entry, action: entry.action };

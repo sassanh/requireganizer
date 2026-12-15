@@ -3,7 +3,7 @@ import { observable, runInAction } from "mobx";
 import type { AgentId } from "agents/record";
 import { UserFacingError } from "lib/errors";
 import { type ProjectStore, scopeDisplayName } from "modules";
-import { uuid } from "utilities";
+import { newId } from "utilities";
 import { type ItemVersion, parseUnitId, revisionOf, type Thread, versionIn } from "workflow";
 
 import { type ChangedItem, changedItems, changedSince, isParked, openNotes, type ParkedChange, parkedChangesOf, type Proposed, proposedUnits, sameVersion, standingReviewAnswers } from "./cascade";
@@ -180,7 +180,7 @@ export class CascadesDesk {
           ? cascade.notes
           : [
               ...cascade.notes.map((note) => (note.closed == null && given.withdrawn.includes(note.id) ? { ...note, closed: { how: "withdrawn" as const, at } } : note)),
-              ...given.notes.map((body) => ({ id: uuid(), agentId, at, messageId, body, closed: null })),
+              ...given.notes.map((body) => ({ id: newId(), agentId, at, messageId, body, closed: null })),
             ],
       reviewAnswers:
         given?.reviewAnswer == null || agentId == null || messageId == null ? cascade.reviewAnswers : [...cascade.reviewAnswers, { messageId, agentId, at, ...given.reviewAnswer }],
@@ -198,7 +198,7 @@ export class CascadesDesk {
 
   /** An agent's request, made in a thread it has, that other threads be parked. Returns it. */
   requestParking(place: ThreadPlace, agentId: AgentId, threads: readonly ThreadPlace[]): ParkRequest {
-    const request: ParkRequest = { id: uuid(), agentId, at: new Date().toISOString(), threads: [...threads], decided: null };
+    const request: ParkRequest = { id: newId(), agentId, at: new Date().toISOString(), threads: [...threads], decided: null };
     const cascade = this.cascade(place);
     this.saveCascade(place, { ...cascade, parkRequests: [...cascade.parkRequests, request] });
     return request;

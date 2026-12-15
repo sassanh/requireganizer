@@ -2,6 +2,7 @@ import { applySnapshot, getEnv, getParent, getSnapshot, type Instance, types } f
 
 import { type ModuleContent, type ProjectState, sharedWith } from "storage";
 import { PRODUCT_LEVEL_WORKFLOW, type Store, storeModelOf, WORKFLOW } from "store";
+import { newId } from "utilities";
 import { type ProjectScope, type ScopeProject, ScopeLevel, scopeProject, type ThreadWorkRules, viewsOf } from "workflow";
 
 import { PROJECT_MODULE_DEPENDENCIES } from "./dependencies";
@@ -118,7 +119,7 @@ const ProjectModel = types
     addModule(name: string): string {
       const trimmed = normalizeModuleName(name);
       assertModuleNameAvailable(trimmed, self.modules);
-      const id = crypto.randomUUID();
+      const id = newId();
       self.modules.push({ id, name: trimmed, archivedAt: null, content: {} });
       return id;
     },

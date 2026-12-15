@@ -33,7 +33,7 @@ import type { ProjectStore } from "modules";
 import type { ProjectSession, ProjectSessionSnapshot } from "project-session";
 import type { StorageTraits } from "storage/persistence";
 import type { Store } from "store";
-import { uuid } from "utilities";
+import { newId } from "utilities";
 
 function wireError(error: unknown): WireError {
   if (error instanceof ConfirmationNeededError) return { name: error.name, message: error.message, confirmation: { threads: error.threads, notes: error.notes } };
@@ -275,7 +275,7 @@ export class ProjectHost implements HostEndpoint {
     // Patches are collected for a client that takes the store, so the first one starts it.
     if (store) this.startCollectingPatches();
     // Names this client to what it takes up, so that it ends with the connection.
-    const connection = uuid();
+    const connection = newId();
     const snapshot = this.session.getSnapshot();
     send({ type: "event", event: { type: "host", info: this.sentHostInfo } });
     send({
@@ -427,7 +427,7 @@ export class ProjectHost implements HostEndpoint {
     });
 
     this.observed = {
-      id: uuid(),
+      id: newId(),
       store,
       stopObserving: stopSnapshots,
     };

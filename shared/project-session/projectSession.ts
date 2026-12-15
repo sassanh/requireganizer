@@ -67,7 +67,7 @@ import {
 } from "storage";
 import type { OutsideChanges, PersistenceAdapter, PiecesReadAtOnce } from "storage/persistence";
 import type { Store } from "store";
-import { uuid } from "utilities";
+import { newId } from "utilities";
 import { recordCompletions } from "workflow";
 
 
@@ -1551,7 +1551,7 @@ export class ProjectSession {
     const state = this.changeableState();
     const trimmed = name.trim();
     if (trimmed.length === 0) throw new UserFacingError("Name the restore point.");
-    this.keeper.makeRestorePoint({ id: uuid(), state: this.addressOf(state), at: new Date().toISOString(), name: trimmed, pinned: false });
+    this.keeper.makeRestorePoint({ id: newId(), state: this.addressOf(state), at: new Date().toISOString(), name: trimmed, pinned: false });
     this.historyChanged();
   };
 
@@ -1811,7 +1811,7 @@ export class ProjectSession {
     if (trimmed.length === 0) throw new UserFacingError("Name the project.");
     const projects = await this.persistence.projects.list();
     if (hasProjectName(projects, trimmed)) throw new UserFacingError(`A project named “${trimmed}” already exists.`);
-    const project = { id: crypto.randomUUID(), name: trimmed };
+    const project = { id: newId(), name: trimmed };
     await this.storeNewProject(project, blankProjectState());
     return project;
   };
@@ -1827,7 +1827,7 @@ export class ProjectSession {
     const baseName = fileName.replace(/\.json$/i, "").trim() || "Imported project";
     let name = baseName;
     for (let suffix = 1; hasProjectName(projects, name); suffix += 1) name = `${baseName} (${suffix})`;
-    const project = { id: crypto.randomUUID(), name };
+    const project = { id: newId(), name };
     const { cascades, agents, delegation } = imported.beside;
     await this.storeNewProject(project, imported.state, { ...NOTHING_BESIDE, cascades, agents, delegation });
     return project;
