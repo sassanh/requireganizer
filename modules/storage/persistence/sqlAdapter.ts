@@ -198,18 +198,25 @@ export class SqlPersistenceAdapter implements PersistenceAdapter {
     return texts;
   }
 
-  /** Store one part's text, over what was stored for it, in as many rows as it needs. */
+  /**
+   * Store one part's text, over what was stored for it, in as many rows as it
+   * needs: each row it had is updated in place, and only rows it no longer
+   * needs are removed, so a part rewritten at its length writes a row per
+   * row and adds or removes none.
+   */
   private writePart(name: string, part: string, text: string): void {
-    this.storage.sql.exec("DELETE FROM record_part WHERE name = ? AND part = ?", name, part);
-    for (let chunk = 0; chunk * PART_CHUNK < text.length || chunk === 0; chunk += 1) {
+    const chunks = Math.max(1, Math.ceil(text.length / PART_CHUNK));
+    for (let chunk = 0; chunk < chunks; chunk += 1) {
       this.storage.sql.exec(
-        "INSERT INTO record_part (name, part, chunk, text) VALUES (?, ?, ?, ?)",
+        `INSERT INTO record_part (name, part, chunk, text) VALUES (?, ?, ?, ?)
+         ON CONFLICT(name, part, chunk) DO UPDATE SET text = excluded.text`,
         name,
         part,
         chunk,
         text.slice(chunk * PART_CHUNK, (chunk + 1) * PART_CHUNK),
       );
     }
+    this.storage.sql.exec("DELETE FROM record_part WHERE name = ? AND part = ? AND chunk >= ?", name, part, chunks);
   }
 
   /**
