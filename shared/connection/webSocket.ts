@@ -11,6 +11,25 @@ import {
   PROTOCOL_VERSION,
 } from "./protocol";
 
+/** How often the share of a message that has left is read while it goes. */
+const SENT_CHECK_MS = 100;
+
+/** The UTF-8 bytes a frame takes, which is what a socket's buffer counts. */
+function utf8Length(text: string): number {
+  let bytes = 0;
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index);
+    if (code < 0x80) bytes += 1;
+    else if (code < 0x800) bytes += 2;
+    else if (code >= 0xd800 && code <= 0xdbff && index + 1 < text.length) {
+      // A pair of code units is one character of four bytes.
+      bytes += 4;
+      index += 1;
+    } else bytes += 3;
+  }
+  return bytes;
+}
+
 const LOST: LinkClosed = {
   retry: true,
   message: "The connection to the project server was lost. Reconnecting…",
@@ -57,6 +76,8 @@ export function linkUrlFor(pageUrl: string, projectId: string | null = null): st
 export interface LinkSocket {
   readonly readyState: number;
   readonly OPEN: number;
+  /** The bytes sent and not yet handed to the network. */
+  readonly bufferedAmount: number;
   send(data: string): void;
   close(code?: number): void;
   addEventListener(type: "open", listener: () => void): void;
@@ -76,20 +97,58 @@ export function connectWebSocket(
 ): ClientConnection {
   const socket = open(url);
   const listeners = new Set<ClientConnectionListener>();
-  const waiting: string[] = [];
+  const waiting: { frames: string[]; onSent?: (fraction: number) => void }[] = [];
   const joiner = new FrameJoiner();
+  /** The checks of how much of a message has left, stopped as the link ends. */
+  const sentChecks = new Set<ReturnType<typeof setInterval>>();
   let ended = false;
+
+  const stopSentChecks = () => {
+    for (const check of sentChecks) clearInterval(check);
+    sentChecks.clear();
+  };
+
+  /**
+   * Send a message's frames; `onSent` hears the share of them that has left
+   * the socket's buffer, which holds what was sent before them first.
+   */
+  const sendFrames = (frames: readonly string[], onSent?: (fraction: number) => void) => {
+    if (onSent == null) {
+      for (const frame of frames) socket.send(frame);
+      return;
+    }
+    const before = socket.bufferedAmount;
+    let total = 0;
+    for (const frame of frames) {
+      total += utf8Length(frame);
+      socket.send(frame);
+    }
+    const report = (): boolean => {
+      const gone = Math.max(0, before + total - socket.bufferedAmount);
+      const ours = Math.min(total, Math.max(0, gone - before));
+      onSent(total === 0 ? 1 : ours / total);
+      return ours >= total;
+    };
+    if (report()) return;
+    const check = setInterval(() => {
+      if (!report()) return;
+      clearInterval(check);
+      sentChecks.delete(check);
+    }, SENT_CHECK_MS);
+    sentChecks.add(check);
+  };
 
   const end = (reason: LinkClosed) => {
     if (ended) return;
     ended = true;
+    stopSentChecks();
     const notified = [...listeners];
     listeners.clear();
     for (const listener of notified) listener.closed(reason);
   };
 
   socket.addEventListener("open", () => {
-    for (const wire of waiting.splice(0)) socket.send(wire);
+    for (const { frames, onSent } of waiting.splice(0)) sendFrames(frames, onSent);
   });
   socket.addEventListener("message", (event) => {
     if (ended) return;
@@ -119,11 +178,11 @@ export function connectWebSocket(
   socket.addEventListener("close", (event) => end(linkClosedFor(event.code)));
 
   return {
-    send(message: ClientMessage): void {
+    send(message: ClientMessage, onSent?: (fraction: number) => void): void {
       if (ended) throw new Error("The connection to the project host is closed.");
       const frames = framesOf(JSON.stringify(message));
-      if (socket.readyState === socket.OPEN) for (const frame of frames) socket.send(frame);
-      else waiting.push(...frames);
+      if (socket.readyState === socket.OPEN) sendFrames(frames, onSent);
+      else waiting.push({ frames, onSent });
     },
     subscribe(listener: ClientConnectionListener): () => void {
       listeners.add(listener);
@@ -134,6 +193,7 @@ export function connectWebSocket(
     close(): void {
       if (ended) return;
       ended = true;
+      stopSentChecks();
       listeners.clear();
       socket.close(1000);
     },

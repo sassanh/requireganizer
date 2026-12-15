@@ -27,11 +27,13 @@ export function linkInProcess(host: HostEndpoint, options?: HostLinkOptions): Cl
   }, options);
 
   return {
-    send(message: ClientMessage): void {
+    send(message: ClientMessage, onSent?: (fraction: number) => void): void {
       if (closed) throw new Error("The connection to the project host is closed.");
       const wire = JSON.stringify(message);
       queueMicrotask(() => {
-        if (!closed) hostLink.receive(JSON.parse(wire) as ClientMessage);
+        if (closed) return;
+        onSent?.(1);
+        hostLink.receive(JSON.parse(wire) as ClientMessage);
       });
     },
     subscribe(listener: ClientConnectionListener): () => void {

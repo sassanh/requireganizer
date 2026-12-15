@@ -112,8 +112,17 @@ export interface ProjectContextValue {
   renameProject: (name: string) => Promise<void>;
   /** Rejects when the name is empty or taken. */
   createProject: (name: string) => Promise<ProjectIdentity>;
-  /** Import a file's text as a new project; rejects with what is wrong with the file. */
-  importNewProject: (text: string, fileName: string, name?: string) => Promise<ProjectIdentity>;
+  /**
+   * Import a file's text as a new project; rejects with what is wrong with
+   * the file. `onUploaded` hears the share of the file that has reached the
+   * host's link, as it goes; the host builds the project once it has it all.
+   */
+  importNewProject: (
+    text: string,
+    fileName: string,
+    name?: string,
+    onUploaded?: (fraction: number) => void,
+  ) => Promise<ProjectIdentity>;
   /** Import a file's text in place of the open project; rejects with what is wrong with the file, changing nothing. */
   importProjectFile: (text: string, fileName: string) => Promise<void>;
   /** Save an export of the project, or of one of its restore points, as a file. */

@@ -39,7 +39,7 @@ export function connectAsOwnPage(url: string, token: string): ClientConnection {
  */
 function pendingConnection(link: Promise<() => ClientConnection>): ClientConnection {
   const listeners = new Set<ClientConnectionListener>();
-  const waiting: ClientMessage[] = [];
+  const waiting: (readonly [ClientMessage, ((fraction: number) => void) | undefined])[] = [];
   let ready: ClientConnection | null = null;
   let ended = false;
 
@@ -62,7 +62,7 @@ function pendingConnection(link: Promise<() => ClientConnection>): ClientConnect
         },
         closed: end,
       });
-      for (const message of waiting.splice(0)) made.send(message);
+      for (const [message, onSent] of waiting.splice(0)) made.send(message, onSent);
     })
     // A link that could not be found, made or written to.
     .catch((error: unknown) => {
@@ -71,10 +71,10 @@ function pendingConnection(link: Promise<() => ClientConnection>): ClientConnect
     });
 
   return {
-    send(message) {
+    send(message, onSent) {
       if (ended) throw new Error("The connection to the project host is closed.");
-      if (ready == null) waiting.push(message);
-      else ready.send(message);
+      if (ready == null) waiting.push([message, onSent]);
+      else ready.send(message, onSent);
     },
     subscribe(listener) {
       listeners.add(listener);

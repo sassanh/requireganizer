@@ -48,6 +48,8 @@ interface PendingRequest {
 
 interface QueuedRequest extends PendingRequest {
   message: RequestMessage;
+  /** Hears the share of the request that has left the page, as it goes. */
+  onSent?: (fraction: number) => void;
 }
 
 /** The first wait before connecting again after a lost connection; it doubles up to the maximum. */
@@ -348,12 +350,31 @@ export class HostClient {
     return this.sendRequest(name, sent);
   }
 
+  /** Send a request as `request` does; `onSent` hears the share of it that has left the page, as a long one goes. */
+  protected requestSending<Name extends RequestName>(
+    name: Name,
+    onSent: ((fraction: number) => void) | undefined,
+    ...args: Parameters<HostApi[Name]>
+  ): Promise<Result<Name>> {
+    let sent: unknown[];
+    try {
+      sent = wireArguments(name, args);
+    } catch (error) {
+      return Promise.reject(error);
+    }
+    return this.sendRequest(name, sent, onSent);
+  }
+
   /** Why this client refuses `name` now, or null to send it. */
   protected refusalFor(_name: RequestName): Error | null {
     return null;
   }
 
-  protected sendRequest<Name extends RequestName>(name: Name, sent: unknown[]): Promise<Result<Name>> {
+  protected sendRequest<Name extends RequestName>(
+    name: Name,
+    sent: unknown[],
+    onSent?: (fraction: number) => void,
+  ): Promise<Result<Name>> {
     const message: RequestMessage = {
       type: "request",
       id: (this.nextRequestId += 1),
@@ -370,6 +391,7 @@ export class HostClient {
         message,
         resolve: resolve as (value: unknown) => void,
         reject,
+        onSent,
       };
       if (this.connection == null || this.connectionStatus.state !== "open") {
         this.queued.push(request);
@@ -380,10 +402,10 @@ export class HostClient {
   }
 
   private send(connection: ClientConnection, request: QueuedRequest): void {
-    const { message, resolve, reject } = request;
+    const { message, resolve, reject, onSent } = request;
     this.pending.set(message.id, { resolve, reject });
     try {
-      connection.send(message);
+      connection.send(message, onSent);
     } catch (error) {
       this.pending.delete(message.id);
       reject(error);
@@ -624,8 +646,13 @@ export class ProjectClient extends HostClient {
 
   createProject = (name: string): Promise<ProjectIdentity> => this.request("createProject", name);
 
-  importNewProject = (text: string, fileName: string, name?: string): Promise<ProjectIdentity> =>
-    this.request("importNewProject", text, fileName, name);
+  /** `onUploaded` hears the share of the file that has left the page, as it goes to the host. */
+  importNewProject = (
+    text: string,
+    fileName: string,
+    name?: string,
+    onUploaded?: (fraction: number) => void,
+  ): Promise<ProjectIdentity> => this.requestSending("importNewProject", onUploaded, text, fileName, name);
 
   takeOverProject = (): Promise<void> => this.request("takeOverProject");
 
@@ -765,14 +792,18 @@ export class ProjectClient extends HostClient {
    * Undo and redo are sent each time. A coding agent's client narrows nothing
    * here: two identical calls it sends are two calls.
    */
-  protected override sendRequest<Name extends RequestName>(name: Name, sent: unknown[]): Promise<Result<Name>> {
+  protected override sendRequest<Name extends RequestName>(
+    name: Name,
+    sent: unknown[],
+    onSent?: (fraction: number) => void,
+  ): Promise<Result<Name>> {
     if (REPEATED_AS_MEANT.has(name)) {
       this.lastRequest = null;
-      return super.sendRequest(name, sent);
+      return super.sendRequest(name, sent, onSent);
     }
     const key = JSON.stringify([name, sent]);
     if (this.lastRequest?.key === key) return this.lastRequest.answer as Promise<Result<Name>>;
-    const answer = super.sendRequest(name, sent);
+    const answer = super.sendRequest(name, sent, onSent);
     const last = { key, answer };
     this.lastRequest = last;
     const forget = () => {

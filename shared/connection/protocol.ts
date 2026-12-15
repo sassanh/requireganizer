@@ -293,7 +293,12 @@ export interface ClientConnectionListener {
  * sent them; a response follows every event the host sent before it.
  */
 export interface ClientConnection {
-  send(message: ClientMessage): void;
+  /**
+   * Send a message to the host. `onSent`, when given, hears the share of the
+   * message that has left this side, from 0 to 1, as it goes, and 1 once it
+   * has all gone; a link that sends at once tells 1 alone.
+   */
+  send(message: ClientMessage, onSent?: (fraction: number) => void): void;
   subscribe(listener: ClientConnectionListener): () => void;
   close(): void;
 }
