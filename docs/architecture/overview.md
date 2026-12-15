@@ -17,10 +17,11 @@ Requireganizer is a Next.js application with a MobX State Tree project model. Th
 | Workflow (`modules/workflow/`) | The engine every module runs on: registers, the stage kind of register, kinds of item, references and dependencies, signatures, coverage, impacts, out of date, threads, and the rules every kind shares. It names no module's register or kind. |
 | Requirements engineering (`modules/requirements-engineering/`) | The stages from Module Overview to Acceptance Criteria, their kinds, questions and rules. |
 | Test design (`modules/test-design/`) | The Boundary and Abstract tests stages, their kinds, questions and rules. |
+| Projects (`modules/projects/`) | The stored projects: creating, importing, renaming and deleting each, refusing to delete one that is open until it is closed, and the projects overview with its name dialog. |
 | Modules (`modules/modules/`) | The project's modules: naming, adding, renaming, archiving and bringing them back, and the project store, which holds the product level and every module in one tree, each reading the others' items within it. |
 | Store (`shared/store/`) | Composes the workflow from the modules' registers, with the examples published with each kind's rules. |
 | Project server (`server/`) | Serve one project from its file: the host with the storage module's file adapter, the WebSocket link its pages connect to, and the static interface. One process serves a project at a time; any other process that needs the project connects to it, and takes over when it stops. |
-| Cloudflare deployment (`cloudflare/`) | The Worker that reads the signed-in identity, serves the interface and the project link, and the Durable Object that keeps one signed-in spec owner's project in its SQLite database. Each spec owner has an object of their own, holding one project. |
+| Cloudflare deployment (`cloudflare/`) | The Worker that reads the signed-in identity, serves the interface and the project link, and a Durable Object per project that keeps it in its SQLite database, and a Durable Object per signed-in spec owner that lists their projects and keeps the agent templates and provider keys they share. |
 | MCP server (`modules/agents/mcp/server.ts`, `modules/delegation/interface/`) | Serve a project to a coding agent through tools; as a Claude Code channel, announce each thread the spec owner assigns the agent. |
 
 ## A change
@@ -41,6 +42,7 @@ modules/                       one directory per module of the product's spec
   test-design/                 Boundary and Abstract tests stage definitions
   history/                     steps, undo and redo, restore points, differences from now
   storage/                     stored shape, parser, export, the record beside it, pieces, persistence adapters
+  projects/                    the stored projects: create, import, rename, delete, and the projects overview
   modules/                     the project's modules and how they link to each other
   agents/                      the agents, their tools and the MCP server
   delegation/                  threads assigned to agents and the tools that answer them
@@ -51,7 +53,7 @@ shared/                        code no single module owns
   project-client/              the replica the interface renders
   connection/                  host–client protocol and its links
 server/                        the project server: WebSocket endpoint, command line
-cloudflare/                    the Worker that reads the hosting layer's signed identity and the Durable Object that hosts one spec owner's project
+cloudflare/                    the Worker that reads the hosting layer's signed identity, the Durable Object per project and the one that lists a spec owner's projects
 skills/                        the Skill that teaches coding agents the stages
 tests/                         engine and agent tool tests
 ```

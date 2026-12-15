@@ -38,6 +38,7 @@ import {
   takeState,
   type ThreadRulesOf,
 } from "modules";
+import { importedProject, ProjectList } from "projects";
 import {
   type Address,
   addressOfBytes,
@@ -215,35 +216,6 @@ const PROJECT_LOAD_ERROR_MESSAGE = "The project could not be loaded.";
 function arrangedState(state: ProjectState, arrangement: readonly string[]): ProjectState {
   const listed = listedModules({ modules: state.modules, arrangement });
   return { ...state, modules: [...listed, ...state.modules.filter((module) => !listed.includes(module))] };
-}
-
-/**
- * The project an exported file holds, read by the one project parser and
- * nothing else, with what the file holds beside it: Cascades' record, the
- * agents and Delegation's record. Throws what is wrong with the file and
- * where, so that an import of it changes nothing.
- */
-function importedProject(text: string, fileName: string): ReadExport {
-  try {
-    const read = readExport(parseJson(text, "The file"));
-    // Only what goes with the threads the file holds comes with it, each as its module reads it.
-    const threads = threadsOf(read.state);
-    const cascades = read.beside.cascades == null ? {} : exportedCascades(read.beside.cascades, threads);
-    return {
-      state: read.state,
-      beside: {
-        cascades: Object.keys(cascades).length === 0 ? null : storedCascadesRecord(cascades),
-        agents: exportedAgents(read.beside.agents),
-        delegation: exportedDelegation(read.beside.delegation, threads),
-      },
-    };
-  } catch (error) {
-    const problem = error instanceof Error ? error.message : String(error);
-    throw new UserFacingError(
-      `${fileName} was not imported, and nothing changed. ${problem} Import a file this version of Requireganizer exported.`,
-      error,
-    );
-  }
 }
 
 function snapshotOf(
@@ -424,6 +396,7 @@ export class ProjectSession {
   private stopWatchingOutsideChanges: (() => void) | null = null;
   /** Stops hearing of projects other sessions delete. */
   private stopWatchingDeletions: (() => void) | null = null;
+  private readonly projectList: ProjectList;
   /** A project write was held back while an outside change stood. */
   private writeHeldBack = false;
 
@@ -445,6 +418,19 @@ export class ProjectSession {
     this.persistence = persistence;
     this.outsideChanges = options.outsideChanges ?? null;
     this.authority = options.authority ?? null;
+    this.projectList = new ProjectList(persistence, this.authority, {
+      open: () => {
+        const state = this.state;
+        if (!("project" in state) || state.status === "held-elsewhere") return null;
+        return { project: state.project, ready: state.status === "ready" };
+      },
+      close: () => {
+        this.flushPendingWrites();
+        this.closeProject({ write: true });
+      },
+      rename: (name) => this.renameProject(name),
+      timeZone: () => this.reportedTimeZone,
+    });
     this.state = { status: "idle", ...shownProject(blankProjectState(), [], null) };
     this.snapshot = snapshotOf(this.state, this.outsideChange, this.keeper.position);
   }
@@ -1610,36 +1596,11 @@ export class ProjectSession {
   };
 
   /**
-   * Remove a project with its history and pieces. One this session has open
-   * is refused with `ProjectOpenError`, unless `closeOpen`, which closes it
-   * first, for every page and coding agent this session serves. Refused
-   * while another session, such as another tab, holds it.
+   * Remove a project with its history and pieces, as the project list
+   * deletes it: one this session has open, or another session holds, is
+   * refused with `ProjectOpenError`, unless `closeOpen`, which closes it first.
    */
-  deleteProject = async (projectId: string, options: DeleteOptions = {}): Promise<void> => {
-    const closeOpen = options.closeOpen === true;
-    const state = this.state;
-    if ("project" in state && state.project.id === projectId && state.status !== "held-elsewhere") {
-      if (!closeOpen) throw new ProjectOpenError(`${state.project.name} is open.`);
-      this.flushPendingWrites();
-      this.closeProject({ write: true });
-    }
-    const authority = this.authority;
-    let claim = await authority?.claim(projectId, { takeOver: false });
-    if (claim === null) {
-      if (!closeOpen) {
-        const name = (await this.persistence.projects.list()).find(({ id }) => id === projectId)?.name ?? "This project";
-        throw new ProjectOpenError(`${name} is open in another tab.`);
-      }
-      // The other tab writes what it has and gives the project up, so nothing of it is written back once it is deleted.
-      claim = await authority!.claim(projectId, { takeOver: true });
-    }
-    try {
-      await this.persistence.projects.delete(projectId, options);
-    } finally {
-      claim?.release();
-    }
-    authority?.announceDeleted?.(projectId);
-  };
+  deleteProject = (projectId: string, options: DeleteOptions = {}): Promise<void> => this.projectList.delete(projectId, options);
 
   /** Another session deleted a project; one this session shows as held there is now gone. */
   private projectDeletedElsewhere(projectId: string): void {
@@ -1762,33 +1723,8 @@ export class ProjectSession {
     this.publish();
   };
 
-  /**
-   * Rename a project the project list shows, open or not. Rejects when the
-   * name is empty or another project has it. An open project is renamed as
-   * `renameProject` renames it; one that is not is renamed in storage,
-   * refused while another session, such as another tab, holds it.
-   */
-  renameListedProject = async (projectId: string, name: string): Promise<void> => {
-    const open = this.readyState();
-    if (open?.project.id === projectId) {
-      await this.renameProject(name);
-      return;
-    }
-    const trimmed = name.trim();
-    if (trimmed.length === 0) throw new UserFacingError("Name the project.");
-    const projects = await this.persistence.projects.list();
-    if (!projects.some(({ id }) => id === projectId)) throw new UserFacingError("That project no longer exists.");
-    if (hasProjectName(projects.filter(({ id }) => id !== projectId), trimmed)) {
-      throw new UserFacingError(`A project named “${trimmed}” already exists.`);
-    }
-    const claim = await this.authority?.claim(projectId, { takeOver: false });
-    if (claim === null) throw new UserFacingError("This project is open in another tab. Rename it there.");
-    try {
-      await this.persistence.projects.rename(projectId, trimmed);
-    } finally {
-      claim?.release();
-    }
-  };
+  /** Rename a project the project list shows, open or not, as the project list renames it. */
+  renameListedProject = (projectId: string, name: string): Promise<void> => this.projectList.rename(projectId, name);
 
   archiveModule = (id: string): void => {
     const state = this.readyState();
@@ -1862,55 +1798,10 @@ export class ProjectSession {
     return buildExport(arrangedState(this.keptState(address), arrangement), options, this.besideOfExport);
   };
 
-  /** Create an empty project. Rejects when the name is empty or another project has it. */
-  createProject = async (name: string): Promise<ProjectIdentity> => {
-    const trimmed = name.trim();
-    if (trimmed.length === 0) throw new UserFacingError("Name the project.");
-    const projects = await this.persistence.projects.list();
-    if (hasProjectName(projects, trimmed)) throw new UserFacingError(`A project named “${trimmed}” already exists.`);
-    const project = { id: newId(), name: trimmed };
-    await this.storeNewProject(project, blankProjectState());
-    return project;
-  };
+  /** Create an empty project, as the project list creates it. */
+  createProject = (name: string): Promise<ProjectIdentity> => this.projectList.create(name);
 
-  /**
-   * Store the project an exported file holds as a new one, under `name`, or
-   * named after the file when none is given, leaving every other project as
-   * it was. Rejects with what is wrong with the file, or when the name given
-   * is empty or another project has it, storing nothing.
-   */
-  importNewProject = async (text: string, fileName: string, name?: string): Promise<ProjectIdentity> => {
-    const projects = await this.persistence.projects.list();
-    let chosen: string;
-    if (name == null) {
-      const baseName = fileName.replace(/\.json$/i, "").trim() || "Imported project";
-      chosen = baseName;
-      for (let suffix = 1; hasProjectName(projects, chosen); suffix += 1) chosen = `${baseName} (${suffix})`;
-    } else {
-      chosen = name.trim();
-      if (chosen.length === 0) throw new UserFacingError("Name the project.");
-      if (hasProjectName(projects, chosen)) throw new UserFacingError(`A project named “${chosen}” already exists.`);
-    }
-    const imported = importedProject(text, fileName);
-    const project = { id: newId(), name: chosen };
-    const { cascades, agents, delegation } = imported.beside;
-    await this.storeNewProject(project, imported.state, { ...NOTHING_BESIDE, cascades, agents, delegation });
-    return project;
-  };
-
-  /** Store a project storage does not hold yet, with a record that names it as written. */
-  private storeNewProject(project: ProjectIdentity, state: ProjectState, beside: KeptBeside = NOTHING_BESIDE): Promise<void> {
-    const pieces = new PieceStore();
-    const address = pieces.addressOf(state);
-    const history: ProjectHistory = { ...EMPTY_HISTORY, currentState: address, timeZone: this.reportedTimeZone };
-    return this.persistence.projects.create({
-      project,
-      state,
-      address,
-      pieces: [...pieces.reachable([address])].map((piece) => [piece, pieces.get(piece)!.bytes] as const),
-      writing: { lastWritten: null, writing: address, history, ...NOTHING_BESIDE, ...beside },
-      written: { lastWritten: address, writing: null, history, ...NOTHING_BESIDE, ...beside },
-      overOutsideChange: false,
-    });
-  }
+  /** Store the project an exported file holds as a new one, as the project list imports it. */
+  importNewProject = (text: string, fileName: string, name?: string): Promise<ProjectIdentity> =>
+    this.projectList.importNew(text, fileName, name);
 }

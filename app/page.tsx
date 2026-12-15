@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 
 import { projectHref } from "lib/routes";
 import { useProject } from "projectContext";
-import ProjectSelector from "screens/ProjectSelector";
+import { ProjectSelector } from "projects/ui";
 
 function LandingPage() {
     const router = useRouter();
