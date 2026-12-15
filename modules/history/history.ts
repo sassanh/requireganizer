@@ -180,7 +180,13 @@ function pruned(history: ProjectHistory): ProjectHistory {
   const currentGone = current != null && !keptIds.has(current.id);
   return {
     ...history,
-    steps: kept.map((step) => ({ ...step, parent: keep(step.parent), redoChild: keep(step.redoChild) })),
+    // A step whose links all stay is kept as it is, so a store that writes
+    // only what changed does not write every kept step again.
+    steps: kept.map((step) => {
+      const parent = keep(step.parent);
+      const redoChild = keep(step.redoChild);
+      return parent === step.parent && redoChild === step.redoChild ? step : { ...step, parent, redoChild };
+    }),
     current: keep(history.current),
     redoFromStart: keep(currentGone ? current.redoChild : history.redoFromStart),
   };
