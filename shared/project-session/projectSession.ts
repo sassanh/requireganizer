@@ -628,8 +628,14 @@ export class ProjectSession {
       return;
     }
     // Throws before the value is taken as kept, so a caller that answers a
-    // request afterward never answers for a value storage does not hold.
-    writeBeside.call(this.persistence.record, state.project.id, key, value);
+    // request afterward never answers for a value storage does not hold. The
+    // page shows what a failed project write shows; the log keeps the cause.
+    try {
+      writeBeside.call(this.persistence.record, state.project.id, key, value);
+    } catch (error) {
+      console.error("Could not persist project changes.", error);
+      throw new UserFacingError(getUserFacingErrorMessage(error, projectSaveErrorMessage(this.persistence.traits.name)), error);
+    }
     this.beside = { ...this.beside, [key]: value };
     // The last project write already holds this value: nothing left to write
     // for it alone.
