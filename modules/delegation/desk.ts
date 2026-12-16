@@ -63,6 +63,8 @@ export type SpecOwnerAction =
   /** Parking or unparking the cascades of threads, which takes them from the agents that have them. */
   | { kind: "park or unpark"; threads: readonly ThreadPlace[] }
   | { kind: "assign"; key: string; agentId: AgentId }
+  /** Giving the open Review request of a thread that does not wait for an agent to an agent, which sets the thread waiting on it. */
+  | { kind: "assign review request"; place: ThreadPlace; agentId: AgentId }
   /** Taking an agent off a thread's list of workers, which ends its assignment to the thread, if any. */
   | { kind: "remove worker"; place: ThreadPlace; agentId: AgentId }
   /** Cancelling a thread's Review request, which ends the assignment of the agent that has the thread, if any. */
@@ -545,6 +547,11 @@ export class Desk {
         const assigned = this.waitingThread(action.key);
         const place = { scopeId: assigned.scopeId, threadId: assigned.thread.id };
         const note = assigned.ask.kind === "review" ? this.ownWorkNote(place, this.askCovers(place, assigned.ask), action.agentId, labelOf) : null;
+        return { threads: [], notes: note == null ? [] : [note] };
+      }
+      case "assign review request": {
+        const ask = this.asksOf(action.place);
+        const note = ask?.kind === "review" ? this.ownWorkNote(action.place, this.askCovers(action.place, ask), action.agentId, labelOf) : null;
         return { threads: [], notes: note == null ? [] : [note] };
       }
       case "move in history":

@@ -52,6 +52,8 @@ export interface DelegationHostApi {
   withdrawThread(key: string): void;
   /** Cancel the Review request an open thread asks for a review from, by its message; ending the assignment of the agent that has the thread is refused while that is not in `confirmed`. */
   cancelReviewRequest(scopeId: string, threadId: string, messageId: string, confirmed?: string[]): void;
+  /** Give the Review request an open thread asks for a review from, by its message, to an agent while no agent has it, with no new message: the thread waits for an agent, if it did not, and that agent has it; refused while what it concerns is not in `confirmed`. */
+  assignReviewRequest(scopeId: string, threadId: string, messageId: string, target: AssignTarget, confirmed?: string[]): void;
   /** Ask for registers of a module to be updated, each in a thread of its own, assigned to `target` or to none. */
   askToUpdate(scopeId: string, registers: string[], target: AssignTarget | null, confirmed?: string[]): void;
   /** Send a Review request: in a thread of its own on a register for `threadId` null, else in the thread; of what changed since the thread's latest Review answer, or of everything; with the spec owner's own message, if any; assigned to `target` or to none. */
@@ -105,6 +107,8 @@ export interface DelegationView {
   cancelledReviews: { scopeId: string; threadId: string; messageId: string; at: string }[];
   /** The Review request each open thread asks for a review from, by thread key: the spec owner may cancel it. */
   openReviewRequests: Record<string, string>;
+  /** The agents the open Review request of each thread asks to review their own work, should it go to them, by thread key. */
+  reviewRequestOwnWork: Record<string, AgentId[]>;
   asks: RegisterAsks[];
   scopeAgents: Record<string, AgentId>;
   /** By thread key. */
@@ -129,6 +133,7 @@ export const EMPTY_DELEGATION_VIEW: DelegationView = {
   withdrawn: [],
   cancelledReviews: [],
   openReviewRequests: {},
+  reviewRequestOwnWork: {},
   asks: [],
   scopeAgents: {},
   failures: {},
@@ -303,13 +308,7 @@ export class DelegationHost {
     // The agent that asked for threads to be parked hears how the spec owner decided.
     cascades.onParkRequestDecided((place, request) => this.tellDecided(place, request));
     this.api = {
-      assignThread: (key, target, confirmed = []) => {
-        const waiting = desk.waitingThread(key);
-        if (waiting.holder != null) throw new UserFacingError(`“${this.labelOf(waiting.holder.agentId)}” has that thread. Stop it first.`);
-        const agentId = this.requireTarget(target, waiting.scopeId, waiting.register, { scopeId: waiting.scopeId, threadId: waiting.thread.id }, waiting.ask.kind === "unpark", waiting.ask.kind !== "review");
-        if (agentId != null) this.stop(desk.check({ kind: "assign", key, agentId }, confirmed, this.labelOf));
-        this.assign(key, target);
-      },
+      assignThread: (key, target, confirmed = []) => this.assignWaiting(key, target, confirmed),
       stopAgents: (keys) => this.stop(desk.held().filter(({ key }) => keys.includes(key))),
       continueThread: (key) => {
         const waiting = desk.waitingThread(key);
@@ -324,6 +323,19 @@ export class DelegationHost {
         if (desk.openReviewRequest(place) !== messageId) throw new UserFacingError("That is not a Review request the thread still asks for a review from.");
         this.clearAction({ kind: "cancel review request", place }, confirmed);
         desk.cancelReview(place, messageId);
+      },
+      assignReviewRequest: (scopeId, threadId, messageId, target, confirmed = []) => {
+        const place = { scopeId, threadId };
+        if (desk.openReviewRequest(place) !== messageId) throw new UserFacingError("That is not a Review request the thread still asks for a review from.");
+        const waiting = desk.waitingIn(scopeId, threadId);
+        if (waiting != null) {
+          this.assignWaiting(waiting.key, target, confirmed);
+          return;
+        }
+        // The thread no longer waits for an agent, as after an undo of the Review answer that ended its wait: it waits anew on the request itself, which no message adds to.
+        const agentId = this.requireTarget(target, scopeId, desk.threadAt(place)!.register, place, false, false);
+        if (agentId != null) this.stop(desk.check({ kind: "assign review request", place, agentId }, confirmed, this.labelOf));
+        this.assign(desk.setWaiting(scopeId, threadId, messageId).id, target);
       },
       askToUpdate: (scopeId, registers, target, confirmed = []) => this.askToUpdate(scopeId, registers, target, confirmed),
       requestReview: (request, target, confirmed = []) => this.requestReview(request, target, confirmed),
@@ -393,6 +405,15 @@ export class DelegationHost {
   }
 
   /** Hand a waiting thread no agent has to a target, starting a new internal agent for one that names a template, and tell the agent. */
+  /** Assign a thread waiting for an agent that no agent has: refused while the target cannot take it, or while what it concerns is not in `confirmed`. */
+  private assignWaiting(key: string, target: AssignTarget, confirmed: readonly string[]): void {
+    const waiting = this.desk.waitingThread(key);
+    if (waiting.holder != null) throw new UserFacingError(`“${this.labelOf(waiting.holder.agentId)}” has that thread. Stop it first.`);
+    const agentId = this.requireTarget(target, waiting.scopeId, waiting.register, { scopeId: waiting.scopeId, threadId: waiting.thread.id }, waiting.ask.kind === "unpark", waiting.ask.kind !== "review");
+    if (agentId != null) this.stop(this.desk.check({ kind: "assign", key, agentId }, confirmed, this.labelOf));
+    this.assign(key, target);
+  }
+
   private assign(key: string, target: AssignTarget): void {
     const waiting = this.desk.waitingThread(key);
     const place = { scopeId: waiting.scopeId, threadId: waiting.thread.id };
@@ -746,6 +767,7 @@ export class DelegationHost {
     const defaults: Record<string, ThreadDefaults> = {};
     const threadReviews: Record<string, ThreadReviewView> = {};
     const openReviewRequests: Record<string, string> = {};
+    const reviewRequestOwnWork: Record<string, AgentId[]> = {};
     const registerOwnWork: Record<string, AgentId[]> = {};
     for (const scope of scopes) {
       for (const register of scope.store.workflow.registerIds) registerOwnWork[`${scope.id}/${register}`] = [...desk.ownWorkAgents(null, scope.store.registerUnits(register).map(({ unitId }) => unitId), scope.store)];
@@ -754,7 +776,11 @@ export class DelegationHost {
         const place = { scopeId: scope.id, threadId: thread.id };
         defaults[threadKey(place)] = this.defaultsOf(scope.store, place, thread);
         const request = desk.openReviewRequest(place);
-        if (request != null) openReviewRequests[threadKey(place)] = request;
+        if (request != null) {
+          openReviewRequests[threadKey(place)] = request;
+          const ask = desk.asksOf(place);
+          if (ask?.kind === "review") reviewRequestOwnWork[threadKey(place)] = [...desk.ownWorkAgents(place, desk.askCovers(place, ask))];
+        }
         const { held, parts } = desk.reviewParts(place);
         if (parts.length === 0) continue;
         threadReviews[threadKey(place)] = {
@@ -770,6 +796,7 @@ export class DelegationHost {
       withdrawn: record.waits.flatMap((wait) => (wait.ended?.how === "withdrawn" ? [{ scopeId: wait.scopeId, threadId: wait.threadId, messageId: wait.messageId, at: wait.ended.at }] : [])),
       cancelledReviews: record.cancelledReviews,
       openReviewRequests,
+      reviewRequestOwnWork,
       asks: scopes.flatMap((scope) =>
         scope.store.workflow.registerIds.flatMap((register): RegisterAsks[] => {
           const update = updateAskProblem(scope, record, desk.reviewAnswersOf, register) == null;

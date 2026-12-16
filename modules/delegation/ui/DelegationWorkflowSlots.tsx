@@ -16,7 +16,7 @@ import { choicesFor } from "./choices";
 import { messageAsks } from "../annotations";
 import AskCard from "./AskCard";
 import { type DelegationPageValue, useDelegation } from "./context";
-import { ReviewMenuButton, ReviewRequestButton } from "./ReviewRequest";
+import { ReviewAssignButton, ReviewMenuButton, ReviewRequestButton } from "./ReviewRequest";
 import SendChoice, { openSendChoice } from "./SendChoice";
 import { WaitRow } from "./ThreadList";
 import WorkingSign from "./WorkingSign";
@@ -150,16 +150,20 @@ const ThreadWaiting = observer(function ThreadWaiting({ threadId }: { threadId: 
  * Under a message from the spec owner: that it was withdrawn from waiting and
  * when, for one that set the thread waiting; for a Review request, that it
  * was cancelled and when, or, while the thread still asks for a review from
- * it, the way to cancel it.
+ * it, the agent that has it with the way to stop it, or, while no agent has
+ * it, the way to give it to one, and the way to cancel it.
  */
 const MessageNotes = observer(function MessageNotes({ threadId, messageId }: { threadId: string; messageId: string }) {
   const delegation = useDelegation();
+  const agents = useAgents().view.agents;
   const allowed = useThreadAllowed();
   const threadScope = scopeOfThread(delegation, threadId);
   const at = (note: { scopeId: string; threadId: string; messageId: string }) => note.scopeId === threadScope && note.threadId === threadId && note.messageId === messageId;
   const withdrawn = delegation.view.withdrawn.find(at);
   const cancelled = delegation.view.cancelledReviews.find(at);
   const cancellable = delegation.view.openReviewRequests[threadKey({ scopeId: threadScope, threadId })] === messageId && allowed(threadId);
+  const waiting = cancellable ? delegation.view.waiting.find((entry) => entry.scopeId === threadScope && entry.thread.id === threadId) : undefined;
+  const register = delegation.scopeStore(threadScope)?.threads.find(({ id }) => id === threadId)?.register;
   if (withdrawn == null && cancelled == null && !cancellable) return null;
   return (
     <Stack direction="row" sx={{ alignItems: "center", columnGap: 1, flexWrap: "wrap", mt: 0.5 }}>
@@ -173,6 +177,17 @@ const MessageNotes = observer(function MessageNotes({ threadId, messageId }: { t
           Review request cancelled {howLongAgo(cancelled.at)}
         </Typography>
       )}
+      {cancellable && waiting?.holder != null && (
+        <>
+          <Typography variant="caption" color="text.secondary">
+            “{labelOfId(agents, waiting.holder.agentId)}” has it
+          </Typography>
+          <Button size="small" onClick={() => attempt(() => delegation.client.stopAgents([waiting.key]), "The agent could not be stopped.")}>
+            Stop
+          </Button>
+        </>
+      )}
+      {cancellable && waiting?.holder == null && register != null && <ReviewAssignButton scopeId={threadScope} register={register} threadId={threadId} messageId={messageId} />}
       {cancellable && (
         <Button
           size="small"

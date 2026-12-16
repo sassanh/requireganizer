@@ -88,6 +88,9 @@ export class DelegationClient {
   cancelReviewRequest = (scopeId: string, threadId: string, messageId: string): Promise<void> =>
     this.confirmed("cancel the Review request", (confirmed) => this.request("cancelReviewRequest", scopeId, threadId, messageId, confirmed));
 
+  assignReviewRequest = (scopeId: string, threadId: string, messageId: string, target: AssignTarget): Promise<void> =>
+    this.confirmed("assign the Review request", (confirmed) => this.request("assignReviewRequest", scopeId, threadId, messageId, target, confirmed));
+
   askToUpdate = (scopeId: string, registers: string[], target: AssignTarget | null): Promise<void> =>
     this.confirmed("ask for the update", (confirmed) => this.request("askToUpdate", scopeId, registers, target, confirmed));
 
