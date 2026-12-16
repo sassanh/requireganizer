@@ -128,11 +128,16 @@ interface ToolBasics {
    * thread's module or product level.
    */
   assigned?: { argument: string };
+  /**
+   * The argument naming, by its id, the thread this call is about. The call
+   * then works on that thread's module or product level, and takes no scope.
+   */
+  thread?: { argument: string };
   /** The kind of change a call makes, as its step names it; null for a tool that only reads. */
   makes: ChangeKind | null;
 }
 
-/** A tool that works on one module or the product level, which `scope` names, or the thread an assignment names; its schema gets the property. */
+/** A tool that works on one module or the product level: the one `scope` names, or that of the thread the call or an assignment names; the schema of one that names no thread gets the property. */
 interface ScopedTool extends ToolBasics {
   takesScope: true;
   run(args: Arguments, call: ToolCall): string;
@@ -1203,6 +1208,7 @@ const itemsTool: AgentTool = {
 
 const threadTool: AgentTool = {
   takesScope: true,
+  thread: { argument: "threadId" },
   makes: null,
   description: {
     name: "get_thread",
@@ -1216,9 +1222,7 @@ const threadTool: AgentTool = {
     },
   },
   run: (args, { scope, fingerprints, work, agent }) => {
-    const threadId = stringArgument(args, "threadId");
-    const thread = scope.store.threads.find(({ id }) => id === threadId);
-    if (thread == null) throw new UserFacingError(`There is no thread ${threadId}.`);
+    const thread = threadOfScope(scope, stringArgument(args, "threadId"));
     return JSON.stringify(threadWithUnit(scope.store, fingerprints, thread, readingOf(scope, work, agent)));
   },
 };
@@ -1278,6 +1282,13 @@ function threadForCall(work: AgentWork, agent: CallingAgent, value: unknown, too
   const held = heldByCaller(holder, work, agent, thread);
   if (held == null) throw new UserFacingError(`Thread ${value} is not assigned to you now, so ${tool} cannot be made for it. Work only for a thread assigned to you.`);
   return { thread, held, place: { scopeId: holder.id, threadId: thread.id }, holder };
+}
+
+/** The thread of the module or the product level a call works on, which is the one holding the thread the call names. */
+function threadOfScope(scope: OpenScope, threadId: string): Thread {
+  const thread = scope.store.threads.find(({ id }) => id === threadId);
+  if (thread == null) throw new UserFacingError(`There is no thread ${threadId}.`);
+  return thread;
 }
 
 /** Refuse a call for a parked thread, which takes nothing but unparking. */
@@ -1450,6 +1461,7 @@ const reorderTool: AgentTool = {
 
 const replyTool: AgentTool = {
   takesScope: true,
+  thread: { argument: "threadId" },
   makes: "thread message",
   description: {
     name: "reply_to_thread",
@@ -1480,21 +1492,21 @@ const replyTool: AgentTool = {
       () => parseNotes(fingerprints, args, "The reply", work.cascades.desk.revisionNow),
       () => parsePointer(fingerprints, args.pointTo, names),
     ]);
-    const thread = store.threads.find(({ id }) => id === threadId);
+    const thread = threadOfScope(scope, threadId);
     const place = { scopeId: scope.id, threadId };
     if (work.cascades.isParked(place)) throw new UserFacingError(`Thread ${threadId} is parked: it takes nothing but unparking, once the spec owner asks for it.`);
     // Only the agent the thread is assigned to answers it and gives notes; any other agent's message leaves it waiting.
-    const answering = thread == null ? null : heldByCaller(scope, work, agent, thread);
+    const answering = heldByCaller(scope, work, agent, thread);
     const givesNotes = notes.answer != null || notes.findings.length > 0 || notes.choices.length > 0;
     if (givesNotes && answering == null) {
       throw new UserFacingError(`Thread ${threadId} is not assigned to you now, so you may add a message to it, with a pointer and withdrawals of what you gave, but no answer, findings or choices.`);
     }
     const unknownWithdrawals = answering == null ? notes.withdraw.filter((id) => !withdrawableBy(work, place, agent.id).has(id)) : [];
     if (unknownWithdrawals.length > 0) throw new UserFacingError(`${unknownWithdrawals.join(", ")} name nothing you gave that is open in thread ${threadId}, so nothing is withdrawn.`);
-    const ask = thread == null ? null : threadAsks(thread, desk.reviewAnswersOf(place), desk.cancelledReviewsOf(place));
-    const asked = ask == null ? [] : askedUnits(work.desk, place, ask);
+    const ask = threadAsks(thread, desk.reviewAnswersOf(place), desk.cancelledReviewsOf(place));
+    const asked = askedUnits(work.desk, place, ask);
     const touched = answering != null ? touchedFor(store, work.cascades, place, agent.id, answering.holder.since, []) : new Set<string>();
-    if (answering != null && thread != null && ask != null) {
+    if (answering != null) {
       const problems = notesProblems(store, work.desk, thread, ask, reviewedUnits(work.desk, place, ask), withdrawableBy(work, place, agent.id), notes, touched);
       if (problems.length > 0) throw new UserFacingError(problems.join("\n"));
     }
@@ -1505,7 +1517,7 @@ const replyTool: AgentTool = {
     work.cascades.desk.noteWork(place, { kind: "agent", agentId: agent.id }, messageId, [], {
       notes: notesGiven(store, desk, agent.id, notes, pointed),
       withdrawn: notes.withdraw,
-      reviewAnswer: answering != null && ask != null && notes.answer === "review" ? reviewAnswerFor(work, agent.id, place, ask, asked, touched) : null,
+      reviewAnswer: answering != null && notes.answer === "review" ? reviewAnswerFor(work, agent.id, place, ask, asked, touched) : null,
     });
     if (answering != null) desk.answered(scope.id, threadId);
     else desk.agentMessaged(place, agent.id);
@@ -1528,6 +1540,7 @@ function namedThreads(work: AgentWork, value: unknown): ThreadPlace[] {
 
 const requestParkingTool: AgentTool = {
   takesScope: true,
+  thread: { argument: "thread" },
   makes: null,
   description: {
     name: "request_parking",
@@ -1570,6 +1583,7 @@ function parkedView(work: AgentWork, scope: OpenScope, fingerprints: Fingerprint
 
 const parkedChangesTool: AgentTool = {
   takesScope: true,
+  thread: { argument: "thread" },
   makes: null,
   description: {
     name: "get_parked_changes",
@@ -1587,6 +1601,7 @@ const parkedChangesTool: AgentTool = {
 
 const unparkTool: AgentTool = {
   takesScope: true,
+  thread: { argument: "thread" },
   makes: "write of items",
   description: {
     name: "unpark_thread",
@@ -1748,6 +1763,7 @@ const openThreadTool: AgentTool = {
 
 const continueThreadTool: AgentTool = {
   takesScope: true,
+  thread: { argument: "thread" },
   makes: "thread message",
   description: {
     name: "continue_thread",
@@ -1767,8 +1783,7 @@ const continueThreadTool: AgentTool = {
     const { store } = scope;
     if (agent.kind !== "coding") throw new UserFacingError("Only a coding agent continues a thread: the spec owner asks an internal agent only in the project.");
     const threadId = stringArgument(args, "thread");
-    const thread = store.threads.find(({ id }) => id === threadId);
-    if (thread == null) throw new UserFacingError(`There is no thread ${threadId}. Read the open threads with get_workflow_state.`);
+    const thread = threadOfScope(scope, threadId);
     const place = { scopeId: scope.id, threadId };
     if (thread.resolution != null) throw new UserFacingError(`Thread ${threadId} is resolved. Open a thread with open_thread for this work while you work on none.`);
     if (!work.desk.workersOf(place).includes(agent.id)) {
@@ -1838,12 +1853,12 @@ export function agentToolDescriptions(set: ToolSet): AgentToolDescription[] {
 
 const SCOPE_PROPERTY = {
   type: "string",
-  description: "The id of the module, or of the product level, to work on, as get_workflow_state called with no scope lists them or a thread assigned to you gives it. Needed unless the call names a thread assigned to you, whose module or product level it works on. Working on it does not move the spec owner's page.",
+  description: "The id of the module, or of the product level, to work on, as get_workflow_state called with no scope lists them or a thread assigned to you gives it. Working on it does not move the spec owner's page.",
 };
 
-/** A tool as it is listed: one that works on any module or the product level takes scope. */
+/** A tool as it is listed: one that works on any module or the product level takes scope, unless it names a thread, whose module or product level it works on. */
 function describedTool(tool: AgentTool): AgentToolDescription {
-  if (!tool.takesScope) return tool.description;
+  if (!tool.takesScope || tool.thread != null) return tool.description;
   const schema = tool.description.inputSchema as { properties?: Record<string, unknown> };
   return { ...tool.description, inputSchema: { ...schema, properties: { ...schema.properties, scope: SCOPE_PROPERTY } } };
 }
@@ -1866,6 +1881,14 @@ function scopeOfCall(named: unknown, work: AgentWork, assigned: HeldThread | nul
   return found;
 }
 
+/** The module or the product level holding the thread a call names, by the argument `argument`. */
+function scopeOfThread(work: AgentWork, value: unknown, argument: string): OpenScope {
+  if (typeof value !== "string") throw new UserFacingError(`${argument} must be the id of a thread, as get_workflow_state or get_thread gives it.`);
+  const holder = work.desk.scopes().find(({ store }) => store.threads.some(({ id }) => id === value));
+  if (holder == null) throw new UserFacingError(`There is no thread ${value}.`);
+  return holder;
+}
+
 /**
  * Run one tool for an agent, synchronously, so the host can take the call
  * as one change. Throws a message the agent can act on when the call fails.
@@ -1875,7 +1898,8 @@ export function callAgentTool(name: string, args: Arguments, work: AgentWork, ag
   const assigned = assignedNamedBy(tool, args, work, agent);
   const { scope: named, ...rest } = args;
   if (!tool.takesScope) return tool.run(rest, { work, agent, assigned });
-  const scope = scopeOfCall(named, work, assigned);
+  // A call naming a thread works on that thread's module or product level, and takes no scope.
+  const scope = tool.thread != null ? scopeOfThread(work, args[tool.thread.argument], tool.thread.argument) : scopeOfCall(named, work, assigned);
   if (scope == null) {
     if (tool.runWithoutScope != null) return tool.runWithoutScope(rest, { work, agent, assigned });
     throw new UserFacingError("Pass scope, the id of the module or of the product level to work on. get_workflow_state called with no scope lists each by its id.");

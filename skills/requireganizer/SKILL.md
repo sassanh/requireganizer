@@ -101,7 +101,8 @@ tool signs.
 - To work on a module other than the one the person has open, or on the
   product level, pass its id as `scope` to a tool that takes one, as
   `get_workflow_state` gives it under `otherScopes` or a thread assigned to
-  you gives it.
+  you gives it. A tool that names a thread works on that thread's module or
+  product level and takes no `scope`.
 - Name every item by its fingerprint, which tools give with its code; the
   code is only shown. A fingerprint names the item exactly as you read it:
   once the item changes, is removed, moves to another scope or gets another

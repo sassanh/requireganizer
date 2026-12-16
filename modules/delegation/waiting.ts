@@ -302,20 +302,20 @@ export function assignmentPrompt(waiting: HeldThread, summary: string, scope: Op
   const cannot = `If you cannot answer it, call report_cannot_answer with id: ${JSON.stringify(waiting.holder.assignmentId)}.`;
   switch (waiting.ask.kind) {
     case "message":
-      return `The spec owner assigned you a thread${where}: ${summary}. Read thread ${thread} with get_thread${scopeArgument}, then answer the spec owner's last message with reply_to_thread${scopeArgument}, or with write_items${scopeArgument} for this thread and its reply. ${cannot}`;
+      return `The spec owner assigned you a thread${where}: ${summary}. Read thread ${thread} with get_thread, then answer the spec owner's last message with reply_to_thread, or with write_items${scopeArgument} for this thread and its reply. ${cannot}`;
     case "update":
-      return `The spec owner assigned you a thread asking to update a register${where}: ${summary}. Read thread ${thread} with get_thread${scopeArgument}, the rules of the register's kinds of item with get_register_rules (register ${waiting.register})${scopeArgument}, its items and those of the stages it builds on, if it is a stage, with get_items${scopeArgument}. Update the register with write_items${scopeArgument} for this thread, then reply in the thread, in the reply of your last write or with reply_to_thread. ${cannot}`;
+      return `The spec owner assigned you a thread asking to update a register${where}: ${summary}. Read thread ${thread} with get_thread, the rules of the register's kinds of item with get_register_rules (register ${waiting.register})${scopeArgument}, its items and those of the stages it builds on, if it is a stage, with get_items${scopeArgument}. Update the register with write_items${scopeArgument} for this thread, then reply in the thread, in the reply of your last write or with reply_to_thread. ${cannot}`;
     case "review": {
       const { covers } = waiting.ask;
       const reviewed = covers == null ? scope : (scopes.find(({ id }) => id === covers.scopeId) ?? scope);
       const registers = covers == null ? [waiting.register] : covers.registers;
       const reviewedArgument = ` with scope: ${JSON.stringify(reviewed.id)}`;
-      const read = `The spec owner assigned you a thread asking for a review${where}: ${summary}. It asks for ${reviewOfText(waiting.ask, covers == null ? null : coveredText(scopes, covers))}. Read thread ${thread} with get_thread${scopeArgument}, which names what to review under asks, the rules of the kinds of item of ${registers.map((register) => `register ${register}`).join(" and ")} with get_register_rules${reviewedArgument} and the units with get_items${reviewedArgument}.`;
+      const read = `The spec owner assigned you a thread asking for a review${where}: ${summary}. It asks for ${reviewOfText(waiting.ask, covers == null ? null : coveredText(scopes, covers))}. Read thread ${thread} with get_thread, which names what to review under asks, the rules of the kinds of item of ${registers.map((register) => `register ${register}`).join(" and ")} with get_register_rules${reviewedArgument} and the units with get_items${reviewedArgument}.`;
       return reviewProposesAny(reviewed.store, registers)
-        ? `${read} Answer the thread with a Review answer: reply_to_thread${scopeArgument} with answer: "review", giving findings and choices. ${PROPOSAL_RULE} ${cannot}`
-        : `${read} Answer the thread with a Review answer: reply_to_thread${scopeArgument} with answer: "review", giving a finding for each unit that breaks a published rule that applies to it: the unit, the rule as published, and how the unit breaks it. ${cannot}`;
+        ? `${read} Answer the thread with a Review answer: reply_to_thread with answer: "review", giving findings and choices. ${PROPOSAL_RULE} ${cannot}`
+        : `${read} Answer the thread with a Review answer: reply_to_thread with answer: "review", giving a finding for each unit that breaks a published rule that applies to it: the unit, the rule as published, and how the unit breaks it. ${cannot}`;
     }
     case "unpark":
-      return `The spec owner assigned you a parked thread to unpark${where}: ${summary}. Read thread ${thread} with get_thread${scopeArgument}, and its parked changes with get_parked_changes${scopeArgument}. Then unpark it with unpark_thread${scopeArgument}, in one write: give a new change for each conflicting item, keep or change each other one, and reply. ${cannot}`;
+      return `The spec owner assigned you a parked thread to unpark${where}: ${summary}. Read thread ${thread} with get_thread, and its parked changes with get_parked_changes. Then unpark it with unpark_thread, in one write: give a new change for each conflicting item, keep or change each other one, and reply. ${cannot}`;
   }
 }
