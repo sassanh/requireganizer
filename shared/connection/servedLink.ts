@@ -38,17 +38,23 @@ function* messageParts(message: HostMessage): Generator<string> {
 /** The close code for a message that is not a request. */
 const UNREADABLE_MESSAGE = 1007;
 
+/** The close code for a link the host ends on its own, which the client connects again after, as after a lost connection. */
+const ENDED_BY_HOST = 1000;
+
 /**
  * Serve a host to one client over a socket: the client's messages reach the
  * host, and the host's messages the client, as JSON. A message that is not a
  * request ends the connection, since the client and the host can no longer
  * agree on what they are saying. A message too long for one frame goes in
- * pieces, each way.
+ * pieces, each way. The host may end the link, which closes the socket.
  */
 export function serveHostLink(transport: LinkTransport, host: HostEndpoint): ServedHostLink {
-  const link: HostLink = host.connect((message) => {
-    for (const frame of framesOfParts(messageParts(message))) transport.send(frame);
-  });
+  const link: HostLink = host.connect(
+    (message) => {
+      for (const frame of framesOfParts(messageParts(message))) transport.send(frame);
+    },
+    { end: () => transport.close(ENDED_BY_HOST, "The project host ended the connection.") },
+  );
   const joiner = new FrameJoiner();
   return {
     message(data) {

@@ -33,6 +33,8 @@ export interface AgentsHostApi {
   restoreAgent(agentId: AgentId): void;
   /** Let a coding agent in, or refuse to. */
   answerLetIn(agentId: AgentId, letIn: boolean): void;
+  /** Disconnect a connected coding agent that has a name, which is let in again only when the spec owner lets it in. */
+  disconnectAgent(agentId: AgentId): void;
   /**
    * Answer a coding agent that asks for the name of a coding agent not
    * connected; archiving that agent is refused while what the archiving
@@ -142,6 +144,7 @@ export class AgentsHost {
       },
       restoreAgent: (agentId) => registry.restore(agentId),
       answerLetIn: (agentId, letIn) => registry.answerLetIn(agentId, letIn),
+      disconnectAgent: (agentId) => registry.disconnectAgent(agentId),
       answerNameRequest: (holderId, answer, confirmed = []) => {
         switch (answer) {
           case NameRequestAnswer.Refuse:
@@ -185,7 +188,7 @@ export class AgentsHost {
 
   private instructions(): string {
     return [
-      `${NAME_YOURSELF_TEXT} The spec owner assigns you work by that name, and an agent keeps its name for good. Each time you name yourself, and each time your session connects again, the spec owner is asked whether to let you in; until they do, nothing but naming yourself is open to you. An agent known by the id the system gave it is the exception: once let in, it stays let in by that id, its connection ending or not, until the spec owner archives it.`,
+      `${NAME_YOURSELF_TEXT} The spec owner assigns you work by that name, and an agent keeps its name for good. Each time you name yourself, and each time your session connects again, the spec owner is asked whether to let you in; until they do, nothing but naming yourself is open to you. An agent known by the id the system gave it is the exception: once let in, it stays let in by that id, its connection ending or not, until the spec owner disconnects or archives it.`,
       this.work.instructions(),
     ]
       .filter((part) => part.length > 0)
@@ -197,7 +200,7 @@ export class AgentsHost {
     const sessionless = this.registry.isSessionless(connection);
     const nameTool: AgentToolDescription = {
       name: NAME_TOOL,
-      description: `Give yourself the name the spec owner assigns you work by. ${NAME_YOURSELF_TEXT} A name is refused when it is empty, when you already have a different name, or when another agent that is not archived has it, letters of either case counting as the same, unless that agent is a coding agent not connected: then the spec owner is asked whether to archive it and give you its name as a new agent with none of its work, or to let you go on as that agent. Each time you name yourself, the spec owner is asked whether to let you in.${sessionless ? " Your coding tool tells the project no session, so the first time you name yourself you are given an id: pass it as agentId here and with every other call. Once the spec owner let you in, you stay let in by that id, when you name yourself again by it and when your connection ends, so they are not asked again." : ""}`,
+      description: `Give yourself the name the spec owner assigns you work by. ${NAME_YOURSELF_TEXT} A name is refused when it is empty, when you already have a different name, or when another agent that is not archived has it, letters of either case counting as the same, unless that agent is a coding agent not connected: then the spec owner is asked whether to archive it and give you its name as a new agent with none of its work, or to let you go on as that agent. Each time you name yourself, the spec owner is asked whether to let you in.${sessionless ? " Your coding tool tells the project no session, so the first time you name yourself you are given an id: pass it as agentId here and with every other call. Once the spec owner let you in, you stay let in by that id, when you name yourself again by it and when your connection ends, so they are not asked again, until they disconnect or archive you." : ""}`,
       inputSchema: {
         type: "object",
         properties: {
@@ -246,9 +249,13 @@ export class AgentsHost {
     return this.work.call(name, sessionless ? rest : args, agent);
   }
 
-  /** A connection is a coding agent's, as its coding tool tells, told what is meant for its session through `tell`. */
-  register(connection: string, registration: Registration, tell: (notice: AgentNotice) => void): void {
-    this.registry.connect(connection, registration, tell);
+  /**
+   * A connection is a coding agent's, as its coding tool tells, told what is
+   * meant for its session through `tell` and ended through `end`, null for a
+   * connection the host cannot end.
+   */
+  register(connection: string, registration: Registration, tell: (notice: AgentNotice) => void, end: (() => void) | null): void {
+    this.registry.connect(connection, registration, tell, end);
   }
 
   /** A link to the host ended: the coding agent it was keeps its name and whatever it has. */

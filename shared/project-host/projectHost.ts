@@ -307,14 +307,28 @@ export class ProjectHost implements HostEndpoint {
     send({ type: "event", event: { type: "agents", view: this.agents.view() } });
     send({ type: "event", event: { type: "cascades", view: this.cascades.view() } });
     send({ type: "event", event: { type: "delegation", view: this.delegation.view() } });
+    const close = () => {
+      if (!this.links.delete(send)) return;
+      if (!this.takesStore()) this.stopCollectingPatches();
+      this.agents.connectionEnded(connection);
+      if (this.links.size === 0) this.stopObserving();
+    };
+    // The host ends a link only when it was given a way to: the link is let go
+    // at once, so nothing more is sent through it or taken from it, and the
+    // client hears that it ended.
+    const end =
+      options.end == null
+        ? null
+        : () => {
+            if (!this.links.has(send)) return;
+            close();
+            options.end!();
+          };
     return {
-      receive: (message: ClientMessage) => this.receive(send, message, connection),
-      close: () => {
-        if (!this.links.delete(send)) return;
-        if (!this.takesStore()) this.stopCollectingPatches();
-        this.agents.connectionEnded(connection);
-        if (this.links.size === 0) this.stopObserving();
+      receive: (message: ClientMessage) => {
+        if (this.links.has(send)) this.receive(send, message, connection, end);
       },
+      close,
     };
   }
 
@@ -325,19 +339,20 @@ export class ProjectHost implements HostEndpoint {
     }
   }
 
-  private receive(send: (message: HostMessage) => void, message: ClientMessage, connection: string): void {
+  private receive(send: (message: HostMessage) => void, message: ClientMessage, connection: string, end: (() => void) | null): void {
     if (message.type !== "request") return;
-    void this.respond(send, message, connection);
+    void this.respond(send, message, connection, end);
   }
 
   private async respond(
     send: (message: HostMessage) => void,
     message: RequestMessage,
     connection: string,
+    end: (() => void) | null,
   ): Promise<void> {
     let response: ResponseMessage;
     try {
-      const value = await this.dispatch(send, message, connection);
+      const value = await this.dispatch(send, message, connection, end);
       response = { type: "response", id: message.id, ok: true, value };
     } catch (error) {
       response = { type: "response", id: message.id, ok: false, error: wireError(error) };
@@ -353,13 +368,13 @@ export class ProjectHost implements HostEndpoint {
     }
   }
 
-  private dispatch(send: (message: HostMessage) => void, message: RequestMessage, connection: string): unknown {
+  private dispatch(send: (message: HostMessage) => void, message: RequestMessage, connection: string, end: (() => void) | null): unknown {
     if (!Object.hasOwn(this.api, message.name)) {
       throw new Error(`The project host has no request named ${String(message.name)}.`);
     }
     if (message.name === "registerAgent") {
       const [registration] = message.args as Parameters<HostApi["registerAgent"]>;
-      return this.agents.register(connection, registration, (notice) => send({ type: "event", event: { type: "agent-notice", notice } }));
+      return this.agents.register(connection, registration, (notice) => send({ type: "event", event: { type: "agent-notice", notice } }), end);
     }
     if (message.name === "listAgentTools") return this.agents.listTools(connection);
     if (message.name === "callAgentTool") {

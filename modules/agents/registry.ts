@@ -26,6 +26,8 @@ interface LiveConnection {
   session: string | null;
   details: ConnectionDetails;
   tell: (notice: AgentNotice) => void;
+  /** Ends the connection from the project's side; null for one the project cannot end. */
+  end: (() => void) | null;
   /** For a sessionless connection: the agents that named themselves or called through it, those with no name yet included. */
   sessionless: Set<AgentId>;
 }
@@ -76,8 +78,8 @@ const now = () => new Date().toISOString();
  * sessionless ones not archived. Such an agent shows itself by nothing but
  * the id the system gave it, the same id before and after its MCP session or
  * the process serving the project ends, so it stays let in until the spec
- * owner archives it. A coding agent with a session is asked about each time
- * its session connects again, so its letting in is not kept.
+ * owner disconnects or archives it. A coding agent with a session is asked
+ * about each time its session connects again, so its letting in is not kept.
  */
 function keptLetIn(stored: readonly StoredAgent[], letIn: ReadonlySet<AgentId>): AgentId[] {
   return stored.filter((agent) => agent.kind === "coding" && agent.session == null && !isArchived(agent.timeline) && letIn.has(agent.id)).map(({ id }) => id);
@@ -97,7 +99,7 @@ export class AgentRegistry {
   /**
    * Coding agents the spec owner let in: one with a session since its session
    * last connected or it last named itself, and a sessionless one until it is
-   * archived, which the project keeps with its agents.
+   * disconnected or archived, which the project keeps with its agents.
    */
   private letIn = new Set<AgentId>();
   /** Coding agents the spec owner is asked whether to let in. */
@@ -333,11 +335,11 @@ export class AgentRegistry {
    * named one had ended, its session connecting again asks the spec owner
    * whether to let it in.
    */
-  connect(connection: string, registration: Registration, tell: (notice: AgentNotice) => void): void {
+  connect(connection: string, registration: Registration, tell: (notice: AgentNotice) => void, end: (() => void) | null = null): void {
     const { session, sessionId, details } = registration;
     if (session != null && sessionId != null) this.sessions.remember(session, sessionId);
     const again = session != null && ![...this.connections.values()].some((other) => other.session === session);
-    this.connections.set(connection, { session, details, tell, sessionless: new Set() });
+    this.connections.set(connection, { session, details, tell, end, sessionless: new Set() });
     if (session != null) {
       const named = this.namedOfSession(session);
       if (named == null) this.unnamedOfSession(session);
@@ -546,6 +548,30 @@ export class AgentRegistry {
     }
     this.changed();
     this.tell(agentId, { content: `The spec owner did not let you in as “${agent.name}”, so nothing but naming yourself is open to you. If they meant you to work on the project, ask them; do not take another name to carry on.`, meta: { refused: "true" } });
+  }
+
+  /**
+   * The spec owner disconnects a connected coding agent that has a name: each
+   * connection of its session ends, and a sessionless one leaves each
+   * connection it called through, which goes on serving the other agents
+   * that call through it. It is no longer let in, so it is let in again only
+   * when the spec owner lets it in, asked about as on a new connection: one
+   * with a session as its session connects again, a sessionless one as it
+   * names itself again. It keeps its name, its id and its work, as when its
+   * connection ends by itself.
+   */
+  disconnectAgent(agentId: AgentId): void {
+    const agent = this.agent(agentId);
+    if (agent == null || agent.kind !== "coding" || agent.archived || agent.name == null) throw new UserFacingError("Only a coding agent that has a name and is not archived can be disconnected.");
+    if (!agent.connected) throw new UserFacingError(`“${agentLabel(agent)}” is not connected.`);
+    const ending = this.connectionsOf(agentId).filter(({ session }) => session != null);
+    if (ending.some(({ end }) => end == null)) throw new UserFacingError(`“${agentLabel(agent)}” is connected in a way the project cannot end.`);
+    for (const connection of this.connections.values()) connection.sessionless.delete(agentId);
+    this.asking.delete(agentId);
+    const letIn = new Set(this.letIn);
+    letIn.delete(agentId);
+    this.save(this.stored, letIn);
+    for (const { end } of ending) end!();
   }
 
   /** The request for the name of `holderId`, refused while none is. */

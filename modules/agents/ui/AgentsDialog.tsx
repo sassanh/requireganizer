@@ -1,6 +1,6 @@
 "use client";
 
-import { Add, ArchiveOutlined, Code, ContentCopy, Delete, Edit, InfoOutlined, SmartToy, Unarchive } from "@mui/icons-material";
+import { Add, ArchiveOutlined, Code, ContentCopy, Delete, Edit, InfoOutlined, LinkOff, SmartToy, Unarchive } from "@mui/icons-material";
 import {
   Avatar,
   Box,
@@ -211,7 +211,7 @@ const CARD_HEIGHT = 64;
 /**
  * One agent as a card marked with its kind's avatar: by its name, or as
  * unnamed with a way to name it; for an internal agent, its template; a way to let in a connected coding agent
- * that is not let in; and its actions.
+ * that is not let in; and its actions, among them disconnecting a connected coding agent that has a name.
  */
 function AgentCard({ agent, onProblem }: { agent: AgentView; onProblem: (problem: string | null) => void }) {
   const { client } = useAgents();
@@ -242,6 +242,13 @@ function AgentCard({ agent, onProblem }: { agent: AgentView; onProblem: (problem
           <Button size="small" onClick={() => setShowingContext(true)}>
             Context
           </Button>
+        )}
+        {agent.kind === "coding" && agent.connected && agent.name != null && (
+          <Tooltip title={`Disconnect “${agent.name}”`}>
+            <IconButton size="small" aria-label={`Disconnect “${agent.name}”`} onClick={() => client.disconnectAgent(agent.id).then(() => onProblem(null), (error: unknown) => onProblem(errorText(error)))}>
+              <LinkOff fontSize="small" />
+            </IconButton>
+          </Tooltip>
         )}
         {agent.name != null && (
           <Tooltip title={`Archive “${agent.name}”`}>

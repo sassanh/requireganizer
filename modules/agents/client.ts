@@ -99,6 +99,8 @@ export class AgentsClient {
 
   answerLetIn = (agentId: AgentId, letIn: boolean): Promise<void> => this.request("answerLetIn", agentId, letIn);
 
+  disconnectAgent = (agentId: AgentId): Promise<void> => this.request("disconnectAgent", agentId);
+
   /** Answer a coding agent that asks for the name of `holderId`; archiving it goes on as the spec owner confirms what that concerns. */
   answerNameRequest = (holderId: AgentId, answer: NameRequestAnswer): Promise<void> =>
     answer === NameRequestAnswer.Archive

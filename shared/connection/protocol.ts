@@ -320,6 +320,13 @@ export interface HostLink {
 export interface HostLinkOptions {
   /** Whether the client takes the project's store; true unless given. */
   store?: boolean;
+  /**
+   * Close the link from the host's side, such as when the spec owner
+   * disconnects the coding agent it serves: the client hears a lost
+   * connection and connects again, as a new connection does. A link given
+   * no way to close is never closed by the host.
+   */
+  end?: () => void;
 }
 
 /** A host that clients connect to; each connection gets its own link. */

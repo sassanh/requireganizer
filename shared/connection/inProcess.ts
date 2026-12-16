@@ -11,20 +11,33 @@ import type {
  * Link a client to a host in the same page. Each message is serialized when
  * sent and delivered in a later microtask, in order, so the in-process link
  * imposes what a socket would: JSON-only values and no synchronous answers.
- * The host never ends it; only the client closes it.
+ * The host may end it, which its client hears as a lost connection.
  */
-export function linkInProcess(host: HostEndpoint, options?: HostLinkOptions): ClientConnection {
+export function linkInProcess(host: HostEndpoint, options?: Omit<HostLinkOptions, "end">): ClientConnection {
   const listeners = new Set<ClientConnectionListener>();
   let closed = false;
 
-  const hostLink = host.connect((message: HostMessage) => {
-    const wire = JSON.stringify(message);
-    queueMicrotask(() => {
-      if (closed) return;
-      const received = JSON.parse(wire) as HostMessage;
-      for (const listener of listeners) listener.message(received);
-    });
-  }, options);
+  const hostLink = host.connect(
+    (message: HostMessage) => {
+      const wire = JSON.stringify(message);
+      queueMicrotask(() => {
+        if (closed) return;
+        const received = JSON.parse(wire) as HostMessage;
+        for (const listener of listeners) listener.message(received);
+      });
+    },
+    {
+      ...options,
+      end: () => {
+        if (closed) return;
+        closed = true;
+        const notified = [...listeners];
+        listeners.clear();
+        hostLink.close();
+        for (const listener of notified) listener.closed({ retry: true, message: "The connection to the project host ended. Reconnecting…" });
+      },
+    },
+  );
 
   return {
     send(message: ClientMessage, onSent?: (fraction: number) => void): void {
