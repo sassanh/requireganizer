@@ -15,8 +15,8 @@ import { matchesShortcut } from "hooks/shortcuts";
 import { howLongAgo } from "lib/elapsed";
 import { requestPlace, shownFocus } from "lib/placeRequests";
 import type { Store } from "store";
-import { threadPlace } from "workflow";
-import { THREAD_BUTTON, ThreadView, useWorkflowSlots, useWorkflowView, type WorkflowSlots, workflowSlotsContext } from "workflow/ui";
+import { inListOrder, threadPlace } from "workflow";
+import { THREAD_BUTTON, ThreadRow, ThreadView, useWorkflowSlots, useWorkflowView, type WorkflowSlots, workflowSlotsContext } from "workflow/ui";
 
 import type { ThreadPlace } from "../record";
 import type { NoteView, ParkRequestView, ReachedThread } from "../view";
@@ -138,6 +138,39 @@ const UnitHeld = observer(function UnitHeld({ unitId }: { unitId: string }) {
           />
         </InModule>
       )}
+    </>
+  );
+});
+
+/**
+ * After a register's own open threads: each open thread of another place,
+ * of any module or the product level, whose cascade's Hold has a unit in the
+ * register, as the row a thread of the register shows as, opening the same
+ * thread. It shows only while its Hold has a unit here, so not once that is
+ * signed, the thread is resolved or its cascade is parked.
+ */
+const HeldThreads = observer(function HeldThreads({ register }: { register: string }) {
+  const cascades = useCascades();
+  const { module } = useWorkflowView();
+  const own = new Set(module.threadsOfRegister(register).map(({ id }) => id));
+  const shown = new Map<string, { scopeId: string; threadId: string }>();
+  for (const [unitId, holder] of Object.entries(cascades.view.holds)) {
+    const key = `${holder.scopeId} ${holder.threadId}`;
+    if (shown.has(key) || own.has(holder.threadId) || module.unitState(unitId)?.register !== register) continue;
+    shown.set(key, holder);
+  }
+  const rows = [...shown.values()].flatMap((holder) => {
+    const store = cascades.scopeStore(holder.scopeId);
+    const thread = store?.threads.find(({ id }) => id === holder.threadId);
+    return store == null || thread == null || thread.resolution != null ? [] : [{ ...holder, store, thread }];
+  });
+  return (
+    <>
+      {inListOrder(rows, ({ thread }) => thread).map(({ scopeId, store, thread }) => (
+        <InModule key={`${scopeId} ${thread.id}`} store={store} scopeId={scopeId}>
+          <ThreadRow register={thread.register} place={threadPlace(thread)} moduleName={store === module ? null : (cascades.scopes.find(({ id }) => id === scopeId)?.name ?? null)} />
+        </InModule>
+      ))}
     </>
   );
 });
@@ -436,6 +469,12 @@ export default function CascadesWorkflowSlots({ children }: { children: ReactNod
     const parked = new Set(cascades.view.cascades.flatMap(({ threadId, parked: set }) => (set == null ? [] : [threadId])));
     return {
       ...outer,
+      registerThreads: (props) => (
+        <>
+          {outer.registerThreads?.(props)}
+          {!props.preview && <HeldThreads register={props.register} />}
+        </>
+      ),
       unit: (props) => (
         <>
           {outer.unit?.(props)}

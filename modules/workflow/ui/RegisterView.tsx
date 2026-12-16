@@ -1124,13 +1124,13 @@ const RegisterView = observer(function RegisterView({ register }: { register: st
               </span>
             </ActionTooltip>
           </Stack>
-          {openPlaces.length > 0 && (
-            <Stack spacing={0.5} aria-label="Open threads">
-              {openPlaces.map((place) => (
-                <ThreadRow key={place} register={register} place={place} onOpenHere={(anchor) => openThread(place, anchor)} />
-              ))}
-            </Stack>
-          )}
+          {/* The register's own open threads, then those another module shows here too; nothing while there are none. */}
+          <Stack spacing={0.5} aria-label="Open threads" sx={{ "&:empty": { display: "none" } }}>
+            {openPlaces.map((place) => (
+              <ThreadRow key={place} register={register} place={place} onOpenHere={(anchor) => openThread(place, anchor)} />
+            ))}
+            <Slot name="registerThreads" props={{ register, preview: preview != null }} />
+          </Stack>
           {waitingFor.length > 0 && !compact && (
             <Alert severity="info">
               Closed until {waitingFor.map((upstream) => workflow.register(upstream).label).join(" and ")} {waitingFor.length === 1 ? "is" : "are"} complete. Its work stays readable.

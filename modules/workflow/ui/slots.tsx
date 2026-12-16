@@ -23,6 +23,8 @@ export interface ThreadSendProps {
 export interface WorkflowSlots {
   /** Under a register's header. */
   register?: (props: { register: string; preview: boolean }) => ReactNode;
+  /** After a register's own open threads, as rows like theirs: threads of other places shown there too, such as a thread whose cascade holds a unit of the register. */
+  registerThreads?: (props: { register: string; preview: boolean }) => ReactNode;
   /** In a unit's frame, beside its actions. */
   unit?: (props: { unitId: string; preview: boolean }) => ReactNode;
   /**
@@ -84,7 +86,7 @@ export interface WorkflowSlots {
 
 export const workflowSlotsContext = createContext<WorkflowSlots>({});
 
-type ShownSlot = "register" | "unit" | "unitNotes" | "thread" | "message";
+type ShownSlot = "register" | "registerThreads" | "unit" | "unitNotes" | "thread" | "message";
 
 /** What fills a slot, or nothing while no module fills it. */
 export function Slot<Name extends ShownSlot>({ name, props }: { name: Name; props: Parameters<NonNullable<WorkflowSlots[Name]>>[0] }) {
