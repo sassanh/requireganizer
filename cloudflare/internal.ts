@@ -6,7 +6,7 @@ import type { Env, ObjectStub } from "cloudflare/env";
  * reaches only the link and the MCP addresses.
  */
 export const INTERNAL = {
-  /** The index's agent templates, as JSON: read with GET, replaced with PUT. */
+  /** The index's agent templates, as JSON: read with GET, changed with a POST of what one save changed, which answers the list. */
   templates: "/internal/templates",
   /** A project's name and time, which its object tells the index after a change. */
   touch: "/internal/touch",

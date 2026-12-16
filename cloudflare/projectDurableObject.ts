@@ -1,11 +1,10 @@
 import type { DurableObjectState, WebSocket as HostedWebSocket } from "@cloudflare/workers-types/index";
 
 import { hostedSessions } from "agents/internal/hostedSessions";
-import type { Template } from "agents/templates";
 import type { Env } from "cloudflare/env";
 import { HostedMcp } from "cloudflare/hostedMcp";
 import type { CreateRequest, ProjectTouch } from "cloudflare/indexPersistence";
-import { type IndexTemplates, indexTemplates } from "cloudflare/indexTemplates";
+import { type IndexTemplates, indexTemplates, type TemplateChanges } from "cloudflare/indexTemplates";
 import {
   ACCOUNT_HEADER,
   INTERNAL,
@@ -61,6 +60,10 @@ export class ProjectDurableObject {
   private served: Promise<Served> | null = null;
   private readonly sockets = new Set<HostedWebSocket>();
   private touchTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The template changes sent to the index, each after the one before. */
+  private templateSends: Promise<void> = Promise.resolve();
+  /** How many template changes are sent and not yet answered. */
+  private templateSendsOpen = 0;
 
   constructor(ctx: DurableObjectState, env: Env) {
     this.ctx = ctx;
@@ -81,17 +84,29 @@ export class ProjectDurableObject {
     return response.json();
   }
 
-  /** Save the account's templates to its index, after they show here. */
-  private saveTemplates(account: string, templates: readonly Template[]): void {
-    this.ctx.waitUntil(
-      indexOf(this.env, account)
-        .fetch(internalRequest(INTERNAL.templates, account, { method: "PUT", body: templates }))
-        .then(async (response) => {
+  /**
+   * Send the account's index what a save of the templates changed, after it
+   * shows here, each save after the one before. Once the last one sent is
+   * answered, show the list the index holds, with what other projects saved.
+   */
+  private sendTemplateChanges(account: string, changes: TemplateChanges, show: (held: unknown) => void): void {
+    this.templateSendsOpen += 1;
+    const sent = this.templateSends
+      .then(async () => {
+        const response = await indexOf(this.env, account).fetch(internalRequest(INTERNAL.templates, account, { body: changes }));
+        if (!response.ok) {
           await response.arrayBuffer();
-          if (!response.ok) throw new Error(`The index answered ${response.status}.`);
-        })
-        .catch((error: unknown) => console.error("Could not save the agent templates to the index.", error)),
-    );
+          throw new Error(`The index answered ${response.status}.`);
+        }
+        const held = (await response.json()) as unknown;
+        if (this.templateSendsOpen === 1) show(held);
+      })
+      .catch((error: unknown) => console.error("Could not save the agent templates to the index.", error))
+      .finally(() => {
+        this.templateSendsOpen -= 1;
+      });
+    this.templateSends = sent;
+    this.ctx.waitUntil(sent);
   }
 
   /** Tell the index the project's name and time, a moment after it changed. */
@@ -126,7 +141,9 @@ export class ProjectDurableObject {
       } catch (error) {
         console.error("Could not read the agent templates from the index.", error);
       }
-      const templates = indexTemplates(held, (next) => this.saveTemplates(account, next));
+      const templates: IndexTemplates = indexTemplates(held, (changes) =>
+        this.sendTemplateChanges(account, changes, (list) => templates.refresh(list)),
+      );
       // A change of the project's name or content is told to the index, which lists the project by them.
       const touching: PersistenceAdapter = {
         traits: persistence.traits,
@@ -170,7 +187,10 @@ export class ProjectDurableObject {
       // Another project's page may have changed the templates since this one last read them.
       this.ctx.waitUntil(
         this.indexTemplatesOf(account)
-          .then((held) => served.templates.refresh(held))
+          // A change sent from here and not yet answered would not show in what the index holds.
+          .then((held) => {
+            if (this.templateSendsOpen === 0) served.templates.refresh(held);
+          })
           .catch((error: unknown) => console.error("Could not read the agent templates from the index.", error)),
       );
       return serveLink(this.ctx, served.host, request, this.sockets);

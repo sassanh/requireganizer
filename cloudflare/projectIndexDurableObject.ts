@@ -2,9 +2,10 @@ import type { DurableObjectState, WebSocket as HostedWebSocket } from "@cloudfla
 
 import { hostedTemplates } from "agents/internal/hostedTemplates";
 import { memorySessions } from "agents/sessions";
-import { parseTemplates, type TemplatesSource } from "agents/templates";
+import type { TemplatesSource } from "agents/templates";
 import type { Env } from "cloudflare/env";
 import { IndexPersistence, type ProjectTouch } from "cloudflare/indexPersistence";
+import { parseTemplateChanges, withTemplateChanges } from "cloudflare/indexTemplates";
 import { ACCOUNT_HEADER, INTERNAL, projectObjectOf } from "cloudflare/internal";
 import { MCP_PATH_PREFIX } from "cloudflare/mcpPath";
 import { serveLink } from "cloudflare/servedLink";
@@ -63,9 +64,11 @@ export class ProjectIndexDurableObject {
       case LINK_PATH:
         return serveLink(this.ctx, this.host, request, this.sockets);
       case INTERNAL.templates:
-        if (request.method === "PUT") {
-          this.templates.save(parseTemplates(await request.json()));
-          return new Response(null, { status: 204 });
+        if (request.method === "POST") {
+          // A project's object sends what one save changed, so what other projects saved since it read the list stays.
+          const changes = parseTemplateChanges(await request.json());
+          if (changes == null) return new Response("Template changes name templates to put and ids to remove.", { status: 400 });
+          this.templates.save(withTemplateChanges(this.templates.read(), changes));
         }
         return new Response(JSON.stringify(this.templates.read()), { headers: JSON_HEADERS });
       case INTERNAL.touch: {
