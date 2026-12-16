@@ -4,11 +4,11 @@ import type { AgentId } from "agents/record";
 import { UserFacingError } from "lib/errors";
 import { type ProjectStore, scopeDisplayName } from "modules";
 import { newId } from "utilities";
-import { type ItemVersion, parseUnitId, revisionOf, type Thread, unitRestsOn, versionIn } from "workflow";
+import { type ItemVersion, parseUnitId, revisionOf, signableInOneAct, type Thread, unitRestsOn, versionIn } from "workflow";
 
-import { type ChangedItem, changedItems, changedSince, isParked, openNotes, type ParkedChange, parkedChangesOf, type Proposed, proposedUnits, sameVersion, standingReviewAnswers } from "./cascade";
-import { type OpenCascade, type Overlap, ProjectCascades } from "./holds";
-import { notedUnitId, type NotedUnit, type ProposedUnit } from "./notes";
+import { type ChangedItem, changedItems, changedSince, isParked, openNotes, type ParkedChange, parkedChangesOf, type Proposed, proposalCandidates, sameVersion, standingReviewAnswers } from "./cascade";
+import { type OpenCascade, type Overlap, ProjectCascades, unitSigned } from "./holds";
+import { notedUnitId, type NotedUnit } from "./notes";
 import {
   type CascadeNote,
   type CascadeRecord,
@@ -43,11 +43,11 @@ function itemsOf(project: ProjectStore): Map<string, { kind: string; version: It
   return items;
 }
 
-/** What an agent's reply gives a cascade besides its text: its findings, choices and pointer, the ids of the open notes it withdraws, and, for a Review answer, every unit it checked and those that were proposable for it. */
+/** What an agent's reply gives a cascade besides its text: its findings, choices and pointer, the ids of the open notes it withdraws, and, for a Review answer, every unit it checked. */
 export interface GivenReply {
   notes: readonly NoteBody[];
   withdrawn: readonly string[];
-  reviewAnswer: { checked: CheckedUnit[]; proposable: ProposedUnit[] } | null;
+  reviewAnswer: { checked: CheckedUnit[] } | null;
 }
 
 /** A parked change as an unpark reads it: the pair, the item's version now, null for none, and whether that is no longer its version before the change. */
@@ -223,12 +223,6 @@ export class CascadesDesk {
   /** What a signature on a unit of the open project would cover now; null for a unit no longer there. */
   readonly coversNow = (unitId: string): string | null => this.live().storeOfItem(parseUnitId(unitId).itemId)?.signingCovers(unitId) ?? null;
 
-  /** The items a unit rests on as the project is now; none for a unit of no module. */
-  readonly restsOnNow = (unitId: string): readonly string[] => {
-    const holder = this.live().storeOfItem(parseUnitId(unitId).itemId);
-    return holder == null ? [] : unitRestsOn(holder, unitId);
-  };
-
   /** The findings, choices and pointers open in a thread. */
   openNotes(place: ThreadPlace): CascadeNote[] {
     const thread = this.threadAt(place);
@@ -247,10 +241,25 @@ export class CascadesDesk {
     return thread == null ? [] : standingReviewAnswers(thread, this.cascade(place)).map(({ messageId }) => messageId);
   }
 
-  /** The units a thread proposes now, each with the Review answer that proposed it. */
+  /**
+   * The units a thread proposes now, each with the Review answer that checked
+   * it: those of the units it could propose, unsigned, that one act can sign,
+   * as things are or once the others it proposes are signed, in the order
+   * that act signs them.
+   */
   proposed(place: ThreadPlace): Proposed[] {
     const thread = this.threadAt(place);
-    return thread == null ? [] : proposedUnits(this.coversNow, this.restsOnNow, thread, this.cascade(place));
+    if (thread == null) return [];
+    const live = this.live();
+    const candidates = proposalCandidates(this.coversNow, thread, this.cascade(place)).flatMap((unit) => {
+      const holder = live.storeOfItem(parseUnitId(unit.unitId).itemId);
+      return holder == null || unitSigned(holder, unit.unitId) ? [] : [{ unit, holder }];
+    });
+    return signableInOneAct(
+      candidates.map(({ unit, holder }) => ({ unitId: unit.unitId, unit, holder })),
+      ({ unitId, holder }, signedFirst) => holder.signableInSet(unitId, signedFirst),
+      ({ unitId, holder }) => unitRestsOn(holder, unitId),
+    ).map(({ unit }) => unit);
   }
 
   /** Whether a thread is open and its cascade parked. */

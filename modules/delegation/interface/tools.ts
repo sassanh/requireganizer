@@ -13,7 +13,6 @@ import {
   type ParkedChangeNow,
   type PointedPlace,
   type Pointer,
-  type ProposedUnit,
   type ThreadPlace,
   type ItemSetTo,
 } from "cascades";
@@ -773,26 +772,29 @@ function reviewedUnits(desk: Desk, place: ThreadPlace, ask: ThreadAsk): string[]
  * What a reply that is a Review answer records, once its changes are made:
  * every unit it checked, the units it was asked to check at what a signature
  * on each covers now and the others as the latest Review answer checked
- * them; and those of them proposable for it, each marked when the agent
- * took part in it, in the order one act signs them: units resting on each
- * other, in a chain or in a cycle, are proposed whole.
+ * them, each marked when the agent's changes for the thread touch it, which
+ * the answer then does not propose, and when the agent took part in it. What
+ * the thread proposes is worked out from them each time it is read.
  */
-function reviewAnswerFor(store: Store, work: AgentWork, agentId: AgentId, place: ThreadPlace, ask: ThreadAsk, asked: readonly string[], touched: ReadonlySet<string>): GivenReply["reviewAnswer"] {
+function reviewAnswerFor(work: AgentWork, agentId: AgentId, place: ThreadPlace, ask: ThreadAsk, asked: readonly string[], touched: ReadonlySet<string>): GivenReply["reviewAnswer"] {
   const { desk } = work.cascades;
   const checked = [
-    ...asked.flatMap((unitId): CheckedUnit[] => {
+    ...asked.flatMap((unitId) => {
       const covers = desk.coversNow(unitId);
       return covers == null ? [] : [{ unitId, covers }];
     }),
     ...keptChecks(work.desk, place, ask),
   ];
   return {
-    checked,
-    proposable: signableTogether(
-      work.desk,
-      checked.map(({ unitId }) => unitId),
-      touched,
-    ).map(({ unitId, holder }): ProposedUnit => ({ unitId, covers: holder.signingCovers(unitId)!, ...(work.desk.tookPartIn(agentId, holder, unitId) ? { ownWork: true as const } : {}) })),
+    checked: checked.map(({ unitId, covers }): CheckedUnit => {
+      const holder = work.desk.holderOfUnit(unitId)?.store ?? null;
+      return {
+        unitId,
+        covers,
+        ...(touched.has(unitId) ? { touched: true as const } : {}),
+        ...(holder != null && work.desk.tookPartIn(agentId, holder, unitId) ? { ownWork: true as const } : {}),
+      };
+    }),
   };
 }
 
@@ -1395,7 +1397,7 @@ const writeTool: AgentTool = {
     work.cascades.desk.noteWork(place, { kind: "agent", agentId: agent.id }, messageId, made, {
       notes: notesGiven(store, desk, agent.id, reply ?? { findings: [], choices: [] }, pointed),
       withdrawn: reply?.withdraw ?? [],
-      reviewAnswer: reply?.answer === "review" ? reviewAnswerFor(store, work, agent.id, place, ask, asked, touched) : null,
+      reviewAnswer: reply?.answer === "review" ? reviewAnswerFor(work, agent.id, place, ask, asked, touched) : null,
     });
     if (reply != null) desk.answered(holder.id, thread.id);
     return [
@@ -1503,7 +1505,7 @@ const replyTool: AgentTool = {
     work.cascades.desk.noteWork(place, { kind: "agent", agentId: agent.id }, messageId, [], {
       notes: notesGiven(store, desk, agent.id, notes, pointed),
       withdrawn: notes.withdraw,
-      reviewAnswer: answering != null && ask != null && notes.answer === "review" ? reviewAnswerFor(store, work, agent.id, place, ask, asked, touched) : null,
+      reviewAnswer: answering != null && ask != null && notes.answer === "review" ? reviewAnswerFor(work, agent.id, place, ask, asked, touched) : null,
     });
     if (answering != null) desk.answered(scope.id, threadId);
     else desk.agentMessaged(place, agent.id);

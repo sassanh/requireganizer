@@ -355,7 +355,7 @@ const CascadeSummary = observer(function CascadeSummary({ threadId, parkPrompt, 
         {cascade.parked != null && <Chip size="small" color="warning" label={`Parked: ${counted(cascade.parked.changes, "change", "changes")} set aside`} />}
         {cascade.offered && store != null && !locked && (
           <Button size="small" variant="contained" onClick={() => signProposed((unitId) => holderStore(cascades, unitId), cascade)}>
-            Sign these {cascade.proposed.filter(({ signable }) => signable).length}
+            Sign these {cascade.proposed.length}
           </Button>
         )}
         {cascade.parked != null &&

@@ -18,12 +18,11 @@ export interface NoteView {
   ownWork: boolean;
 }
 
-/** A unit a thread proposes, as the page shows it: what a signature on it covered when it was proposed, whether it can be signed as proposed now, whether its agent took part in it, and the Review answer that proposed it. */
+/** A unit a thread proposes, as the page shows it: what a signature on it covered when it was checked, whether its agent took part in it, and the Review answer that checked it. */
 export interface ProposedView {
   unitId: string;
   itemId: string;
   covers: string;
-  signable: boolean;
   ownWork: boolean;
   answer: { messageId: string; agentId: AgentId };
 }

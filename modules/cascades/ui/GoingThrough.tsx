@@ -191,7 +191,7 @@ const OnUnit = observer(function OnUnit({ work, unitId, changes, through, openRe
           )}
         </Alert>
       ))}
-      {proposed != null && <Typography variant="body2">Proposed to be signed in one act{proposed.ownWork ? ", on its agent's own work" : ""}{proposed.signable ? "" : " · no longer signable as proposed"}.</Typography>}
+      {proposed != null && <Typography variant="body2">Proposed to be signed in one act{proposed.ownWork ? ", on its agent's own work" : ""}.</Typography>}
     </Stack>
   );
 });

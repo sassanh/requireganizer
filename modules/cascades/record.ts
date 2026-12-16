@@ -3,7 +3,7 @@ import { isFocusPlace } from "history";
 import { isRecord } from "lib/json";
 import { type ItemVersion, revisionOf } from "workflow";
 
-import type { Choice, Finding, NotedUnit, PointedPlace, ProposedUnit } from "./notes";
+import type { Choice, Finding, NotedUnit, PointedPlace } from "./notes";
 
 /** A thread of a module or of the product level, as cascades are kept by it. */
 export interface ThreadPlace {
@@ -69,19 +69,22 @@ export interface CascadeNote {
   closed: NoteClosed | null;
 }
 
-/** A unit a Review answer checked: the unit and what a signature on it covered then. */
+/** A unit a Review answer checked: the unit, what a signature on it covered then, and whether the agent's own changes for the thread touched it or the agent had taken part in it then. */
 export interface CheckedUnit {
   unitId: string;
   covers: string;
+  /** The agent's changes for the thread touched it, so the answer does not propose it. */
+  touched?: true;
+  /** The agent that reviewed it had taken part in it then. */
+  ownWork?: true;
 }
 
-/** An agent's reply that is a Review answer: the reply, the agent, when, every unit it checked, and those of them that were proposable for it. */
+/** An agent's reply that is a Review answer: the reply, the agent, when, and every unit it checked. */
 export interface ReviewAnswer {
   messageId: string;
   agentId: AgentId;
   at: string;
   checked: CheckedUnit[];
-  proposable: ProposedUnit[];
 }
 
 /** How the spec owner decided an agent's request to park threads. */
@@ -194,19 +197,15 @@ function noteOf(value: unknown): CascadeNote | null {
 }
 
 function checkedOf(value: unknown): CheckedUnit | null {
-  return isRecord(value) && text(value.unitId) && text(value.covers) ? { unitId: value.unitId, covers: value.covers } : null;
-}
-
-function proposableOf(value: unknown): ProposedUnit | null {
-  const checked = checkedOf(value);
-  return checked == null || !isRecord(value) ? null : { ...checked, ...(value.ownWork === true ? { ownWork: true as const } : {}) };
+  if (!isRecord(value) || !text(value.unitId) || !text(value.covers)) return null;
+  return { unitId: value.unitId, covers: value.covers, ...(value.touched === true ? { touched: true as const } : {}), ...(value.ownWork === true ? { ownWork: true as const } : {}) };
 }
 
 const list = <Value>(entry: unknown, read: (item: unknown) => Value | null): Value[] => (Array.isArray(entry) ? entry.flatMap((item) => read(item) ?? []) : []);
 
 function reviewAnswerOf(value: unknown): ReviewAnswer | null {
   if (!isRecord(value) || !text(value.messageId) || !text(value.agentId) || !text(value.at)) return null;
-  return { messageId: value.messageId, agentId: value.agentId, at: value.at, checked: list(value.checked, checkedOf), proposable: list(value.proposable, proposableOf) };
+  return { messageId: value.messageId, agentId: value.agentId, at: value.at, checked: list(value.checked, checkedOf) };
 }
 
 function writeOf(value: unknown, versions: StoredVersions): CascadeWrite | null {

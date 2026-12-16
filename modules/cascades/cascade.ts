@@ -143,35 +143,28 @@ export function latestReviewAnswer(thread: Pick<Thread, "messages">, cascade: Pi
   return standingReviewAnswers(thread, cascade).at(-1) ?? null;
 }
 
-/** A unit a thread proposes, with the Review answer that proposed it. */
+/** A unit a thread proposes, with the Review answer that checked it. */
 export type Proposed = ProposedUnit & { answer: ReviewAnswer };
 
 /**
- * The units a thread proposes: each unit proposable for the latest Review
- * answer that checked it, unchanged since, with no finding or choice open in
- * the thread, and resting on no unit left out of the proposal that way, as
- * `restsOn` gives what a unit rests on, nor on one resting on such a unit.
- * `covers` gives what a signature on a unit would cover now. They come in
- * the order of the Review answers, each answer's units in the order it
- * proposed them, which signs a unit after those it rests on.
+ * The units a thread could propose: each unit checked by the latest Review
+ * answer that checked it, unchanged since, that the answering agent's own
+ * changes for the thread did not touch, with no finding or choice open in the
+ * thread. `covers` gives what a signature on a unit would cover now. They
+ * come in the order of the Review answers, each answer's units in the order
+ * it checked them. What the thread proposes of them is those one act can
+ * sign, as things are or once the others it proposes are signed.
  */
-export function proposedUnits(covers: (unitId: string) => string | null, restsOn: (unitId: string) => readonly string[], thread: Pick<Thread, "messages" | "resolution">, cascade: Pick<CascadeRecord, "reviewAnswers" | "notes">): Proposed[] {
+export function proposalCandidates(covers: (unitId: string) => string | null, thread: Pick<Thread, "messages" | "resolution">, cascade: Pick<CascadeRecord, "reviewAnswers" | "notes">): Proposed[] {
   const answers = standingReviewAnswers(thread, cascade);
   const latest = new Map<string, ReviewAnswer>();
   for (const answer of answers) for (const { unitId } of answer.checked) latest.set(unitId, answer);
   const noted = new Set(openNotes(thread, cascade).flatMap(({ body }) => (body.kind === "pointer" ? [] : [notedUnitId(body)])));
-  const owned = answers.flatMap((answer) => answer.proposable.flatMap((proposable) => (latest.get(proposable.unitId) === answer ? [{ ...proposable, answer }] : [])));
-  const left = new Set(owned.flatMap(({ unitId, covers: proposed }) => (noted.has(unitId) || covers(unitId) !== proposed ? [unitId] : [])));
-  // A unit that would be signable only once a unit left out is signed is left out with it.
-  for (let grew = true; grew; ) {
-    grew = false;
-    for (const { unitId } of owned) {
-      if (left.has(unitId) || !restsOn(unitId).some((restedOn) => left.has(restedOn))) continue;
-      left.add(unitId);
-      grew = true;
-    }
-  }
-  return owned.filter(({ unitId }) => !left.has(unitId));
+  return answers.flatMap((answer) =>
+    answer.checked.flatMap(({ unitId, covers: checked, touched, ownWork }): Proposed[] =>
+      latest.get(unitId) !== answer || touched === true || noted.has(unitId) || covers(unitId) !== checked ? [] : [{ unitId, covers: checked, ...(ownWork === true ? { ownWork } : {}), answer }],
+    ),
+  );
 }
 
 /** Whether a unit a finding or a choice names changed since, or is gone, which marks the note for rechecking; `now` gives what the unit is now, as the note records it. */

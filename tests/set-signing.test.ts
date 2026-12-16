@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 
 import { observable } from "mobx";
 
-import { proposedUnits } from "../modules/cascades/cascade";
+import { proposalCandidates } from "../modules/cascades/cascade";
 import { ProjectCascades } from "../modules/cascades/holds";
 import type { CascadesRecord } from "../modules/cascades/record";
 import { blankProjectState, createProjectStore, LEGACY_MODULE_ID } from "../modules/modules";
@@ -156,18 +156,28 @@ describe("signing a set", () => {
     );
   });
 
-  it("leaves out of the proposal what could be signed only once a unit with a choice is signed", () => {
-    // z rests on y, which rests on x; w rests on nothing. The answer proposed all four, then a choice was given on y.
-    const restsOn: Record<string, string[]> = { x: [], y: ["x"], z: ["y"], w: [] };
-    const proposable = ["x", "y", "z", "w"].map((unitId) => ({ unitId, covers: `${unitId}1` }));
-    const answer = { messageId: "m1", agentId: "agent" as never, at: "", checked: proposable, proposable };
-    const choice = { id: "n1", agentId: "agent" as never, at: "", messageId: "m1", body: { kind: "choice" as const, itemId: "y", revision: "y1", choice: "which way" }, closed: null as { how: "withdrawn"; at: string } | null };
+  it("proposes only what one act can sign of the units checked, leaving out what rests on a unit with a choice", () => {
+    const { store, ids, coverage } = chainInCascade();
+    const [first, second, third] = ids as [string, string, string];
+    const checked = [coverage, third, second, first].map((unitId) => ({ unitId, covers: store.signingCovers(unitId)! }));
+    const answer = { messageId: "m1", agentId: "agent" as never, at: "", checked };
+    const choice = { id: "n1", agentId: "agent" as never, at: "", messageId: "m1", body: { kind: "choice" as const, itemId: second, revision: "r", choice: "which way" }, closed: null as { how: "withdrawn"; at: string } | null };
     const thread = { messages: [{ id: "m1" }] as never, resolution: null };
-    const proposed = (notes: (typeof choice)[]) =>
-      proposedUnits((unitId) => `${unitId}1`, (unitId) => restsOn[unitId]!, thread, { reviewAnswers: [answer], notes }).map(({ unitId }) => unitId);
-    assert.deepEqual(proposed([choice]), ["x", "w"]);
-    // Once the choice is withdrawn, both come back.
-    assert.deepEqual(proposed([{ ...choice, closed: { how: "withdrawn", at: "" } }]), ["x", "y", "z", "w"]);
+    const proposed = (notes: (typeof choice)[], touched: string[] = []) => {
+      const candidates = proposalCandidates(
+        (unitId) => store.signingCovers(unitId),
+        thread,
+        { reviewAnswers: [{ ...answer, checked: checked.map((unit) => (touched.includes(unit.unitId) ? { ...unit, touched: true as const } : unit)) }], notes },
+      );
+      return signableInOneAct(candidates, ({ unitId }, signedFirst) => store.signableInSet(unitId, signedFirst), ({ unitId }) => unitRestsOn(store, unitId)).map(({ unitId }) => unitId);
+    };
+    assert.deepEqual(proposed([]), [first, second, third, coverage]);
+    // A choice on the second leaves it out, and with it what rests on it.
+    assert.deepEqual(proposed([choice]), [first]);
+    // Once the choice is withdrawn, they come back.
+    assert.deepEqual(proposed([{ ...choice, closed: { how: "withdrawn", at: "" } }]), [first, second, third, coverage]);
+    // A unit the agent's own changes touched is not proposed, nor what rests on it.
+    assert.deepEqual(proposed([], [first]), []);
   });
 
   it("takes units resting on each other in a cycle together, after what they rest on and before what rests on them", () => {

@@ -18,7 +18,7 @@ const UNSIGNED_REASONS: Record<UnsignedReason, string> = { changed: "changed sin
 export function signProposed(holderOf: (unitId: string) => Store | null, cascade: CascadeView): void {
   attempt(async () => {
     const sets: { store: Store; proposal: string; agentId: string; units: { unitId: string; covers: string }[] }[] = [];
-    const signable = cascade.proposed.filter((unit) => unit.signable);
+    const signable = cascade.proposed;
     for (const { unitId, covers, answer } of signable) {
       const store = holderOf(unitId);
       if (store == null) continue;
