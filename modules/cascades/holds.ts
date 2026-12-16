@@ -1,6 +1,6 @@
 import type { ProjectStore } from "modules";
 import type { Store } from "store";
-import { type ItemVersion, LinkReason, type Scope, SignableCategory, type Thread, type ThreadWorkRules, viewsOf } from "workflow";
+import { type ItemVersion, LinkReason, type Scope, SignableCategory, type Thread, type ThreadWorkRules, unitRestsOn, viewsOf } from "workflow";
 
 import { type ChangedItem, changedItems, isParked, type ParkedChange, parkedChangesOf, sameVersion } from "./cascade";
 import { cascadeIn, type CascadesRecord, type ThreadPlace, threadKey } from "./record";
@@ -30,6 +30,8 @@ export interface Overlap {
   keys: readonly [string, string];
   units: string[];
 }
+
+const NONE: ReadonlySet<string> = new Set();
 
 /** How many unit labels a refusal names before it counts the rest. */
 const NAMED_UNITS = 3;
@@ -88,6 +90,8 @@ export class ProjectCascades implements ThreadWorkRules {
   private readonly openCascades: () => Map<string, OpenCascade>;
   private readonly heldUnits: () => { byUnit: Map<string, Hold>; byThread: Map<string, Hold> };
   private readonly keptByOpen: () => ReadonlySet<string>;
+  /** What each Hold takes once an act signs the items of a set, by the set the act is asked about. */
+  private readonly heldAfterAct = new WeakMap<ReadonlySet<string>, Map<string, ReadonlySet<string>>>();
   private readonly overlapsAsIs: () => Map<string, Overlap>;
 
   constructor(
@@ -232,14 +236,15 @@ export class ProjectCascades implements ThreadWorkRules {
    * item resting on one of them, directly or through other items; the items
    * its signed changes put out of date, through items not signed since, and
    * every item resting on one of those until it is signed again. An item
-   * `admits` refuses is neither taken nor gone through.
+   * `admits` refuses is neither taken nor gone through. With `signedFirst`,
+   * its items count as signed, as an act that signs them leaves them.
    */
-  private heldItems(cascade: OpenCascade, linkersOf: (itemId: string) => readonly string[], changing: readonly string[], admits: (itemId: string) => boolean = () => true): string[] {
-    const unsigned = new Set([...cascade.unsigned.map(({ itemId }) => itemId), ...changing]);
+  private heldItems(cascade: OpenCascade, linkersOf: (itemId: string) => readonly string[], changing: readonly string[], admits: (itemId: string) => boolean = () => true, signedFirst: ReadonlySet<string> = NONE): string[] {
+    const unsigned = new Set([...cascade.unsigned.map(({ itemId }) => itemId), ...changing].filter((itemId) => !signedFirst.has(itemId)));
     const taken = new Set(restingClosure(unsigned, linkersOf, admits));
     // What its signed changes put out of date stays held, with what rests on it, until it is signed again: an item resting on one is released once that one is signed.
     const signedChanges = cascade.changed.flatMap(({ itemId }) => (unsigned.has(itemId) ? [] : [itemId]));
-    const outOfDate = signedChanges.flatMap((changed) => linkersOf(changed).filter((itemId) => !taken.has(itemId) && admits(itemId) && this.putOutOfDateBy(itemId, changed)));
+    const outOfDate = signedChanges.flatMap((changed) => linkersOf(changed).filter((itemId) => !taken.has(itemId) && admits(itemId) && !signedFirst.has(itemId) && this.putOutOfDateBy(itemId, changed)));
     for (const itemId of restingClosure(outOfDate, linkersOf, (itemId) => !taken.has(itemId) && admits(itemId))) taken.add(itemId);
     return [...taken];
   }
@@ -402,11 +407,20 @@ export class ProjectCascades implements ThreadWorkRules {
     return `${store.workflow.register(register).label} is closed to this thread's writes until what its cascade holds in the stages it builds on is signed: ${namedUnits(unsigned.map((unitId) => store.unitLabel(unitId)))}.`;
   }
 
-  /** A unit a cascade holds can be signed as soon as every item it rests on is signed, whatever else is unsigned. */
-  closedToSigning(unitId: string): string | null {
-    const store = this.holdOfUnit(unitId)?.units.get(unitId);
-    if (store == null || store.unitState(unitId) == null) return null;
-    const unsigned = this.restsOn(store, unitId).filter((itemId) => {
+  /**
+   * A unit a cascade holds can be signed as soon as every item it rests on
+   * is signed, whatever else is unsigned; the items of `signedFirst` count
+   * as signed, as an act that signs them first leaves them.
+   */
+  closedToSigning(unitId: string, signedFirst: ReadonlySet<string> = NONE): string | null {
+    const hold = this.holdOfUnit(unitId);
+    const store = hold?.units.get(unitId);
+    const state = store?.unitState(unitId);
+    if (hold == null || store == null || state == null) return null;
+    // A unit the act releases from the Hold follows the stage rule from then on.
+    if (signedFirst.size > 0 && !this.heldOnceSigned(hold, store, unitId, signedFirst)) return store.stageClosed(state.register, "signing");
+    const unsigned = unitRestsOn(store, unitId).filter((itemId) => {
+      if (signedFirst.has(itemId)) return false;
       const holder = this.storeOfItem(itemId);
       return holder != null && !unitSigned(holder, itemId);
     });
@@ -414,21 +428,40 @@ export class ProjectCascades implements ThreadWorkRules {
     return `${store.unitLabel(unitId)} can be signed once what it rests on is signed: ${namedUnits(unsigned.map((itemId) => store.linkName(itemId)))}.`;
   }
 
-  /** The items a unit rests on: an item's references and dependencies; a coverage's item and the items referencing it; an impact's item. */
-  private restsOn(store: Store, unitId: string): string[] {
+  /**
+   * Whether a Hold still holds a unit once the items of `signedFirst`, other
+   * than the unit itself, are signed: an item its changes or what they put
+   * out of date still reach, or one it changed or put out of date itself; a
+   * coverage or an impact covering an item left unsigned and still held.
+   */
+  private heldOnceSigned(hold: Hold, store: Store, unitId: string, signedFirst: ReadonlySet<string>): boolean {
+    const held = this.heldAfter(hold, signedFirst);
     const state = store.unitState(unitId);
-    switch (state?.kind) {
-      case "item": {
-        const located = store.locate(state.itemId);
-        return located == null ? [] : [...store.heldLinks(located.item)];
-      }
-      case "coverage":
-        return [state.itemId, ...state.referencing];
-      case "impact":
-        return [state.itemId];
-      default:
-        return [];
+    if (state?.kind === "item") {
+      // Signing the item itself is not counted: until it is signed, a change of it, or one that put it out of date, still holds it.
+      return held.has(unitId) || hold.cascade.unsigned.some(({ itemId }) => itemId === unitId) || hold.cascade.changed.some(({ itemId }) => this.putOutOfDateBy(unitId, itemId));
     }
+    return unitRestsOn(store, unitId).some((itemId) => {
+      if (signedFirst.has(itemId)) return false;
+      const holder = this.holdOfUnit(itemId);
+      return holder != null && (holder !== hold || held.has(itemId));
+    });
+  }
+
+  /** The items a Hold takes once the items of `signedFirst` are signed, worked out once for each act. */
+  private heldAfter(hold: Hold, signedFirst: ReadonlySet<string>): ReadonlySet<string> {
+    let byHold = this.heldAfterAct.get(signedFirst);
+    if (byHold == null) {
+      byHold = new Map();
+      this.heldAfterAct.set(signedFirst, byHold);
+    }
+    let held = byHold.get(hold.cascade.key);
+    if (held == null) {
+      // Signing only releases: what another cascade holds, or none, is not taken.
+      held = new Set(this.heldItems(hold.cascade, this.linkersOf(), [], (itemId) => hold.items.has(itemId), signedFirst));
+      byHold.set(hold.cascade.key, held);
+    }
+    return held;
   }
 
   /** The items an open thread's own work changed, kept after they leave their registers while that work may still bring them back. */

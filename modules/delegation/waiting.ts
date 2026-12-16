@@ -198,7 +198,7 @@ export function reviewProposes(store: Store, register: string): boolean {
 
 /** The rule every agent answering a review that proposes follows. */
 export const PROPOSAL_RULE =
-  "Give a finding on every unit that breaks a published rule that applies to it, and a choice on every unit that makes a choice the items it rests on leave open to more than one reasonable answer, naming that choice; every other unit that can be signed in a set, and that your changes for the thread do not touch, is proposed for the spec owner to sign in one act.";
+  "Give a finding on every unit that breaks a published rule that applies to it, and a choice on every unit that makes a choice the items it rests on leave open to more than one reasonable answer, naming that choice; every other unit that your changes for the thread do not touch and that can be signed in a set, as things are or once the units proposed with it are signed, is proposed for the spec owner to sign in one act; a unit that could be signed only once a unit with a finding or a choice is signed is not.";
 
 /** Whether a review of these registers asks for a proposal: the definition of any of them lets any of its units be signed in a set. */
 export function reviewProposesAny(store: Store, registers: readonly string[]): boolean {

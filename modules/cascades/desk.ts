@@ -4,7 +4,7 @@ import type { AgentId } from "agents/record";
 import { UserFacingError } from "lib/errors";
 import { type ProjectStore, scopeDisplayName } from "modules";
 import { newId } from "utilities";
-import { type ItemVersion, parseUnitId, revisionOf, type Thread, versionIn } from "workflow";
+import { type ItemVersion, parseUnitId, revisionOf, type Thread, unitRestsOn, versionIn } from "workflow";
 
 import { type ChangedItem, changedItems, changedSince, isParked, openNotes, type ParkedChange, parkedChangesOf, type Proposed, proposedUnits, sameVersion, standingReviewAnswers } from "./cascade";
 import { type OpenCascade, type Overlap, ProjectCascades } from "./holds";
@@ -223,6 +223,12 @@ export class CascadesDesk {
   /** What a signature on a unit of the open project would cover now; null for a unit no longer there. */
   readonly coversNow = (unitId: string): string | null => this.live().storeOfItem(parseUnitId(unitId).itemId)?.signingCovers(unitId) ?? null;
 
+  /** The items a unit rests on as the project is now; none for a unit of no module. */
+  readonly restsOnNow = (unitId: string): readonly string[] => {
+    const holder = this.live().storeOfItem(parseUnitId(unitId).itemId);
+    return holder == null ? [] : unitRestsOn(holder, unitId);
+  };
+
   /** The findings, choices and pointers open in a thread. */
   openNotes(place: ThreadPlace): CascadeNote[] {
     const thread = this.threadAt(place);
@@ -244,7 +250,7 @@ export class CascadesDesk {
   /** The units a thread proposes now, each with the Review answer that proposed it. */
   proposed(place: ThreadPlace): Proposed[] {
     const thread = this.threadAt(place);
-    return thread == null ? [] : proposedUnits(this.coversNow, thread, this.cascade(place));
+    return thread == null ? [] : proposedUnits(this.coversNow, this.restsOnNow, thread, this.cascade(place));
   }
 
   /** Whether a thread is open and its cascade parked. */

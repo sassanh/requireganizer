@@ -71,10 +71,15 @@ tool signs.
   answer: `reply_to_thread` with `answer: "review"`, giving `findings`: each
   names the rule exactly as `get_register_rules` publishes it, how it is
   broken, and every unit that breaks it that way. Also give `choices`: on
-  each unit the review is of that can be signed in a set and makes a choice
-  the items it rests on leave open, that choice. Every other such unit that
-  your changes for the thread do not touch is proposed for the person to
-  sign in one act.
+  each unit the review is of that your changes for the thread do not touch,
+  that can be signed in a set, as things are or once the other such units
+  are signed, and that makes a choice the items it rests on leave open, that
+  choice. Every unit the review is of that your changes do not touch and that
+  can be signed in a set, as things are or once the units proposed with it
+  are signed, is proposed for the person to sign in one act, each after the
+  units it rests on, and units resting on each other in a cycle together; a
+  unit with a finding or a choice is not, nor one that could be signed only
+  once such a unit is signed.
 - A reply that asks the person something, or answers a plain message, gives
   no `answer`: the thread then still asks for its review.
 - `get_thread` gives the thread's cascade: the items changed for it, its

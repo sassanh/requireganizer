@@ -61,12 +61,14 @@ import {
   impactUnitId,
   LinkReason,
   NotApprovedReason,
+  oneActGroups,
   parseUnitId,
   REMOVED_ITEM,
   SignableCategory,
   type SignatureFocusMove,
   type RegisterProgress,
   type UnitAddress,
+  unitRestsOn,
 } from "./units";
 
 /** A list of item ids, kept whole as it is set: frozen, and still refused unless it is a list of strings. */
@@ -201,7 +203,10 @@ export interface Scope {
   findLinked(id: string): LinkedItem | null;
   unitState(unitId: string): UnitState | null;
   signingCovers(unitId: string): string | null;
-  signable(unitId: string): boolean;
+  /** Whether a unit is signable now; with `signedFirst`, once the items it names are signed, as an act signing them first would leave it. */
+  signable(unitId: string, signedFirst?: ReadonlySet<string>): boolean;
+  /** Whether a unit is signable, as `signable` says, and its register lets units like it be signed in a set. */
+  signableInSet(unitId: string, signedFirst?: ReadonlySet<string>): boolean;
   /** One of its items as every scope names it; null for an item it does not hold. */
   ownItem(id: string): OwnItem | null;
   /** Every item of it not yet removed, in page order. */
@@ -327,8 +332,14 @@ export interface ThreadWorkRules {
   closedToMessages(scopeId: string | null, threadId: string | null, register: string): string | null;
   /** Why a register of the scope the project holds under `scopeId` is closed now to the writes made for a thread; null while it is open. It takes the place of the stage rule for them. */
   closedToWrites(scopeId: string | null, threadId: string, register: string): string | null;
-  /** Why a unit that a thread's own work holds cannot be signed yet, apart from its signature; null when it can. It takes the place of the stage rule for that unit. */
-  closedToSigning(unitId: string): string | null;
+  /**
+   * Why a unit that a thread's own work holds cannot be signed yet, apart
+   * from its signature; null when it can. It takes the place of the stage
+   * rule for that unit. With `signedFirst`, the items it names count as
+   * signed, as they are once an act that signs them first comes to the
+   * unit; only the project's host is asked that.
+   */
+  closedToSigning(unitId: string, signedFirst?: ReadonlySet<string>): string | null;
   /** The items an open thread's own work changed, which are kept after they leave their registers, as named items are, while that work may still bring them back. */
   keptItems(): ReadonlySet<string>;
 }
@@ -1333,24 +1344,29 @@ export function workflowModuleModel(workflow: Workflow) {
        * something new. Every offer of a signature, every mark of what is
        * signable and every count of it reads this alone.
        */
-      function signable(unitId: string): boolean {
+      function signable(unitId: string, signedFirst?: ReadonlySet<string>): boolean {
         const state = unitState(unitId);
-        if (state == null || project()?.inPreview === true || signingClosed(unitId) != null) return false;
+        if (state == null || project()?.inPreview === true || signingClosed(unitId, signedFirst) != null) return false;
         return state.kind === "item" ? state.signsAs != null : !state.signatureCounts;
       }
 
-      /** Why a unit cannot be signed now, apart from its signature: as the thread rules say for a unit a thread's own work holds, else by the stage rule; null when it can. */
-      function signingClosed(unitId: string): string | null {
+      /**
+       * Why a unit cannot be signed now, apart from its signature: as the
+       * thread rules say for a unit a thread's own work holds, else by the
+       * stage rule; null when it can. With `signedFirst`, the thread rules
+       * take the items it names as signed.
+       */
+      function signingClosed(unitId: string, signedFirst?: ReadonlySet<string>): string | null {
         const state = unitState(unitId);
         if (state == null) return "That no longer exists.";
         const rules = threadRules();
-        if (rules != null && rules.holdingThread(unitId) != null) return rules.closedToSigning(unitId);
+        if (rules != null && rules.holdingThread(unitId) != null) return rules.closedToSigning(unitId, signedFirst);
         return stageClosed(state.register, "signing");
       }
 
-      /** Whether a unit is signable and its register's definition lets units like it be signed in a set: items, or coverages and impacts. */
-      function signableInSet(unitId: string): boolean {
-        if (!signable(unitId)) return false;
+      /** Whether a unit is signable, once the items of `signedFirst` are signed if given, and its register's definition lets units like it be signed in a set: items, or coverages and impacts. */
+      function signableInSet(unitId: string, signedFirst?: ReadonlySet<string>): boolean {
+        if (!signable(unitId, signedFirst)) return false;
         const state = unitState(unitId)!;
         const allowed = workflow.register(state.register).signedInSet;
         return state.kind === "item" ? allowed.items : allowed.coveragesAndImpacts;
@@ -2827,18 +2843,36 @@ export function workflowModuleModel(workflow: Workflow) {
         /**
          * Sign in one act each unit of a set an agent proposes that can be
          * signed in a set and is still as the agent reviewed it, recording
-         * what the set rests on; every other unit stays unsigned.
+         * what the set rests on; every other unit stays unsigned. A unit
+         * that can be signed only once units of the set it rests on are is
+         * signed after them, and units resting on each other in a cycle
+         * are signed together, so a chain or a cycle is signed in the one
+         * act; units resting on none of the set's keep its order.
          */
         signSet(proposal: SetProposal, signer: Signer = SPEC_OWNER): SetOutcome {
           const outcome: SetOutcome = { signed: [], unsigned: [] };
-          for (const { unitId, covers } of proposal.units) {
-            if (!self.signable(unitId)) outcome.unsigned.push({ unitId, reason: "not-signable" });
-            else if (!self.signableInSet(unitId)) outcome.unsigned.push({ unitId, reason: "not-in-set" });
-            else if (self.signingCovers(unitId) !== covers) outcome.unsigned.push({ unitId, reason: "changed" });
-            else {
+          const asReviewed = proposal.units.filter(({ unitId, covers }) => self.signingCovers(unitId) === covers);
+          const groups = oneActGroups(
+            asReviewed,
+            ({ unitId }, signedFirst) => self.signableInSet(unitId, signedFirst),
+            ({ unitId }) => unitRestsOn(self, unitId),
+          );
+          for (const group of groups) {
+            // A unit is signed once those of the set it rests on are, or with the others of its cycle.
+            const together = new Set(group.map(({ unitId }) => unitId));
+            for (const { unitId } of group) {
+              if (!self.signableInSet(unitId, together)) continue;
               signUnit(unitId, signer, proposal.basis);
               outcome.signed.push(unitId);
             }
+          }
+          const signed = new Set(outcome.signed);
+          for (const { unitId, covers } of proposal.units) {
+            if (signed.has(unitId)) continue;
+            if (!self.signable(unitId)) outcome.unsigned.push({ unitId, reason: "not-signable" });
+            else if (!self.signableInSet(unitId)) outcome.unsigned.push({ unitId, reason: "not-in-set" });
+            else if (self.signingCovers(unitId) !== covers) outcome.unsigned.push({ unitId, reason: "changed" });
+            else outcome.unsigned.push({ unitId, reason: "not-signable" });
           }
           letGo();
           return outcome;

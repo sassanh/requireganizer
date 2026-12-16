@@ -149,16 +149,29 @@ export type Proposed = ProposedUnit & { answer: ReviewAnswer };
 /**
  * The units a thread proposes: each unit proposable for the latest Review
  * answer that checked it, unchanged since, with no finding or choice open in
- * the thread. `covers` gives what a signature on a unit would cover now.
+ * the thread, and resting on no unit left out of the proposal that way, as
+ * `restsOn` gives what a unit rests on, nor on one resting on such a unit.
+ * `covers` gives what a signature on a unit would cover now. They come in
+ * the order of the Review answers, each answer's units in the order it
+ * proposed them, which signs a unit after those it rests on.
  */
-export function proposedUnits(covers: (unitId: string) => string | null, thread: Pick<Thread, "messages" | "resolution">, cascade: Pick<CascadeRecord, "reviewAnswers" | "notes">): Proposed[] {
+export function proposedUnits(covers: (unitId: string) => string | null, restsOn: (unitId: string) => readonly string[], thread: Pick<Thread, "messages" | "resolution">, cascade: Pick<CascadeRecord, "reviewAnswers" | "notes">): Proposed[] {
+  const answers = standingReviewAnswers(thread, cascade);
   const latest = new Map<string, ReviewAnswer>();
-  for (const answer of standingReviewAnswers(thread, cascade)) for (const { unitId } of answer.checked) latest.set(unitId, answer);
+  for (const answer of answers) for (const { unitId } of answer.checked) latest.set(unitId, answer);
   const noted = new Set(openNotes(thread, cascade).flatMap(({ body }) => (body.kind === "pointer" ? [] : [notedUnitId(body)])));
-  return [...latest].flatMap(([unitId, answer]): Proposed[] => {
-    const proposable = answer.proposable.find((unit) => unit.unitId === unitId);
-    return proposable == null || noted.has(unitId) || covers(unitId) !== proposable.covers ? [] : [{ ...proposable, answer }];
-  });
+  const owned = answers.flatMap((answer) => answer.proposable.flatMap((proposable) => (latest.get(proposable.unitId) === answer ? [{ ...proposable, answer }] : [])));
+  const left = new Set(owned.flatMap(({ unitId, covers: proposed }) => (noted.has(unitId) || covers(unitId) !== proposed ? [unitId] : [])));
+  // A unit that would be signable only once a unit left out is signed is left out with it.
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const { unitId } of owned) {
+      if (left.has(unitId) || !restsOn(unitId).some((restedOn) => left.has(restedOn))) continue;
+      left.add(unitId);
+      grew = true;
+    }
+  }
+  return owned.filter(({ unitId }) => !left.has(unitId));
 }
 
 /** Whether a unit a finding or a choice names changed since, or is gone, which marks the note for rechecking; `now` gives what the unit is now, as the note records it. */

@@ -39,9 +39,11 @@ import {
   REGISTER_PROGRESS_LABELS,
   revisionOf,
   type Scope,
+  signableInOneAct,
   signerLabel,
   type Thread,
   type ThreadMessage,
+  unitRestsOn,
   versionIn,
   waitsForSpecOwner,
 } from "workflow";
@@ -686,6 +688,25 @@ function touchedFor(store: Store, cascades: CascadesHost, place: ThreadPlace, ag
 }
 
 /**
+ * Of the units a Review answer checks, those it may propose: each the
+ * agent's changes for the thread do not touch that can be signed in a set,
+ * as things are or once the others it may propose are signed in the same
+ * act, whether they rest on each other in a chain or in a cycle; in the
+ * order that act signs them, each after those it rests on.
+ */
+function signableTogether(desk: Desk, checked: readonly string[], touched: ReadonlySet<string>): { unitId: string; holder: Store }[] {
+  const candidates = checked.flatMap((unitId) => {
+    const holder = touched.has(unitId) ? null : (desk.holderOfUnit(unitId)?.store ?? null);
+    return holder == null ? [] : [{ unitId, holder }];
+  });
+  return signableInOneAct(
+    candidates,
+    ({ unitId, holder }, signedFirst) => holder.signableInSet(unitId, signedFirst),
+    ({ unitId, holder }) => unitRestsOn(holder, unitId),
+  );
+}
+
+/**
  * Check what the reply of the agent that has a thread gives besides its
  * text: a Review answer only while the thread asks for a review; choices
  * only in a Review answer, each on a proposable unit: one the answer checks
@@ -701,10 +722,11 @@ function notesProblems(store: Store, desk: Desk, thread: Thread, ask: ThreadAsk,
   for (const unitId of [...notes.findings, ...notes.choices].map(notedUnitId)) {
     if (touched.has(unitId)) problems.push(`${label(unitId)} is changed by your changes for this thread, so the reply gives no finding or choice on it.`);
   }
-  if (reviewAnswer) {
+  if (reviewAnswer && notes.choices.length > 0) {
+    const proposable = new Set(signableTogether(desk, checked, touched).map(({ unitId }) => unitId));
     for (const choice of notes.choices) {
       const unitId = notedUnitId(choice);
-      if (!checked.includes(unitId) || desk.holderOfUnit(unitId)?.store.signableInSet(unitId) !== true) problems.push(`${label(unitId)} is not proposable, so no choice is named on it: a choice goes only on a unit this review is of, as asks in get_thread says, that can be signed in a set.`);
+      if (!touched.has(unitId) && !proposable.has(unitId)) problems.push(`${label(unitId)} is not proposable, so no choice is named on it: a choice goes only on a unit this review is of, as asks in get_thread says, that can be signed in a set, as things are or once the other such units are signed.`);
     }
   }
   for (const id of notes.withdraw) {
@@ -752,7 +774,8 @@ function reviewedUnits(desk: Desk, place: ThreadPlace, ask: ThreadAsk): string[]
  * every unit it checked, the units it was asked to check at what a signature
  * on each covers now and the others as the latest Review answer checked
  * them; and those of them proposable for it, each marked when the agent
- * took part in it.
+ * took part in it, in the order one act signs them: units resting on each
+ * other, in a chain or in a cycle, are proposed whole.
  */
 function reviewAnswerFor(store: Store, work: AgentWork, agentId: AgentId, place: ThreadPlace, ask: ThreadAsk, asked: readonly string[], touched: ReadonlySet<string>): GivenReply["reviewAnswer"] {
   const { desk } = work.cascades;
@@ -765,11 +788,11 @@ function reviewAnswerFor(store: Store, work: AgentWork, agentId: AgentId, place:
   ];
   return {
     checked,
-    proposable: checked.flatMap(({ unitId }): ProposedUnit[] => {
-      const holder = work.desk.holderOfUnit(unitId)?.store ?? null;
-      if (holder == null || !holder.signableInSet(unitId) || touched.has(unitId)) return [];
-      return [{ unitId, covers: holder.signingCovers(unitId)!, ...(work.desk.tookPartIn(agentId, holder, unitId) ? { ownWork: true as const } : {}) }];
-    }),
+    proposable: signableTogether(
+      work.desk,
+      checked.map(({ unitId }) => unitId),
+      touched,
+    ).map(({ unitId, holder }): ProposedUnit => ({ unitId, covers: holder.signingCovers(unitId)!, ...(work.desk.tookPartIn(agentId, holder, unitId) ? { ownWork: true as const } : {}) })),
   };
 }
 
@@ -810,7 +833,7 @@ const FINDINGS_PROPERTY = {
 
 const CHOICES_PROPERTY = {
   type: "array",
-  description: `Only in a Review answer: for each proposable unit (a unit this review is of, as asks in get_thread says, that can be signed in a set and that your changes for the thread do not touch) that makes a choice the items it rests on leave open to more than one reasonable answer, that choice, which leaves the unit out of the proposal. The spec owner sees it on the unit while the unit is unchanged. ${PROPOSAL_RULE}`,
+  description: `Only in a Review answer: for each proposable unit (a unit this review is of, as asks in get_thread says, that your changes for the thread do not touch and that can be signed in a set, as things are or once the other such units are signed) that makes a choice the items it rests on leave open to more than one reasonable answer, that choice, which leaves the unit out of the proposal. The spec owner sees it on the unit while the unit is unchanged. ${PROPOSAL_RULE}`,
   items: {
     type: "object",
     properties: { ...NOTED_UNIT_PROPERTIES, choice: { type: "string", minLength: 1, description: "The choice the unit makes, which is the spec owner's to decide." } },

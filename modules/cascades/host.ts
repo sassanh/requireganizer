@@ -5,7 +5,7 @@ import { UserFacingError } from "lib/errors";
 import type { ProjectStore } from "modules";
 import type { ProjectSession } from "project-session";
 import type { Store } from "store";
-import { type ItemHistory, type ItemReturn, type ItemVersion, parseUnitId, type Thread } from "workflow";
+import { type ItemHistory, type ItemReturn, type ItemVersion, parseUnitId, signableInOneAct, type Thread, unitRestsOn } from "workflow";
 
 import { isParked, openNotes, type ParkedChange, parkedAnnotation, proposedUnits, resolvedWhileParked, sameVersion, standingReviewAnswers } from "./cascade";
 import { CascadesDesk, type ParkedChangeNow, type ProjectItems } from "./desk";
@@ -553,12 +553,24 @@ export class CascadesHost {
       return { ...said, body: { ...content, unitId: notedUnitId(body), itemId: body.itemId }, recheck: this.desk.changedSince(body), ownWork: body.ownWork === true };
     });
     // A proposed unit signed since, by the proposal or otherwise, is proposed no more.
-    const proposed = proposedUnits(this.desk.coversNow, thread, cascade).flatMap(({ unitId, covers, ownWork, answer }) => {
-      const itemId = parseUnitId(unitId).itemId;
-      const holder = live.storeOfItem(itemId);
-      if (holder == null || unitSigned(holder, unitId)) return [];
-      return [{ unitId, itemId, covers, signable: holder.signableInSet(unitId), ownWork: ownWork === true, answer: { messageId: answer.messageId, agentId: answer.agentId } }];
+    const standing = proposedUnits(this.desk.coversNow, this.desk.restsOnNow, thread, cascade).flatMap((unit) => {
+      const holder = live.storeOfItem(parseUnitId(unit.unitId).itemId);
+      return holder == null || unitSigned(holder, unit.unitId) ? [] : [{ ...unit, holder }];
     });
+    // A unit that rests on others of the proposal, in a chain or in a cycle, can be signed in the same act with them.
+    const inOneAct = new Set(signableInOneAct(
+        standing,
+        ({ unitId, holder }, signedFirst) => holder.signableInSet(unitId, signedFirst),
+        ({ unitId, holder }) => unitRestsOn(holder, unitId),
+      ).map(({ unitId }) => unitId));
+    const proposed = standing.map(({ unitId, covers, ownWork, answer }) => ({
+      unitId,
+      itemId: parseUnitId(unitId).itemId,
+      covers,
+      signable: inOneAct.has(unitId),
+      ownWork: ownWork === true,
+      answer: { messageId: answer.messageId, agentId: answer.agentId },
+    }));
     const reviewAnswers = standingReviewAnswers(thread, cascade).map(({ messageId }) => messageId);
     const parked = open?.parked ?? null;
     const view: CascadeView = {

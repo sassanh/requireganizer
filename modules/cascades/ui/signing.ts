@@ -30,13 +30,25 @@ export function signProposed(holderOf: (unitId: string) => Store | null, cascade
       entry.units.push({ unitId, covers });
     }
     const signed: string[] = [];
-    const unsigned: string[] = [];
-    for (const { store, proposal, agentId, units } of sets) {
-      // The page's store hands the signature to the project's host, which answers once it is given.
-      const outcome = await store.signSet({ basis: { proposal, agentId }, units });
-      signed.push(...outcome.signed);
-      unsigned.push(...outcome.unsigned.map(({ unitId, reason }) => `${store.unitLabel(unitId)} (${UNSIGNED_REASONS[reason]})`));
+    let unsigned: { store: Store; unitId: string; reason: UnsignedReason }[] = [];
+    let waiting = sets;
+    while (waiting.length > 0) {
+      const signedBefore = signed.length;
+      const again: typeof sets = [];
+      unsigned = unsigned.filter(({ reason }) => reason !== "not-signable");
+      for (const set of waiting) {
+        const { store, proposal, agentId, units } = set;
+        // The page's store hands the signature to the project's host, which answers once it is given.
+        const outcome = await store.signSet({ basis: { proposal, agentId }, units });
+        signed.push(...outcome.signed);
+        unsigned.push(...outcome.unsigned.map(({ unitId, reason }) => ({ store, unitId, reason })));
+        const left = new Set(outcome.unsigned.flatMap(({ unitId, reason }) => (reason === "not-signable" ? [unitId] : [])));
+        if (left.size > 0) again.push({ ...set, units: units.filter(({ unitId }) => left.has(unitId)) });
+      }
+      // A unit resting on one another set signed later in the act is tried again, while the act still signs something.
+      waiting = signed.length > signedBefore ? again : [];
     }
-    notify(`Signed ${signed.length} of ${signable.length}.${unsigned.length === 0 ? "" : ` Left unsigned: ${unsigned.join(", ")}.`}`);
+    const left = unsigned.map(({ store, unitId, reason }) => `${store.unitLabel(unitId)} (${UNSIGNED_REASONS[reason]})`);
+    notify(`Signed ${signed.length} of ${signable.length}.${left.length === 0 ? "" : ` Left unsigned: ${left.join(", ")}.`}`);
   }, "The set could not be signed.");
 }
