@@ -41,16 +41,19 @@ const unitCount = (count: number) => `${count} ${count === 1 ? "unit" : "units"}
  * in the panel: one module or the product level among those the changes
  * hold a unit in, at first the one the page shows, and of it the registers
  * that are not stages and the earliest stage, each holding such a unit,
- * all chosen at first; a choice left with one option is fixed, saying why.
+ * all chosen at first, each with how many units the request carries from
+ * it, as `of` asks; a choice left with one option is fixed, saying why.
  */
 function CoverChoice({
   review,
+  of,
   chosenScope,
   chosenRegisters,
   onScope,
   onRegisters,
 }: {
   review: ThreadReviewView;
+  of: ReviewOf;
   chosenScope: string;
   chosenRegisters: readonly string[];
   onScope: (scopeId: string) => void;
@@ -110,7 +113,7 @@ function CoverChoice({
                   }}
                 />
               }
-              label={`${label} (${unitCount(part?.units ?? 0)})`}
+              label={`${label} (${unitCount(part == null ? 0 : of === "what changed" ? part.changed : part.units)})`}
             />
           </Why>
         );
@@ -202,6 +205,7 @@ const ReviewPanel = observer(function ReviewPanel({
         {assigning == null && held && review != null && (
           <CoverChoice
             review={review}
+            of={of}
             chosenScope={chosenScope}
             chosenRegisters={chosenRegisters}
             onScope={(next) => {
@@ -319,8 +323,9 @@ export function ReviewAssignButton({ scopeId, register, threadId, messageId }: {
 
 /**
  * The one button a thread with a Review answer asks for a review with: a
- * menu of a review of what changed, `changed` units, and of everything,
- * each opening the panel the request is sent from.
+ * menu of a review of what changed, open while `changed` units changed, and
+ * of everything, each opening the panel the request is sent from, which
+ * says how many units the request carries.
  */
 export function ReviewMenuButton({ scopeId, register, threadId, changed }: { scopeId: string; register: string; threadId: string; changed: number }) {
   const [menu, setMenu] = useState<HTMLElement | null>(null);
@@ -336,7 +341,7 @@ export function ReviewMenuButton({ scopeId, register, threadId, changed }: { sco
       </Button>
       <Menu anchorEl={menu} open={menu != null} onClose={() => setMenu(null)}>
         <MenuItem disabled={changed === 0} onClick={() => choose("what changed")}>
-          What changed ({changed})
+          What changed
         </MenuItem>
         <MenuItem onClick={() => choose("everything")}>Everything</MenuItem>
       </Menu>
