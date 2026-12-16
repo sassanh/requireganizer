@@ -1,5 +1,5 @@
 import { isRecord } from "lib/json";
-import { type ItemVersion, revisionOf, type Thread } from "workflow";
+import { type ItemHistory, type ItemVersion, type KeptVersion, revisionOf, type SignatureMark, type Thread } from "workflow";
 
 import { notedUnitId, type NotedUnit, type ProposedUnit } from "./notes";
 import { type CascadeNote, type CascadeRecord, type ReviewAnswer, versionOf } from "./record";
@@ -13,12 +13,34 @@ export interface ParkedChange {
   kind: string;
   before: ItemVersion | null;
   after: ItemVersion;
+  /** For an item the change added, which parking takes out, its history then: when it was added and the versions it had, which unparking brings back with it. */
+  history?: ItemHistory;
+}
+
+const timeOrNull = (value: unknown): value is string | null => value === null || typeof value === "string";
+
+function signatureMarkOf(value: unknown): SignatureMark | null {
+  if (!isRecord(value) || !isRecord(value.signer) || !timeOrNull(value.at)) return null;
+  return value as unknown as SignatureMark;
+}
+
+function keptVersionOf(value: unknown): KeptVersion | null {
+  if (!isRecord(value) || versionOf(value.version) == null || !timeOrNull(value.at) || !Array.isArray(value.signatures)) return null;
+  return value.signatures.every((mark) => signatureMarkOf(mark) != null) ? (value as unknown as KeptVersion) : null;
+}
+
+/** An item's history as a parked change keeps it; null for none or one not of that shape. */
+function itemHistoryOf(value: unknown): ItemHistory | null {
+  if (!isRecord(value) || !timeOrNull(value.addedAt) || !Array.isArray(value.versions)) return null;
+  return value.versions.every((kept) => keptVersionOf(kept) != null) ? (value as unknown as ItemHistory) : null;
 }
 
 function parkedChangeOf(value: unknown): ParkedChange | null {
   if (!isRecord(value) || typeof value.itemId !== "string" || typeof value.kind !== "string") return null;
   const after = versionOf(value.after);
-  return after == null ? null : { itemId: value.itemId, kind: value.kind, before: versionOf(value.before), after };
+  if (after == null) return null;
+  const history = itemHistoryOf(value.history);
+  return { itemId: value.itemId, kind: value.kind, before: versionOf(value.before), after, ...(history == null ? {} : { history }) };
 }
 
 /** A thread's parked changes, as its annotation keeps them; null for a thread whose cascade is not parked. A parked thread that was resolved keeps them, as the changes it dropped. */

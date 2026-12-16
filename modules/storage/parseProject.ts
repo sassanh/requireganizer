@@ -104,8 +104,20 @@ function checkImpact(value: unknown, label: string): void {
   checkVersion(impact.after, `${label} after`);
 }
 
+/** A version an item's history keeps: the version, when it was made, and each signature given to it. */
+function checkKeptVersion(value: unknown, label: string): void {
+  const kept = exactRecord(value, label, ["version", "at", "signatures"]);
+  checkVersion(kept.version, `${label} version`);
+  checkTime(kept.at, `${label} time`);
+  checkList(kept.signatures, `${label} signature`, (entry, entryLabel) => {
+    const mark = exactRecord(entry, entryLabel, ["signer", "at"]);
+    checkSigner(mark.signer, `${entryLabel} signer`);
+    checkTime(mark.at, `${entryLabel} time`);
+  });
+}
+
 function checkItem(workflow: Workflow, register: string, value: unknown, label: string, ids: Set<string>): void {
-  const item = exactRecord(value, label, ["id", "kind", "content", "references", "dependencies", "basis", "signature", "removed"]);
+  const item = exactRecord(value, label, ["id", "kind", "content", "references", "dependencies", "basis", "signature", "removed", "addedAt", "history"]);
   if (typeof item.id !== "string" || item.id.length === 0) throw new InvalidJsonError(`${label} has no id.`);
   if (ids.has(item.id)) throw new InvalidJsonError(`${label} has the id ${item.id}, which another item has.`);
   ids.add(item.id);
@@ -118,6 +130,8 @@ function checkItem(workflow: Workflow, register: string, value: unknown, label: 
   checkEntries(item.basis, `${label} basis`, checkVersion);
   checkItemSignature(item.signature, `${label} signature`);
   readFlag(item.removed, `${label} removed`);
+  checkTime(item.addedAt, `${label} added time`);
+  checkList(item.history, `${label} kept version`, checkKeptVersion);
 }
 
 /** The annotations another module keeps with a thread message or a thread, each under its own key, checked as given. */

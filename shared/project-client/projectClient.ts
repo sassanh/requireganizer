@@ -37,7 +37,7 @@ import type { ProjectSessionSnapshot } from "project-session";
 import { type ExportOptions, type ModuleContent, moduleContentOf, type ModuleState, type ProjectState, sharedWith } from "storage";
 import type { ClientPersistence } from "storage/persistence";
 import type { Store } from "store";
-import type { SignatureFocusMove } from "workflow";
+import type { ItemHistory, SignatureFocusMove } from "workflow";
 
 type Result<Name extends RequestName> = Awaited<ReturnType<HostApi[Name]>>;
 
@@ -692,6 +692,9 @@ export class ProjectClient extends HostClient {
   listRestorePoints = (): Promise<ListedRestorePoint[]> => this.request("listRestorePoints");
 
   differenceFromNow = (target: PreviewTarget): Promise<StateDifference> => this.request("differenceFromNow", target);
+
+  /** An item's history, read from the host, since the page's copy of the project holds no item's versions. */
+  itemHistory = (scopeId: string, itemId: string): Promise<ItemHistory | null> => this.request("itemHistory", scopeId, itemId);
 
   /** Where the spec owner's focus is now; a preview's focus is not the project's, so it is not reported. */
   reportFocus = (place: FocusPlace | null): void => {

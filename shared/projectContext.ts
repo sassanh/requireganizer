@@ -18,7 +18,7 @@ import type { ProjectSessionStatus } from "project-session";
 import type { ExportOptions, OutsideChange } from "storage";
 import type { ClientPersistence, StorageTraits } from "storage/persistence";
 import type { Store } from "store";
-import type { SignatureFocusMove } from "workflow";
+import type { ItemHistory, SignatureFocusMove } from "workflow";
 
 /**
  * The open project as the interface sees it. Every operation is a request to
@@ -50,6 +50,8 @@ export interface ProjectContextValue {
   listRestorePoints: () => Promise<ListedRestorePoint[]>;
   /** What bringing back the project as it was after a kept step or at a restore point would add, change or remove. */
   differenceFromNow: (target: PreviewTarget) => Promise<StateDifference>;
+  /** An item's history: when it was added and each version it had, read when asked for; null for an item the scope does not store. */
+  itemHistory: (scopeId: string, itemId: string) => Promise<ItemHistory | null>;
   /** The earlier state the page shows, read only, in place of the project now; null while it shows the project now. */
   preview: ShownPreview | null;
   /** Whether another state of the project is on its way to the page: a preview opening, a step gone to, a restore point restored. */

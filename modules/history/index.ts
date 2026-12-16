@@ -25,6 +25,7 @@ export {
 } from "./focus";
 export {
   type ChangeKind,
+  changesWholeProject,
   EMPTY_HISTORY,
   type HistoryMove,
   type HistoryPosition,

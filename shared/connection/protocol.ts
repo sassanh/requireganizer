@@ -8,7 +8,7 @@ import type { DeleteOptions, ProjectIdentity } from "lib/projectStorage";
 import type { ProjectSessionSnapshot } from "project-session";
 import type { ExportOptions, ModuleContent, ModuleState, ProjectState } from "storage";
 import type { ClientPersistence, StorageTraits } from "storage/persistence";
-import type { SignatureFocusMove } from "workflow";
+import type { ItemHistory, SignatureFocusMove } from "workflow";
 
 /**
  * The messages between a project host (the authority) and its clients
@@ -22,7 +22,7 @@ import type { SignatureFocusMove } from "workflow";
  * different builds checks it before any message is exchanged; change it
  * whenever a message changes shape.
  */
-export const PROTOCOL_VERSION = 27;
+export const PROTOCOL_VERSION = 28;
 
 /**
  * WebSocket close codes a host server ends a connection with when connecting
@@ -156,6 +156,8 @@ export interface HostApi extends AgentsHostApi, CascadesHostApi, DelegationHostA
   differenceFromNow(target: PreviewTarget): Promise<StateDifference>;
   /** The project as it was after a kept step or at a restore point, with how it differs from now; changes nothing. */
   preview(target: PreviewTarget): Promise<{ state: SentPreviewState; difference: StateDifference }>;
+  /** An item's history: when it was added and each version it had, with when it was made and the signatures given to it; null for an item the module or the product level `scopeId` names does not store. The page's copy of the project holds no item's versions. */
+  itemHistory(scopeId: string, itemId: string): ItemHistory | null;
   /** Where the spec owner's focus is now. */
   reportFocus(place: FocusPlace | null): void;
   /** Make a restore point of the shown project under a name. */

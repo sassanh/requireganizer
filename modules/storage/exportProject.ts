@@ -1,10 +1,11 @@
 import { InvalidJsonError, isRecord } from "lib/json";
 import { createProjectStore, PRODUCT_LEVEL_ID, workflowOf } from "modules";
-import { letGoOfUnnamed, type SignatureRecord, type Thread, type Workflow } from "workflow";
+import { type ItemHistory, letGoOfUnnamed, type SignatureRecord, type Thread, type Workflow } from "workflow";
 
 import { serializeCanonical } from "./canonicalJson";
 import { parseProject } from "./parseProject";
-import { type ModuleContent, projectDocument, type ProjectState, type RegisterContent, type StageContent } from "./projectState";
+import { type ModuleContent, projectDocument, type ProjectState, type RegisterContent, type StageContent, type StoredItem } from "./projectState";
+import { signedThroughout, unsignedSpec } from "./unsignedSpec";
 
 /** What an export holds besides the product level, every module and their items. */
 export interface ExportOptions {
@@ -13,7 +14,21 @@ export interface ExportOptions {
    * the times of its messages and resolution; or none.
    */
   threads: { which: "all" | "open"; withTimes: boolean } | "none";
+  /**
+   * The signatures it holds, with or without their times; or none, an
+   * export whose import reads every item, coverage and impact as signed,
+   * since whether something is signed is no part of the spec itself.
+   */
   signatures: "with times" | "without times" | "none";
+  /**
+   * For an export without signatures, what each item with changes not
+   * signed holds: its version now, or the version its last signature
+   * covers, an item never signed being left out unless something the export
+   * holds names it. An export with signatures holds each item as it is now.
+   */
+  unsignedChanges: "current" | "last signed";
+  /** Each item's history, when it was added and the versions it had, with or without their times; or none. Its signatures are marked as the signatures option holds signatures. */
+  history: "with times" | "without times" | "none";
   /** Whether it holds the project's agents, with which threads and modules they have and which versions they wrote. */
   agents: boolean;
 }
@@ -22,12 +37,59 @@ export interface ExportOptions {
 export const DEFAULT_EXPORT_OPTIONS: ExportOptions = {
   threads: { which: "all", withTimes: true },
   signatures: "with times",
+  unsignedChanges: "current",
+  history: "with times",
   agents: true,
 };
 
-function exportedThreads(threads: readonly Thread[], options: ExportOptions["threads"]): Thread[] {
+/** An export of the spec alone, as if it had always been as it is: no threads, signatures, history, times or agents. */
+export const SPEC_ONLY_EXPORT_OPTIONS: ExportOptions = {
+  threads: "none",
+  signatures: "none",
+  unsignedChanges: "current",
+  history: "none",
+  agents: false,
+};
+
+/** The key an export without signatures says so under, so that its import reads everything as signed. */
+const SIGNATURES_LEFT_OUT = "signatures";
+
+/** Whether an export holds every item's history as the project keeps it, and every signature marked in it. */
+const keepsWholeHistories = (options: ExportOptions): boolean => options.history === "with times" && options.signatures === "with times";
+
+/** An item's history as the export holds it: with or without its times, its signatures marked as the export holds signatures; or none. */
+export function exportedHistory(history: ItemHistory, options: Pick<ExportOptions, "history" | "signatures">): ItemHistory {
+  if (options.history === "none") return { addedAt: null, versions: [] };
+  const timed = options.history === "with times";
+  return {
+    addedAt: timed ? history.addedAt : null,
+    versions: history.versions.map((kept) => ({
+      version: kept.version,
+      at: timed ? kept.at : null,
+      // A mark keeps its time only where both the history and the signatures keep theirs.
+      signatures: options.signatures === "none" ? [] : timed && options.signatures === "with times" ? kept.signatures : kept.signatures.map((mark) => ({ ...mark, at: null })),
+    })),
+  };
+}
+
+/** Whether a value has the shape of an item's history, as another module may keep one with a thread, such as for an item it took out. */
+function isItemHistory(value: unknown): value is ItemHistory {
+  return isRecord(value) && "addedAt" in value && Array.isArray(value.versions) && Object.keys(value).length === 2;
+}
+
+/** A value kept with a thread, each item history in it as the export holds item histories. */
+function withExportedHistories(value: unknown, options: ExportOptions): unknown {
+  if (isItemHistory(value)) return exportedHistory(value, options);
+  if (Array.isArray(value)) return value.map((entry) => withExportedHistories(entry, options));
+  return isRecord(value) ? Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, withExportedHistories(entry, options)])) : value;
+}
+
+function exportedThreads(threads: readonly Thread[], exportOptions: ExportOptions): Thread[] {
+  const options = exportOptions.threads;
   if (options === "none") return [];
-  const kept = options.which === "all" ? threads : threads.filter(({ resolution }) => resolution == null);
+  const chosen = options.which === "all" ? threads : threads.filter(({ resolution }) => resolution == null);
+  // What another module keeps with a thread may hold an item's history, which goes as every item's does.
+  const kept = keepsWholeHistories(exportOptions) ? chosen : chosen.map((thread) => withExportedHistories(thread, exportOptions) as Thread);
   if (options.withTimes) return [...kept];
   return kept.map((thread) => ({
     ...thread,
@@ -63,19 +125,34 @@ function exportedSignatures<Signature extends SignatureRecord>(
   );
 }
 
+/** An item as the export holds it: its signature and its history as the options hold them, and, without signatures, its last signed version where the options ask for it. */
+function exportedItem(item: StoredItem, options: ExportOptions): StoredItem {
+  const history = exportedHistory({ addedAt: item.addedAt, versions: item.history }, options);
+  const signed = options.signatures === "none" && options.unsignedChanges === "last signed" ? item.signature?.version : undefined;
+  return {
+    ...item,
+    ...(signed == null ? {} : { content: signed.content, references: [...signed.references], dependencies: [...signed.dependencies], removed: signed.removed }),
+    signature: item.signature == null ? null : exportedSignature(item.signature, options.signatures),
+    addedAt: history.addedAt,
+    history: [...history.versions],
+  };
+}
+
 /**
  * A register with every signature it records as the export holds it: on its
- * items and, for a stage, on its coverages and on its impacts. Without
- * signatures, an item is unsigned, so a removed item has left its register.
+ * items and, for a stage, on its coverages and on its impacts; and each
+ * item's history as the export holds it. Without signatures, an item is
+ * unsigned until it is imported, so a removed item has left its register.
  */
-function exportedRegister(workflow: Workflow, id: string, register: RegisterContent | StageContent, option: ExportOptions["signatures"]): RegisterContent | StageContent {
-  if (option === "with times") return register;
+function exportedRegister(workflow: Workflow, id: string, register: RegisterContent | StageContent, options: ExportOptions): RegisterContent | StageContent {
+  if (options.signatures === "with times" && options.history === "with times") return register;
+  const option = options.signatures;
   return {
     ...register,
-    items: register.items.map((item) => ({ ...item, signature: item.signature == null ? null : exportedSignature(item.signature, option) })),
-    ...(workflow.storedAsStage<RegisterContent, StageContent>(id, register) ? { coverages: exportedSignatures(register.coverages, option), impacts: exportedSignatures(register.impacts, option) } : {}),
+    items: register.items.map((item) => exportedItem(item, options)),
+    ...(option !== "with times" && workflow.storedAsStage<RegisterContent, StageContent>(id, register) ? { coverages: exportedSignatures(register.coverages, option), impacts: exportedSignatures(register.impacts, option) } : {}),
     // An export without signature times holds no time the register became complete either.
-    completedAt: null,
+    completedAt: option === "with times" ? register.completedAt : null,
   };
 }
 
@@ -84,9 +161,9 @@ function exportedContent(id: string, content: ModuleContent, options: ExportOpti
   return {
     ...content,
     registers: Object.fromEntries(
-      Object.entries(content.registers).map(([register, stored]) => [register, exportedRegister(workflowOf(id), register, stored, options.signatures)]),
+      Object.entries(content.registers).map(([register, stored]) => [register, exportedRegister(workflowOf(id), register, stored, options)]),
     ),
-    threads: exportedThreads(content.threads, options.threads),
+    threads: exportedThreads(content.threads, options),
   };
 }
 
@@ -146,17 +223,17 @@ const BESIDE_KEYS = ["cascades", "agents", "delegation"] as const satisfies read
  * version their changes took an item through, which reading them needs.
  */
 export function buildExport(state: ProjectState, options: ExportOptions, besideOf?: BesideOfExport): string {
-  const exported = createProjectStore(
-    {
-      ...state,
-      productLevel: exportedContent(PRODUCT_LEVEL_ID, state.productLevel, options),
-      modules: state.modules.map((module) => ({ ...module, content: exportedContent(module.id, module.content, options) })),
-    },
-    [],
-  );
+  const content: ProjectState = {
+    ...state,
+    productLevel: exportedContent(PRODUCT_LEVEL_ID, state.productLevel, options),
+    modules: state.modules.map((module) => ({ ...module, content: exportedContent(module.id, module.content, options) })),
+  };
+  const unsigned = options.signatures === "none";
+  const neverSigned = unsigned && options.unsignedChanges === "last signed" ? new Set(allItems(state).flatMap((item) => (item.signature == null ? [item.id] : []))) : new Set<string>();
+  const exported = createProjectStore(unsigned ? unsignedSpec(content, neverSigned) : content, []);
   // A removed item that left its register, such as every removed one once signatures are left out, is held only while something names it.
   letGoOfUnnamed(exported.heldScopes);
-  const document = projectDocument(exported.state);
+  const document = { ...projectDocument(exported.state), ...(unsigned ? { [SIGNATURES_LEFT_OUT]: "none" } : {}) };
   const wanted = { cascades: keepsCascades(options), agents: options.agents, delegation: options.agents };
   const beside = wanted.cascades || wanted.agents ? (besideOf?.(exported.state) ?? NOTHING_EXPORTED_BESIDE) : NOTHING_EXPORTED_BESIDE;
   const held = Object.fromEntries(BESIDE_KEYS.flatMap((key) => (wanted[key] && keepsSomething(beside[key]) ? [[key, beside[key]]] : [])));
@@ -183,6 +260,12 @@ export interface ReadExport {
 export function readExport(value: unknown): ReadExport {
   if (!isRecord(value)) return { state: parseProject(value), beside: NOTHING_EXPORTED_BESIDE };
   const document: Record<string, unknown> = { ...value };
+  let unsigned = false;
+  if (SIGNATURES_LEFT_OUT in document) {
+    if (document[SIGNATURES_LEFT_OUT] !== "none") throw new InvalidJsonError(`The project's ${SIGNATURES_LEFT_OUT} must be "none" when present.`);
+    delete document[SIGNATURES_LEFT_OUT];
+    unsigned = true;
+  }
   const beside: { -readonly [Key in keyof ExportedBeside]: ExportedBeside[Key] } = { ...NOTHING_EXPORTED_BESIDE };
   for (const key of BESIDE_KEYS) {
     if (!(key in document)) continue;
@@ -191,5 +274,12 @@ export function readExport(value: unknown): ReadExport {
     if (!isRecord(kept)) throw new InvalidJsonError(`The project's ${key} must be an object.`);
     beside[key] = kept;
   }
-  return { state: parseProject(document), beside };
+  const state = parseProject(document);
+  // An export without signatures holds the agreed spec, so its import reads it signed throughout.
+  return { state: unsigned ? signedThroughout(state) : state, beside };
+}
+
+/** Every item a state stores, in every module and the product level. */
+function allItems(state: ProjectState): StoredItem[] {
+  return [state.productLevel, ...state.modules.map(({ content }) => content)].flatMap((content) => Object.values(content.registers).flatMap(({ items }) => items));
 }

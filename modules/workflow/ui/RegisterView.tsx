@@ -41,6 +41,7 @@ import CountedLabel from "./CountedLabel";
 import { FrameSchedule, FrameScheduleProvider } from "./frameSchedule";
 import ItemChip, { ItemOption, useItemLabel } from "./ItemChip";
 import ItemEditor, { type EditorTarget } from "./ItemEditor";
+import { AddedLine, ItemHistoryButton } from "./ItemHistory";
 import { SIGNATURE_STATE_PALETTE, signatureStateOf, registerSignatureState } from "./signatureState";
 import { Slot, useCanSign, useWaitsForSpecOwner, useWorkflowSlots } from "./slots";
 import ThreadCard, { THREAD_GRID, ThreadMarkNote } from "./ThreadCard";
@@ -232,6 +233,18 @@ const ItemCard = observer(function ItemCard({ state, controls }: { state: ItemSt
           </>
         )}
       </Box>
+      <Stack direction="row" sx={{ alignItems: "center", gap: 1, mt: 0.5 }}>
+        <AddedLine addedAt={module.locate(state.itemId)?.item.addedAt ?? null} />
+        {/* The history is read from the project now, so a preview of an earlier state offers none. */}
+        {preview == null && (
+          <ItemHistoryButton
+            itemId={state.itemId}
+            kind={state.itemKind}
+            revision={`${state.revision} ${state.signature?.at ?? ""}`}
+            renderVersion={(version) => <Fields kind={state.itemKind} version={version} />}
+          />
+        )}
+      </Stack>
     </UnitFrame>
   );
 });

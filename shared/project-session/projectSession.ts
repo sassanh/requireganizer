@@ -5,6 +5,7 @@ import { exportedCascades, type PointedPlace, storedCascadesRecord, withImported
 import { exportedDelegation } from "delegation/record";
 import {
   type ChangeKind,
+  changesWholeProject,
   EMPTY_HISTORY,
   type FocusPlace,
   HistoryKeeper,
@@ -67,7 +68,7 @@ import {
 } from "storage";
 import type { OutsideChanges, PersistenceAdapter, PiecesReadAtOnce } from "storage/persistence";
 import { newId } from "utilities";
-import { recordCompletions } from "workflow";
+import { type ItemHistory, recordCompletions } from "workflow";
 
 
 /**
@@ -531,8 +532,11 @@ export class ProjectSession {
     this.pointed = null;
     this.innerDescription = null;
     let made = false;
+    // A change to items, not to the whole project, adds to the history of each item it touched.
+    const itemsBefore = changesWholeProject(kind) ? null : state.store.state;
     try {
       const result = run();
+      if (itemsBefore != null && this.readyState()?.store === state.store) state.store.recordItemHistory(itemsBefore, startedAt.toISOString());
       made = true;
       return result;
     } finally {
@@ -1480,6 +1484,14 @@ export class ProjectSession {
     const now = new Map(ready.store.state.modules.map((module) => [module.id, this.pieces.moduleAddressOf(module)]));
     return new Set(state.modules.filter((module) => now.get(module.id) === this.pieces.moduleAddressOf(module)).map(({ id }) => id));
   }
+
+  /** An item's history as the open project keeps it: when it was added and each version it had; null for an item the module or the product level `scopeId` names does not store, or while no project is open. */
+  itemHistory = (scopeId: string, itemId: string): ItemHistory | null => {
+    const store = this.readyState()?.store;
+    const scope = store?.allScopes.find((candidate) => store.idOf(candidate) === scopeId);
+    const item = scope?.storedIndex.get(itemId)?.item;
+    return item == null ? null : { addedAt: item.addedAt, versions: item.history };
+  };
 
   /** What bringing back the project as it was after a kept step or at a restore point would add, change or remove, changing nothing. */
   differenceFromNow = async (target: PreviewTarget): Promise<StateDifference> =>

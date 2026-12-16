@@ -234,6 +234,7 @@ export default observer(function Providers({ children }: { children: React.React
     goTo: client.goTo,
     listRestorePoints: client.listRestorePoints,
     differenceFromNow: client.differenceFromNow,
+    itemHistory: client.itemHistory,
     preview,
     bringingState,
     openPreview: client.openPreview,

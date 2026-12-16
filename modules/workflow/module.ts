@@ -30,8 +30,10 @@ import {
   type ImpactSignature,
   type ItemContent,
   type ItemSignature,
+  type ItemHistory,
   type ItemVersion,
   itemFingerprint,
+  type KeptVersion,
   type RecordContent,
   recordsValue,
   recordValue,
@@ -84,6 +86,10 @@ export const ItemModel = types.model("Item", {
   signature: types.optional(types.maybeNull(types.frozen<ItemSignature>()), null),
   /** Whether it is removed: it stays in its register until its removal is signed, unless it was never signed. */
   removed: types.optional(types.boolean, false),
+  /** When it was added; null when that is not known, such as for an item imported without its history. */
+  addedAt: types.optional(types.maybeNull(types.string), null),
+  /** Each version it had, oldest first, the last its current one, with when it was made and each signature given to it; none while nothing is kept. Only the host holds it: the page reads it on demand. */
+  history: types.optional(types.frozen<readonly KeptVersion[]>(), []),
 });
 
 export type Item = Instance<typeof ItemModel>;
@@ -632,6 +638,8 @@ export interface ItemReturn {
   kind: string;
   register: string;
   version: StoredItemVersion | null;
+  /** For an item it brings back, the history it had when it was taken out: when it was added and the versions it had. */
+  history?: ItemHistory | null;
 }
 
 /** The version of an item as `scope`, by the id its project gives it, holds it. */
@@ -658,8 +666,8 @@ function basisRevisions(basis: Basis): [string, string][] {
     .sort(([left], [right]) => left.localeCompare(right));
 }
 
-function signatureRecord(signer: Signer, covers: string, set: SetBasis | null): SignatureRecord {
-  return { signer, at: new Date().toISOString(), covers, ...(set == null ? {} : { set }) };
+function signatureRecord(signer: Signer, covers: string, set: SetBasis | null, at: string | null): SignatureRecord {
+  return { signer, at, covers, ...(set == null ? {} : { set }) };
 }
 
 /** A set an agent proposes for the spec owner to sign in one act: what it rests on, and each unit with what a signature on it covered when the agent reviewed it. */
@@ -2151,18 +2159,19 @@ export function workflowModuleModel(workflow: Workflow) {
     }))
     .actions((self) => {
       /** Give a signable unit the signature a signer gives it now, as what `set` rests on when it is given in a set. */
-      function signUnit(unitId: string, signer: Signer, set: SetBasis | null): void {
+      /** Sign a unit, given at `at`, now unless told otherwise. */
+      function signUnit(unitId: string, signer: Signer, set: SetBasis | null, at: string | null = new Date().toISOString()): void {
         const state = self.unitState(unitId)!;
         switch (state.kind) {
           case "item": {
             const item = self.locate(state.itemId)!.item;
-            item.signature = { ...signatureRecord(signer, state.revision, set), version: state.version, basis: state.currentBasis };
+            item.signature = { ...signatureRecord(signer, state.revision, set, at), version: state.version, basis: state.currentBasis };
             item.basis = state.currentBasis;
             break;
           }
           case "coverage": {
             self.stageNode(state.register)!.coverages.set(state.itemId, {
-              ...signatureRecord(signer, state.covers, set),
+              ...signatureRecord(signer, state.covers, set, at),
               item: { id: state.itemId, version: self.versionOf(state.itemId)! },
               referencing: state.referencing.map((id) => ({ id, version: self.versionOf(id)! })),
             });
@@ -2170,7 +2179,7 @@ export function workflowModuleModel(workflow: Workflow) {
           }
           case "impact": {
             const stage = self.stageNode(state.register)!;
-            stage.impacts.set(state.itemId, { ...signatureRecord(signer, state.covers, set), before: state.before, after: state.after });
+            stage.impacts.set(state.itemId, { ...signatureRecord(signer, state.covers, set, at), before: state.before, after: state.after });
             // The stage takes the item in as it is now, or forgets it once it takes it in no more.
             if (takenIn(workflow.asStage(state.register)!).some(({ id }) => id === state.itemId)) stage.intake.set(state.itemId, state.after);
             else stage.intake.delete(state.itemId);
@@ -2789,6 +2798,33 @@ export function workflowModuleModel(workflow: Workflow) {
           letGo();
         },
         /**
+         * Sign a unit as importing a spec without signatures reads it: by the
+         * spec owner, at no known time, as if it had always been signed;
+         * nothing for a unit that is not signable now.
+         */
+        /**
+         * Sign, by the spec owner at no known time, every unit of this scope
+         * that can be signed, register after register as each stage opens, as
+         * an import of a spec with no signatures reads it. Whether it signed
+         * any.
+         */
+        signImported(): boolean {
+          let signedAny = false;
+          for (let signed = true; signed; ) {
+            signed = false;
+            for (const register of workflow.registerIds) {
+              for (const { unitId } of self.registerUnits(register)) {
+                if (!self.signable(unitId)) continue;
+                signUnit(unitId, SPEC_OWNER, null, null);
+                signed = true;
+                signedAny = true;
+              }
+            }
+          }
+          if (signedAny) letGo();
+          return signedAny;
+        },
+        /**
          * Sign in one act each unit of a set an agent proposes that can be
          * signed in a set and is still as the agent reviewed it, recording
          * what the set rests on; every other unit stays unsigned.
@@ -2905,7 +2941,8 @@ export function workflowModuleModel(workflow: Workflow) {
          */
         returnItems(returns: readonly ItemReturn[]) {
           const returned: Item[] = [];
-          for (const { id, kind, register, version } of returns) {
+          for (const entry of returns) {
+            const { id, kind, register, version } = entry;
             if (version == null) {
               forget(new Set([id]));
               continue;
@@ -2913,7 +2950,7 @@ export function workflowModuleModel(workflow: Workflow) {
             const stored = self.storedIndex.get(id);
             if (stored == null) {
               const afresh = self.activeItems(register).length === 0;
-              const item = ItemModel.create({ id, kind, content: version.content, references: [...version.references], dependencies: [...version.dependencies], removed: version.removed });
+              const item = ItemModel.create({ id, kind, content: version.content, references: [...version.references], dependencies: [...version.dependencies], removed: version.removed, ...(entry.history == null ? {} : { addedAt: entry.history.addedAt, history: entry.history.versions }) });
               self.registerNode(register).items.push(item);
               takeIn(register, afresh);
               returned.push(item);

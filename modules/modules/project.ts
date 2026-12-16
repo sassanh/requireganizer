@@ -6,6 +6,7 @@ import { newId } from "utilities";
 import { type ProjectScope, type ScopeProject, ScopeLevel, scopeProject, type ThreadWorkRules, viewsOf } from "workflow";
 
 import { PROJECT_MODULE_DEPENDENCIES } from "./dependencies";
+import { historyUpdates } from "./itemHistory";
 import { isOpenable, PRODUCT_LEVEL_ID, PRODUCT_LEVEL_LINKED_NAME, scopeDisplayName } from "./productLevel";
 import { assertModuleNameAvailable, LEGACY_MODULE_ID, listedModules, normalizeModuleName, visibleModules, visibleModuleWithId } from "./registry";
 
@@ -143,6 +144,16 @@ const ProjectModel = types
       if (brought == null) return;
       brought.archivedAt = null;
       self.arrangement.replace(self.arrangement.filter((arranged) => arranged !== id));
+    },
+    /** Record in each item's history what a change made at `at` did to it, from the state before the change. */
+    recordItemHistory(before: ProjectState, at: string) {
+      for (const update of historyUpdates(before, self.state, at)) {
+        const scope = heldContents(self).find((candidate) => (candidate === self.productLevel ? PRODUCT_LEVEL_ID : getParent<ModuleNode>(candidate).id) === update.scopeId);
+        const item = scope?.storedIndex.get(update.itemId)?.item;
+        if (item == null) continue;
+        if (item.addedAt !== update.addedAt) item.addedAt = update.addedAt;
+        item.history = update.versions;
+      }
     },
     /** Move a listed module to `place` in the list, counting from 0, the others keeping their order. */
     moveModule(id: string, place: number) {

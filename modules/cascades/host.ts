@@ -5,7 +5,7 @@ import { UserFacingError } from "lib/errors";
 import type { ProjectStore } from "modules";
 import type { ProjectSession } from "project-session";
 import type { Store } from "store";
-import { type ItemReturn, type ItemVersion, parseUnitId, type Thread } from "workflow";
+import { type ItemHistory, type ItemReturn, type ItemVersion, parseUnitId, type Thread } from "workflow";
 
 import { isParked, openNotes, type ParkedChange, parkedAnnotation, proposedUnits, resolvedWhileParked, sameVersion, standingReviewAnswers } from "./cascade";
 import { CascadesDesk, type ParkedChangeNow, type ProjectItems } from "./desk";
@@ -54,6 +54,8 @@ export interface ItemSetTo {
   itemId: string;
   kind: string;
   version: ItemVersion | null;
+  /** For an item it brings back, the history it had when it was taken out. */
+  history?: ItemHistory;
 }
 
 /**
@@ -191,7 +193,12 @@ export class CascadesHost {
       if (open == null || open.place.scopeId !== place.scopeId) throw new UserFacingError(`“${this.desk.threadLabel(place)}” is no longer open.`);
       if (open.parked != null) throw new UserFacingError(`“${this.desk.threadLabel(place)}” is parked already.`);
       if (live.holdOf(place.threadId) == null) throw new UserFacingError(`“${this.desk.threadLabel(place)}” holds nothing to park.`);
-      return { open, pairs: live.unsignedChanges(place.threadId) };
+      // An item a change added is taken out, so its pair keeps its history to bring back with it.
+      const pairs = live.unsignedChanges(place.threadId).map((pair): ParkedChange => {
+        const item = pair.before == null ? live.storeOfItem(pair.itemId)?.storedIndex.get(pair.itemId)?.item : undefined;
+        return item == null ? pair : { ...pair, history: { addedAt: item.addedAt, versions: item.history } };
+      });
+      return { open, pairs };
     });
     for (const { open, pairs } of plans) {
       this.returnAll(pairs.map(({ itemId, kind, before }) => ({ itemId, kind, version: before })));
@@ -215,7 +222,7 @@ export class CascadesHost {
   /** Where setting items to versions puts each, as `returnAll` does it. */
   private returnsOf(items: readonly ItemSetTo[]): { store: Store; entry: ItemReturn }[] {
     const live = this.live();
-    return items.flatMap(({ itemId, kind, version }) => {
+    return items.flatMap(({ itemId, kind, version, history }) => {
       const holder = live.storeOfItem(itemId);
       const target = version?.scope == null ? holder : live.storeWithId(version.scope);
       if (target == null) {
@@ -225,7 +232,7 @@ export class CascadesHost {
       const register = target.storedIndex.get(itemId)?.register ?? target.workflow.registerOfKind(kind);
       return [
         ...(holder != null && holder !== target ? [{ store: holder, entry: { id: itemId, kind, register, version: null } }] : []),
-        { store: target, entry: { id: itemId, kind, register, version } },
+        { store: target, entry: { id: itemId, kind, register, version, history: history ?? null } },
       ];
     });
   }
@@ -337,7 +344,9 @@ export class CascadesHost {
       const now = live.versionOf(itemId);
       return version == null || sameVersion(now, version) ? [] : [{ itemId, kind, before: now, after: version }];
     });
-    this.returnAll(items);
+    // An item parking took out comes back with the history it had then.
+    const kept = new Map(this.desk.parkedChanges(place).flatMap(({ itemId, history }) => (history == null ? [] : [[itemId, history] as const])));
+    this.returnAll(items.map((item) => (kept.has(item.itemId) ? { ...item, history: kept.get(item.itemId)! } : item)));
     const { key } = parkedAnnotation(null);
     open.store.annotateThread(open.thread.id, key, null);
     this.desk.noteWork(place, by, messageId, changes);

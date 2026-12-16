@@ -142,6 +142,29 @@ export interface ImpactSignature extends SignatureRecord {
   after: ItemVersion;
 }
 
+/** A signature as an item's history marks it on the version it covered: who gave it and when, null when the time is not kept. */
+export interface SignatureMark {
+  signer: Signer;
+  at: string | null;
+}
+
+/**
+ * One version an item had, as its history keeps it: the version, when it
+ * was made, null when that is not known or not kept, and each signature
+ * given to it, oldest first.
+ */
+export interface KeptVersion {
+  version: ItemVersion;
+  at: string | null;
+  signatures: readonly SignatureMark[];
+}
+
+/** What an item keeps of its past: when it was added, null when that is not known or not kept, and each version it had, oldest first, the last its current one; none when nothing is kept. */
+export interface ItemHistory {
+  addedAt: string | null;
+  versions: readonly KeptVersion[];
+}
+
 export function signerLabel(signer: Signer): string {
   return signer.kind === "person" ? "the spec owner" : signer.model;
 }

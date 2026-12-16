@@ -8,6 +8,7 @@ import type {
   ItemContent,
   ItemSignature,
   ItemVersion,
+  KeptVersion,
   Thread,
 } from "workflow";
 
@@ -22,9 +23,10 @@ import { serializeCanonical } from "./canonicalJson";
  * as its register kind holds it, each item with whether it is removed and
  * the versions it rests on, and each version with its scope and whether it
  * is removed; and each one-of field of an item holding its chosen
- * alternative alone.
+ * alternative alone. 13 adds to each item when it was added and each
+ * version it had, with when it was made and the signatures given to it.
  */
-export const PROJECT_SCHEMA_VERSION = 12 as const;
+export const PROJECT_SCHEMA_VERSION = 13 as const;
 
 /** One item as a module stores it. */
 export interface StoredItem {
@@ -36,6 +38,10 @@ export interface StoredItem {
   basis: Basis;
   signature: ItemSignature | null;
   removed: boolean;
+  /** When it was added; null when that is not known or not kept. */
+  addedAt: string | null;
+  /** Each version it had, oldest first, the last its current one; none while nothing is kept. */
+  history: KeptVersion[];
 }
 
 /** One register of a module or of the product level, of any register kind: its items, removed items it keeps after they left it among them. */

@@ -36,6 +36,8 @@ import type { StorageTraits } from "storage/persistence";
 import type { Store } from "store";
 import { newId } from "utilities";
 
+import { pagePatches, withoutItemHistory } from "./withoutItemHistory";
+
 function wireError(error: unknown): WireError {
   if (error instanceof ConfirmationNeededError) return { name: error.name, message: error.message, confirmation: { threads: error.threads, notes: error.notes } };
   if (error instanceof HoldsReachedError) return { name: error.name, message: error.message, reached: error.threads };
@@ -209,8 +211,10 @@ export class ProjectHost implements HostEndpoint {
           const { content: _held, ...rest } = entry;
           return rest;
         });
-        return { state: { ...state, modules }, difference };
+        // The page reads an item's kept versions only on demand.
+        return { state: withoutItemHistory({ ...state, modules }), difference };
       },
+      itemHistory: (scopeId, itemId) => session.itemHistory(scopeId, itemId),
       reportFocus: (place) => session.reportFocus(place),
       makeRestorePoint: (name) => session.makeRestorePoint(name),
       restoreToRestorePoint: async (restorePointId, confirmed) => {
@@ -471,7 +475,8 @@ export class ProjectHost implements HostEndpoint {
     const observed = this.observed!;
     return {
       id: observed.id,
-      snapshot: getSnapshot(observed.store),
+      // The page reads an item's kept versions only on demand.
+      snapshot: withoutItemHistory(getSnapshot(observed.store)),
     };
   }
 
@@ -491,8 +496,8 @@ export class ProjectHost implements HostEndpoint {
    */
   private flushUpdate(): void {
     if (this.observed == null || this.pendingPatches.length === 0) return;
-    const patches = this.pendingPatches;
+    const patches = pagePatches(this.pendingPatches);
     this.pendingPatches = [];
-    this.broadcast({ type: "store-update", update: { patches } });
+    if (patches.length > 0) this.broadcast({ type: "store-update", update: { patches } });
   }
 }

@@ -98,13 +98,14 @@ type MapVersion = (value: unknown) => unknown;
 const mapValues = (value: unknown, map: (entry: unknown) => unknown): unknown =>
   isRecord(value) ? Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, map(entry)])) : value;
 
-/** An item with each version it holds, in its basis and its signature, made by `version`. */
+/** An item with each version it holds, in its basis, its signature and its history, made by `version`. */
 function withItemVersions(item: Record<string, unknown>, version: MapVersion): Record<string, unknown> {
   const signature = item.signature;
   return {
     ...item,
     basis: mapValues(item.basis, version),
     signature: isRecord(signature) ? { ...signature, version: version(signature.version), basis: mapValues(signature.basis, version) } : signature,
+    history: Array.isArray(item.history) ? item.history.map((kept: unknown) => (isRecord(kept) ? { ...kept, version: version(kept.version) } : kept)) : item.history,
   };
 }
 
