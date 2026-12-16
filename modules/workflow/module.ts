@@ -388,6 +388,8 @@ export interface MentionCandidate {
   id: string;
   /** Its code, "Module name/CODE" for an item of another module. */
   code: string;
+  /** Its code in its own module, with no module's name. */
+  ownCode: string;
   /** The name it is shown by, where its kind gives its items names. */
   name: string | null;
   /** The names it is found by for a marked mention. */
@@ -1836,7 +1838,7 @@ export function workflowModuleModel(workflow: Workflow) {
 
       /** This scope's items as its own texts mark them mentioned, by their codes alone. */
       const ownMentionCandidates = views.cachedView((): ScopeMentionCandidate[] =>
-        listedItems().map(({ id, code, name, foundBy, mark, mentionableInItemText }) => ({ id, code, name, foundBy, mark, ownModule: true, mentionableInItemText })),
+        listedItems().map(({ id, code, name, foundBy, mark, mentionableInItemText }) => ({ id, code, ownCode: code, name, foundBy, mark, ownModule: true, mentionableInItemText })),
       );
 
       /**
@@ -1848,6 +1850,7 @@ export function workflowModuleModel(workflow: Workflow) {
         listedItems().map(({ id, code, name, foundBy, mark, mentionableInItemText }) => ({
           id,
           code: itemName(code, moduleName),
+          ownCode: code,
           name,
           foundBy,
           mark,

@@ -1,6 +1,6 @@
 "use client";
 
-import { type ReactNode, useCallback, useMemo } from "react";
+import { type ReactNode, useCallback, useContext, useMemo } from "react";
 
 import { requestPlace } from "lib/placeRequests";
 import type { Store } from "store";
@@ -10,10 +10,13 @@ import { type OpenUnit, unitOpenerContext, workflowViewContext } from "workflow/
  * What shows a module's units and threads away from the register the page
  * shows, such as a list of them, read in that module: opening a unit or a
  * thread there shows it in its module and register in the project now, after
- * `onLeave`.
+ * `onLeave`. Each item in it is named as the page around it names it.
  */
 export default function InModule({ store, scopeId, onLeave, children }: { store: Store; scopeId: string; onLeave?: () => void; children: ReactNode }) {
-  const view = useMemo(() => ({ module: store, workflow: store.workflow, preview: null }), [store]);
+  // Items are named as the page around names them: where it shows another module, from that module.
+  const around = useContext(workflowViewContext);
+  const namedFrom = around == null ? undefined : (around.namedFrom ?? around.module);
+  const view = useMemo(() => ({ module: store, workflow: store.workflow, preview: null, ...(namedFrom == null || namedFrom === store ? {} : { namedFrom }) }), [store, namedFrom]);
   const openUnit = useCallback<OpenUnit>(
     (place) => {
       onLeave?.();

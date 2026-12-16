@@ -8,7 +8,7 @@ import { useState, type ReactNode } from "react";
 import type { WorkflowModule } from "../module";
 import type { Thread } from "../threads";
 import { threadPlace } from "../units";
-import { type MessagePlace, useWorkflowView } from "./context";
+import { type MessagePlace, useNamingModule, useWorkflowView } from "./context";
 import { useWaitsForSpecOwner, useWorkflowSlots } from "./slots";
 import ThreadPanel from "./ThreadPanel";
 
@@ -49,9 +49,9 @@ export function threadsAt(module: WorkflowModule, register: string, place: strin
   return module.unitState(place) != null ? module.threadsOf(place) : module.threadsOfRegister(register).filter((thread) => threadPlace(thread) === place);
 }
 
-/** What the threads at a place are on: the unit, the register itself, or the unit that is gone. */
-function placeLabel(module: WorkflowModule, place: string, threads: readonly Thread[]): string {
-  if (module.unitState(place) != null) return module.unitShownLabel(place);
+/** What the threads at a place are on: the unit, named from `naming`, the register itself, or the unit that is gone. */
+function placeLabel(module: WorkflowModule, naming: WorkflowModule, place: string, threads: readonly Thread[]): string {
+  if (module.unitState(place) != null) return naming.unitShownLabel(place);
   const first = threads[0];
   if (first?.unitId == null) return "the register";
   return first.removedUnit == null ? module.unitShownLabel(first.unitId) : `${first.removedUnit.name}, removed`;
@@ -101,6 +101,7 @@ const ThreadView = observer(function ThreadView({
   onClose: () => void;
 }) {
   const { module, preview } = useWorkflowView();
+  const naming = useNamingModule();
   const slots = useWorkflowSlots();
   const waitsForSpecOwner = useWaitsForSpecOwner();
   const threads = place == null ? [] : threadsAt(module, register, place);
@@ -112,7 +113,7 @@ const ThreadView = observer(function ThreadView({
       <Stack direction="row" sx={{ alignItems: "center", gap: 0.5 }}>
         <Stack direction="row" sx={{ alignItems: "center", gap: 1, flexGrow: 1, minWidth: 0 }}>
           <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
-            {title ?? (place == null ? "New thread on the register" : `Thread on ${placeLabel(module, place, threads)}`)}
+            {title ?? (place == null ? "New thread on the register" : `Thread on ${placeLabel(module, naming, place, threads)}`)}
           </Typography>
           {open != null && waitsForSpecOwner(open) && <Chip size="small" color="warning" label="Waits for you" />}
         </Stack>

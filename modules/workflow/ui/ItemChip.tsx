@@ -6,22 +6,22 @@ import { createContext, type FocusEvent, type KeyboardEvent as ReactKeyboardEven
 
 import { markedName, type NamedItem, type OutOfDateCause } from "../module";
 import { LINK_REASON_LABELS, type LinkReason, REMOVED_ITEM } from "../units";
-import { type MessagePlace, placeOf, useOpenUnit, useWorkflowView } from "./context";
+import { type MessagePlace, placeOf, useNamingModule, useOpenUnit, useWorkflowView } from "./context";
 import { SIGNATURE_STATE_CHIP_VARIANT, SIGNATURE_STATE_PALETTE, signatureStateOf } from "./signatureState";
 import VersionDiff from "./VersionDiff";
 import WrittenText from "./WrittenText";
 
 /**
  * How the page shows an item: by its name where its kind gives its items
- * names, else by its code, "Module/CODE" for an item of another module; or
- * "a removed item" once it no longer exists.
+ * names, else by its code, "Module/CODE" for an item of a module other than
+ * the one it is named from; or "a removed item" once it no longer exists.
  */
 export function useItemName(): (id: string) => string {
-  const { module } = useWorkflowView();
-  return (id) => module.shownNameOf(id) ?? REMOVED_ITEM;
+  const naming = useNamingModule();
+  return (id) => naming.shownNameOf(id) ?? REMOVED_ITEM;
 }
 
-/** The code a marked mention in a thread message is sent with, which the module checks against its id: "Module/CODE" for an item of another module. */
+/** The code a marked mention in a thread message is sent with, which the thread's own module checks against its id: "Module/CODE" for an item of another module, wherever the thread shows. */
 export function useMentionName(): (id: string) => string {
   const { module } = useWorkflowView();
   return (id) => module.itemNameOf(id) ?? REMOVED_ITEM;
@@ -33,9 +33,9 @@ export function useMentionName(): (id: string) => string {
  * item out of date, such as "REQ-40 · not approved".
  */
 export function useItemLabel(): (id: string, options?: { detail?: string; reasons?: readonly LinkReason[] }) => string {
-  const { module } = useWorkflowView();
+  const naming = useNamingModule();
   return (id, { detail, reasons = [] } = {}) => {
-    const named = module.namedItem(id);
+    const named = naming.namedItem(id);
     if (named == null) return REMOVED_ITEM;
     const name = detail == null || detail === named.code || detail === named.shownName ? markedName(named) : `${markedName(named)} ${detail}`;
     return reasons.length === 0 ? name : `${name} · ${reasons.map((reason) => LINK_REASON_LABELS[reason]).join(" and ")}`;
@@ -173,13 +173,17 @@ function useItemNaming(
   { change = null, opens = true, as = null, thread = null }: { change?: OutOfDateCause["change"]; opens?: boolean; as?: ItemChipTarget | null; thread?: MessagePlace | null },
 ) {
   const { module } = useWorkflowView();
+  const naming = useNamingModule();
   const openUnit = useOpenUnit();
   const named = module.namedItem(itemId);
   const removedText = named == null ? module.removedItemText(itemId) : null;
-  const preview = usePreview(() => (named == null ? <WrittenText text={removedText ?? ""} /> : <ItemPreview item={named} change={change} />));
+  // The preview names the item as the page around it does; opening it goes by the module it is read in.
+  const shown = naming.namedItem(itemId) ?? named;
+  const preview = usePreview(() => (shown == null ? <WrittenText text={removedText ?? ""} /> : <ItemPreview item={shown} change={change} />));
   const target = as ?? (named == null ? null : { unitId: named.id, register: named.register });
   return {
     named,
+    shown,
     preview: named == null && removedText == null ? {} : preview,
     open:
       !opens || target == null
@@ -262,7 +266,7 @@ export const ItemMention = observer(function ItemMention({
   opens?: boolean;
 }) {
   const label = useItemLabel();
-  const { named, preview, open } = useItemNaming(itemId, { opens });
+  const { named, shown, preview, open } = useItemNaming(itemId, { opens });
   const opening =
     open == null || named == null
       ? { component: "span" as const }
@@ -271,7 +275,7 @@ export const ItemMention = observer(function ItemMention({
           // Opening an item has no address to link to, so the anchor is a link by its role, and takes the focus and Enter itself.
           role: "link",
           tabIndex: 0,
-          "aria-label": `${named.labels.kind} ${named.shownName}`,
+          "aria-label": `${named.labels.kind} ${(shown ?? named).shownName}`,
           onClick: open,
           onKeyDown: (event: ReactKeyboardEvent<HTMLElement>) => {
             if (event.key !== "Enter") return;

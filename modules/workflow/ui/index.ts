@@ -12,6 +12,7 @@ export {
   type UnitPlace,
   unitOpenerContext,
   useWorkflowNavigation,
+  useNamingModule,
   useWorkflowView,
   type WorkflowNavigation,
   workflowNavigationContext,

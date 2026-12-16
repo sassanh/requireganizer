@@ -24,7 +24,7 @@ import {
 
 import type { MentionCandidate } from "../module";
 import { mentionMarkup, mentionsIn } from "../threads";
-import { useWorkflowView } from "./context";
+import { useNamingModule } from "./context";
 import { ItemMention, ItemOption, useMentionName } from "./ItemChip";
 
 /** A message or an item's text being written, as its editor holds it: paragraphs of plain text and marked mentions. */
@@ -97,10 +97,12 @@ function matchesOf(search: Omit<MentionSearch, "start">, items: readonly Mention
 
 /**
  * What typed in full without a "#" opens the list: in a thread message an
- * item's full code, and in an item's text in full a name the item is found by.
+ * item's full code, or its code in its own module, as "REQ-50" for another
+ * module's REQ-50, whether or not the text's own module has one; and in an
+ * item's text in full a name the item is found by.
  */
 function typedInFullWithoutHash(item: MentionCandidate, inItemText: boolean): readonly string[] {
-  return inItemText ? item.foundBy : [item.code];
+  return inItemText ? item.foundBy : item.ownCode === item.code ? [item.code] : [item.code, item.ownCode];
 }
 
 /**
@@ -108,7 +110,7 @@ function typedInFullWithoutHash(item: MentionCandidate, inItemText: boolean): re
  * while some item's code or name holds what follows it, or else what opens
  * the list typed in full without a "#", the longest the text ends with.
  */
-function searchAt(before: string, items: readonly MentionCandidate[], inItemText: boolean): MentionSearch | null {
+export function searchAt(before: string, items: readonly MentionCandidate[], inItemText: boolean): MentionSearch | null {
   const hash = before.lastIndexOf("#");
   if (hash >= 0 && startsAfter(before[hash - 1])) {
     const search = { start: hash, typed: before.slice(hash + 1), hash: true };
@@ -125,13 +127,14 @@ function searchAt(before: string, items: readonly MentionCandidate[], inItemText
 
 /**
  * The item typed in full, by its code as the list writes it or its name as a
- * marked mention shows it: the one item that has it or, when several have
- * it, the one of them of the text's own module; null when none of them or
- * more than one of them is. `typedInFull` is false when no item has it.
+ * marked mention shows it, or, without a "#", by its code in its own module:
+ * the one item that has it or, when several have it, the one of them of the
+ * text's own module; null when none of them or more than one of them is.
+ * `typedInFull` is false when no item has it.
  */
-function itemTypedInFull(search: Omit<MentionSearch, "start">, items: readonly MentionCandidate[]): { typedInFull: boolean; id: string | null } {
+export function itemTypedInFull(search: Omit<MentionSearch, "start">, items: readonly MentionCandidate[]): { typedInFull: boolean; id: string | null } {
   const same = (text: string) => (search.hash ? text.toLowerCase() === search.typed.toLowerCase() : text === search.typed);
-  const having = items.filter(({ code, name }) => same(code) || (name != null && same(name)));
+  const having = items.filter(({ code, ownCode, name }) => same(code) || (!search.hash && same(ownCode)) || (name != null && same(name)));
   if (having.length === 0) return { typedInFull: false, id: null };
   if (having.length === 1) return { typedInFull: true, id: having[0]!.id };
   const own = having.filter(({ ownModule }) => ownModule);
@@ -239,8 +242,9 @@ const EditorInput = forwardRef<
  * opens the list of items for marked mentions: in a thread message items of
  * any module, in an item's text only those it may mention. What follows the
  * "#" narrows it to the items whose code or name holds it. Typing in full
- * without a "#" an item's code, in a thread message, or a name an item is
- * found by, in an item's text, opens it too. The item whose code or name is
+ * without a "#" an item's code, in a thread message, as the list writes it or
+ * as its own module does, or a name an item is found by, in an item's text,
+ * opens it too. The list names items as the page around the field does. The item whose code or name is
  * typed in full is highlighted; when several have it, the one of the text's
  * own module, and none when none or more than one of them is. ↑ and ↓ move
  * the highlight, Enter or Tab accepts it and Esc closes the list; clicking an
@@ -271,9 +275,10 @@ const MentionField = observer(function MentionField({
   onChange: (value: MessageDraft) => void;
   onKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
 }) {
-  const { module } = useWorkflowView();
+  // The list names items as the page around it does; the message is sent naming them as the thread's own module does.
+  const naming = useNamingModule();
   const nameOf = useMentionName();
-  const candidates = itemText == null ? module.messageMentionCandidates : module.itemTextMentionCandidates(itemText.register, itemText.itemId);
+  const candidates = itemText == null ? naming.messageMentionCandidates : naming.itemTextMentionCandidates(itemText.register, itemText.itemId);
   const fieldId = useId();
   const listId = useId();
   const field = useRef<HTMLDivElement>(null);

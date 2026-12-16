@@ -82,6 +82,14 @@ export interface WorkflowView {
   module: WorkflowModule;
   workflow: Workflow;
   preview: PreviewMarks | null;
+  /**
+   * Where the module's units and threads show away from it, within a page
+   * showing another: that module, which names each item as it is named
+   * there, an item of its own by its code alone and any other, the shown
+   * module's included, by "Module/CODE". None where the module is the one
+   * the page shows.
+   */
+  namedFrom?: WorkflowModule;
 }
 
 export const workflowViewContext = createContext<WorkflowView | null>(null);
@@ -90,6 +98,12 @@ export function useWorkflowView(): WorkflowView {
   const view = useContext(workflowViewContext);
   if (view == null) throw new Error("useWorkflowView must be used inside a workflow view.");
   return view;
+}
+
+/** The module items are named from where this shows: the one the page shows, wherever another module's units and threads show in it. */
+export function useNamingModule(): WorkflowModule {
+  const { module, namedFrom } = useWorkflowView();
+  return namedFrom ?? module;
 }
 
 /** Where a unit shows: its module, or null for the module the page shows, its register, and the unit, as `threadPlace` names a thread's; with `message`, its thread open with the focus on that message. */
