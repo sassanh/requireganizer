@@ -52,6 +52,14 @@ export interface Written {
   agentId: AgentId;
 }
 
+/** A Review request the spec owner cancelled before it was answered, by its message, and when. */
+export interface CancelledReview {
+  scopeId: string;
+  threadId: string;
+  messageId: string;
+  at: string;
+}
+
 /**
  * What the Delegation module keeps beside a project, apart from its history:
  * no undo, redo or step gone to changes whether a thread waits or which
@@ -73,9 +81,11 @@ export interface DelegationRecord {
    * the spec owner removes it or the thread is resolved.
    */
   workers: Record<string, AgentId[]>;
+  /** The Review requests the spec owner cancelled: a thread no longer asks for a review from them. */
+  cancelledReviews: CancelledReview[];
 }
 
-export const EMPTY_RECORD: DelegationRecord = { waits: [], assignments: [], failures: {}, scopeAgents: {}, writers: [], startedIn: {}, workers: {} };
+export const EMPTY_RECORD: DelegationRecord = { waits: [], assignments: [], failures: {}, scopeAgents: {}, writers: [], startedIn: {}, workers: {}, cancelledReviews: [] };
 
 const text = (value: unknown): value is string => typeof value === "string";
 const textOrNull = (value: unknown): value is string | null => value === null || typeof value === "string";
@@ -115,13 +125,17 @@ export function parseDelegationRecord(value: unknown): DelegationRecord {
     writers: list(value.writers, (entry) => (isRecord(entry) && text(entry.itemId) && text(entry.revision) && text(entry.agentId) ? { itemId: entry.itemId, revision: entry.revision, agentId: entry.agentId } : null)),
     startedIn: entries(value.startedIn, (entry) => (isRecord(entry) && text(entry.scopeId) && text(entry.threadId) ? { scopeId: entry.scopeId, threadId: entry.threadId } : null)),
     workers: entries(value.workers, (entry) => (Array.isArray(entry) && entry.every(text) && entry.length > 0 ? [...new Set(entry)] : null)),
+    cancelledReviews: list(value.cancelledReviews, (entry) =>
+      isRecord(entry) && text(entry.scopeId) && text(entry.threadId) && text(entry.messageId) && text(entry.at) ? { scopeId: entry.scopeId, threadId: entry.threadId, messageId: entry.messageId, at: entry.at } : null,
+    ),
   };
 }
 
 /**
  * What an export holds of Delegation's record: what it keeps of the threads
  * the export holds, their waits, assignments and failures and the agents
- * started in them and their workers, with each module's agent and which
+ * started in them, their workers and the Review requests cancelled in
+ * them, with each module's agent and which
  * agent wrote which version; null when that is nothing.
  */
 export function exportedDelegation(value: unknown, threads: readonly ThreadPlace[]): DelegationRecord | null {
@@ -135,6 +149,7 @@ export function exportedDelegation(value: unknown, threads: readonly ThreadPlace
     writers: record.writers,
     startedIn: Object.fromEntries(Object.entries(record.startedIn).filter(([, place]) => held.has(threadKey(place)))),
     workers: Object.fromEntries(Object.entries(record.workers).filter(([key]) => held.has(key))),
+    cancelledReviews: record.cancelledReviews.filter((cancelled) => held.has(threadKey(cancelled))),
   };
   const empty =
     exported.waits.length === 0 &&
@@ -143,6 +158,7 @@ export function exportedDelegation(value: unknown, threads: readonly ThreadPlace
     Object.keys(exported.scopeAgents).length === 0 &&
     exported.writers.length === 0 &&
     Object.keys(exported.startedIn).length === 0 &&
-    Object.keys(exported.workers).length === 0;
+    Object.keys(exported.workers).length === 0 &&
+    exported.cancelledReviews.length === 0;
   return empty ? null : exported;
 }

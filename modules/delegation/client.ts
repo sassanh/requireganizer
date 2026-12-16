@@ -85,6 +85,9 @@ export class DelegationClient {
 
   withdrawThread = (key: string): Promise<void> => this.request("withdrawThread", key);
 
+  cancelReviewRequest = (scopeId: string, threadId: string, messageId: string): Promise<void> =>
+    this.confirmed("cancel the Review request", (confirmed) => this.request("cancelReviewRequest", scopeId, threadId, messageId, confirmed));
+
   askToUpdate = (scopeId: string, registers: string[], target: AssignTarget | null): Promise<void> =>
     this.confirmed("ask for the update", (confirmed) => this.request("askToUpdate", scopeId, registers, target, confirmed));
 

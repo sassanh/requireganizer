@@ -968,7 +968,7 @@ function readingOf(scope: OpenScope, work: AgentWork, agent: CallingAgent): Thre
     },
     labelOf: work.labelOf,
     author: (message: ThreadMessage) => (message.author.kind === "person" ? "spec owner" : authorLabel(message.author, work.labelOf)),
-    asks: (thread) => threadAsks(thread, work.desk.reviewAnswersOf({ scopeId: scope.id, threadId: thread.id })),
+    asks: (thread) => threadAsks(thread, work.desk.reviewAnswersOf({ scopeId: scope.id, threadId: thread.id }), work.desk.cancelledReviewsOf({ scopeId: scope.id, threadId: thread.id })),
     cascades: work.cascades,
     scopes: work.desk.scopes(),
     place: (thread) => ({ scopeId: scope.id, threadId: thread.id }),
@@ -1345,7 +1345,7 @@ const writeTool: AgentTool = {
       () => parseWriteReply(fingerprints, args.reply, names, work.cascades.desk.revisionNow),
       () => parsePointer(fingerprints, args.pointTo, names),
     ]);
-    const ask = threadAsks(thread, desk.reviewAnswersOf(place));
+    const ask = threadAsks(thread, desk.reviewAnswersOf(place), desk.cancelledReviewsOf(place));
     const asked = askedUnits(work.desk, place, ask);
     const touched = touchedFor(store, work.cascades, place, agent.id, held.holder.since, changes);
     if (reply != null) {
@@ -1466,7 +1466,7 @@ const replyTool: AgentTool = {
     }
     const unknownWithdrawals = answering == null ? notes.withdraw.filter((id) => !withdrawableBy(work, place, agent.id).has(id)) : [];
     if (unknownWithdrawals.length > 0) throw new UserFacingError(`${unknownWithdrawals.join(", ")} name nothing you gave that is open in thread ${threadId}, so nothing is withdrawn.`);
-    const ask = thread == null ? null : threadAsks(thread, desk.reviewAnswersOf(place));
+    const ask = thread == null ? null : threadAsks(thread, desk.reviewAnswersOf(place), desk.cancelledReviewsOf(place));
     const asked = ask == null ? [] : askedUnits(work.desk, place, ask);
     const touched = answering != null ? touchedFor(store, work.cascades, place, agent.id, answering.holder.since, []) : new Set<string>();
     if (answering != null && thread != null && ask != null) {

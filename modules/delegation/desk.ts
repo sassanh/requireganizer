@@ -5,9 +5,9 @@ import { PRODUCT_LEVEL_ID, type ProjectStore, scopeDisplayName } from "modules";
 import { newId } from "utilities";
 import { parseUnitId, revisionOf, type Scope, type Thread } from "workflow";
 
-import type { Ask } from "./annotations";
+import { type Ask, messageAsks, type ThreadAsk } from "./annotations";
 import { type Assignment, type AssignmentEnd, type DelegationRecord, EMPTY_RECORD, parseDelegationRecord, type Wait, type WaitEnd, type Written } from "./record";
-import { type HeldThread, isHeld, type OpenScope, openScopes, type ReviewAnswersOf, threadSummary, type WaitingThread, waitingThreads } from "./waiting";
+import { cancelledReviewsIn, type HeldThread, isHeld, type OpenScope, openScopes, type ReviewAnswersOf, threadAsks, threadSummary, type WaitingThread, waitingThreads } from "./waiting";
 
 /** A thread waiting for an agent as the spec owner sees it. */
 export interface WaitingThreadState extends WaitingThread {
@@ -65,6 +65,8 @@ export type SpecOwnerAction =
   | { kind: "assign"; key: string; agentId: AgentId }
   /** Taking an agent off a thread's list of workers, which ends its assignment to the thread, if any. */
   | { kind: "remove worker"; place: ThreadPlace; agentId: AgentId }
+  /** Cancelling a thread's Review request, which ends the assignment of the agent that has the thread, if any. */
+  | { kind: "cancel review request"; place: ThreadPlace }
   /** Undo, redo, going to a step or another state shown in place of the project: its modules as the move would leave them. */
   | { kind: "move in history"; after: readonly OpenScope[] }
   /** Archiving an agent, with what the Agents module asks the spec owner to confirm of it. */
@@ -114,6 +116,21 @@ export class Desk {
 
   /** The replies of a thread that are Review answers, by message id. */
   readonly reviewAnswersOf: ReviewAnswersOf = (place) => new Set(this.cascades.desk.reviewAnswerIds(place));
+
+  /** The Review requests of a thread the spec owner cancelled, by message id. */
+  readonly cancelledReviewsOf = (place: ThreadPlace): Set<string> => cancelledReviewsIn(this.record, place);
+
+  /** What an open thread asks now; null for a thread the open project does not hold or one that is resolved. */
+  asksOf(place: ThreadPlace): ThreadAsk | null {
+    const thread = this.threadAt(place);
+    return thread == null || thread.resolution != null ? null : threadAsks(thread, this.reviewAnswersOf(place), this.cancelledReviewsOf(place));
+  }
+
+  /** The Review request an open thread asks for a review from: its id; null while the thread asks for no review. */
+  openReviewRequest(place: ThreadPlace): string | null {
+    if (this.asksOf(place)?.kind !== "review") return null;
+    return this.threadAt(place)!.messages.findLast((message) => message.author.kind === "person" && messageAsks(message) != null)?.id ?? null;
+  }
 
   /** The open project's modules and its product level; none while no project is open. */
   scopes(): OpenScope[] {
@@ -401,6 +418,16 @@ export class Desk {
     this.save({ ...this.record, workers: left.length === 0 ? others : { ...others, [key]: left } });
   }
 
+  /**
+   * Cancel the Review request an open thread asks for a review from: the
+   * thread no longer asks for a review from it, and it shows that it was
+   * cancelled and when. Whether the thread waits stays as it is.
+   */
+  cancelReview(place: ThreadPlace, messageId: string): void {
+    if (this.openReviewRequest(place) !== messageId) throw new UserFacingError("That is not a Review request the thread still asks for a review from.");
+    this.save({ ...this.record, cancelledReviews: [...this.record.cancelledReviews, { scopeId: place.scopeId, threadId: place.threadId, messageId, at: now() }] });
+  }
+
   /** Withdraw a thread no agent has from waiting; it shows that it was withdrawn and when. */
   withdraw(key: string): void {
     const waiting = this.waitingThread(key);
@@ -496,8 +523,9 @@ export class Desk {
   /**
    * What an action of the spec owner concerns: the threads agents have whose
    * wait it would end or set waiting for another, whose cascade it parks or
-   * unparks, or whose agent it archives; an agent it assigns a review of its
-   * own work; and what is still open in a thread it resolves.
+   * unparks, whose agent it archives or whose Review request it cancels; an
+   * agent it assigns a review of its own work; and what is still open in a
+   * thread it resolves.
    */
   concernedBy(action: SpecOwnerAction, labelOf: (agentId: AgentId) => string): { threads: HeldThread[]; notes: ConfirmationNote[] } {
     const held = this.held();
@@ -533,6 +561,8 @@ export class Desk {
         return { threads: held.filter((waiting) => waiting.holder.agentId === action.agentId), notes: [...action.asks] };
       case "remove worker":
         return { threads: held.filter((waiting) => waiting.scopeId === action.place.scopeId && waiting.thread.id === action.place.threadId && waiting.holder.agentId === action.agentId), notes: [] };
+      case "cancel review request":
+        return { threads: held.filter((waiting) => waiting.scopeId === action.place.scopeId && waiting.thread.id === action.place.threadId), notes: [] };
     }
   }
 

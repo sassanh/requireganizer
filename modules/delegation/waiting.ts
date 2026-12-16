@@ -69,13 +69,19 @@ export type ReviewAnswersOf = (place: ThreadPlace) => ReadonlySet<string>;
 
 const MESSAGE: ThreadAsk = { kind: "message" };
 
+/** The Review requests of a thread the spec owner cancelled, by message id, as the record keeps them. */
+export function cancelledReviewsIn(record: DelegationRecord, place: ThreadPlace): Set<string> {
+  return new Set(record.cancelledReviews.flatMap(({ scopeId, threadId, messageId }) => (scopeId === place.scopeId && threadId === place.threadId ? [messageId] : [])));
+}
+
 /**
  * What a thread asks now, from the spec owner's latest message asking
  * something besides an answer: an update, until an agent replies after it;
- * a review, until an agent's Review answer after it; that it be unparked,
- * while it is parked. An answer to the spec owner's message otherwise.
+ * a review, until an agent's Review answer after it or until the spec owner
+ * cancels it; that it be unparked, while it is parked. An answer to the
+ * spec owner's message otherwise.
  */
-export function threadAsks(thread: Thread, reviewAnswers: ReadonlySet<string>): ThreadAsk {
+export function threadAsks(thread: Thread, reviewAnswers: ReadonlySet<string>, cancelledReviews: ReadonlySet<string>): ThreadAsk {
   const index = thread.messages.findLastIndex((message) => message.author.kind === "person" && messageAsks(message) != null);
   if (index < 0) return MESSAGE;
   const ask = messageAsks(thread.messages[index]!)!;
@@ -84,7 +90,7 @@ export function threadAsks(thread: Thread, reviewAnswers: ReadonlySet<string>): 
     case "update":
       return later.some(({ author }) => author.kind === "agent") ? MESSAGE : ask;
     case "review":
-      return later.some(({ id }) => reviewAnswers.has(id)) ? MESSAGE : ask;
+      return cancelledReviews.has(thread.messages[index]!.id) || later.some(({ id }) => reviewAnswers.has(id)) ? MESSAGE : ask;
     case "unpark":
       return isParked(thread) ? ask : MESSAGE;
   }
@@ -106,7 +112,7 @@ export function waitingThreads(scopes: readonly OpenScope[], record: DelegationR
     return [
       {
         key: wait.id,
-        ask: threadAsks(thread, reviewAnswersOf({ scopeId: found.id, threadId: thread.id })),
+        ask: threadAsks(thread, reviewAnswersOf({ scopeId: found.id, threadId: thread.id }), cancelledReviewsIn(record, { scopeId: found.id, threadId: thread.id })),
         scopeId: found.id,
         register: thread.register,
         thread: { id: thread.id, unitId: thread.unitId, messageId: wait.messageId },

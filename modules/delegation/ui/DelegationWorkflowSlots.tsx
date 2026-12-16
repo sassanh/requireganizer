@@ -146,16 +146,43 @@ const ThreadWaiting = observer(function ThreadWaiting({ threadId }: { threadId: 
   );
 });
 
-/** Under a message from the spec owner that set the thread waiting, that it was withdrawn from waiting and when. */
+/**
+ * Under a message from the spec owner: that it was withdrawn from waiting and
+ * when, for one that set the thread waiting; for a Review request, that it
+ * was cancelled and when, or, while the thread still asks for a review from
+ * it, the way to cancel it.
+ */
 const MessageNotes = observer(function MessageNotes({ threadId, messageId }: { threadId: string; messageId: string }) {
   const delegation = useDelegation();
+  const allowed = useThreadAllowed();
   const threadScope = scopeOfThread(delegation, threadId);
-  const withdrawn = delegation.view.withdrawn.find((note) => note.scopeId === threadScope && note.threadId === threadId && note.messageId === messageId);
-  if (withdrawn == null) return null;
+  const at = (note: { scopeId: string; threadId: string; messageId: string }) => note.scopeId === threadScope && note.threadId === threadId && note.messageId === messageId;
+  const withdrawn = delegation.view.withdrawn.find(at);
+  const cancelled = delegation.view.cancelledReviews.find(at);
+  const cancellable = delegation.view.openReviewRequests[threadKey({ scopeId: threadScope, threadId })] === messageId && allowed(threadId);
+  if (withdrawn == null && cancelled == null && !cancellable) return null;
   return (
-    <Typography variant="caption" color="text.secondary" sx={{ mt: 0.5 }}>
-      Withdrawn from waiting for an agent {howLongAgo(withdrawn.at)}
-    </Typography>
+    <Stack direction="row" sx={{ alignItems: "center", columnGap: 1, flexWrap: "wrap", mt: 0.5 }}>
+      {withdrawn != null && (
+        <Typography variant="caption" color="text.secondary">
+          Withdrawn from waiting for an agent {howLongAgo(withdrawn.at)}
+        </Typography>
+      )}
+      {cancelled != null && (
+        <Typography variant="caption" color="text.secondary">
+          Review request cancelled {howLongAgo(cancelled.at)}
+        </Typography>
+      )}
+      {cancellable && (
+        <Button
+          size="small"
+          color="error"
+          onClick={() => attempt(() => delegation.client.cancelReviewRequest(threadScope, threadId, messageId), "The Review request could not be cancelled.")}
+        >
+          Cancel Review request
+        </Button>
+      )}
+    </Stack>
   );
 });
 
