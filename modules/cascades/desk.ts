@@ -3,6 +3,7 @@ import { observable, runInAction } from "mobx";
 import type { AgentId } from "agents/record";
 import { UserFacingError } from "lib/errors";
 import { type ProjectStore, scopeDisplayName } from "modules";
+import type { Store } from "store";
 import { newId } from "utilities";
 import { type ItemVersion, parseUnitId, revisionOf, signableInOneAct, type Thread, unitRestsOn, versionIn } from "workflow";
 
@@ -250,16 +251,55 @@ export class CascadesDesk {
   proposed(place: ThreadPlace): Proposed[] {
     const thread = this.threadAt(place);
     if (thread == null) return [];
+    return this.inOneAct(proposalCandidates(this.coversNow, thread, this.cascade(place))).map(({ unit }) => unit);
+  }
+
+  /**
+   * The units a thread leaves out of its proposal only because they rest on
+   * units with a finding or a choice open in it, each with those units: each
+   * unit it could propose, unsigned, that one act could sign once those were
+   * signed too, as things are or once the others it proposes are signed, and
+   * the noted units it rests on, through others of that act or directly.
+   */
+  waiting(place: ThreadPlace): { unitId: string; on: string[] }[] {
+    const thread = this.threadAt(place);
+    if (thread == null) return [];
+    const cascade = this.cascade(place);
+    const candidates = proposalCandidates(this.coversNow, thread, cascade);
+    const proposed = new Set(this.inOneAct(candidates).map(({ unitId }) => unitId));
+    const noted = new Set(openNotes(thread, cascade).flatMap(({ body }) => (body.kind === "pointer" ? [] : [notedUnitId(body)])));
+    if (noted.size === 0) return [];
+    const withNoted = this.inOneAct([...candidates, ...[...noted].map((unitId) => ({ unitId }))]);
+    const taken = new Map(withNoted.map((unit) => [unit.unitId, unit]));
+    const restsOn = (unitId: string) => unitRestsOn(taken.get(unitId)!.holder, unitId).filter((id) => id !== unitId && taken.has(id));
+    return withNoted.flatMap(({ unitId }) => {
+      if (proposed.has(unitId) || noted.has(unitId)) return [];
+      const on = new Set<string>();
+      const seen = new Set([unitId]);
+      const waiting = [...restsOn(unitId)];
+      while (waiting.length > 0) {
+        const next = waiting.shift()!;
+        if (seen.has(next)) continue;
+        seen.add(next);
+        if (noted.has(next)) on.add(next);
+        waiting.push(...restsOn(next));
+      }
+      return on.size === 0 ? [] : [{ unitId, on: [...on] }];
+    });
+  }
+
+  /** Those of `units` that are unsigned and that one act can sign, as things are or once the others it signs are signed, each with the module or the product level holding it, in the order that act signs them. */
+  private inOneAct<Unit extends { unitId: string }>(units: readonly Unit[]): { unitId: string; unit: Unit; holder: Store }[] {
     const live = this.live();
-    const candidates = proposalCandidates(this.coversNow, thread, this.cascade(place)).flatMap((unit) => {
+    const unsigned = units.flatMap((unit) => {
       const holder = live.storeOfItem(parseUnitId(unit.unitId).itemId);
-      return holder == null || unitSigned(holder, unit.unitId) ? [] : [{ unit, holder }];
+      return holder == null || unitSigned(holder, unit.unitId) ? [] : [{ unitId: unit.unitId, unit, holder }];
     });
     return signableInOneAct(
-      candidates.map(({ unit, holder }) => ({ unitId: unit.unitId, unit, holder })),
+      unsigned,
       ({ unitId, holder }, signedFirst) => holder.signableInSet(unitId, signedFirst),
       ({ unitId, holder }) => unitRestsOn(holder, unitId),
-    ).map(({ unit }) => unit);
+    );
   }
 
   /** Whether a thread is open and its cascade parked. */

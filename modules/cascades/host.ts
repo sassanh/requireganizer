@@ -568,6 +568,7 @@ export class CascadesHost {
       changed,
       notes,
       proposed,
+      waiting: this.desk.waiting(place),
       reviewAnswers,
       offered: open != null && parked == null && proposed.length > 0,
       parkable: this.parkable(place),

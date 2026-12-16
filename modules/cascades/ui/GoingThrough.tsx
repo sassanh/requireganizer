@@ -63,7 +63,7 @@ function rankOfUnits(scopeIds: readonly string[], scopeStore: CascadesPageValue[
   return rank;
 }
 
-/** The groups of a cascade: the items changed for its thread, every unit it holds, the units with an open finding, those with an open choice, each open pointer with its text, the units it proposes, and all of them; none for a group that holds nothing. */
+/** The groups of a cascade: the items changed for its thread, every unit it holds, the units with an open finding, those with an open choice, each open pointer with its text, the units it proposes, those it leaves out only because they rest on units with a finding or a choice, and all of them; none for a group that holds nothing. */
 function groupsOf(work: CascadeView, held: readonly string[], rank: ReadonlyMap<string, number>): Group[] {
   const ordered = (unitIds: Iterable<string>) => [...new Set(unitIds)].sort((left, right) => (rank.get(left) ?? Infinity) - (rank.get(right) ?? Infinity));
   const noted = (kind: "finding" | "choice") => work.notes.flatMap(({ body }) => (body.kind === kind ? [body.unitId] : []));
@@ -72,6 +72,7 @@ function groupsOf(work: CascadeView, held: readonly string[], rank: ReadonlyMap<
     { id: "changed", label: "Changed", section: "units", unitIds: ordered(work.changed) },
     { id: "held", label: "Held", section: "units", unitIds: ordered(held) },
     { id: "proposed", label: "Proposed", section: "units", unitIds: ordered(work.proposed.map(({ unitId }) => unitId)) },
+    { id: "waiting", label: "Waiting", section: "units", unitIds: ordered(work.waiting.map(({ unitId }) => unitId)) },
     { id: "findings", label: "Findings", section: "open", unitIds: ordered(noted("finding")) },
     { id: "choices", label: "Choices", section: "open", unitIds: ordered(noted("choice")) },
     ...pointers.map((note): Group => ({ id: `pointer:${note.id}`, label: note.body.text, section: "pointers", unitIds: ordered(note.body.places.map(({ unitId }) => unitId)) })),
@@ -162,7 +163,8 @@ function ChangesOn({ store, item, openReply }: { store: Store; item: ItemChanges
  * Why a unit is in a cascade: its changes; for a unit the cascade holds
  * without changing it, the items it changed through which it holds the
  * unit; each open finding and choice on it; each open pointer naming it;
- * and whether it is proposed.
+ * whether it is proposed; and, when it is left out only because it rests on
+ * units with a finding or a choice, those units.
  */
 const OnUnit = observer(function OnUnit({ work, unitId, changes, through, openReply }: { work: CascadeView; unitId: string; changes: readonly ItemChangesView[]; through: readonly string[]; openReply: (messageId: string) => void }) {
   const cascades = useCascades();
@@ -172,6 +174,8 @@ const OnUnit = observer(function OnUnit({ work, unitId, changes, through, openRe
   const nameOf = (itemId: string) => (where == null ? REMOVED_ITEM : (where.store.itemNameOf(itemId) ?? REMOVED_ITEM));
   const notes = work.notes.filter(({ body }) => (body.kind === "pointer" ? body.places.some((place) => place.unitId === unitId) : body.unitId === unitId));
   const proposed = work.proposed.find((unit) => unit.unitId === unitId);
+  const waiting = work.waiting.find((unit) => unit.unitId === unitId);
+  const labelOfUnit = (id: string) => whereIs(cascades, id)?.store.unitLabel(id) ?? REMOVED_ITEM;
   return (
     <Stack spacing={1}>
       <Typography variant="subtitle1">{where == null ? REMOVED_ITEM : where.store.unitLabel(unitId)}</Typography>
@@ -192,6 +196,7 @@ const OnUnit = observer(function OnUnit({ work, unitId, changes, through, openRe
         </Alert>
       ))}
       {proposed != null && <Typography variant="body2">Proposed to be signed in one act{proposed.ownWork ? ", on its agent's own work" : ""}.</Typography>}
+      {waiting != null && <Typography variant="body2">Not proposed: it waits on {waiting.on.map(labelOfUnit).join(", ")}, which {waiting.on.length === 1 ? "has" : "have"} a finding or a choice open.</Typography>}
     </Stack>
   );
 });

@@ -4,9 +4,10 @@ import { describe, it } from "node:test";
 import { observable } from "mobx";
 
 import { proposalCandidates } from "../modules/cascades/cascade";
+import { CascadesDesk } from "../modules/cascades/desk";
 import { ProjectCascades } from "../modules/cascades/holds";
-import type { CascadesRecord } from "../modules/cascades/record";
-import { blankProjectState, createProjectStore, LEGACY_MODULE_ID } from "../modules/modules";
+import { type CascadesRecord, storedCascadesRecord } from "../modules/cascades/record";
+import { blankProjectState, createProjectStore, LEGACY_MODULE_ID, type ProjectStore } from "../modules/modules";
 import { coverageUnitId, oneActGroups, signableInOneAct, unitRestsOn } from "../modules/workflow";
 import type { Store } from "../shared/store";
 import { newId } from "../shared/utilities";
@@ -30,9 +31,10 @@ function signAll(store: Store, register: string): void {
  * its user story, each depending on the one before, written for an open
  * thread on Requirements and not signed: its cascade holds them.
  */
-function chainInCascade({ needsOpen = false, changedFirstOnly = false }: { needsOpen?: boolean; changedFirstOnly?: boolean } = {}) {
+function chainInCascade({ needsOpen = false, changedFirstOnly = false, desk = null }: { needsOpen?: boolean; changedFirstOnly?: boolean; desk?: { project: ProjectStore | null; desk: CascadesDesk } | null } = {}) {
   const record = observable.box<CascadesRecord>({}, { deep: false });
-  const project = createProjectStore(blankProjectState(), [LEGACY_MODULE_ID], { threadRules: (live) => new ProjectCascades(live, () => record.get()) });
+  const project = createProjectStore(blankProjectState(), [LEGACY_MODULE_ID], { threadRules: desk == null ? (live) => new ProjectCascades(live, () => record.get()) : desk.desk.cascadesOf });
+  if (desk != null) desk.project = project;
   const store = project.allScopes.find((scope) => scope.workflow.isRegister("requirements"))!;
   store.writeItems([{ type: "add", id: newId(), register: "module-overview", kind: "purpose", content: { text: "Owners get a trusted spec." }, references: [], dependencies: [] }]);
   signAll(store, "module-overview");
@@ -73,15 +75,17 @@ function chainInCascade({ needsOpen = false, changedFirstOnly = false }: { needs
     threadId,
   );
   const scopeId = project.idOf(store);
-  record.set({
+  const kept: CascadesRecord = {
     [`${scopeId}/${threadId}`]: {
       writes: [{ by: { kind: "spec owner" }, at: new Date().toISOString(), messageId: null, changes: (changedFirstOnly ? ids.slice(0, 1) : ids).map((itemId) => ({ itemId, kind: "requirement", before: null, after: store.versionOf(itemId)! })) }],
       notes: [],
       reviewAnswers: [],
       parkRequests: [],
     },
-  });
-  return { store, ids, coverage: coverageUnitId("requirements", story) };
+  };
+  record.set(kept);
+  desk?.desk.load(storedCascadesRecord(kept));
+  return { store, ids, threadId, scopeId, coverage: coverageUnitId("requirements", story) };
 }
 
 describe("signing a set", () => {
@@ -178,6 +182,25 @@ describe("signing a set", () => {
     assert.deepEqual(proposed([{ ...choice, closed: { how: "withdrawn", at: "" } }]), [first, second, third, coverage]);
     // A unit the agent's own changes touched is not proposed, nor what rests on it.
     assert.deepEqual(proposed([], [first]), []);
+  });
+
+  it("marks a unit left out because it rests on a unit with a choice as waiting on that unit", () => {
+    const holder: { project: ProjectStore | null; desk: CascadesDesk } = { project: null, desk: null as never };
+    holder.desk = new CascadesDesk(() => holder.project, () => {});
+    const { store, ids, coverage, scopeId, threadId } = chainInCascade({ desk: holder });
+    const [first, second, third] = ids as [string, string, string];
+    const messageId = store.threads.find(({ id }) => id === threadId)!.messages[0]!.id;
+    const checked = [first, second, third, coverage].map((unitId) => ({ unitId, covers: store.signingCovers(unitId)! }));
+    const key = `${scopeId}/${threadId}`;
+    const cascade = holder.desk.kept[key]!;
+    const choice = { id: newId(), agentId: "agent" as never, at: new Date().toISOString(), messageId, body: { kind: "choice" as const, itemId: second, revision: store.signingCovers(second)!, choice: "which way" }, closed: null };
+    holder.desk.load(storedCascadesRecord({ [key]: { ...cascade, reviewAnswers: [{ messageId, agentId: "agent" as never, at: new Date().toISOString(), checked }], notes: [choice] } }));
+    const place = { scopeId, threadId };
+    assert.deepEqual(holder.desk.proposed(place).map(({ unitId }) => unitId), [first]);
+    assert.deepEqual(holder.desk.waiting(place), [
+      { unitId: third, on: [second] },
+      { unitId: coverage, on: [second] },
+    ]);
   });
 
   it("takes units resting on each other in a cycle together, after what they rest on and before what rests on them", () => {

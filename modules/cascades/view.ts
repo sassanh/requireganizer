@@ -51,6 +51,8 @@ export interface CascadeView {
   changed: string[];
   notes: NoteView[];
   proposed: ProposedView[];
+  /** The units it leaves out of its proposal only because they rest on units with a finding or a choice open in it, each with those units. */
+  waiting: { unitId: string; on: string[] }[];
   /** Its replies that are Review answers, by message id. */
   reviewAnswers: string[];
   /** Whether the offer to sign the proposed units in one act stands: the thread is open, not parked, and a proposed unit can be signed as proposed. */
