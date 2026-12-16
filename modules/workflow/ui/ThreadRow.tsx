@@ -16,8 +16,9 @@ import WrittenText from "./WrittenText";
  * the spec owner; what it is on, the way there, and, on the register itself,
  * that it keeps the register from being complete; and its last message cut to
  * one line. Shown in its own register, with `onOpenHere`, a thread on the register
- * itself is on "the register", which opens it there. Nothing shows once no
- * thread there is open.
+ * itself is on "the register", which opens it there; with `hereLabel` too, a
+ * thread on anything shows as that label, which opens it there. Nothing shows
+ * once no thread there is open.
  */
 const ThreadRow = observer(function ThreadRow({
   register,
@@ -27,6 +28,7 @@ const ThreadRow = observer(function ThreadRow({
   context = null,
   actions = null,
   onOpenHere,
+  hereLabel,
 }: {
   register: string;
   /** Where the thread is, as `threadPlace` names it. */
@@ -40,6 +42,8 @@ const ThreadRow = observer(function ThreadRow({
   /** Shown at the end of the row; its controls act alone. */
   actions?: ReactNode;
   onOpenHere?: (anchor: HTMLElement) => void;
+  /** With `onOpenHere`, what the thread shows as, whatever it is on, opening it here rather than going to where it is. */
+  hereLabel?: string;
 }) {
   const labelOf = useAuthorLabel();
   const { module } = useWorkflowView();
@@ -67,8 +71,8 @@ const ThreadRow = observer(function ThreadRow({
         {whoGiven ?? who}
       </Typography>
       {context}
-      {thread.unitId == null && onOpenHere != null ? (
-        <Chip size="small" variant="outlined" label="The register" {...{ [THREAD_BUTTON]: true }} onClick={(event) => onOpenHere(event.currentTarget)} />
+      {onOpenHere != null && (hereLabel != null || thread.unitId == null) ? (
+        <Chip size="small" variant="outlined" label={hereLabel ?? "The register"} title={hereLabel} {...{ [THREAD_BUTTON]: true }} onClick={(event) => onOpenHere(event.currentTarget)} sx={{ maxWidth: 320 }} />
       ) : (
         <ThreadOwner thread={thread} moduleName={moduleName} />
       )}

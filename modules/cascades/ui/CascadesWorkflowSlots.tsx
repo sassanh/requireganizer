@@ -15,11 +15,11 @@ import { matchesShortcut } from "hooks/shortcuts";
 import { howLongAgo } from "lib/elapsed";
 import { requestPlace, shownFocus } from "lib/placeRequests";
 import type { Store } from "store";
-import { inListOrder, threadPlace } from "workflow";
+import { inListOrder, type Thread, threadPlace } from "workflow";
 import { THREAD_BUTTON, ThreadRow, ThreadView, useWorkflowSlots, useWorkflowView, type WorkflowSlots, workflowSlotsContext } from "workflow/ui";
 
 import type { ThreadPlace } from "../record";
-import type { NoteView, ParkRequestView, ReachedThread } from "../view";
+import type { NamedThread, NoteView, ParkRequestView, ReachedThread } from "../view";
 import { type CascadesPageValue, useCascade, useCascades } from "./context";
 import { GoingThroughPanel, goingThroughContext, type GoingThroughValue, scopesHolding, useCascadeGroups, useGoingThrough } from "./GoingThrough";
 import { signProposed } from "./signing";
@@ -147,13 +147,15 @@ const UnitHeld = observer(function UnitHeld({ unitId }: { unitId: string }) {
  * of any module or the product level, whose cascade's Hold has a unit in the
  * register, as the row a thread of the register shows as, opening the same
  * thread. It shows only while its Hold has a unit here, so not once that is
- * signed, the thread is resolved or its cascade is parked.
+ * signed, the thread is resolved or its cascade is parked. The row opens the
+ * thread right here, over the page, as a unit it holds opens it, with a way
+ * to go to where it is.
  */
 const HeldThreads = observer(function HeldThreads({ register }: { register: string }) {
   const cascades = useCascades();
   const { module } = useWorkflowView();
   const own = new Set(module.threadsOfRegister(register).map(({ id }) => id));
-  const shown = new Map<string, { scopeId: string; threadId: string }>();
+  const shown = new Map<string, NamedThread>();
   for (const [unitId, holder] of Object.entries(cascades.view.holds)) {
     const key = `${holder.scopeId} ${holder.threadId}`;
     if (shown.has(key) || own.has(holder.threadId) || module.unitState(unitId)?.register !== register) continue;
@@ -166,12 +168,46 @@ const HeldThreads = observer(function HeldThreads({ register }: { register: stri
   });
   return (
     <>
-      {inListOrder(rows, ({ thread }) => thread).map(({ scopeId, store, thread }) => (
-        <InModule key={`${scopeId} ${thread.id}`} store={store} scopeId={scopeId}>
-          <ThreadRow register={thread.register} place={threadPlace(thread)} moduleName={store === module ? null : (cascades.scopes.find(({ id }) => id === scopeId)?.name ?? null)} />
-        </InModule>
+      {inListOrder(rows, ({ thread }) => thread).map((row) => (
+        <HeldThreadRow key={`${row.scopeId} ${row.thread.id}`} holder={row} store={row.store} thread={row.thread} />
       ))}
     </>
+  );
+});
+
+/** One row of `HeldThreads`: the thread's row, which opens the thread over the page at its chip. */
+const HeldThreadRow = observer(function HeldThreadRow({ holder, store, thread }: { holder: NamedThread; store: Store; thread: Thread }) {
+  const cascades = useCascades();
+  const { preview } = useWorkflowView();
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  return (
+    <InModule store={store} scopeId={holder.scopeId} onLeave={() => setAnchor(null)}>
+      <ThreadRow
+        register={thread.register}
+        place={threadPlace(thread)}
+        hereLabel={holder.label}
+        onOpenHere={(chip) => setAnchor(anchor == null ? chip : null)}
+      />
+      {anchor != null && (
+        <ThreadView
+          register={thread.register}
+          place={threadPlace(thread)}
+          form="overlay"
+          anchor={anchor}
+          editable={preview == null}
+          autoFocus
+          focusMessage={null}
+          onMessageFocused={() => {}}
+          onShow={() => {}}
+          title={holder.label}
+          onGoTo={() => {
+            setAnchor(null);
+            openThread(cascades, holder);
+          }}
+          onClose={() => setAnchor(null)}
+        />
+      )}
+    </InModule>
   );
 });
 
