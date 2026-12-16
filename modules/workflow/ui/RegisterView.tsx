@@ -44,14 +44,14 @@ import CountedLabel from "./CountedLabel";
 import { FrameSchedule, FrameScheduleProvider } from "./frameSchedule";
 import ItemChip, { ItemOption, useItemLabel } from "./ItemChip";
 import ItemEditor, { type EditorTarget } from "./ItemEditor";
-import { AddedLine, ItemHistoryDialog } from "./ItemHistory";
-import { SIGNATURE_STATE_PALETTE, signatureStateOf, registerSignatureState } from "./signatureState";
+import { ItemHistoryDialog } from "./ItemHistory";
+import { SIGNATURE_STATE_PALETTE, registerSignatureState } from "./signatureState";
 import { Slot, useCanSign, useWaitsForSpecOwner, useWorkflowSlots } from "./slots";
 import ThreadCard, { THREAD_GRID, ThreadMarkNote } from "./ThreadCard";
 import { useThreadDock } from "./threadDock";
 import ThreadRow from "./ThreadRow";
 import ThreadView, { THREAD_BUTTON, threadsAt, useThreadForm } from "./ThreadView";
-import UnitFrame, { SignatureLine } from "./UnitFrame";
+import UnitFrame from "./UnitFrame";
 import VersionDiff from "./VersionDiff";
 import WrittenText from "./WrittenText";
 
@@ -147,7 +147,6 @@ function CauseLines({ causes }: { causes: readonly OutOfDateCause[] }) {
 const ItemCard = observer(function ItemCard({ state, controls }: { state: ItemState; controls: CardControls }) {
   const { module, workflow, preview } = useWorkflowView();
   const signable = useCanSign()(state.unitId);
-  const cardState = signatureStateOf(state.approved, signable);
   const mark = preview?.of(state.unitId) ?? null;
   const definition = workflow.kind(state.itemKind);
   const named = module.namedItem(state.itemId);
@@ -171,6 +170,7 @@ const ItemCard = observer(function ItemCard({ state, controls }: { state: ItemSt
   );
   return (
     <UnitFrame
+      times={{ addedAt: module.locate(state.itemId)?.item.addedAt ?? null, signature: state.signature, counts: state.signatureCounts }}
       unitId={state.unitId}
       title={
         <Stack direction="row" sx={{ alignItems: "baseline", gap: 1 }}>
@@ -241,17 +241,11 @@ const ItemCard = observer(function ItemCard({ state, controls }: { state: ItemSt
           No item of {unreferenced.map((register) => workflow.register(register).label).join(" or ")} references it.
         </Typography>
       )}
-      <Box sx={{ mt: 1 }}>
-        <Stack direction="row" sx={{ alignItems: "center", columnGap: 1, flexWrap: "wrap" }}>
-          {signed == null ? (
-            <Chip size="small" color={SIGNATURE_STATE_PALETTE[cardState]} label="New: never signed" />
-          ) : (
-            <SignatureLine signature={state.signature} counts={state.signatureCounts} />
-          )}
-          <AddedLine addedAt={module.locate(state.itemId)?.item.addedAt ?? null} />
-        </Stack>
-        {changedSinceSigned && <VersionDiff kind={state.itemKind} signed={signed} current={state.version} />}
-      </Box>
+      {changedSinceSigned && (
+        <Box sx={{ mt: 1 }}>
+          <VersionDiff kind={state.itemKind} signed={signed} current={state.version} />
+        </Box>
+      )}
       {historyDialog}
     </UnitFrame>
   );
@@ -289,6 +283,7 @@ const CoverageCard = observer(function CoverageCard({ state, controls }: { state
   const kind = module.locate(state.itemId)?.item.kind;
   return (
     <UnitFrame
+      times={{ addedAt: null, signature: state.signature, counts: state.signatureCounts }}
       unitId={state.unitId}
       title={
         <Stack direction="row" sx={{ alignItems: "center", gap: 1 }}>
@@ -314,9 +309,6 @@ const CoverageCard = observer(function CoverageCard({ state, controls }: { state
           {state.referencing.map((id) => <ItemChip key={id} itemId={id} />)}
         </Stack>
       )}
-      <Box sx={{ mt: 1 }}>
-        <SignatureLine signature={state.signature} counts={state.signatureCounts} />
-      </Box>
     </UnitFrame>
   );
 });
@@ -344,6 +336,7 @@ const ImpactCard = observer(function ImpactCard({ state, controls }: { state: Im
   };
   return (
     <UnitFrame
+      times={{ addedAt: null, signature: state.signature, counts: state.signatureCounts }}
       unitId={state.unitId}
       title={
         <Stack direction="row" sx={{ alignItems: "center", gap: 1 }}>
@@ -407,9 +400,6 @@ const ImpactCard = observer(function ImpactCard({ state, controls }: { state: Im
           </Button>
         </Stack>
       )}
-      <Box sx={{ mt: 1 }}>
-        <SignatureLine signature={state.signature} counts={state.signatureCounts} />
-      </Box>
     </UnitFrame>
   );
 });

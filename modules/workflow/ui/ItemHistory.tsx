@@ -32,16 +32,6 @@ function timeLabel(at: string | null): string {
   return at == null ? "Time not known" : new Date(at).toLocaleString();
 }
 
-/** When an item was added, as its card says it quietly; nothing when that is not known. */
-export function AddedLine({ addedAt }: { addedAt: string | null }) {
-  if (addedAt == null) return null;
-  return (
-    <Typography variant="caption" sx={{ color: "text.disabled" }}>
-      Added {new Date(addedAt).toLocaleDateString()}
-    </Typography>
-  );
-}
-
 /** Who signed a version and when, one signature a line. */
 function signatureLines(marks: readonly SignatureMark[]): string {
   return marks.map((mark) => `Signed by ${signerLabel(mark.signer)}${mark.at == null ? "" : ` on ${new Date(mark.at).toLocaleString()}`}`).join("\n");

@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, Comment, MoreHoriz } from "@mui/icons-material";
+import { Check, Comment, MoreHoriz, Schedule } from "@mui/icons-material";
 import { Box, Button, Chip, IconButton, Menu, Paper, Stack, Tooltip, Typography } from "@mui/material";
 import { observer } from "mobx-react-lite";
 import { type ReactNode, useCallback, useRef, useState } from "react";
@@ -16,17 +16,37 @@ import { SIGNATURE_STATE_CHIP_VARIANT, SIGNATURE_STATE_EDGE, SIGNATURE_STATE_PAL
 import { Slot, useAgentLabel, useCanSign, useWaitsForSpecOwner, useWorkflowSlots } from "./slots";
 import { THREAD_BUTTON } from "./ThreadView";
 
-/** Who gave a signature and when, and whether it still counts. */
-export function SignatureLine({ signature, counts, what = "Signed" }: { signature: SignatureRecord | null; counts: boolean; what?: string }) {
+/** When a unit was added and who signed it when, as the clock in its frame's corner shows them on hover. */
+export interface UnitTimes {
+  /** When it was added; null when not known, or for a unit that keeps no such time. */
+  addedAt: string | null;
+  /** Its signature now, or the last one it had where that no longer counts; null when never signed. */
+  signature: SignatureRecord | null;
+  /** Whether that signature still counts. */
+  counts: boolean;
+}
+
+/**
+ * A quiet clock at the end of a unit's top row, showing on hover or focus
+ * when it was added and who signed it when; nothing when neither is known.
+ */
+function TimesClock({ times }: { times: UnitTimes }) {
   const agentLabel = useAgentLabel();
-  if (signature == null) {
-    return <Typography variant="caption" color="text.secondary">Never signed</Typography>;
-  }
+  const { addedAt, signature, counts } = times;
+  if (addedAt == null && signature == null) return null;
+  const lines = [
+    addedAt == null ? null : `Added on ${new Date(addedAt).toLocaleString()}`,
+    signature == null
+      ? null
+      : `${counts ? "Signed" : "Last signed"} by ${signerLabel(signature.signer)}${signature.set == null ? "" : ` in a set “${agentLabel(signature.set.agentId)}” proposed`}${signature.at == null ? "" : ` on ${new Date(signature.at).toLocaleString()}`}`,
+    signature == null || counts ? null : "It no longer counts: what it covered has changed.",
+  ].filter((line) => line != null);
   return (
-    <Typography variant="caption" color={counts ? "text.secondary" : "warning.main"}>
-      {what} by {signerLabel(signature.signer)}{signature.set == null ? "" : ` in a set “${agentLabel(signature.set.agentId)}” proposed`}{signature.at == null ? "" : ` on ${new Date(signature.at).toLocaleString()}`}
-      {counts ? "" : " · no longer counts: what it covered has changed"}
-    </Typography>
+    <Tooltip title={<Box sx={{ whiteSpace: "pre-line" }}>{lines.join("\n")}</Box>} describeChild>
+      <Box component="span" tabIndex={0} aria-label="Times" sx={{ display: "inline-flex", color: "text.disabled", outline: "none", "&:hover, &:focus-visible": { color: "text.secondary" } }}>
+        <Schedule fontSize="small" />
+      </Box>
+    </Tooltip>
   );
 }
 
@@ -83,6 +103,7 @@ const UnitFrame = observer(function UnitFrame({
   onSign,
   actions,
   menu,
+  times,
   children,
 }: {
   unitId: string;
@@ -101,6 +122,8 @@ const UnitFrame = observer(function UnitFrame({
   actions?: ReactNode;
   /** The entries of the unit's More menu, each calling `close` once chosen; another module may add its own after them. */
   menu?: (close: () => void) => ReactNode[];
+  /** When it was added and signed, behind the clock at the end of its top row. */
+  times?: UnitTimes;
   children: ReactNode;
 }) {
   const { module, preview } = useWorkflowView();
@@ -165,6 +188,7 @@ const UnitFrame = observer(function UnitFrame({
             return reasonNotes[reason] == null ? chip : <Tooltip key={reason} title={reasonNotes[reason]} describeChild>{chip}</Tooltip>;
           })
         )}
+        {times != null && <TimesClock times={times} />}
       </Stack>
       <Box sx={{ mt: 1 }}>{children}</Box>
       <Slot name="unitNotes" props={{ unitId, preview: preview != null }} />
