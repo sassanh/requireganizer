@@ -2,6 +2,7 @@
 
 import { createContext, type ReactNode, useCallback, useContext } from "react";
 
+import { type WorkflowModule } from "../module";
 import { authorLabel, type Thread, type ThreadMessage, waitsForSpecOwner } from "../threads";
 import { useWorkflowView } from "./context";
 
@@ -24,6 +25,13 @@ export interface WorkflowSlots {
   register?: (props: { register: string; preview: boolean }) => ReactNode;
   /** In a unit's frame, beside its actions. */
   unit?: (props: { unitId: string; preview: boolean }) => ReactNode;
+  /**
+   * In a unit's More menu, after the unit's own entries: menu items, each
+   * calling `close` once chosen, and none where the module has nothing to
+   * offer on the unit, so a unit with no entries shows no menu. Given as a
+   * list, not a fragment, since a menu reads its items one by one.
+   */
+  unitMenu?: (props: { module: WorkflowModule; unitId: string; preview: boolean; close: () => void }) => ReactNode[];
   /** In a unit's frame, under its content, on lines of their own. */
   unitNotes?: (props: { unitId: string; preview: boolean }) => ReactNode;
   /** In an open thread's title bar, before its own buttons, such as icon buttons acting on the thread. */

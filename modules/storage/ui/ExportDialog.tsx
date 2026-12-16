@@ -3,23 +3,20 @@
 import {
   Alert,
   Button,
-  Checkbox,
   Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
-  FormControl,
-  FormControlLabel,
   FormHelperText,
-  FormLabel,
-  Radio,
-  RadioGroup,
+  MenuItem,
+  Select,
   Stack,
   Switch,
   ToggleButton,
   ToggleButtonGroup,
+  Typography,
 } from "@mui/material";
-import { useState } from "react";
+import { type ReactNode, useId, useState } from "react";
 
 import type { ListedRestorePoint } from "history";
 import { getUserFacingErrorMessage } from "lib/errors";
@@ -46,6 +43,61 @@ function comparable(options: ExportOptions): string {
 /** The profile options match; null for options of neither, set one by one. */
 function profileOf(options: ExportOptions): Profile | null {
   return (Object.keys(PROFILES) as Profile[]).find((profile) => comparable(PROFILES[profile].options) === comparable(options)) ?? null;
+}
+
+/** One setting on a row of its own: its name on the left, its control on the right, dimmed while it does not apply. */
+function SettingRow({ label, disabled = false, control }: { label: string; disabled?: boolean; control: (labelId: string) => ReactNode }) {
+  const labelId = useId();
+  return (
+    <Stack direction="row" sx={{ alignItems: "center", justifyContent: "space-between", gap: 2, minHeight: 40 }}>
+      <Typography id={labelId} variant="body2" color={disabled ? "text.disabled" : "text.primary"}>
+        {label}
+      </Typography>
+      {control(labelId)}
+    </Stack>
+  );
+}
+
+/** A setting with a few choices, each named by its label. */
+function ChoiceRow<Value extends string>({
+  label,
+  value,
+  choices,
+  onChange,
+  disabled = false,
+}: {
+  label: string;
+  value: Value;
+  choices: readonly (readonly [Value, string])[];
+  onChange: (value: Value) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <SettingRow
+      label={label}
+      disabled={disabled}
+      control={(labelId) => (
+        <Select size="small" labelId={labelId} value={value} disabled={disabled} onChange={(event) => onChange(event.target.value as Value)} sx={{ minWidth: 180 }}>
+          {choices.map(([choice, choiceLabel]) => (
+            <MenuItem key={choice} value={choice}>
+              {choiceLabel}
+            </MenuItem>
+          ))}
+        </Select>
+      )}
+    />
+  );
+}
+
+/** A setting that is on or off. */
+function SwitchRow({ label, checked, onChange, disabled = false }: { label: string; checked: boolean; onChange: (checked: boolean) => void; disabled?: boolean }) {
+  return (
+    <SettingRow
+      label={label}
+      disabled={disabled}
+      control={(labelId) => <Switch checked={checked} disabled={disabled} onChange={(event) => onChange(event.target.checked)} slotProps={{ input: { "aria-labelledby": labelId } }} />}
+    />
+  );
 }
 
 /**
@@ -110,92 +162,77 @@ export default function ExportDialog({
     <Dialog open onClose={onClose} maxWidth="xs" fullWidth>
       <DialogTitle>{title}</DialogTitle>
       <DialogContent>
-        <Stack sx={{ gap: 2 }}>
-          <FormControl>
-            <FormLabel id="export-profile">Profile</FormLabel>
-            <ToggleButtonGroup
-              exclusive
-              size="small"
-              aria-labelledby="export-profile"
-              value={profile}
-              onChange={(_event, chosen: Profile | null) => {
-                if (chosen != null) choose(chosen);
-              }}
-              sx={{ mt: 0.5 }}
-            >
-              {(Object.keys(PROFILES) as Profile[]).map((key) => (
-                <ToggleButton key={key} value={key}>
-                  {PROFILES[key].label}
-                </ToggleButton>
-              ))}
-            </ToggleButtonGroup>
-            <FormHelperText>
-              {profile === "spec"
-                ? "The spec alone, as it stands: no threads, signatures, history, times or agents."
-                : profile === "everything"
-                  ? "The whole project, every time included."
-                  : "Custom: set one by one below."}
+        <Stack sx={{ gap: 0.5 }}>
+          <ToggleButtonGroup
+            exclusive
+            fullWidth
+            size="small"
+            aria-label="Profile"
+            value={profile}
+            onChange={(_event, chosen: Profile | null) => {
+              if (chosen != null) choose(chosen);
+            }}
+          >
+            {(Object.keys(PROFILES) as Profile[]).map((key) => (
+              <ToggleButton key={key} value={key}>
+                {PROFILES[key].label}
+              </ToggleButton>
+            ))}
+          </ToggleButtonGroup>
+          <FormHelperText sx={{ mx: 0, mb: 1 }}>
+            {profile === "spec"
+              ? "The spec alone, as it stands: no threads, signatures, history, times or agents."
+              : profile === "everything"
+                ? "The whole project, every time included."
+                : "Custom: set one by one below."}
+          </FormHelperText>
+          <ChoiceRow<ThreadsChoice>
+            label="Threads"
+            value={threads}
+            onChange={setThreads}
+            choices={[
+              ["all", "All"],
+              ["open", "Open only"],
+              ["none", "None"],
+            ]}
+          />
+          <SwitchRow label="Times of messages and resolutions" checked={threadTimes} onChange={setThreadTimes} disabled={threads === "none"} />
+          <ChoiceRow<ExportOptions["signatures"]>
+            label="Signatures"
+            value={signatures}
+            onChange={setSignatures}
+            choices={[
+              ["with times", "With their times"],
+              ["without times", "Without their times"],
+              ["none", "None"],
+            ]}
+          />
+          <ChoiceRow<ExportOptions["unsignedChanges"]>
+            label="Items with changes not signed"
+            value={unsignedChanges}
+            onChange={setUnsignedChanges}
+            disabled={signatures !== "none"}
+            choices={[
+              ["current", "As they are now"],
+              ["last signed", "As last signed"],
+            ]}
+          />
+          {signatures === "none" && (
+            <FormHelperText sx={{ mx: 0 }}>
+              Importing the file reads everything as signed, with removed items out of their registers. As last signed leaves out items never signed.
             </FormHelperText>
-          </FormControl>
-          <FormControl>
-            <FormLabel id="export-threads">Threads</FormLabel>
-            <RadioGroup
-              row
-              aria-labelledby="export-threads"
-              value={threads}
-              onChange={(event) => setThreads(event.target.value as ThreadsChoice)}
-            >
-              <FormControlLabel value="all" control={<Radio />} label="All" />
-              <FormControlLabel value="open" control={<Radio />} label="Open only" />
-              <FormControlLabel value="none" control={<Radio />} label="None" />
-            </RadioGroup>
-            <FormControlLabel
-              disabled={threads === "none"}
-              control={<Checkbox checked={threadTimes} onChange={(event) => setThreadTimes(event.target.checked)} />}
-              label="With the times of messages and resolutions"
-            />
-          </FormControl>
-          <FormControl>
-            <FormLabel id="export-signatures">Signatures</FormLabel>
-            <RadioGroup
-              aria-labelledby="export-signatures"
-              value={signatures}
-              onChange={(event) => setSignatures(event.target.value as ExportOptions["signatures"])}
-            >
-              <FormControlLabel value="with times" control={<Radio />} label="With their times" />
-              <FormControlLabel value="without times" control={<Radio />} label="Without their times" />
-              <FormControlLabel value="none" control={<Radio />} label="None" />
-            </RadioGroup>
-            {signatures === "none" && (
-              <>
-                <FormHelperText>Whether something is signed is left out: importing the file reads every item, coverage and impact as signed, and removed items are out of their registers.</FormHelperText>
-                <FormLabel id="export-unsigned-changes" sx={{ mt: 1 }}>
-                  Items with changes not signed
-                </FormLabel>
-                <RadioGroup
-                  aria-labelledby="export-unsigned-changes"
-                  value={unsignedChanges}
-                  onChange={(event) => setUnsignedChanges(event.target.value as ExportOptions["unsignedChanges"])}
-                >
-                  <FormControlLabel value="current" control={<Radio />} label="As they are now" />
-                  <FormControlLabel value="last signed" control={<Radio />} label="As last signed, leaving out items never signed" />
-                </RadioGroup>
-                <FormHelperText>Either way, what the file holds reads as signed once imported.</FormHelperText>
-              </>
-            )}
-          </FormControl>
-          <FormControl>
-            <FormLabel id="export-history">Item history</FormLabel>
-            <RadioGroup aria-labelledby="export-history" value={history} onChange={(event) => setHistory(event.target.value as ExportOptions["history"])}>
-              <FormControlLabel value="with times" control={<Radio />} label="With its times" />
-              <FormControlLabel value="without times" control={<Radio />} label="Without its times" />
-              <FormControlLabel value="none" control={<Radio />} label="None" />
-            </RadioGroup>
-          </FormControl>
-          <FormControl>
-            <FormLabel id="export-agents">Agents</FormLabel>
-            <FormControlLabel control={<Switch checked={agents} onChange={(event) => setAgents(event.target.checked)} />} label="Include the agents" />
-          </FormControl>
+          )}
+          <ChoiceRow<ExportOptions["history"]>
+            label="Item history"
+            value={history}
+            onChange={setHistory}
+            choices={[
+              ["with times", "With its times"],
+              ["without times", "Without its times"],
+              ["none", "None"],
+            ]}
+          />
+          <SwitchRow label="Agents" checked={agents} onChange={setAgents} />
           {failure != null && <Alert severity="error">{failure}</Alert>}
         </Stack>
       </DialogContent>

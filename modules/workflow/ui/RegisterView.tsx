@@ -1,6 +1,6 @@
 "use client";
 
-import { Add, AddComment, ArrowBack, Delete, Edit, KeyboardArrowDown, KeyboardArrowUp, MenuBook, Restore } from "@mui/icons-material";
+import { Add, AddComment, ArrowBack, Delete, Edit, History, KeyboardArrowDown, KeyboardArrowUp, MenuBook, Restore } from "@mui/icons-material";
 import {
   Alert,
   Autocomplete,
@@ -14,6 +14,9 @@ import {
   Divider,
   IconButton,
   LinearProgress,
+  ListItemIcon,
+  ListItemText,
+  MenuItem,
   Paper,
   Stack,
   Tab,
@@ -41,7 +44,7 @@ import CountedLabel from "./CountedLabel";
 import { FrameSchedule, FrameScheduleProvider } from "./frameSchedule";
 import ItemChip, { ItemOption, useItemLabel } from "./ItemChip";
 import ItemEditor, { type EditorTarget } from "./ItemEditor";
-import { AddedLine, ItemHistoryButton } from "./ItemHistory";
+import { AddedLine, ItemHistoryDialog } from "./ItemHistory";
 import { SIGNATURE_STATE_PALETTE, signatureStateOf, registerSignatureState } from "./signatureState";
 import { Slot, useCanSign, useWaitsForSpecOwner, useWorkflowSlots } from "./slots";
 import ThreadCard, { THREAD_GRID, ThreadMarkNote } from "./ThreadCard";
@@ -153,6 +156,19 @@ const ItemCard = observer(function ItemCard({ state, controls }: { state: ItemSt
   const unreferenced = preview == null ? module.stagesNotReferencing(state.itemId) : [];
   const signed = state.signature?.version ?? null;
   const changedSinceSigned = signed != null && revisionOf(signed) !== state.revision;
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const edits = controls.editsItem(state.itemId);
+  // Kept out of the menu, which closes and unmounts what it holds.
+  const historyDialog = preview == null && (
+    <ItemHistoryDialog
+      open={historyOpen}
+      onClose={() => setHistoryOpen(false)}
+      itemId={state.itemId}
+      kind={state.itemKind}
+      revision={`${state.revision} ${state.signature?.at ?? ""}`}
+      renderVersion={(version) => <Fields kind={state.itemKind} version={version} />}
+    />
+  );
   return (
     <UnitFrame
       unitId={state.unitId}
@@ -170,31 +186,33 @@ const ItemCard = observer(function ItemCard({ state, controls }: { state: ItemSt
       opensThreads={controls.opensThreads}
       onOpenThread={(anchor) => controls.openThread(state.unitId, anchor)}
       onSign={() => controls.sign(state.unitId)}
-      actions={
-        controls.editsItem(state.itemId) && (
-          <>
-            {!state.removed && (
-              <ActionTooltip name="Edit">
-                <Button size="small" startIcon={<Edit />} onClick={() => controls.edit(state.itemId)}>
-                  Edit
-                </Button>
-              </ActionTooltip>
-            )}
-            {!state.removed && (
-              <ActionTooltip name="Remove">
-                <Button size="small" startIcon={<Delete />} onClick={() => void perform(() => module.writeItems([{ type: "remove", item: state.itemId }]), "The item could not be removed.")}>
-                  Remove
-                </Button>
-              </ActionTooltip>
-            )}
-            {changedSinceSigned && (
-              <Button size="small" startIcon={<Restore />} onClick={() => void perform(() => module.restoreSigned(state.itemId), "The signed version could not be restored.")}>
-                Return to the signed version
-              </Button>
-            )}
-          </>
-        )
-      }
+      menu={(close) => [
+        edits && !state.removed && (
+          <MenuItem key="edit" onClick={() => { close(); controls.edit(state.itemId); }}>
+            <ListItemIcon><Edit fontSize="small" /></ListItemIcon>
+            <ListItemText>Edit</ListItemText>
+          </MenuItem>
+        ),
+        edits && !state.removed && (
+          <MenuItem key="remove" onClick={() => { close(); void perform(() => module.writeItems([{ type: "remove", item: state.itemId }]), "The item could not be removed."); }}>
+            <ListItemIcon><Delete fontSize="small" /></ListItemIcon>
+            <ListItemText>Remove</ListItemText>
+          </MenuItem>
+        ),
+        edits && changedSinceSigned && (
+          <MenuItem key="restore" onClick={() => { close(); void perform(() => module.restoreSigned(state.itemId), "The signed version could not be restored."); }}>
+            <ListItemIcon><Restore fontSize="small" /></ListItemIcon>
+            <ListItemText>Return to the signed version</ListItemText>
+          </MenuItem>
+        ),
+        // The history is read from the project now, so a preview of an earlier state offers none.
+        preview == null && (
+          <MenuItem key="history" onClick={() => { close(); setHistoryOpen(true); }}>
+            <ListItemIcon><History fontSize="small" /></ListItemIcon>
+            <ListItemText>History</ListItemText>
+          </MenuItem>
+        ),
+      ]}
     >
       {state.removed && (
         <Alert
@@ -224,27 +242,17 @@ const ItemCard = observer(function ItemCard({ state, controls }: { state: ItemSt
         </Typography>
       )}
       <Box sx={{ mt: 1 }}>
-        {signed == null ? (
-          <Chip size="small" color={SIGNATURE_STATE_PALETTE[cardState]} label="New: never signed" />
-        ) : (
-          <>
+        <Stack direction="row" sx={{ alignItems: "center", columnGap: 1, flexWrap: "wrap" }}>
+          {signed == null ? (
+            <Chip size="small" color={SIGNATURE_STATE_PALETTE[cardState]} label="New: never signed" />
+          ) : (
             <SignatureLine signature={state.signature} counts={state.signatureCounts} />
-            {changedSinceSigned && <VersionDiff kind={state.itemKind} signed={signed} current={state.version} />}
-          </>
-        )}
+          )}
+          <AddedLine addedAt={module.locate(state.itemId)?.item.addedAt ?? null} />
+        </Stack>
+        {changedSinceSigned && <VersionDiff kind={state.itemKind} signed={signed} current={state.version} />}
       </Box>
-      <Stack direction="row" sx={{ alignItems: "center", gap: 1, mt: 0.5 }}>
-        <AddedLine addedAt={module.locate(state.itemId)?.item.addedAt ?? null} />
-        {/* The history is read from the project now, so a preview of an earlier state offers none. */}
-        {preview == null && (
-          <ItemHistoryButton
-            itemId={state.itemId}
-            kind={state.itemKind}
-            revision={`${state.revision} ${state.signature?.at ?? ""}`}
-            renderVersion={(version) => <Fields kind={state.itemKind} version={version} />}
-          />
-        )}
-      </Stack>
+      {historyDialog}
     </UnitFrame>
   );
 });

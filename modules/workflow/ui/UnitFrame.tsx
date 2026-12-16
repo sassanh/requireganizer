@@ -1,9 +1,9 @@
 "use client";
 
-import { Check, Comment } from "@mui/icons-material";
-import { Box, Button, Chip, Paper, Stack, Tooltip, Typography } from "@mui/material";
+import { Check, Comment, MoreHoriz } from "@mui/icons-material";
+import { Box, Button, Chip, IconButton, Menu, Paper, Stack, Tooltip, Typography } from "@mui/material";
 import { observer } from "mobx-react-lite";
-import { type ReactNode, useRef } from "react";
+import { type ReactNode, useCallback, useRef, useState } from "react";
 
 import { ActionTooltip } from "actions/ActionHint";
 import { signShortcut, threadShortcut } from "actions/actions";
@@ -13,7 +13,7 @@ import { NOT_APPROVED_REASON_LABELS, type NotApprovedReason } from "../units";
 import { useWorkflowView } from "./context";
 import { FRAME_PLACEHOLDER_HEIGHT, useFrameContentShown } from "./frameSchedule";
 import { SIGNATURE_STATE_CHIP_VARIANT, SIGNATURE_STATE_EDGE, SIGNATURE_STATE_PALETTE, signatureStateOf } from "./signatureState";
-import { Slot, useAgentLabel, useCanSign, useWaitsForSpecOwner } from "./slots";
+import { Slot, useAgentLabel, useCanSign, useWaitsForSpecOwner, useWorkflowSlots } from "./slots";
 import { THREAD_BUTTON } from "./ThreadView";
 
 /** Who gave a signature and when, and whether it still counts. */
@@ -29,6 +29,31 @@ export function SignatureLine({ signature, counts, what = "Signed" }: { signatur
     </Typography>
   );
 }
+
+/**
+ * A unit's More menu: the entries `menu` gives, then those another module
+ * adds, behind one small button; nothing when there are none.
+ */
+const UnitMenu = observer(function UnitMenu({ unitId, preview, menu }: { unitId: string; preview: boolean; menu?: (close: () => void) => ReactNode[] }) {
+  const { module } = useWorkflowView();
+  const slots = useWorkflowSlots();
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const close = useCallback(() => setAnchor(null), []);
+  const entries = [...(menu?.(close) ?? []), ...(slots.unitMenu?.({ module, unitId, preview, close }) ?? [])].filter((entry) => entry != null && entry !== false);
+  if (entries.length === 0) return null;
+  return (
+    <>
+      <Tooltip title="More">
+        <IconButton size="small" aria-label="More" aria-haspopup="menu" aria-expanded={anchor != null} onClick={(event) => setAnchor(event.currentTarget)}>
+          <MoreHoriz fontSize="small" />
+        </IconButton>
+      </Tooltip>
+      <Menu anchorEl={anchor} open={anchor != null} onClose={close}>
+        {entries}
+      </Menu>
+    </>
+  );
+});
 
 /**
  * The frame every unit of a register shows in: its approval and every reason
@@ -57,6 +82,7 @@ const UnitFrame = observer(function UnitFrame({
   onOpenThread,
   onSign,
   actions,
+  menu,
   children,
 }: {
   unitId: string;
@@ -73,6 +99,8 @@ const UnitFrame = observer(function UnitFrame({
   onOpenThread: (anchor: HTMLElement) => void;
   onSign: () => void;
   actions?: ReactNode;
+  /** The entries of the unit's More menu, each calling `close` once chosen; another module may add its own after them. */
+  menu?: (close: () => void) => ReactNode[];
   children: ReactNode;
 }) {
   const { module, preview } = useWorkflowView();
@@ -144,6 +172,7 @@ const UnitFrame = observer(function UnitFrame({
       <Stack data-unit-actions direction="row" sx={{ alignItems: "center", gap: 0.5, justifyContent: "flex-end", mt: 0.5 }}>
         {actions}
         <Slot name="unit" props={{ unitId, preview: preview != null }} />
+        <UnitMenu unitId={unitId} preview={preview != null} menu={menu} />
         {(opensThreads || threads.length > 0) && (
           <ActionTooltip name={threadTitle === "" ? threadLabel : threadTitle} shortcut={threadShortcut}>
             <Button

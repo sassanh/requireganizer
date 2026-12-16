@@ -1,6 +1,6 @@
 "use client";
 
-import { Draw, History, PushPin, PushPinOutlined } from "@mui/icons-material";
+import { Draw, PushPin, PushPinOutlined } from "@mui/icons-material";
 import {
   Alert,
   Box,
@@ -53,8 +53,7 @@ type DiffWith = "previous" | "next" | "pinned";
 const DIFF_LABELS: Record<DiffWith, string> = { previous: "Diff to previous", next: "Diff to next", pinned: "Diff to pinned" };
 
 /**
- * The button that opens an item's history, read from the project when it
- * opens: only the times of its versions, each signed one marked. Hovering
+ * An item's history, read from the project while open: only the times of its versions, each signed one marked. Hovering
  * or focusing a time shows that version in one fixed spot, which offers its
  * diff to the previous version, to the next one and to the pinned one, each
  * shown while hovered or focused. The pinned version is the latest unless
@@ -62,12 +61,16 @@ const DIFF_LABELS: Record<DiffWith, string> = { previous: "Diff to previous", ne
  * version or a diff shown until a click elsewhere, for phones, keyboards and
  * long diffs.
  */
-export const ItemHistoryButton = observer(function ItemHistoryButton({
+export const ItemHistoryDialog = observer(function ItemHistoryDialog({
+  open,
+  onClose,
   itemId,
   kind,
   revision,
   renderVersion,
 }: {
+  open: boolean;
+  onClose: () => void;
   itemId: string;
   kind: string;
   /** The item's revision now and its signature's time, so an open history reads again once either changes. */
@@ -76,7 +79,6 @@ export const ItemHistoryButton = observer(function ItemHistoryButton({
 }) {
   const { module } = useWorkflowView();
   const { itemHistory } = useProject();
-  const [open, setOpen] = useState(false);
   const [history, setHistory] = useState<ItemHistory | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const scopeId = module.project?.scopeIdOf(module) ?? null;
@@ -101,13 +103,8 @@ export const ItemHistoryButton = observer(function ItemHistoryButton({
   if (scopeId == null) return null;
   return (
     <>
-      <Tooltip title="When each version was made, its diffs and its signatures">
-        <Button size="small" color="inherit" startIcon={<History fontSize="small" />} onClick={() => setOpen(true)} sx={{ color: "text.secondary", minWidth: 0, py: 0 }}>
-          History
-        </Button>
-      </Tooltip>
       {/* A fixed height: what is shown changes as the pointer moves, so a dialog that fit it would move what is under the pointer. */}
-      <Dialog open={open} onClose={() => setOpen(false)} fullWidth maxWidth="md" sx={{ "& .MuiDialog-paper": { height: "min(640px, 85vh)" } }}>
+      <Dialog open={open} onClose={onClose} fullWidth maxWidth="md" sx={{ "& .MuiDialog-paper": { height: "min(640px, 85vh)" } }}>
         <DialogTitle>History</DialogTitle>
         <DialogContent sx={{ display: "flex", flexDirection: "column", minHeight: 0 }}>
           {problem != null ? (
@@ -121,7 +118,7 @@ export const ItemHistoryButton = observer(function ItemHistoryButton({
           )}
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setOpen(false)}>Close</Button>
+          <Button onClick={onClose}>Close</Button>
         </DialogActions>
       </Dialog>
     </>
