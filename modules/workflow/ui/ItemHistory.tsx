@@ -106,9 +106,10 @@ export const ItemHistoryButton = observer(function ItemHistoryButton({
           History
         </Button>
       </Tooltip>
-      <Dialog open={open} onClose={() => setOpen(false)} fullWidth maxWidth="md">
+      {/* A fixed height: what is shown changes as the pointer moves, so a dialog that fit it would move what is under the pointer. */}
+      <Dialog open={open} onClose={() => setOpen(false)} fullWidth maxWidth="md" sx={{ "& .MuiDialog-paper": { height: "min(640px, 85vh)" } }}>
         <DialogTitle>History</DialogTitle>
-        <DialogContent>
+        <DialogContent sx={{ display: "flex", flexDirection: "column", minHeight: 0 }}>
           {problem != null ? (
             <Alert severity="error">{problem}</Alert>
           ) : history == null ? (
@@ -168,8 +169,8 @@ function HistoryPanel({ kind, history, renderVersion }: { kind: string; history:
         setDiffKept(false);
       }}
     >
-      <Stack direction={{ xs: "column", sm: "row" }} sx={{ gap: 2, alignItems: "flex-start" }}>
-        <Stack component="ol" sx={{ listStyle: "none", m: 0, p: 0, minWidth: 220, gap: 0.25 }} aria-label="Versions">
+      <Stack direction={{ xs: "column", sm: "row" }} sx={{ gap: 2, flex: 1, minHeight: 0 }}>
+        <Stack component="ol" sx={{ listStyle: "none", m: 0, p: 0, minWidth: 220, flexShrink: 0, gap: 0.25, overflowY: "auto", maxHeight: { xs: "35%", sm: "none" } }} aria-label="Versions">
           {[...versions.keys()].reverse().map((index) => (
             <TimeRow
               key={index}
@@ -183,7 +184,7 @@ function HistoryPanel({ kind, history, renderVersion }: { kind: string; history:
           ))}
         </Stack>
         <Box
-          sx={{ flexGrow: 1, minWidth: 0, p: 1.5, borderRadius: 1, border: 1, borderColor: "divider" }}
+          sx={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column", p: 1.5, borderRadius: 1, border: 1, borderColor: "divider" }}
           onClick={(event) => {
             // A click inside the spot that is on no target lets go of what a click kept.
             if (event.target === event.currentTarget) {
@@ -193,15 +194,16 @@ function HistoryPanel({ kind, history, renderVersion }: { kind: string; history:
             }
           }}
         >
-          <Stack direction="row" sx={{ gap: 1, flexWrap: "wrap", alignItems: "center", mb: 1 }}>
-            <Typography variant="subtitle2" sx={{ flexGrow: 1 }}>
-              {timeLabel(versions[shownIndex]!.at)}
-              {shownIndex === latest ? " · current" : ""}
-            </Typography>
+          <Typography variant="subtitle2">
+            {timeLabel(versions[shownIndex]!.at)}
+            {shownIndex === latest ? " · current" : ""}
+          </Typography>
+          <Stack direction="row" sx={{ gap: 1, flexWrap: "wrap", my: 1, flexShrink: 0 }}>
             {(Object.keys(DIFF_LABELS) as DiffWith[]).map((with_) => (
               <Button
                 key={with_}
                 size="small"
+                sx={{ py: 0.25 }}
                 variant={diff === with_ ? "contained" : "outlined"}
                 disabled={other[with_] == null}
                 onMouseEnter={() => showDiff(with_, false)}
@@ -214,23 +216,26 @@ function HistoryPanel({ kind, history, renderVersion }: { kind: string; history:
               </Button>
             ))}
           </Stack>
-          {diff != null && other[diff] != null ? (
-            <PairDiff kind={kind} versions={versions} one={shownIndex} other={other[diff]} with_={diff} />
-          ) : (
-            <Stack spacing={1}>
-              {versions[shownIndex]!.version.removed && (
-                <Typography variant="body2" color="text.secondary">
-                  Removed
-                </Typography>
-              )}
-              {renderVersion(versions[shownIndex]!.version)}
-              {versions[shownIndex]!.signatures.length > 0 && (
-                <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: "pre-line" }}>
-                  {signatureLines(versions[shownIndex]!.signatures)}
-                </Typography>
-              )}
-            </Stack>
-          )}
+          {/* What is shown scrolls in place, so the spot keeps its size whatever it shows. */}
+          <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
+            {diff != null && other[diff] != null ? (
+              <PairDiff kind={kind} versions={versions} one={shownIndex} other={other[diff]} with_={diff} />
+            ) : (
+              <Stack spacing={1}>
+                {versions[shownIndex]!.version.removed && (
+                  <Typography variant="body2" color="text.secondary">
+                    Removed
+                  </Typography>
+                )}
+                {renderVersion(versions[shownIndex]!.version)}
+                {versions[shownIndex]!.signatures.length > 0 && (
+                  <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: "pre-line" }}>
+                    {signatureLines(versions[shownIndex]!.signatures)}
+                  </Typography>
+                )}
+              </Stack>
+            )}
+          </Box>
         </Box>
       </Stack>
     </ClickAwayListener>
