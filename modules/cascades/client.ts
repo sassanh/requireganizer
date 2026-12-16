@@ -21,6 +21,7 @@ export class CascadesClient {
   /** Observable, so that the rules the client's project stores read from it follow it. */
   private readonly box = observable.box<CascadesView>(EMPTY_CASCADES_VIEW, { deep: false });
   private confirmed: ConfirmedSend = (_action, send) => send();
+  private parkOffer: ((threads: readonly ReachedThread[]) => void) | null = null;
 
   constructor(
     private readonly request: CascadesRequest,
@@ -41,6 +42,16 @@ export class CascadesClient {
   /** Let actions that concern threads agents have be confirmed by the spec owner first. */
   setGate(confirmed: ConfirmedSend): void {
     this.confirmed = confirmed;
+  }
+
+  /** Let the page offer to park, in one step, the threads whose Holds a change of the spec owner's reached; null for none. */
+  setParkOffer(offer: ((threads: readonly ReachedThread[]) => void) | null): void {
+    this.parkOffer = offer;
+  }
+
+  /** A change of the spec owner's was refused for what these threads' cascades hold: offer to park them, where the page can. */
+  offerToPark(threads: readonly ReachedThread[]): void {
+    this.parkOffer?.(threads);
   }
 
   parkThreads = (places: ThreadPlace[]): Promise<void> => this.confirmed("park", (confirmed) => this.request("parkThreads", places, confirmed));

@@ -1,8 +1,10 @@
+import { destroy } from "mobx-state-tree";
+
 import type { AgentId, AgentsHost, AgentView, CallingAgent } from "agents";
-import type { CascadesHost, ParkRequest, ThreadPlace } from "cascades";
-import { threadKey } from "cascades";
+import type { CascadesHost, NamedThread, ParkRequest, ThreadPlace } from "cascades";
+import { isParked, parseThreadKey, threadKey } from "cascades";
 import { UserFacingError } from "lib/errors";
-import { createProjectStore } from "modules";
+import { createProjectStore, type ProjectStore } from "modules";
 import type { ProjectSession } from "project-session";
 import type { ProjectState } from "storage";
 import type { Store } from "store";
@@ -28,6 +30,7 @@ import {
   reviewProposesAny,
   scopeName,
   stagesToUpdateAfter,
+  threadAsks,
   updateAskProblem,
 } from "./waiting";
 
@@ -55,6 +58,8 @@ export interface DelegationHostApi {
   askToUnpark(scopeId: string, threadId: string, target: AssignTarget | null, confirmed?: string[]): void;
   /** Set or clear the agent of a module. */
   setScopeAgent(scopeId: string, agentId: AgentId | null): void;
+  /** Take an agent off a thread's list of workers, by the thread's key; taking off the agent the thread is assigned to ends that assignment, refused while that is not in `confirmed`. */
+  removeWorker(key: string, agentId: AgentId, confirmed?: string[]): void;
 }
 
 /** A Review request as the spec owner sends it. */
@@ -107,9 +112,26 @@ export interface DelegationView {
   threadReviews: Record<string, ThreadReviewView>;
   /** The agents a Review request from each register, in a thread it opens, would ask to review their own work, by `scopeId/register`. */
   registerOwnWork: Record<string, AgentId[]>;
+  /** Each open thread's list of workers, by thread key. */
+  workers: Record<string, AgentId[]>;
+  /** The thread each agent works on: the open thread that is not parked whose list of workers holds it. */
+  workingOn: Record<AgentId, NamedThread>;
 }
 
-export const EMPTY_DELEGATION_VIEW: DelegationView = { waiting: [], withdrawn: [], asks: [], scopeAgents: {}, failures: {}, threadAgents: {}, startedIn: {}, defaults: {}, threadReviews: {}, registerOwnWork: {} };
+export const EMPTY_DELEGATION_VIEW: DelegationView = {
+  waiting: [],
+  withdrawn: [],
+  asks: [],
+  scopeAgents: {},
+  failures: {},
+  threadAgents: {},
+  startedIn: {},
+  defaults: {},
+  threadReviews: {},
+  registerOwnWork: {},
+  workers: {},
+  workingOn: {},
+};
 
 /** A part of what a Review request in a thread may cover, as the page shows it: how many units it holds, how many changed, and the agents that took part in one. */
 export interface ReviewPartView {
@@ -137,10 +159,6 @@ export type DelegationHostEvent = { type: "delegation"; view: DelegationView };
 /** An action by the spec owner that shows another state of the project, as the session tells what it would leave. */
 export type ReplacingAction = Parameters<ProjectSession["stateAfter"]>[0];
 
-/** The modules of a state of the project, such as one undo would bring back. */
-function openScopesOfState(state: ProjectState): OpenScope[] {
-  return openScopes(createProjectStore(state, []));
-}
 
 /** The open project as the session gives it once it is ready. */
 type ReadySnapshot = Extract<ReturnType<ProjectSession["getSnapshot"]>, { status: "ready" }>;
@@ -150,7 +168,7 @@ const NEW_AGENT = "a new internal agent";
 
 /** The instructions every agent gets of the work on the spec. */
 function workInstructions(): string {
-  return `Requireganizer holds the spec the spec owner signs for this project, register by register, each item traced to what it builds on. Read it before building: get_workflow_state, called with no scope, lists the modules and the product level, each by the id to pass as scope to each tool that takes one, and, given a scope, shows which registers there are and which stages are open; get_register_rules gives the published rules of each kind of item a register holds, and get_items reads a register's items. ${FINGERPRINT_RULE} Write, change and remove items with write_items, always for a thread assigned to you; the spec owner signs them, and no tool signs. The changes made for a thread are its cascade: while a change is not signed, the cascade holds the item it adds, changes or removes, every item resting on it, and the coverages and impacts on them; signing a change releases them. A write that would change, put out of date or build on what another thread's cascade holds is refused and changes nothing; ask the spec owner, or ask for that thread to be parked with request_parking, then write again once it is parked. You make changes for one thread at a time: while an unsigned change of yours stands in an open thread that is not parked, a write or unparking for any other thread is refused, naming that thread, so make every change of that work for it. The spec owner assigns you threads by your name; a message telling you of one names it by its thread_id and gives the id of its assignment, which you pass to report_cannot_answer, its register, what it asks (kind: message, an answer to the spec owner's message; update, the update of the register; review, a review; unpark, unparking the thread), and its scope, the id of the module or of the product level it is in, with a module's name as scope_name: pass that scope to each tool that takes one. Read the thread with get_thread. Answer a thread with a reply in it, with reply_to_thread, or with write_items and its reply; your reply to a thread assigned to you may give findings, each naming an item, a published rule of its kind that it breaks, and how. Your reply ends your assignment to the thread. When you cannot answer a thread assigned to you, pass the id of its assignment to report_cannot_answer. To point the spec owner to a set of items, coverages and impacts that need them, pass pointTo with write_items or reply_to_thread, with one text of at most 80 characters saying why. For work the spec owner asks of you outside the project, bring it into the thread you make changes for with continue_thread, or open a thread with open_thread first while you have none. ${replyRulesText()}`;
+  return `Requireganizer holds the spec the spec owner signs for this project, register by register, each item traced to what it builds on. Read it before building: get_workflow_state, called with no scope, lists the modules and the product level, each by the id to pass as scope to each tool that takes one, and, given a scope, shows which registers there are and which stages are open; get_register_rules gives the published rules of each kind of item a register holds, and get_items reads a register's items. ${FINGERPRINT_RULE} Write, change and remove items with write_items, always for a thread assigned to you; the spec owner signs them, and no tool signs. The changes made for a thread are its cascade: while a change is not signed, the cascade holds the item it adds, changes or removes, every item resting on it, and the coverages and impacts on them; signing a change releases them. A write that would change, put out of date or build on what another thread's cascade holds is refused and changes nothing; ask the spec owner, or ask for that thread to be parked with request_parking, then write again once it is parked. You work on one thread at a time: each thread keeps a list of its workers, the agent that opened it and each agent assigned to it for work, any ask but a review, until the spec owner takes the agent off it or resolves the thread; while you are on the list of an open thread that is not parked, an assignment of another thread to you for work is refused, naming that thread. Ask the spec owner to take you off a thread's workers to work elsewhere. While a thread is assigned to you for a review, your writes of items are refused: a Review answer gives no changes. The spec owner assigns you threads by your name; a message telling you of one names it by its thread_id and gives the id of its assignment, which you pass to report_cannot_answer, its register, what it asks (kind: message, an answer to the spec owner's message; update, the update of the register; review, a review; unpark, unparking the thread), and its scope, the id of the module or of the product level it is in, with a module's name as scope_name: pass that scope to each tool that takes one. Read the thread with get_thread. Answer a thread with a reply in it, with reply_to_thread, or with write_items and its reply; your reply to a thread assigned to you may give findings, each naming an item, a published rule of its kind that it breaks, and how. Your reply ends your assignment to the thread. When you cannot answer a thread assigned to you, pass the id of its assignment to report_cannot_answer. To point the spec owner to a set of items, coverages and impacts that need them, pass pointTo with write_items or reply_to_thread, with one text of at most 80 characters saying why. For work the spec owner asks of you outside the project, bring it into the thread you work on with continue_thread, or open a thread with open_thread first while you work on none. ${replyRulesText()}`;
 }
 
 /**
@@ -266,13 +284,21 @@ export class DelegationHost {
     });
     // Parking or unparking a thread an agent has is confirmed, and stops the agent.
     cascades.guardThreads((places, confirmed) => this.stop(desk.check({ kind: "park or unpark", threads: places }, confirmed, this.labelOf)));
+    // Unparking a thread makes its list of workers count again, refused while that would put an agent on two such lists.
+    cascades.guardUnparking((place) => {
+      const problems = desk.workersOf(place).flatMap((agentId) => {
+        const elsewhere = desk.worksElsewhere(agentId, place);
+        return elsewhere == null ? [] : [`“${this.labelOf(agentId)}”, one of its workers, works on “${cascades.desk.threadLabel(elsewhere)}” (thread ${elsewhere.threadId}).`];
+      });
+      if (problems.length > 0) throw new UserFacingError(`The thread cannot be unparked while an agent on its workers works on another thread, as an agent works on one thread at a time: ${problems.join(" ")} The spec owner can take it off one of the two threads' workers first.`);
+    });
     // The agent that asked for threads to be parked hears how the spec owner decided.
     cascades.onParkRequestDecided((place, request) => this.tellDecided(place, request));
     this.api = {
       assignThread: (key, target, confirmed = []) => {
         const waiting = desk.waitingThread(key);
         if (waiting.holder != null) throw new UserFacingError(`“${this.labelOf(waiting.holder.agentId)}” has that thread. Stop it first.`);
-        const agentId = this.requireTarget(target, waiting.scopeId, waiting.register, { scopeId: waiting.scopeId, threadId: waiting.thread.id }, waiting.ask.kind === "unpark");
+        const agentId = this.requireTarget(target, waiting.scopeId, waiting.register, { scopeId: waiting.scopeId, threadId: waiting.thread.id }, waiting.ask.kind === "unpark", waiting.ask.kind !== "review");
         if (agentId != null) this.stop(desk.check({ kind: "assign", key, agentId }, confirmed, this.labelOf));
         this.assign(key, target);
       },
@@ -296,6 +322,12 @@ export class DelegationHost {
         }
         desk.setScopeAgent(scopeId, agentId);
       },
+      removeWorker: (key, agentId, confirmed = []) => {
+        const place = parseThreadKey(key);
+        if (!desk.workersOf(place).includes(agentId)) throw new UserFacingError("That agent is not one of the thread's workers.");
+        this.clearAction({ kind: "remove worker", place, agentId }, confirmed);
+        desk.removeWorker(place, agentId);
+      },
     };
   }
 
@@ -306,29 +338,42 @@ export class DelegationHost {
    * What decides whether an agent can take a thread of a register, the
    * thread or one it opens, apart from the agent: a parked thread is taken
    * only to be unparked, while it asks for that or `unparking` is about to
-   * ask it.
+   * ask it; taken for work, `forWork`, by an agent working on no other
+   * thread.
    */
-  private takeContext(scopeId: string, register: string, thread: ThreadPlace | null, unparking = false): TakeContext {
+  private takeContext(scopeId: string, register: string, thread: ThreadPlace | null, unparking = false, forWork = true): TakeContext {
     const { store } = this.desk.scope(scopeId);
     const parked = thread != null && !unparking && this.cascades.isParked(thread);
     return {
       thread,
       closed: parked ? "The thread is parked: it takes nothing but a request to unpark it." : store.threadClosed(thread?.threadId ?? null, register, "assignment"),
       startedIn: this.desk.kept.startedIn,
+      forWork,
+      workingOn: this.workingOn(),
     };
   }
 
-  /** The agent a target names, refused when it cannot take a thread of the register, `unparking` it for a parked thread; null for a new internal agent, once its template is known. */
-  private requireTarget(target: AssignTarget, scopeId: string, register: string, thread: ThreadPlace | null, unparking = false): AgentId | null {
+  /** The thread each agent works on, named. */
+  private workingOn(): Record<AgentId, NamedThread> {
+    const working: Record<AgentId, NamedThread> = {};
+    for (const agentId of new Set(Object.values(this.desk.kept.workers).flat())) {
+      const place = this.desk.workingOn(agentId);
+      if (place != null) working[agentId] = { ...place, label: this.cascades.desk.threadLabel(place) };
+    }
+    return working;
+  }
+
+  /** The agent a target names, refused when it cannot take a thread of the register, `unparking` it for a parked thread, for work unless `forWork` is false; null for a new internal agent, once its template is known. */
+  private requireTarget(target: AssignTarget, scopeId: string, register: string, thread: ThreadPlace | null, unparking = false, forWork = true): AgentId | null {
     if ("template" in target) {
       if (!this.agents.registry.templates.read().some(({ id }) => id === target.template)) throw new UserFacingError("That template was removed.");
-      const { closed } = this.takeContext(scopeId, register, thread, unparking);
+      const { closed } = this.takeContext(scopeId, register, thread, unparking, forWork);
       if (closed != null) throw new UserFacingError(closed);
       return null;
     }
     const agent = this.agents.registry.agent(target.agent);
     if (agent == null) throw new UserFacingError("That agent is no longer there.");
-    const why = whyCannotTake(agent, this.takeContext(scopeId, register, thread, unparking));
+    const why = whyCannotTake(agent, this.takeContext(scopeId, register, thread, unparking, forWork));
     if (why != null) throw new UserFacingError(`“${this.labelOf(agent.id)}” cannot take this thread. ${why}`);
     return agent.id;
   }
@@ -546,7 +591,7 @@ export class DelegationHost {
     } else if (of === "what changed") {
       throw new UserFacingError("A thread of its own has no Review answer yet, so ask for a review of everything.");
     }
-    if (target != null) this.requireTarget(target, scopeId, register, place);
+    if (target != null) this.requireTarget(target, scopeId, register, place, false, false);
     this.clearAction({ kind: "send message", scopeId, threadId, to: targetAgent(target) }, confirmed);
     const ask: Ask = { kind: "review", covers, units };
     const proposes = covers == null ? reviewProposes(store, register) : reviewProposesAny(this.desk.scope(covers.scopeId).store, covers.registers);
@@ -599,9 +644,12 @@ export class DelegationHost {
     const place = messagePlace(store, name, args);
     if (place != null && target != null) {
       const holder = place.threadId == null ? null : this.desk.waitingIn(scopeId, place.threadId)?.holder;
-      // The agent that has the thread keeps it; any other target must be able to take it.
+      // The agent that has the thread keeps it; any other target must be able to take it, for work unless the thread still asks for a review.
       if (!("agent" in target) || holder?.agentId !== target.agent) {
-        this.requireTarget(target, scopeId, place.register, place.threadId == null ? null : { scopeId, threadId: place.threadId });
+        const thread = place.threadId == null ? null : { scopeId, threadId: place.threadId };
+        const asked = thread == null ? null : store.threads.find(({ id }) => id === thread.threadId);
+        const forWork = asked == null || threadAsks(asked, this.desk.reviewAnswersOf(thread!)).kind !== "review";
+        this.requireTarget(target, scopeId, place.register, thread, false, forWork);
       }
     }
     this.clearAction(action, confirmed);
@@ -625,7 +673,37 @@ export class DelegationHost {
    */
   async clearReplacing(action: ReplacingAction, confirmed: readonly string[] = []): Promise<void> {
     const after = await this.session.stateAfter(action);
-    if (after != null) this.clearAction({ kind: "move in history", after: openScopesOfState(after) }, confirmed);
+    if (after == null) return;
+    const project = createProjectStore(after, [], { threadRules: this.cascades.desk.cascadesOf });
+    try {
+      // Undo, redo, going to a step and a restore point keep the Holds apart and each agent on one counting list of workers, as every other action does.
+      if (action.kind === "undo" || action.kind === "redo" || action.kind === "go to" || action.kind === "restore") {
+        this.cascades.checkMovedProject(project);
+        this.checkWorkersIn(project);
+      }
+      this.clearAction({ kind: "move in history", after: openScopes(project) }, confirmed);
+    } finally {
+      // Its views follow the cascades record until it is ended.
+      destroy(project);
+    }
+  }
+
+  /** Refuse a state of the project that would leave an agent on the lists of workers of two open threads that are not parked. */
+  private checkWorkersIn(project: ProjectStore): void {
+    const counting = (key: string): boolean => {
+      const place = parseThreadKey(key);
+      const thread = project.scopeWithId(place.scopeId)?.threads.find(({ id }) => id === place.threadId);
+      return thread != null && thread.resolution == null && !isParked(thread);
+    };
+    const byAgent = new Map<AgentId, ThreadPlace[]>();
+    for (const [key, agents] of Object.entries(this.desk.kept.workers)) {
+      if (!counting(key)) continue;
+      for (const agentId of agents) byAgent.set(agentId, [...(byAgent.get(agentId) ?? []), parseThreadKey(key)]);
+    }
+    const problems = [...byAgent].flatMap(([agentId, places]) =>
+      places.length < 2 ? [] : [`“${this.labelOf(agentId)}” would work on ${places.map((place) => `“${this.cascades.desk.threadLabel(place)}” (thread ${place.threadId})`).join(" and ")}.`],
+    );
+    if (problems.length > 0) throw new UserFacingError(`This is refused and changes nothing: it would bring back threads that are not parked whose workers include the same agent, and an agent works on one thread at a time. ${problems.join(" ")} The spec owner can take it off one of those threads' workers first.`);
   }
 
   /** The session changed: a project that opens brings what Delegation kept beside it. */
@@ -688,6 +766,8 @@ export class DelegationHost {
       defaults,
       threadReviews,
       registerOwnWork,
+      workers: Object.fromEntries(Object.entries(record.workers).filter(([key]) => this.desk.threadAt(parseThreadKey(key))?.resolution == null)),
+      workingOn: this.workingOn(),
     };
   }
 

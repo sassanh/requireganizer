@@ -1,5 +1,5 @@
 import type { AgentId } from "agents/record";
-import { type CascadesHost, notedUnitId, type ThreadPlace, threadKey } from "cascades";
+import { type CascadesHost, notedUnitId, parseThreadKey, type ThreadPlace, threadKey } from "cascades";
 import { UserFacingError } from "lib/errors";
 import { PRODUCT_LEVEL_ID, type ProjectStore, scopeDisplayName } from "modules";
 import { newId } from "utilities";
@@ -63,6 +63,8 @@ export type SpecOwnerAction =
   /** Parking or unparking the cascades of threads, which takes them from the agents that have them. */
   | { kind: "park or unpark"; threads: readonly ThreadPlace[] }
   | { kind: "assign"; key: string; agentId: AgentId }
+  /** Taking an agent off a thread's list of workers, which ends its assignment to the thread, if any. */
+  | { kind: "remove worker"; place: ThreadPlace; agentId: AgentId }
   /** Undo, redo, going to a step or another state shown in place of the project: its modules as the move would leave them. */
   | { kind: "move in history"; after: readonly OpenScope[] }
   /** Archiving an agent, with what the Agents module asks the spec owner to confirm of it. */
@@ -308,10 +310,17 @@ export class Desk {
     this.save({ ...this.record, waits: this.record.waits.map((wait) => (wait.ended == null && wait.scopeId === scopeId && wait.threadId === threadId ? { ...wait, ended: { how, at } } : wait)) });
   }
 
-  /** Hand a waiting thread no agent has to an agent; what it failed with before is no longer shown. */
+  /**
+   * Hand a waiting thread no agent has to an agent; what it failed with
+   * before is no longer shown. Assigned for work, any ask but a Review
+   * request, the agent joins the thread's workers: refused while it works
+   * on another thread.
+   */
   assign(key: string, agentId: AgentId): Assignment {
     const waiting = this.waitingThread(key);
     if (waiting.holder != null) throw new UserFacingError("An agent has that thread. Stop it first.");
+    const place = { scopeId: waiting.scopeId, threadId: waiting.thread.id };
+    if (waiting.ask.kind !== "review") this.joinWorkers(place, agentId);
     const assignment: Assignment = { id: newId(), scopeId: waiting.scopeId, threadId: waiting.thread.id, agentId, since: now(), until: null, end: null };
     const { [threadKey({ scopeId: waiting.scopeId, threadId: waiting.thread.id })]: _shown, ...failures } = this.record.failures;
     this.save({ ...this.record, assignments: [...this.record.assignments, assignment], failures });
@@ -335,9 +344,61 @@ export class Desk {
     this.endWait(scopeId, threadId, "answered");
   }
 
-  /** The spec owner resolved a thread: it no longer waits. */
+  /** The spec owner resolved a thread: it no longer waits, and its list of workers is emptied. */
   resolved(scopeId: string, threadId: string): void {
     this.endWait(scopeId, threadId, "resolved");
+    const { [threadKey({ scopeId, threadId })]: _emptied, ...workers } = this.record.workers;
+    if (_emptied != null) this.save({ ...this.record, workers });
+  }
+
+  // The workers of threads.
+
+  /** The agents on a thread's list of workers, in the order they joined it. */
+  workersOf(place: ThreadPlace): AgentId[] {
+    return this.record.workers[threadKey(place)] ?? [];
+  }
+
+  /** Whether a thread's list of workers counts now: the thread is open and not parked. */
+  private listCounts(place: ThreadPlace): boolean {
+    const thread = this.threadAt(place);
+    return thread != null && thread.resolution == null && !this.cascades.isParked(place);
+  }
+
+  /** The thread an agent works on: the open thread that is not parked whose list of workers holds it; null for none. */
+  workingOn(agentId: AgentId): ThreadPlace | null {
+    for (const [key, agents] of Object.entries(this.record.workers)) {
+      if (!agents.includes(agentId)) continue;
+      const place = parseThreadKey(key);
+      if (this.listCounts(place)) return place;
+    }
+    return null;
+  }
+
+  /** The thread other than `place` an agent works on, which keeps it off any other thread's list of workers; null for none. */
+  worksElsewhere(agentId: AgentId, place: ThreadPlace | null): ThreadPlace | null {
+    const working = this.workingOn(agentId);
+    return working == null || (place != null && threadKey(working) === threadKey(place)) ? null : working;
+  }
+
+  /** Put an agent on a thread's list of workers, if it is not on it: refused while it works on another thread, naming that thread. */
+  joinWorkers(place: ThreadPlace, agentId: AgentId): void {
+    const elsewhere = this.worksElsewhere(agentId, place);
+    if (elsewhere != null) {
+      throw new UserFacingError(`That agent works on “${this.cascades.desk.threadLabel(elsewhere)}” (thread ${elsewhere.threadId}), and an agent works on one thread at a time. The spec owner can take it off that thread's workers first.`);
+    }
+    const workers = this.workersOf(place);
+    if (workers.includes(agentId)) return;
+    this.save({ ...this.record, workers: { ...this.record.workers, [threadKey(place)]: [...workers, agentId] } });
+  }
+
+  /** Take an agent off a thread's list of workers; its changes stay in the thread. */
+  removeWorker(place: ThreadPlace, agentId: AgentId): void {
+    const key = threadKey(place);
+    const workers = this.workersOf(place);
+    if (!workers.includes(agentId)) throw new UserFacingError("That agent is not one of the thread's workers.");
+    const { [key]: _all, ...others } = this.record.workers;
+    const left = workers.filter((worker) => worker !== agentId);
+    this.save({ ...this.record, workers: left.length === 0 ? others : { ...others, [key]: left } });
   }
 
   /** Withdraw a thread no agent has from waiting; it shows that it was withdrawn and when. */
@@ -470,6 +531,8 @@ export class Desk {
         };
       case "archive":
         return { threads: held.filter((waiting) => waiting.holder.agentId === action.agentId), notes: [...action.asks] };
+      case "remove worker":
+        return { threads: held.filter((waiting) => waiting.scopeId === action.place.scopeId && waiting.thread.id === action.place.threadId && waiting.holder.agentId === action.agentId), notes: [] };
     }
   }
 

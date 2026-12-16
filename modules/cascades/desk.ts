@@ -7,7 +7,7 @@ import { newId } from "utilities";
 import { type ItemVersion, parseUnitId, revisionOf, type Thread, versionIn } from "workflow";
 
 import { type ChangedItem, changedItems, changedSince, isParked, openNotes, type ParkedChange, parkedChangesOf, type Proposed, proposedUnits, sameVersion, standingReviewAnswers } from "./cascade";
-import { ProjectCascades } from "./holds";
+import { type OpenCascade, type Overlap, ProjectCascades } from "./holds";
 import { notedUnitId, type NotedUnit, type ProposedUnit } from "./notes";
 import {
   type CascadeNote,
@@ -30,6 +30,10 @@ import {
 export interface ProjectItems {
   items: Map<string, { kind: string; version: ItemVersion }>;
   holders: Map<string, ThreadPlace>;
+  /** The open cascades whose Holds, each worked out on its own, overlap, as only a change made outside Requireganizer leaves them. */
+  overlaps: ReadonlyMap<string, Overlap>;
+  /** The open cascades, with what each had changed. */
+  open: readonly OpenCascade[];
 }
 
 /** Every item a project stores, by id, with its kind and version now. */
@@ -37,21 +41,6 @@ function itemsOf(project: ProjectStore): Map<string, { kind: string; version: It
   const items = new Map<string, { kind: string; version: ItemVersion }>();
   for (const store of project.allScopes) for (const [id, { item }] of store.storedIndex) items.set(id, { kind: item.kind, version: store.versionOf(id)! });
   return items;
-}
-
-/** A write as other cascades may refuse it: the items it changes or removes, the items it would put out of date, and the items the items it adds rest on, each of any module or the product level. */
-export interface ReachingWrite {
-  changes: readonly string[];
-  outdates: readonly string[];
-  addsOn: readonly string[];
-}
-
-/** Another cascade a write reaches into, and how: each item of its Hold the write would change, put out of date or build on. */
-export interface ReachedHold {
-  place: ThreadPlace;
-  changes: string[];
-  outdates: string[];
-  addsOn: string[];
 }
 
 /** What an agent's reply gives a cascade besides its text: its findings, choices and pointer, the ids of the open notes it withdraws, and, for a Review answer, every unit it checked and those that were proposable for it. */
@@ -276,32 +265,6 @@ export class CascadesDesk {
     });
   }
 
-  /** The items that link to any of these items, of every module and the product level, which a change of them puts out of date. */
-  linkingTo(itemIds: readonly string[]): string[] {
-    const project = this.project();
-    if (project == null) return [];
-    return [...new Set(itemIds.flatMap((itemId) => project.allScopes.flatMap((store) => store.linkingItems().get(itemId) ?? [])))];
-  }
-
-  /** Every other open cascade's Hold a write for a thread, `place`, or for none, would reach into, with how. */
-  reachedHolds(place: ThreadPlace | null, write: ReachingWrite): ReachedHold[] {
-    const reached = new Map<string, ReachedHold>();
-    const live = this.live();
-    const note = (itemIds: readonly string[], how: "changes" | "outdates" | "addsOn") => {
-      for (const itemId of new Set(itemIds)) {
-        const hold = live.holdOfUnit(itemId);
-        if (hold == null || (place != null && hold.cascade.key === threadKey(place))) continue;
-        const entry = reached.get(hold.cascade.key) ?? { place: hold.cascade.place, changes: [], outdates: [], addsOn: [] };
-        entry[how].push(itemId);
-        reached.set(hold.cascade.key, entry);
-      }
-    };
-    note(write.changes, "changes");
-    note(write.outdates, "outdates");
-    note(write.addsOn, "addsOn");
-    return [...reached.values()];
-  }
-
   /** Why an open thread cannot be resolved now: its cascade, not parked, holds units not signed yet; null when it can be. */
   resolveProblem(place: ThreadPlace): string | null {
     const live = this.live();
@@ -324,31 +287,39 @@ export class CascadesDesk {
     const live = this.live();
     const holders = new Map<string, ThreadPlace>();
     for (const hold of live.holds()) for (const itemId of hold.items) holders.set(itemId, hold.cascade.place);
-    return { items: itemsOf(live.project), holders };
+    return { items: itemsOf(live.project), holders, overlaps: live.overlapsNow(), open: live.allOpen() };
   }
 
   /**
-   * The spec owner's action changed items: each change to an item a
-   * cascade held before it, or holds once it is made, such as an item added
-   * on a held item, joins that cascade.
+   * The cascades the changes of the spec owner's action, made since
+   * `before`, join: each change to an item a cascade held before it, or
+   * holds once it is made, such as an item added on a held item, joins that
+   * cascade. Says too whether it changed any item.
    */
-  joinSpecOwnerChanges(before: ProjectItems): void {
+  specOwnerJoins(before: ProjectItems): { byThread: Map<string, { place: ThreadPlace; changes: MadeChange[] }>; changedAny: boolean } {
     const live = this.live();
     const now = itemsOf(live.project);
-    const joined = new Map<string, { place: ThreadPlace; changes: MadeChange[] }>();
+    const byThread = new Map<string, { place: ThreadPlace; changes: MadeChange[] }>();
+    let changedAny = false;
     for (const itemId of new Set([...before.items.keys(), ...now.keys()])) {
       const was = before.items.get(itemId) ?? null;
       const is = now.get(itemId) ?? null;
       if (sameVersion(was?.version ?? null, is?.version ?? null)) continue;
+      changedAny = true;
       const place = before.holders.get(itemId) ?? live.holdOfUnit(itemId)?.cascade.place ?? null;
       if (place == null) continue;
       // An item gone with its change, such as one never signed that was removed, is removed as of the version it had.
       const after = is?.version ?? versionIn(was!.version.scope, { ...was!.version, removed: true });
-      const entry = joined.get(threadKey(place)) ?? { place, changes: [] };
+      const entry = byThread.get(threadKey(place)) ?? { place, changes: [] };
       entry.changes.push({ itemId, kind: (is ?? was)!.kind, before: was?.version ?? null, after });
-      joined.set(threadKey(place), entry);
+      byThread.set(threadKey(place), entry);
     }
-    for (const { place, changes } of joined.values()) this.noteWork(place, { kind: "spec owner" }, null, changes);
+    return { byThread, changedAny };
+  }
+
+  /** The spec owner's action changed items: each change joins the cascade `specOwnerJoins` gives it. */
+  joinSpecOwnerChanges(before: ProjectItems): void {
+    for (const { place, changes } of this.specOwnerJoins(before).byThread.values()) this.noteWork(place, { kind: "spec owner" }, null, changes);
   }
 
   /** Each thread with a cascade the record keeps, as kept. */

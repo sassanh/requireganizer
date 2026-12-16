@@ -67,9 +67,15 @@ export interface DelegationRecord {
   writers: Written[];
   /** The thread each internal agent was started in, for those started for a thread. */
   startedIn: Record<AgentId, ThreadPlace>;
+  /**
+   * Each thread's workers, by thread key: the agent that started it and
+   * every agent assigned to it for work, apart from a Review request, until
+   * the spec owner removes it or the thread is resolved.
+   */
+  workers: Record<string, AgentId[]>;
 }
 
-export const EMPTY_RECORD: DelegationRecord = { waits: [], assignments: [], failures: {}, scopeAgents: {}, writers: [], startedIn: {} };
+export const EMPTY_RECORD: DelegationRecord = { waits: [], assignments: [], failures: {}, scopeAgents: {}, writers: [], startedIn: {}, workers: {} };
 
 const text = (value: unknown): value is string => typeof value === "string";
 const textOrNull = (value: unknown): value is string | null => value === null || typeof value === "string";
@@ -108,14 +114,15 @@ export function parseDelegationRecord(value: unknown): DelegationRecord {
     scopeAgents: entries(value.scopeAgents, (entry) => (text(entry) ? entry : null)),
     writers: list(value.writers, (entry) => (isRecord(entry) && text(entry.itemId) && text(entry.revision) && text(entry.agentId) ? { itemId: entry.itemId, revision: entry.revision, agentId: entry.agentId } : null)),
     startedIn: entries(value.startedIn, (entry) => (isRecord(entry) && text(entry.scopeId) && text(entry.threadId) ? { scopeId: entry.scopeId, threadId: entry.threadId } : null)),
+    workers: entries(value.workers, (entry) => (Array.isArray(entry) && entry.every(text) && entry.length > 0 ? [...new Set(entry)] : null)),
   };
 }
 
 /**
  * What an export holds of Delegation's record: what it keeps of the threads
  * the export holds, their waits, assignments and failures and the agents
- * started in them, with each module's agent and which agent wrote which
- * version; null when that is nothing.
+ * started in them and their workers, with each module's agent and which
+ * agent wrote which version; null when that is nothing.
  */
 export function exportedDelegation(value: unknown, threads: readonly ThreadPlace[]): DelegationRecord | null {
   const record = parseDelegationRecord(value);
@@ -127,6 +134,7 @@ export function exportedDelegation(value: unknown, threads: readonly ThreadPlace
     scopeAgents: record.scopeAgents,
     writers: record.writers,
     startedIn: Object.fromEntries(Object.entries(record.startedIn).filter(([, place]) => held.has(threadKey(place)))),
+    workers: Object.fromEntries(Object.entries(record.workers).filter(([key]) => held.has(key))),
   };
   const empty =
     exported.waits.length === 0 &&
@@ -134,6 +142,7 @@ export function exportedDelegation(value: unknown, threads: readonly ThreadPlace
     Object.keys(exported.failures).length === 0 &&
     Object.keys(exported.scopeAgents).length === 0 &&
     exported.writers.length === 0 &&
-    Object.keys(exported.startedIn).length === 0;
+    Object.keys(exported.startedIn).length === 0 &&
+    Object.keys(exported.workers).length === 0;
   return empty ? null : exported;
 }

@@ -33,17 +33,21 @@ tool signs.
   a review, or unparking the thread, as its `asks` says. Read each thread
   with `get_thread`.
 - Every write is for a thread assigned to you: pass its id as `thread` to
-  `write_items` and `reorder_items`. You make changes for one thread at a
-  time: while an unsigned change of yours stands in an open thread that is
-  not parked, a write or unparking for any other thread is refused, naming
-  that thread.
+  `write_items` and `reorder_items`. You write only for a thread assigned
+  to you for work, never for a review: a Review answer gives no changes.
+  You work on one thread at a time: each thread keeps a list of its
+  workers, the agent that opened it and each agent assigned to it for work,
+  until the person takes the agent off it or resolves the thread. While you
+  are on the list of an open thread that is not parked, an assignment of
+  another thread to you for work is refused, naming that thread; ask the
+  person to take you off its workers to work elsewhere.
 - For work the person asks of you in your conversation with them, bring it
-  into the thread you make changes for with `continue_thread`, saying in
-  your words what they asked; it is assigned to you again. While you have
-  no such thread, open one on the register you will change with
-  `open_thread` instead. When what they asked has nothing to do with that
-  thread's work, tell them: they resolve that thread or park it, or let the
-  work join it. Answer the thread once the work is done.
+  into the thread you are a worker of with `continue_thread`, saying in
+  your words what they asked, while it is open, not parked and assigned to
+  no agent; it is assigned to you again. While you work on no thread, open
+  one on the register you will change with `open_thread` instead. When
+  what they asked has nothing to do with that thread's work, tell them:
+  they resolve that thread or park it, or let the work join it. Answer the thread once the work is done.
 - The changes made for a thread are its cascade. While a change is not
   signed, the cascade holds the item it adds, changes or removes, every item
   resting on it, and the coverages and impacts on them; signing the change

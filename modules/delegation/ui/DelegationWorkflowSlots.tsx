@@ -1,6 +1,6 @@
 "use client";
 
-import { Box, Button, Stack, Typography } from "@mui/material";
+import { Box, Button, Chip, Stack, Typography } from "@mui/material";
 import { observer } from "mobx-react-lite";
 import { type ReactNode, useMemo, useState } from "react";
 
@@ -94,14 +94,16 @@ const ThreadReviewBeside = observer(function ThreadReviewBeside({ threadId }: { 
 /**
  * Under an open thread's state: while it waits for an agent, since when,
  * which agent has it and since when, or that no agent has it, with the ways
- * to act on it; its Review request; a way to see the context of each
- * internal agent that had it; and a way to name the internal agent started
- * in it while it has no name.
+ * to act on it; its list of workers, each of whom the spec owner can take
+ * off it; its Review request; a way to see the context of each internal
+ * agent that had it; and a way to name the internal agent started in it
+ * while it has no name.
  */
 const ThreadWaiting = observer(function ThreadWaiting({ threadId }: { threadId: string }) {
   const delegation = useDelegation();
-  const { view, scopeStore } = delegation;
+  const { view, scopeStore, client } = delegation;
   const agents = useAgents().view.agents;
+  const allowed = useThreadAllowed();
   const [context, setContext] = useState<string | null>(null);
   const threadScope = scopeOfThread(delegation, threadId);
   const thread = scopeStore(threadScope)?.threads.find(({ id }) => id === threadId);
@@ -109,6 +111,7 @@ const ThreadWaiting = observer(function ThreadWaiting({ threadId }: { threadId: 
   const waiting = view.waiting.find(({ scopeId, thread: waited }) => scopeId === threadScope && waited.id === threadId);
   const key = threadKey({ scopeId: threadScope, threadId });
   const internal = [...new Set(view.threadAgents[key] ?? [])].flatMap((agentId) => agents.filter((agent) => agent.id === agentId && agent.kind === "internal"));
+  const workers = view.workers[key] ?? [];
   const unnamed = agents.find((agent) => agent.kind === "internal" && agent.name == null && !agent.archived && view.startedIn[agent.id]?.scopeId === threadScope && view.startedIn[agent.id]?.threadId === threadId);
   return (
     <Stack spacing={0.5} sx={{ flexGrow: 1, minWidth: 0 }}>
@@ -119,6 +122,21 @@ const ThreadWaiting = observer(function ThreadWaiting({ threadId }: { threadId: 
             <Button key={agent.id} size="small" onClick={() => setContext(agent.id)}>
               Context of “{labelOfId(agents, agent.id)}”
             </Button>
+          ))}
+        </Stack>
+      )}
+      {workers.length > 0 && (
+        <Stack direction="row" sx={{ alignItems: "center", gap: 0.5, flexWrap: "wrap" }}>
+          <Typography variant="caption" color="text.secondary">
+            Workers
+          </Typography>
+          {workers.map((agentId) => (
+            <Chip
+              key={agentId}
+              size="small"
+              label={labelOfId(agents, agentId)}
+              onDelete={allowed(threadId) ? () => attempt(() => client.removeWorker(key, agentId), "The agent could not be taken off the thread's workers.") : undefined}
+            />
           ))}
         </Stack>
       )}

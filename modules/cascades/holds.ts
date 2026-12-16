@@ -1,7 +1,6 @@
-import type { AgentId } from "agents/record";
 import type { ProjectStore } from "modules";
 import type { Store } from "store";
-import { type ItemVersion, type Scope, type Thread, type ThreadWorkRules, viewsOf } from "workflow";
+import { type ItemVersion, LinkReason, type Scope, SignableCategory, type Thread, type ThreadWorkRules, viewsOf } from "workflow";
 
 import { type ChangedItem, changedItems, isParked, type ParkedChange, parkedChangesOf, sameVersion } from "./cascade";
 import { cascadeIn, type CascadesRecord, type ThreadPlace, threadKey } from "./record";
@@ -17,8 +16,6 @@ export interface OpenCascade {
   changed: ChangedItem[];
   /** Those of `changed` whose change is not signed: what its Hold starts from, a signed change being the spec's. */
   unsigned: ChangedItem[];
-  /** When its first write was made; null for a cascade with none. */
-  firstAt: string | null;
 }
 
 /** What one cascade holds: its thread, the items under its Hold, and every unit under it, each with the module or the product level holding it. */
@@ -26,6 +23,12 @@ export interface Hold {
   cascade: OpenCascade;
   items: Set<string>;
   units: Map<string, Store>;
+}
+
+/** Two open cascades whose Holds would share units, each named by its thread's key, in order, with the units both would hold. */
+export interface Overlap {
+  keys: readonly [string, string];
+  units: string[];
 }
 
 /** How many unit labels a refusal names before it counts the rest. */
@@ -85,6 +88,7 @@ export class ProjectCascades implements ThreadWorkRules {
   private readonly openCascades: () => Map<string, OpenCascade>;
   private readonly heldUnits: () => { byUnit: Map<string, Hold>; byThread: Map<string, Hold> };
   private readonly keptByOpen: () => ReadonlySet<string>;
+  private readonly overlapsAsIs: () => Map<string, Overlap>;
 
   constructor(
     readonly project: ProjectStore,
@@ -120,13 +124,13 @@ export class ProjectCascades implements ThreadWorkRules {
               parked: parkedChangesOf(thread),
               changed,
               unsigned: changed.filter(({ itemId }) => !this.versionSigned(itemId)),
-              firstAt: cascade.writes[0]?.at ?? null,
             });
           }
         }
         return cascades;
     });
     this.heldUnits = views.cachedView(() => this.workOutHolds());
+    this.overlapsAsIs = views.cachedView(() => this.overlaps());
     this.keptByOpen = views.cachedView(() => new Set(this.allOpen().flatMap(({ changed }) => changed.map(({ itemId }) => itemId))));
   }
 
@@ -167,7 +171,7 @@ export class ProjectCascades implements ThreadWorkRules {
     return open == null ? null : (this.heldUnits().byThread.get(open.key) ?? null);
   }
 
-  /** Every open cascade's Hold, the oldest cascade first. */
+  /** Every open cascade's Hold. */
   holds(): Hold[] {
     return [...this.heldUnits().byThread.values()];
   }
@@ -180,11 +184,13 @@ export class ProjectCascades implements ThreadWorkRules {
   /**
    * Each open cascade's Hold: the items its unsigned changes added, changed
    * or removed, every item resting on one of them, directly or through other
-   * items, every item its changes put out of date until it is signed again,
-   * and every coverage and impact whose signature would cover any of these
-   * items. Holds never overlap: a unit two cascades would hold, as
-   * only the spec owner's own edits can make one, is held by the cascade
-   * whose first write is the oldest.
+   * items, every item its changes put out of date until it is signed again
+   * with every item resting on that one, and every coverage and impact whose
+   * signature would cover any of these items. Holds never overlap, since
+   * every write and unparking that would make them overlap is refused; the
+   * cascades are gone through in a fixed order only so that a unit two would
+   * hold, as only a change made outside Requireganizer can make one, stays
+   * with one of them.
    */
   private workOutHolds(): { byUnit: Map<string, Hold>; byThread: Map<string, Hold> } {
     const byUnit = new Map<string, Hold>();
@@ -192,12 +198,13 @@ export class ProjectCascades implements ThreadWorkRules {
     const byItem = new Map<string, Hold>();
     const holding = this.allOpen()
       .filter(({ parked }) => parked == null)
-      .sort((left, right) => (left.firstAt ?? "").localeCompare(right.firstAt ?? ""));
+      .sort((left, right) => left.key.localeCompare(right.key));
     if (holding.length === 0) return { byUnit, byThread };
     const linkersOf = this.linkersOf();
     for (const cascade of holding) {
       const hold: Hold = { cascade, items: new Set(), units: new Map() };
-      const take = (itemId: string) => {
+      // An item another cascade holds is neither held again nor gone through.
+      for (const itemId of this.heldItems(cascade, linkersOf, [], (itemId) => !byItem.has(itemId))) {
         byItem.set(itemId, hold);
         hold.items.add(itemId);
         const store = this.storeOfItem(itemId);
@@ -205,13 +212,7 @@ export class ProjectCascades implements ThreadWorkRules {
           hold.units.set(itemId, store);
           byUnit.set(itemId, hold);
         }
-      };
-      // An item an older cascade holds is neither held again nor gone through.
-      for (const itemId of restingClosure(cascade.unsigned.map(({ itemId: changed }) => changed), linkersOf, (itemId) => !byItem.has(itemId))) take(itemId);
-      // What its signed changes put out of date stays held until it is signed again.
-      const unsigned = new Set(cascade.unsigned.map(({ itemId }) => itemId));
-      const signedChanges = cascade.changed.flatMap(({ itemId }) => (unsigned.has(itemId) ? [] : [itemId]));
-      for (const itemId of restingClosure(signedChanges.flatMap(linkersOf), linkersOf, (itemId) => !byItem.has(itemId) && !this.itemSigned(itemId))) take(itemId);
+      }
       if (hold.items.size > 0) byThread.set(cascade.key, hold);
     }
     if (byItem.size === 0) return { byUnit, byThread };
@@ -223,6 +224,101 @@ export class ProjectCascades implements ThreadWorkRules {
       }
     }
     return { byUnit, byThread };
+  }
+
+  /**
+   * The items a cascade's Hold takes, as the project is now, with the items
+   * of `changing` counted among its unsigned changes: those changes, every
+   * item resting on one of them, directly or through other items; the items
+   * its signed changes put out of date, through items not signed since, and
+   * every item resting on one of those until it is signed again. An item
+   * `admits` refuses is neither taken nor gone through.
+   */
+  private heldItems(cascade: OpenCascade, linkersOf: (itemId: string) => readonly string[], changing: readonly string[], admits: (itemId: string) => boolean = () => true): string[] {
+    const unsigned = new Set([...cascade.unsigned.map(({ itemId }) => itemId), ...changing]);
+    const taken = new Set(restingClosure(unsigned, linkersOf, admits));
+    // What its signed changes put out of date stays held, with what rests on it, until it is signed again: an item resting on one is released once that one is signed.
+    const signedChanges = cascade.changed.flatMap(({ itemId }) => (unsigned.has(itemId) ? [] : [itemId]));
+    const outOfDate = signedChanges.flatMap((changed) => linkersOf(changed).filter((itemId) => !taken.has(itemId) && admits(itemId) && this.putOutOfDateBy(itemId, changed)));
+    for (const itemId of restingClosure(outOfDate, linkersOf, (itemId) => !taken.has(itemId) && admits(itemId))) taken.add(itemId);
+    return [...taken];
+  }
+
+  /** Whether an item is out of date through a change of `changed`: unchanged since it was signed, its signature resting on another version of `changed` than the one there is. */
+  private putOutOfDateBy(itemId: string, changed: string): boolean {
+    const state = this.storeOfItem(itemId)?.itemState(itemId);
+    return state?.signsAs === SignableCategory.OutOfDate && state.outOfDateCauses.some(({ id, reasons }) => id === changed && (reasons.includes(LinkReason.Changed) || reasons.includes(LinkReason.Removed)));
+  }
+
+  /** The overlaps of the open cascades' Holds as the project is now, which only a change made outside Requireganizer leaves. */
+  overlapsNow(): ReadonlyMap<string, Overlap> {
+    return this.overlapsAsIs();
+  }
+
+  /**
+   * Every pair of open cascades whose Holds, each worked out on its own,
+   * would share a unit as the project is now: with the items of `changing`
+   * counted among the unsigned changes of the cascade of each thread it
+   * names, and the cascades of `holding` holding though parked, as when
+   * they are about to be unparked; each cascade still with the changes
+   * `asBefore` gives it, when given, as the open cascades were before a
+   * change being tried, which may set an item another cascade changed to
+   * another version. Each pair is named by its threads' keys, in order, with
+   * the units both would hold.
+   */
+  overlaps(changing: ReadonlyMap<string, readonly string[]> = new Map(), holding: ReadonlySet<string> = new Set(), asBefore: readonly OpenCascade[] | null = null): Map<string, Overlap> {
+    const cascades = (asBefore == null ? this.allOpen() : this.keepingChanges(asBefore)).filter(({ parked, key }) => parked == null || holding.has(key));
+    const found = new Map<string, Overlap>();
+    if (cascades.length < 2) return found;
+    const linkersOf = this.linkersOf();
+    const holdersOf = new Map<string, Set<string>>();
+    for (const cascade of cascades) {
+      for (const itemId of this.heldItems(cascade, linkersOf, changing.get(cascade.key) ?? [])) holdersOf.set(itemId, new Set([...(holdersOf.get(itemId) ?? []), cascade.key]));
+    }
+    const note = (unitId: string, keys: ReadonlySet<string>) => {
+      const sorted = [...keys].sort();
+      for (const [index, left] of sorted.entries()) {
+        for (const right of sorted.slice(index + 1)) {
+          const pair = `${left}\n${right}`;
+          const overlap = found.get(pair) ?? { keys: [left, right] as const, units: [] };
+          overlap.units.push(unitId);
+          found.set(pair, overlap);
+        }
+      }
+    };
+    for (const [itemId, keys] of holdersOf) if (keys.size > 1) note(itemId, keys);
+    for (const store of this.project.allScopes) {
+      for (const register of store.workflow.registerIds) {
+        if (!store.workflow.isStage(register)) continue;
+        for (const { unitId, itemId, referencing } of store.coverageStates(register)) {
+          const keys = new Set([itemId, ...referencing].flatMap((covered) => [...(holdersOf.get(covered) ?? [])]));
+          if (keys.size > 1) note(unitId, keys);
+        }
+        for (const { unitId, itemId } of store.impactStates(register)) {
+          const keys = holdersOf.get(itemId);
+          if (keys != null && keys.size > 1) note(unitId, keys);
+        }
+      }
+    }
+    return found;
+  }
+
+  /** Each open cascade, keeping each item it changed as `before` had it, so that another version set since takes none of its changes from it. */
+  private keepingChanges(before: readonly OpenCascade[]): OpenCascade[] {
+    const was = new Map(before.map((cascade) => [cascade.key, cascade]));
+    return this.allOpen().map((cascade) => {
+      const earlier = was.get(cascade.key);
+      if (earlier == null) return cascade;
+      const kept = new Set(earlier.changed.map(({ itemId }) => itemId));
+      const changed = [...earlier.changed, ...cascade.changed.filter(({ itemId }) => !kept.has(itemId))];
+      const wasUnsigned = new Set(earlier.unsigned.map(({ itemId }) => itemId));
+      // An unsigned change stays unsigned unless the item still has a version the cascade gave it and that version is signed now.
+      const own = ({ itemId, reached }: ChangedItem) => {
+        const now = this.versionOf(itemId);
+        return now != null && reached.some((version) => sameVersion(version, now));
+      };
+      return { ...cascade, changed, unsigned: changed.filter((item) => (wasUnsigned.has(item.itemId) && !own(item)) || !this.versionSigned(item.itemId)) };
+    });
   }
 
   /**
@@ -372,19 +468,5 @@ export class ProjectCascades implements ThreadWorkRules {
   isParked(threadId: string): boolean {
     const open = this.open(threadId);
     return open != null && isParked(open.thread);
-  }
-
-  /**
-   * The open threads whose cascade is not parked and has an item at a
-   * version an unsigned change of this agent's for it made: an agent makes
-   * changes for one such thread at a time.
-   */
-  workOf(agentId: AgentId): OpenCascade[] {
-    const kept = this.record();
-    const madeBy = (open: OpenCascade, { itemId, reached }: ChangedItem) =>
-      cascadeIn(kept, open.place).writes.some(
-        ({ by, changes }) => by.kind === "agent" && by.agentId === agentId && changes.some((change) => change.itemId === itemId && reached.some((version) => sameVersion(version, change.after))),
-      );
-    return this.allOpen().filter((open) => open.parked == null && open.unsigned.some((item) => madeBy(open, item)));
   }
 }

@@ -95,4 +95,6 @@ export class DelegationClient {
     this.confirmed("ask to unpark", (confirmed) => this.request("askToUnpark", scopeId, threadId, target, confirmed));
 
   setScopeAgent = (scopeId: string, agentId: string | null): Promise<void> => this.request("setScopeAgent", scopeId, agentId);
+
+  removeWorker = (key: string, agentId: string): Promise<void> => this.confirmed("take the agent off the thread's workers", (confirmed) => this.request("removeWorker", key, agentId, confirmed));
 }

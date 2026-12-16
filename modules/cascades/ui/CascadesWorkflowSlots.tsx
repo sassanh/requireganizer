@@ -3,7 +3,7 @@
 import { FactCheck, PauseCircleOutlined, PlaylistPlay } from "@mui/icons-material";
 import { Alert, AlertTitle, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Stack, Typography } from "@mui/material";
 import { observer } from "mobx-react-lite";
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 
 import { ActionTooltip } from "actions/ActionHint";
 import { goThroughShortcut, parkShortcut } from "actions/actions";
@@ -46,7 +46,7 @@ export interface ParkAsk {
   parked?: () => Promise<void>;
 }
 
-/** The one prompt that parks threads: it names every thread to park and parks them all in one step once the spec owner approves; a thread whose cascade holds only signed changes cannot be parked, and is named with what it waits for. */
+/** The one prompt that parks threads: it names every thread to park and parks them all in one step once the spec owner approves; a thread that cannot be parked now is named apart. */
 function ParkPrompt({ ask, onClose }: { ask: ParkAsk; onClose: () => void }) {
   const { client } = useCascades();
   const parkable = ask.threads.filter((thread) => thread.parkable);
@@ -71,12 +71,12 @@ function ParkPrompt({ ask, onClose }: { ask: ParkAsk; onClose: () => void }) {
           ))}
           {parkable.length > 0 && (
             <Typography variant="caption" color="text.secondary">
-              Their unsigned changes go out of the spec and stay with each thread until it is unparked. Signed changes stay.
+              Their unsigned changes go out of the spec and stay with each thread until it is unparked, and their cascades stop holding. Signed changes stay.
             </Typography>
           )}
           {signed.length > 0 && (
             <Alert severity="info" variant="outlined">
-              Hold only signed changes, so they stay in the way until you sign what they hold and resolve them: {signed.map(({ label }) => label).join(", ")}.
+              Cannot be parked now, so they stay in the way until you sign what they hold and resolve them: {signed.map(({ label }) => label).join(", ")}.
             </Alert>
           )}
         </Stack>
@@ -267,7 +267,7 @@ function cascadeActions(cascades: CascadesPageValue, threadId: string, parkPromp
   const label = store == null ? "This thread" : `the thread on ${store.registerLabel(cascade.register)}`;
   return {
     goThrough: goesThrough ? () => start(place) : null,
-    park: cascade.parkable ? () => parkPrompt.ask({ threads: [{ ...place, label, parkable: true }], why: "Parking sets its unsigned changes aside, so other work can go ahead." }) : null,
+    park: cascade.parkable ? () => parkPrompt.ask({ threads: [{ ...place, label, parkable: true }], why: "Parking sets its unsigned changes aside and stops its cascade holding, so other work can go ahead." }) : null,
   };
 }
 
@@ -427,6 +427,11 @@ export default function CascadesWorkflowSlots({ children }: { children: ReactNod
   );
   const shownAlone = useMemo(() => (group == null ? null : { units: new Set(group.unitIds), scopes: scopesHolding(cascades, group.unitIds) }), [group, cascades]);
   const parkPrompt = useMemo<ParkPromptValue>(() => ({ ask: setParking }), []);
+  // A change of the spec owner's that would make cascades' Holds overlap is refused; the page offers to park them in one step.
+  useEffect(() => {
+    cascades.client.setParkOffer((threads) => setParking({ threads, why: "Your change would change, put out of date or build on what these threads' cascades hold, so it was refused. Park them, then make it again." }));
+    return () => cascades.client.setParkOffer(null);
+  }, [cascades.client]);
   const slots = useMemo<WorkflowSlots>(() => {
     const parked = new Set(cascades.view.cascades.flatMap(({ threadId, parked: set }) => (set == null ? [] : [threadId])));
     return {

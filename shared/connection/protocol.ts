@@ -1,7 +1,7 @@
 import type { IJsonPatch } from "mobx-state-tree";
 
 import type { AgentsHostApi, AgentsHostEvent } from "agents";
-import type { CascadesHostApi, CascadesHostEvent } from "cascades";
+import type { CascadesHostApi, CascadesHostEvent, ReachedThread } from "cascades";
 import type { AssignTarget, ConfirmationNote, DelegationHostApi, DelegationHostEvent, WaitingThreadState } from "delegation";
 import type { FocusPlace, ListedRestorePoint, ListedSteps, PreviewTarget, StateDifference, StepListTarget } from "history";
 import type { DeleteOptions, ProjectIdentity } from "lib/projectStorage";
@@ -188,6 +188,8 @@ export interface WireError {
   message: string;
   /** For an action refused until the spec owner confirms what it concerns: what that is. */
   confirmation?: { threads: readonly WaitingThreadState[]; notes: readonly ConfirmationNote[] };
+  /** For a change of the spec owner's refused because it would make cascades' Holds overlap: the threads of those cascades. */
+  reached?: readonly ReachedThread[];
 }
 
 export type ResponseMessage = { type: "response"; id: number } & (

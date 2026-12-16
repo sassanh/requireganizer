@@ -6,7 +6,7 @@ import {
 } from "mobx-state-tree";
 
 import { AgentsHost, type SessionsSource, type TemplatesSource } from "agents";
-import { CascadesHost } from "cascades";
+import { CascadesHost, HoldsReachedError } from "cascades";
 import {
   type ClientMessage,
   type HostApi,
@@ -38,6 +38,7 @@ import { newId } from "utilities";
 
 function wireError(error: unknown): WireError {
   if (error instanceof ConfirmationNeededError) return { name: error.name, message: error.message, confirmation: { threads: error.threads, notes: error.notes } };
+  if (error instanceof HoldsReachedError) return { name: error.name, message: error.message, reached: error.threads };
   return error instanceof Error
     ? { name: error.name, message: error.message }
     : { name: "Error", message: String(error) };
@@ -227,12 +228,15 @@ export class ProjectHost implements HostEndpoint {
         const assignTo = call.assignTo ?? null;
         const { scope, scopeId } = this.scopeOf(call);
         const before = this.cascades.clearStoreAction(scope, name, call.args);
+        // Refused before any agent is stopped for it, when it would make the Holds of cascades overlap.
+        this.cascades.checkHeldApart(before, () => Reflect.apply(scope[name], scope, call.args));
         this.delegation.clearStoreAction(scope, scopeId, name, call.args, call.confirmed ?? [], assignTo);
         // The register is read before the action, which may remove the unit it starts from, such as a signed removal.
         const register = call.focusMove == null ? null : (scope.unitState(call.focusMove.from)?.register ?? null);
         let focusMovedTo: FocusPlace | null = null;
         // The arguments come as the page sent them; the action refuses what it cannot take.
-        const result: unknown = session.change(PAGE_ACTION_KINDS[name], () => Reflect.apply(scope[name], scope, call.args), "spec owner", () => {
+        // Refused, and taken back, when it would make the Holds of cascades overlap.
+        const result: unknown = session.change(PAGE_ACTION_KINDS[name], () => this.cascades.heldApart(before, () => Reflect.apply(scope[name], scope, call.args)), "spec owner", () => {
           focusMovedTo = this.focusAfter(call, scope, scopeId, register);
           return focusMovedTo;
         });

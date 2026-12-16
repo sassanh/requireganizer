@@ -52,6 +52,8 @@ export function choicesFor(agents: AgentsView, view: DelegationView, store: Stor
     thread: place.threadId == null ? null : { scopeId: place.scopeId, threadId: place.threadId },
     closed: store.workflow.isRegister(place.register) ? store.threadClosed(place.threadId, place.register, "assignment") : null,
     startedIn: view.startedIn,
+    forWork: track !== "review",
+    workingOn: view.workingOn,
   };
   const choice = (id: AgentId): AgentChoice | null => {
     const agent = agents.agents.find((candidate) => candidate.id === id);

@@ -7,7 +7,7 @@ import {
 } from "mobx-state-tree";
 
 import { AgentsClient, type AgentsHostApi, type AgentsRequest } from "agents";
-import { CascadesClient, type CascadesHostApi, type CascadesRequest } from "cascades";
+import { CascadesClient, type CascadesHostApi, type CascadesRequest, HoldsReachedError } from "cascades";
 import {
   addressOf,
   type ClientConnection,
@@ -58,6 +58,7 @@ const MAX_RECONNECT_DELAY_MS = 8000;
 
 function errorFromWire(error: WireError): Error {
   if (error.confirmation != null) return new ConfirmationNeededError(error.confirmation.threads, error.confirmation.notes);
+  if (error.reached != null) return new HoldsReachedError(error.reached);
   if (error.name === "UserFacingError") return new UserFacingError(error.message);
   if (error.name === "ProjectOpenError") return new ProjectOpenError(error.message);
   const rebuilt = new Error(error.message);
@@ -852,7 +853,14 @@ export class ProjectClient extends HostClient {
       }),
     );
     this.focusMove?.movedTo.push(outcome.then(({ focusMovedTo }) => focusMovedTo));
-    return outcome.then(({ result }) => result);
+    return outcome.then(
+      ({ result }) => result,
+      (error: unknown) => {
+        // The page offers to park the threads whose Holds the change reached.
+        if (error instanceof HoldsReachedError) this.cascades.offerToPark(error.threads);
+        throw error;
+      },
+    );
   }
 
   private remotePersistence(): ClientPersistence {
