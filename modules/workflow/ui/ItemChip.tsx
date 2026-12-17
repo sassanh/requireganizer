@@ -292,11 +292,16 @@ export const ItemMention = observer(function ItemMention({
       {...opening}
       {...preview}
       variant="inherit"
-      color={named == null ? "text.secondary" : "primary"}
+      color={named == null ? "text.secondary" : "inherit"}
       underline={named == null ? "none" : "always"}
       sx={{
         cursor: open == null ? "default" : "pointer",
         borderRadius: 0.5,
+        // Read as part of the sentence: the text's own color over a faint dotted line, the link's color only under the pointer or the keyboard.
+        textDecorationStyle: "dotted",
+        textDecorationColor: (theme) => theme.vars.palette.text.disabled,
+        textUnderlineOffset: "0.2em",
+        "&:hover, &:focus-visible": { color: "primary.main", textDecorationColor: "currentColor" },
         "&:focus-visible": { outline: (theme) => `2px solid ${theme.vars.palette.primary.main}`, outlineOffset: 1 },
       }}
     >
