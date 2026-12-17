@@ -6,6 +6,7 @@ const INSERT_END = "";
 const DELETE_START = "";
 const DELETE_END = "";
 const MARK = /^[-]$/;
+const MARKS = /[-]/;
 
 /** What opens a line as a block, such as a list item's marker or a heading's, which a mark must follow to keep the line that block. */
 const BLOCK_OPENING = /^\s*(?:(?:[-*+]|\d+[.)]|#{1,6}|>)\s+)?/;
@@ -82,10 +83,18 @@ interface ParentNode {
   children?: (TextNode | ParentNode)[];
 }
 
+/** Whether a node's text holds a mark `markedDiff` opened or closed. */
+function holdsMark(node: TextNode | ParentNode): boolean {
+  return node.type === "text" ? MARKS.test((node as TextNode).value) : (node as ParentNode).children?.some(holdsMark) === true;
+}
+
 /**
  * Wrap each run of text that `markedDiff` marked as added in an `ins` and
  * as removed in a `del`, in document order, so that a change spanning
- * emphasis or code marks each piece of text it holds.
+ * emphasis or code marks each piece of text it holds. An element holding no
+ * mark lies wholly inside or outside a change, so it is wrapped whole: a
+ * marked mention, shown as the item it names rather than by its own text,
+ * is marked with it.
  */
 export function rehypeChangeMarks() {
   return (tree: ParentNode) => {
@@ -94,6 +103,7 @@ export function rehypeChangeMarks() {
       if (node.children == null) return;
       node.children = node.children.flatMap((child): (TextNode | ParentNode)[] => {
         if (child.type !== "text") {
+          if (!holdsMark(child)) return [open == null ? child : { type: "element", tagName: open, properties: {}, children: [child] }];
           walk(child as ParentNode);
           return [child];
         }
