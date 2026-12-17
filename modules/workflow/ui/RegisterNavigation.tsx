@@ -118,7 +118,8 @@ function RegisterButton({
 
 /**
  * Every register with its approvals, for a stage also its state, open or
- * closed, and whether the module is complete: first the registers that are
+ * closed, and whether the module is complete, naming on hover the registers
+ * that are not: first the registers that are
  * not stages, such as the domain model, then, under a heading, the stages.
  * A preview shows its registers first and their state once the page is
  * idle: working it out derives every unit of every register.
@@ -145,18 +146,16 @@ const RegisterNavigation = observer(function RegisterNavigation({
   return (
     <Stack sx={{ width: 280, flexShrink: 0, gap: 1, p: 1.5, overflowY: "auto" }}>
       {summaries != null && (
-        <Stack
-          direction="row"
-          sx={{ alignItems: "center", gap: 1, p: 1, borderRadius: 1, bgcolor: (theme) => (module.isComplete ? theme.alpha(theme.vars.palette.success.main, 0.16) : theme.vars.palette.action.hover) }}
-        >
-          {module.isComplete ? <CheckCircle color="success" /> : <Timelapse color={holdsSignable ? "warning" : "action"} />}
-          <Typography variant="subtitle2">{module.isComplete ? "Every register is complete" : "Not every register is complete"}</Typography>
-        </Stack>
-      )}
-      {needsAttention.length > 0 && (
-        <Typography variant="body2" color="text.secondary" sx={{ px: 1 }}>
-          Not complete: {needsAttention.map(({ register }) => workflow.register(register).label).join(", ")}
-        </Typography>
+        // Which registers are not complete shows on hover: their own marks below show it already, but one may be scrolled out of sight.
+        <Tooltip describeChild placement="bottom-start" title={needsAttention.length === 0 ? "" : `Not complete: ${needsAttention.map(({ register }) => workflow.register(register).label).join(", ")}`}>
+          <Stack
+            direction="row"
+            sx={{ alignItems: "center", gap: 1, p: 1, borderRadius: 1, bgcolor: (theme) => (module.isComplete ? theme.alpha(theme.vars.palette.success.main, 0.16) : theme.vars.palette.action.hover) }}
+          >
+            {module.isComplete ? <CheckCircle color="success" /> : <Timelapse color={holdsSignable ? "warning" : "action"} />}
+            <Typography variant="subtitle2">{module.isComplete ? "Every register is complete" : "Not every register is complete"}</Typography>
+          </Stack>
+        </Tooltip>
       )}
       {others.length > 0 && <List disablePadding>{others.map(button)}</List>}
       {others.length > 0 && stages.length > 0 && <Divider />}
