@@ -5,6 +5,7 @@ import { observer } from "mobx-react-lite";
 import { createContext, type FocusEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent, type ReactNode, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { type NamedItem, type OutOfDateCause } from "../module";
+import { mentionedName, NAME_FORM_LABELS, type NameForm } from "../nameForms";
 import { LINK_REASON_LABELS, type LinkReason, REMOVED_ITEM } from "../units";
 import { type MessagePlace, placeOf, useNamingModule, useOpenUnit, useWorkflowView } from "./context";
 import { SIGNATURE_STATE_CHIP_VARIANT, SIGNATURE_STATE_PALETTE, signatureStateOf } from "./signatureState";
@@ -256,21 +257,25 @@ const ItemChip = observer(function ItemChip({
 
 /**
  * A marked mention inside running text, such as an item's text or a thread
- * message: the item's name as a link in the sentence, in its font,
- * size and line height, or "a removed item" in grey once the item is removed.
+ * message: the item's name, in the form `form` gives where its kind gives
+ * its name forms, as a link in the sentence, in its font, size and line
+ * height, or "a removed item" in grey once the item is removed.
  * Hovering or focusing it previews the item, as a chip does, and clicking it
  * or pressing Enter on it opens the item in its register and module.
  */
 export const ItemMention = observer(function ItemMention({
   itemId,
+  form = null,
   opens = true,
 }: {
   itemId: string;
+  /** The form of the item's name the mention gives, as written; null for none. */
+  form?: string | null;
   /** False where opening the item would leave work behind, such as in an editor. */
   opens?: boolean;
 }) {
-  const label = useItemLabel();
   const { named, shown, preview, open } = useItemNaming(itemId, { opens });
+  const mentioned = shown == null ? REMOVED_ITEM : mentionedName(shown, form);
   const opening =
     open == null || named == null
       ? { component: "span" as const }
@@ -279,7 +284,7 @@ export const ItemMention = observer(function ItemMention({
           // Opening an item has no address to link to, so the anchor is a link by its role, and takes the focus and Enter itself.
           role: "link",
           tabIndex: 0,
-          "aria-label": `${named.labels.kind} ${(shown ?? named).shownName}`,
+          "aria-label": `${named.labels.kind} ${mentioned}`,
           onClick: open,
           onKeyDown: (event: ReactKeyboardEvent<HTMLElement>) => {
             if (event.key !== "Enter") return;
@@ -307,19 +312,34 @@ export const ItemMention = observer(function ItemMention({
         named != null && ((theme) => ({ color: "primary.main", fontWeight: 500, ...theme.applyStyles("dark", { color: `color-mix(in srgb, ${theme.vars.palette.primary.main} 65%, ${theme.vars.palette.text.primary})`, fontWeight: "inherit" }) })),
       ]}
     >
-      {label(itemId)}
+      {mentioned}
     </Link>
   );
 });
 
-/** An item offered in a list to choose from: its chip, then its whole text, wrapped rather than cut. */
-export const ItemOption = observer(function ItemOption({ itemId }: { itemId: string }) {
+/**
+ * An item offered in a list to choose from: its chip, then its whole text,
+ * wrapped rather than cut; with `form`, offered to be mentioned in that form
+ * of its name, first the name in that form and the form's label, so two forms
+ * written alike are told apart.
+ */
+export const ItemOption = observer(function ItemOption({ itemId, form = null }: { itemId: string; form?: NameForm | null }) {
   const { module } = useWorkflowView();
   const named = module.namedItem(itemId);
   return (
     <Stack direction="row" sx={{ gap: 1, alignItems: "baseline", minWidth: 0 }}>
       <ItemChip itemId={itemId} opens={false} />
-      {named != null && <Box sx={{ minWidth: 0 }}><WrittenText text={named.text} /></Box>}
+      {named != null && (
+        <Box sx={{ minWidth: 0 }}>
+          {form != null && (
+            <Typography variant="body2">
+              <Box component="span" sx={{ fontWeight: 600 }}>{mentionedName(named, form)}</Box>{" "}
+              <Typography component="span" variant="caption" color="text.secondary">{NAME_FORM_LABELS[form]}</Typography>
+            </Typography>
+          )}
+          <WrittenText text={named.text} />
+        </Box>
+      )}
     </Stack>
   );
 });

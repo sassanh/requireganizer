@@ -1,8 +1,9 @@
 import type { ItemContent, ItemKindDefinition, ModuleReader, ShownParts, TextFieldDefinition } from "workflow";
-import { ScopeLevel, textsValue, textValue } from "workflow";
+import { NameForm, ScopeLevel, textsValue, textValue } from "workflow";
 
 import { COUNTS, DOMAIN_RULE, FACT, KIND_OF_LINK, RELATIONSHIP, SET_OF_WORDS, THING } from "./identifiers";
-import { chosenOne, counted, ModelReading, NONE_CHOSEN, offeredOf, sameName, sidesOf } from "./model";
+import { chosenOne, counted, ModelReading, NONE_CHOSEN, offeredOf, sameName, sharedName, sidesOf } from "./model";
+import { lowercaseName, pluralName, THING_NAME_FIELDS, thingNameForms } from "./thingNames";
 import { typeField, typeNameIn } from "./typeOfValue";
 
 const text = (name: string, label: string, description: string): TextFieldDefinition => ({ name, label, description, type: "text", required: true });
@@ -32,11 +33,13 @@ function relationshipNameTaken(model: ModelReading, content: ItemContent, itemId
   return [`${first} and ${second} already have a relationship named “${textValue(other.content.name)}”; ${NAME_CASE}.`];
 }
 
-/** The problem of a name that another entry of the same kind, held in the same place, has. */
+/** The problem of a name that another entry of the same kind, held in the same place, goes by, as `sharedName` finds it: for a thing, in any form of its name. */
 function nameTaken(reader: ModuleReader, kind: string, label: string, content: ItemContent, itemId: string, level: ScopeLevel): string[] {
-  const name = sameName(textValue(content.name));
-  const other = reader.itemsOf(kind).find((candidate) => candidate.id !== itemId && sameName(textValue(candidate.content.name)) === name);
-  return other == null ? [] : [`Another ${label} of ${placeOf(level)} is named “${textValue(other.content.name)}”; ${NAME_CASE}.`];
+  for (const candidate of reader.itemsOf(kind)) {
+    const shared = candidate.id === itemId ? null : sharedName(kind, content, candidate.content);
+    if (shared != null) return [`Another ${label} of ${placeOf(level)}, “${textValue(candidate.content.name)}”, goes by “${shared}”; ${NAME_CASE}.`];
+  }
+  return [];
 }
 
 /** The problem of an entry that speaks only of product-wide things, written in a module. */
@@ -61,15 +64,29 @@ export function modelKinds(level: ScopeLevel): ItemKindDefinition[] {
       question: "Which thing does the product's domain deal with, and what is one such thing?",
       rules: [
         "Its name is the word the domain uses for one such thing.",
+        "It gives its name in four forms, singular and plural, each capitalized as at the start of a sentence and lowercase as inside one; two forms may be written alike, as “Sheep” is in both numbers.",
         "Its sentence says what one such thing is, not what the product does with it.",
       ],
       fields: [
-        text("name", "Name", `The word the domain uses for one such thing; no other thing of ${placeOf(level)} has it.`),
+        text("name", "Name", `The word the domain uses for one such thing, capitalized as at the start of a sentence; no other thing of ${placeOf(level)} goes by it in any form.`),
+        {
+          ...text(THING_NAME_FIELDS[NameForm.LowercaseSingular], "Lowercase name", "The name as it is written inside a sentence, such as “loan” for “Loan”; a word that keeps its capitals, such as “URL”, keeps them."),
+          filledFrom: { field: THING_NAME_FIELDS[NameForm.CapitalizedSingular], fill: lowercaseName },
+        },
+        {
+          ...text(THING_NAME_FIELDS[NameForm.CapitalizedPlural], "Plural", "The word the domain uses for more than one such thing, capitalized as the name is."),
+          filledFrom: { field: THING_NAME_FIELDS[NameForm.CapitalizedSingular], fill: pluralName },
+        },
+        {
+          ...text(THING_NAME_FIELDS[NameForm.LowercasePlural], "Lowercase plural", "The plural as it is written inside a sentence."),
+          filledFrom: { field: THING_NAME_FIELDS[NameForm.CapitalizedPlural], fill: lowercaseName },
+        },
         text("description", "Sentence", "One sentence saying what one such thing is."),
       ],
+      example: { name: "Loan", lowercaseName: "loan", plural: "Loans", lowercasePlural: "loans", description: "One book lent to one member, from the day the member borrows it until they return it." },
       check: (content, reader, itemId) => nameTaken(reader, THING, "thing", content, itemId, level),
       display: (parts) => `${parts.text("name")}: ${parts.text("description")}`,
-      names: { shownBy: (parts) => parts.text("name"), foundBy: (parts) => [parts.text("name")] },
+      names: { shownBy: (parts) => parts.text("name"), foundBy: (parts) => Object.values(thingNameForms(parts)), forms: thingNameForms },
       mentionableInItemText: true,
     },
     {

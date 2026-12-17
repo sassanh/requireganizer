@@ -22,7 +22,7 @@ import {
   useState,
 } from "react";
 
-import type { MentionCandidate } from "../module";
+import { type MentionCandidate, mentionCandidateKey } from "../module";
 import { mentionMarkup, mentionsIn } from "../threads";
 import { useNamingModule } from "./context";
 import { ItemMention, ItemOption, useMentionName } from "./ItemChip";
@@ -35,21 +35,40 @@ const MENTION = "mention";
 /** How a marked mention counts in the text before the caret: one character that joins no code. */
 const MENTION_CHARACTER = "￼";
 
+/** What a marked mention in the editor holds: its item, and the form of the item's name it gives, null for none. */
+interface MentionAttributes {
+  id: string;
+  form: string | null;
+}
+
+/** What a mention node of a draft holds. */
+function attributesOf(node: { attrs?: Record<string, unknown> }): MentionAttributes {
+  const form = node.attrs?.form;
+  return { id: String(node.attrs?.id), form: typeof form === "string" ? form : null };
+}
+
 /**
  * The message a draft sends: its paragraphs as lines, plain text as typed,
- * each marked mention by the name `nameOf` gives its item.
+ * each marked mention by the name `nameOf` gives its item, and the form of
+ * its name it gives.
  */
 export function messageText(draft: MessageDraft | null, nameOf: (itemId: string) => string): string {
   return (draft?.content ?? [])
     .map(({ content = [] }) =>
-      content.map((node) => (node.type === MENTION ? mentionMarkup(nameOf(String(node.attrs?.id)), String(node.attrs?.id)) : (node.text ?? ""))).join(""),
+      content
+        .map((node) => {
+          if (node.type !== MENTION) return node.text ?? "";
+          const { id, form } = attributesOf(node);
+          return mentionMarkup(nameOf(id), id, form);
+        })
+        .join(""),
     )
     .join("\n");
 }
 
 /**
  * The draft of a text as it is kept: each line a paragraph, each marked
- * mention in it a mention of its item.
+ * mention in it a mention of its item, in the form it gives.
  */
 export function draftOf(text: string): MessageDraft {
   return {
@@ -57,9 +76,9 @@ export function draftOf(text: string): MessageDraft {
     content: text.split("\n").map((line) => {
       const content: JSONContent[] = [];
       let last = 0;
-      for (const { start, end, itemId } of mentionsIn(line)) {
+      for (const { start, end, itemId, form } of mentionsIn(line)) {
         if (start > last) content.push({ type: "text", text: line.slice(last, start) });
-        content.push({ type: MENTION, attrs: { id: itemId } });
+        content.push({ type: MENTION, attrs: { id: itemId, form } satisfies MentionAttributes });
         last = end;
       }
       if (last < line.length) content.push({ type: "text", text: line.slice(last) });
@@ -126,19 +145,25 @@ export function searchAt(before: string, items: readonly MentionCandidate[], inI
 }
 
 /**
- * The item typed in full, by its code as the list writes it or its name as a
- * marked mention shows it, or, without a "#", by its code in its own module:
- * the one item that has it or, when several have it, the one of them of the
- * text's own module; null when none of them or more than one of them is.
- * `typedInFull` is false when no item has it.
+ * The candidate typed in full, by its code as the list writes it or its name
+ * as a marked mention of it shows it, after a "#" in any case, or, without a
+ * "#", by its code in its own module: by its key, the one candidate that has
+ * it or, when several have it, the one of them that has it in the case
+ * typed, as "loans" rather than "Loans", then the one of them of the text's
+ * own module; null when none of them or more than one of them is, as for two
+ * forms of an item's name written alike. `typedInFull` is false when no
+ * candidate has it.
  */
-export function itemTypedInFull(search: Omit<MentionSearch, "start">, items: readonly MentionCandidate[]): { typedInFull: boolean; id: string | null } {
-  const same = (text: string) => (search.hash ? text.toLowerCase() === search.typed.toLowerCase() : text === search.typed);
-  const having = items.filter(({ code, ownCode, name }) => same(code) || (!search.hash && same(ownCode)) || (name != null && same(name)));
-  if (having.length === 0) return { typedInFull: false, id: null };
-  if (having.length === 1) return { typedInFull: true, id: having[0]!.id };
-  const own = having.filter(({ ownModule }) => ownModule);
-  return { typedInFull: true, id: own.length === 1 ? own[0]!.id : null };
+export function itemTypedInFull(search: Omit<MentionSearch, "start">, items: readonly MentionCandidate[]): { typedInFull: boolean; key: string | null } {
+  const inCase = (text: string) => text === search.typed;
+  const having = (same: (text: string) => boolean) => items.filter(({ code, ownCode, name }) => same(code) || (!search.hash && same(ownCode)) || (name != null && same(name)));
+  const found = search.hash ? having((text) => text.toLowerCase() === search.typed.toLowerCase()) : having(inCase);
+  if (found.length === 0) return { typedInFull: false, key: null };
+  const typedInCase = found.length > 1 && search.hash ? having(inCase) : [];
+  const narrowed = typedInCase.length > 0 ? typedInCase : found;
+  if (narrowed.length === 1) return { typedInFull: true, key: mentionCandidateKey(narrowed[0]!) };
+  const own = narrowed.filter(({ ownModule }) => ownModule);
+  return { typedInFull: true, key: own.length === 1 ? mentionCandidateKey(own[0]!) : null };
 }
 
 /** The list a suggestion opened: what is typed, where, and how to accept an item for it. */
@@ -167,8 +192,10 @@ function suggestion(
   controls: RefObject<ListControls | null>,
   showList: (list: OpenList | null) => void,
 ): Omit<SuggestionOptions<MentionCandidate, MentionNodeAttrs>, "editor"> {
+  // The mention node holds a form beside the attributes it is typed with.
+  const attributes = ({ id, form }: MentionCandidate): MentionAttributes => ({ id, form });
   const show = (props: SuggestionProps<MentionCandidate, MentionNodeAttrs>) =>
-    showList({ from: props.range.from, typed: props.query, hash, accept: ({ id }) => props.command({ id }) });
+    showList({ from: props.range.from, typed: props.query, hash, accept: (candidate) => props.command(attributes(candidate)) });
   return {
     char: "#",
     findSuggestionMatch: ({ $position }) => {
@@ -178,7 +205,7 @@ function suggestion(
       return { range: { from: $position.start() + search.start, to: $position.pos }, query: search.typed, text: before.slice(search.start) };
     },
     command: ({ editor, range, props }) => {
-      editor.chain().focus().insertContentAt(range, { type: MENTION, attrs: { id: props.id } }).run();
+      editor.chain().focus().insertContentAt(range, { type: MENTION, attrs: props }).run();
     },
     render: () => ({
       onStart: show,
@@ -191,9 +218,10 @@ function suggestion(
 
 /** A marked mention in the editor, shown as a posted message shows it. */
 function MentionView({ node }: ReactNodeViewProps) {
+  const { id, form } = attributesOf(node);
   return (
     <NodeViewWrapper as="span">
-      <ItemMention itemId={String(node.attrs.id)} opens={false} />
+      <ItemMention itemId={id} form={form} opens={false} />
     </NodeViewWrapper>
   );
 }
@@ -240,7 +268,8 @@ const EditorInput = forwardRef<
  * A thread message, or with `itemText` an item's text, being written: plain
  * text, and marked mentions shown as their items' names. Typing "#"
  * opens the list of items for marked mentions: in a thread message items of
- * any module, in an item's text only those it may mention. What follows the
+ * any module, in an item's text only those it may mention; an item whose
+ * kind gives its name forms once in each form. What follows the
  * "#" narrows it to the items whose code or name holds it. Typing in full
  * without a "#" an item's code, in a thread message, as the list writes it or
  * as its own module does, or a name an item is found by, in an item's text,
@@ -293,7 +322,12 @@ const MentionField = observer(function MentionField({
     Paragraph.extend({ addKeyboardShortcuts: () => ({ "Shift-Enter": ({ editor }) => editor.commands.splitBlock() }) }),
     Text,
     UndoRedo,
-    Mention.extend({ addNodeView: () => ReactNodeViewRenderer(MentionView) }).configure({
+    Mention.extend({
+      addNodeView: () => ReactNodeViewRenderer(MentionView),
+      addAttributes() {
+        return { ...this.parent?.(), form: { default: null } };
+      },
+    }).configure({
       deleteTriggerWithBackspace: true,
       renderText: ({ node }) => controls.current?.nameOf(String(node.attrs.id)) ?? "",
       renderHTML: ({ options, node }) => ["span", options.HTMLAttributes, controls.current?.nameOf(String(node.attrs.id)) ?? ""],
@@ -303,11 +337,12 @@ const MentionField = observer(function MentionField({
 
   const matches = list == null ? [] : matchesOf(list, candidates);
   const open = focused && matches.length > 0;
-  const typedInFull = list == null ? { typedInFull: false, id: null } : itemTypedInFull(list, matches);
-  // The item typed in full shows first, so it is never left out of the items shown.
-  const shown = (typedInFull.id == null ? matches : [...matches.filter(({ id }) => id === typedInFull.id), ...matches.filter(({ id }) => id !== typedInFull.id)]).slice(0, SHOWN);
+  const typedInFull = list == null ? { typedInFull: false, key: null } : itemTypedInFull(list, matches);
+  const isTyped = (candidate: MentionCandidate) => mentionCandidateKey(candidate) === typedInFull.key;
+  // The candidate typed in full shows first, so it is never left out of those shown.
+  const shown = (typedInFull.key == null ? matches : [...matches.filter(isTyped), ...matches.filter((candidate) => !isTyped(candidate))]).slice(0, SHOWN);
   const searchKey = list == null ? "" : `${list.from}:${list.typed}`;
-  const initial = !typedInFull.typedInFull ? 0 : typedInFull.id == null ? -1 : shown.findIndex(({ id }) => id === typedInFull.id);
+  const initial = !typedInFull.typedInFull ? 0 : typedInFull.key == null ? -1 : shown.findIndex(isTyped);
   const highlighted = highlight?.search === searchKey ? highlight.index : initial;
 
   const editor = useEditor({
@@ -387,7 +422,7 @@ const MentionField = observer(function MentionField({
           <List dense role="listbox" id={listId} aria-label="Items to mention">
             {shown.map((item, index) => (
               <ListItemButton
-                key={item.id}
+                key={mentionCandidateKey(item)}
                 id={`${listId}-${index}`}
                 role="option"
                 tabIndex={-1}
@@ -396,7 +431,7 @@ const MentionField = observer(function MentionField({
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => list?.accept(item)}
               >
-                <ItemOption itemId={item.id} />
+                <ItemOption itemId={item.id} form={item.form} />
               </ListItemButton>
             ))}
           </List>
@@ -413,8 +448,9 @@ const MentionField = observer(function MentionField({
 
 /**
  * An item's text being written, as a text field of the item editor holds
- * it: the text it keeps, each marked mention by its item's id alone, as
- * `MentionField` writes it.
+ * it: the text it keeps, each marked mention by its item's id and form
+ * alone, as `MentionField` writes it. A text set from outside, such as one
+ * the editor fills from another field, replaces what is written.
  */
 export function MentionTextField({
   value,
@@ -429,14 +465,16 @@ export function MentionTextField({
   value: string;
   onChange: (value: string) => void;
 }) {
-  const [draft, setDraft] = useState<MessageDraft>(() => draftOf(value));
+  const [written, setWritten] = useState(() => ({ text: value, draft: draftOf(value) }));
+  if (written.text !== value) setWritten({ text: value, draft: draftOf(value) });
   return (
     <MentionField
       {...field}
-      value={draft}
+      value={written.draft}
       onChange={(changed) => {
-        setDraft(changed);
-        onChange(messageText(changed, () => ""));
+        const text = messageText(changed, () => "");
+        setWritten({ text, draft: changed });
+        onChange(text);
       }}
     />
   );

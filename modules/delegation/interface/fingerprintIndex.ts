@@ -1,6 +1,6 @@
 import { UserFacingError } from "lib/errors";
 import type { Store } from "store";
-import { isItemFingerprint, isMentionNameOf, type Item, mentionMarkup, replaceMentions } from "workflow";
+import { isItemFingerprint, isMentionNameOf, type Item, mentionFormProblem, mentionMarkup, replaceMentions } from "workflow";
 
 import type { OpenScope } from "../waiting";
 
@@ -67,35 +67,39 @@ export class FingerprintIndex {
     return found;
   }
 
-  /** A text as an agent reads it: each marked mention by its item named, as `nameOf` names it, or as plain words for an item the project no longer stores. */
+  /** A text as an agent reads it: each marked mention by its item named, as `nameOf` names it, with the form of its name it gives, or as plain words for an item the project no longer stores. */
   readText(text: string): string {
-    return replaceMentions(text, ({ itemId }) => {
+    return replaceMentions(text, ({ itemId, form }) => {
       const name = this.nameOf(itemId);
-      return name.fingerprint == null ? name.shownAs : mentionMarkup(name.shownAs, name.fingerprint);
+      return name.fingerprint == null ? name.shownAs : mentionMarkup(name.shownAs, name.fingerprint, form);
     });
   }
 
   /**
    * A text an agent wrote, each marked mention by the id alone of the item
-   * its fingerprint names, as `linked` finds it among `kept`, as a text
-   * keeps it; with every problem, labeled `label`: a fingerprint that names
-   * no item, which leaves its mention out, or a mention giving a name the item
-   * is not shown by.
+   * its fingerprint names, as `linked` finds it among `kept`, and the form of
+   * its name it gives, as a text keeps it; with every problem, labeled
+   * `label`: a fingerprint that names no item, which leaves its mention out,
+   * a mention giving a name the item is not shown by, or a form its item
+   * does not take. The store checks the form again as it checks every text.
    */
   tiedText(text: string, label: string, kept: readonly string[] = []): { text: string; problems: string[] } {
     const problems: string[] = [];
-    const tied = replaceMentions(text, ({ writtenAs, itemId: fingerprint }) => {
+    const tied = replaceMentions(text, ({ writtenAs, itemId: fingerprint, form }) => {
+      const markup = mentionMarkup(writtenAs, fingerprint, form);
       const found = this.linked(fingerprint, kept);
       if ("problem" in found) {
         problems.push(`${label}: ${found.problem}`);
         return "";
       }
       const named = this.reader.namedItem(found.id);
-      const shown = named == null ? writtenAs === this.reader.linkName(found.id) : isMentionNameOf(named, writtenAs);
-      if (writtenAs !== "" && !shown) {
-        problems.push(`${label}: ${mentionMarkup(writtenAs, fingerprint)} gives ${writtenAs}, which the item its fingerprint names is not shown by. Give its code as a tool shows it, or its name.`);
+      const formProblem = named == null ? null : mentionFormProblem(named, form);
+      if (formProblem != null) problems.push(`${label}: ${markup}: ${formProblem}`);
+      const shown = named == null ? writtenAs === this.reader.linkName(found.id) : isMentionNameOf(named, writtenAs, form);
+      if (writtenAs !== "" && formProblem == null && !shown) {
+        problems.push(`${label}: ${markup} gives ${writtenAs}, which the item its fingerprint names is not shown by. Give its code as a tool shows it, or its name in the form the mention gives.`);
       }
-      return mentionMarkup("", found.id);
+      return mentionMarkup("", found.id, form);
     });
     return { text: tied, problems };
   }

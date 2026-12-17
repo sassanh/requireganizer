@@ -1,9 +1,9 @@
 import { UserFacingError } from "lib/errors";
-import { mentionMarkup, replaceMarkedLinks } from "workflow";
+import { mentionAddress, mentionMarkup, replaceMarkedLinks } from "workflow";
 
 import type { FingerprintIndex } from "./fingerprintIndex";
 
-/** The scheme of a marked link naming an item a call adds: `[](change:N)`. */
+/** The scheme of a marked link naming an item a call adds: `[](change:N)`, or `[](change:N#<form>)` giving a form of its name. */
 const ADDED_SCHEME = "change";
 
 /** A link naming an item a call adds: "change:N". */
@@ -86,8 +86,9 @@ export class CallNames {
     const tied = this.fingerprints.tiedText(text, where, kept);
     this.noted.push(...tied.problems);
     return replaceMarkedLinks(tied.text, ADDED_SCHEME, ({ value }) => {
-      const id = this.added(CallNames.placeIn(value), value, where, "text");
-      return id == null ? "" : mentionMarkup("", id);
+      const { itemId: given, form } = mentionAddress(value);
+      const id = this.added(CallNames.placeIn(given), given, where, "text");
+      return id == null ? "" : mentionMarkup("", id, form);
     });
   }
 

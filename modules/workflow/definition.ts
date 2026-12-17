@@ -1,4 +1,5 @@
 import { formatCode } from "./fragmentCodes";
+import type { NameForms } from "./nameForms";
 import { chosenItems, type FieldValue, type ItemContent, type RecordContent, recordsValue, recordValue, textValue } from "./records";
 import { mentionsIn } from "./threads";
 
@@ -14,6 +15,8 @@ export interface ReadItem {
   text: string;
   /** How the page shows it: by its name where its kind gives its items names, else by its code. */
   shownName: string;
+  /** Its name in each form a marked mention may show it in, where its kind gives them; null otherwise. */
+  nameForms: NameForms | null;
 }
 
 /** Whether a scope is a module or the product level. */
@@ -81,6 +84,12 @@ export interface TextFieldDefinition extends FieldBase {
   prefix?: string;
   /** The only texts it may hold where it sits, when they depend on the rest of the item. */
   offered?: (place: FieldPlace) => Offer;
+  /**
+   * Another text field of the same record whose text the editor fills it
+   * from, as `fill` makes it, while it is empty or still holds what `fill`
+   * made of that field's text; the writer may write it otherwise.
+   */
+  filledFrom?: { field: string; fill: (text: string) => string };
 }
 
 /** One of a fixed list of values, such as a priority. */
@@ -328,6 +337,12 @@ export interface ItemNames {
   shownBy(parts: ShownParts): string;
   /** The names an item is found by for a marked mention. */
   foundBy(parts: ShownParts): readonly string[];
+  /**
+   * Its name in each form a marked mention shows it in, where the kind's
+   * items are mentioned in a sentence by one form of their name: each
+   * marked mention of such an item then gives one of the forms.
+   */
+  forms?(parts: ShownParts): NameForms;
 }
 
 /** One kind of item a register holds, such as user stories. */
@@ -945,6 +960,11 @@ export class Workflow {
   /** The name an item is shown by, where its kind gives its items names; null where it does not. */
   nameOf(kind: string, parts: ShownParts): string | null {
     return this.kind(kind).names?.shownBy(parts) ?? null;
+  }
+
+  /** An item's name in each form a marked mention may show it in, where its kind gives them; null where it does not. */
+  nameFormsOf(kind: string, parts: ShownParts): NameForms | null {
+    return this.kind(kind).names?.forms?.(parts) ?? null;
   }
 
   /** The names an item is found by for a marked mention, where its kind gives its items names. */

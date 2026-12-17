@@ -122,27 +122,45 @@ export function replaceMarkedLinks(text: string, scheme: string, replace: (link:
 
 /**
  * A marked mention in a thread message's or an item's text: a marked link
- * of the `item` scheme, naming one item, tied to it by its id. A writer
- * gives the item's code as the link's text, to be checked against the id; a
- * kept message holds the id alone.
+ * of the `item` scheme, naming one item, tied to it by its id, and, for an
+ * item whose kind gives its name forms, the form it shows the name in after
+ * a "#". A writer gives the item's code or that form of its name as the
+ * link's text, to be checked against the id; a kept text holds the id and
+ * the form alone.
  */
 export interface Mention {
   start: number;
   end: number;
   writtenAs: string;
   itemId: string;
+  /** The form of the item's name it gives, as written; null for none. */
+  form: string | null;
 }
 
 const MENTION_SCHEME = "item";
 
-/** A marked mention of an item, written as `[name](item:<id>)`. */
-export function mentionMarkup(name: string, itemId: string): string {
-  return markedLink(name, MENTION_SCHEME, itemId);
+/** What parts a marked mention's address: the item's id before it, the form of its name after it. */
+const FORM_MARK = "#";
+
+/** The item and the form a marked mention's address gives, after its scheme: `<id>` or `<id>#<form>`. */
+export function mentionAddress(value: string): { itemId: string; form: string | null } {
+  const mark = value.indexOf(FORM_MARK);
+  return mark < 0 ? { itemId: value, form: null } : { itemId: value.slice(0, mark), form: value.slice(mark + FORM_MARK.length) };
+}
+
+/** A marked mention's address after its scheme: the item's id, then the form of its name it gives, if any. */
+export function addressOfMention(itemId: string, form: string | null): string {
+  return form == null ? itemId : `${itemId}${FORM_MARK}${form}`;
+}
+
+/** A marked mention of an item, written as `[name](item:<id>)`, or `[name](item:<id>#<form>)` for one giving a form of its name. */
+export function mentionMarkup(name: string, itemId: string, form: string | null = null): string {
+  return markedLink(name, MENTION_SCHEME, addressOfMention(itemId, form));
 }
 
 /** Every marked mention a text holds, in order. */
 export function mentionsIn(text: string): Mention[] {
-  return markedLinksIn(text, MENTION_SCHEME).map(({ value, ...link }) => ({ ...link, itemId: value }));
+  return markedLinksIn(text, MENTION_SCHEME).map(({ value, ...link }) => ({ ...link, ...mentionAddress(value) }));
 }
 
 function replaceEach<Found extends { start: number; end: number }>(text: string, found: readonly Found[], replace: (each: Found) => string): string {
@@ -161,24 +179,24 @@ export function replaceMentions(text: string, replace: (mention: Mention) => str
 }
 
 /**
- * A text with each marked mention by its item's id alone, as a thread
- * message or an item's text keeps it. The code or name a writer gave is
- * never kept, since both move; the item's is read from the id each time the
- * text shows.
+ * A text with each marked mention by its item's id and the form it gives
+ * alone, as a thread message or an item's text keeps it. The code or name a
+ * writer gave is never kept, since both move; the item's is read from the id
+ * each time the text shows.
  */
 export function keptMentions(text: string): string {
-  return replaceMentions(text, ({ itemId }) => mentionMarkup("", itemId));
+  return replaceMentions(text, ({ itemId, form }) => mentionMarkup("", itemId, form));
 }
 
-/** A message's text as it is kept: trimmed, with each marked mention by its item's id alone. */
+/** A message's text as it is kept: trimmed, with each marked mention by its item's id and form alone. */
 export function keptMessageText(text: string): string {
   return keptMentions(text.trim());
 }
 
-/** The item a link's address marks as mentioned, or null for any other link. */
-export function mentionedItem(href: string): string | null {
+/** The item, and the form of its name, a link's address marks as mentioned; null for any other link. */
+export function mentionedItem(href: string): { itemId: string; form: string | null } | null {
   const prefix = `${MENTION_SCHEME}:`;
-  return href.startsWith(prefix) && href.length > prefix.length ? href.slice(prefix.length) : null;
+  return href.startsWith(prefix) && href.length > prefix.length ? mentionAddress(href.slice(prefix.length)) : null;
 }
 
 function author(value: unknown, label: string): ThreadAuthor {

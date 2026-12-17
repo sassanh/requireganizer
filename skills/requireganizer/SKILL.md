@@ -190,6 +190,9 @@ tool signs.
 - Mention an item that the changes sent with a reply add as
   `[](change:N)`, N being the place of its add change among the changes,
   counting from 1; it has no code or fingerprint before the write.
+- Mention an item whose name has forms, as a tool reading it lists them, in
+  the form its sentence needs, given after `#`:
+  `[CODE](item:FINGERPRINT#lowercase-plural)` or `[](change:N#capitalized-singular)`.
 - Name an item that no longer exists by what it said, never by a code.
 
 ## Pointing the person to units

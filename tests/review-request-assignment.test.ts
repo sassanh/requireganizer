@@ -37,7 +37,7 @@ async function requestedReview() {
   const scopeId = scopes[0]!.id;
   const opened = await agent.agents.callAgentTool("open_thread", { agentId, scope: scopeId, register: "domain-model", text: "Write the domain." });
   const threadId = /Opened thread (\S+)/.exec(opened)?.[1] ?? assert.fail(opened);
-  await agent.agents.callAgentTool("write_items", { agentId, scope: scopeId, thread: threadId, changes: [{ action: "add", register: "domain-model", kind: "thing", fields: { name: "Loan", description: "A loan." } }] });
+  await agent.agents.callAgentTool("write_items", { agentId, scope: scopeId, thread: threadId, changes: [{ action: "add", register: "domain-model", kind: "thing", fields: { name: "Loan", lowercaseName: "loan", plural: "Loans", lowercasePlural: "loans", description: "A loan." } }] });
   await settle();
   // The spec owner confirms whatever they are asked to, keeping each request.
   const asked: ConfirmationRequest[] = [];

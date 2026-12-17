@@ -52,7 +52,7 @@ import type { Desk } from "../desk";
 import { coveredText, type HeldThread, type OpenScope, PROPOSAL_RULE, reviewOfText, reviewProposes, reviewProposesAny, type ScopeName, scopeName, scopeText, threadAsks } from "../waiting";
 import { CallNames } from "./callNames";
 import { FINGERPRINT_RULE, FingerprintIndex, type FoundItem } from "./fingerprintIndex";
-import { replyRulesText } from "./replyRules";
+import { MENTION_FORM_TEXT, replyRulesText } from "./replyRules";
 
 type RecordContent = ItemContent;
 
@@ -1351,7 +1351,7 @@ const writeTool: AgentTool = {
               item: { type: "string", description: "For change and remove: the item's fingerprint." },
               fields: {
                 type: "object",
-                description: "For add and change: the item's fields by name, as get_register_rules lists them: a text or choice field as text, a flag as true or false, a texts field as a list of texts, a module field as a module's id, an items field as a list of fingerprints, or one fingerprint when single, each fingerprint or \"change:N\" for an item this write adds, a record field as an object of its fields, a records field as a list of such objects, items fields within them as fingerprints too; such as a user story's {\"targetUsers\": [\"<fingerprint>\"], \"outcome\": \"…\", \"reason\": \"…\", \"priority\": \"P1\"}. A text field marks an item as mentioned as [CODE](item:FINGERPRINT), as get_items gives it, or an item this write adds as [](change:N). get_register_rules gives an example of the fields of an operation and of an abstract test. null empties an optional field. A change replaces only the fields it names, a records field as a whole.",
+                description: "For add and change: the item's fields by name, as get_register_rules lists them: a text or choice field as text, a flag as true or false, a texts field as a list of texts, a module field as a module's id, an items field as a list of fingerprints, or one fingerprint when single, each fingerprint or \"change:N\" for an item this write adds, a record field as an object of its fields, a records field as a list of such objects, items fields within them as fingerprints too; such as a user story's {\"targetUsers\": [\"<fingerprint>\"], \"outcome\": \"…\", \"reason\": \"…\", \"priority\": \"P1\"}. A text field marks an item as mentioned as [CODE](item:FINGERPRINT), as get_items gives it, or an item this write adds as [](change:N). " + MENTION_FORM_TEXT + " get_register_rules gives an example of the fields of an operation and of an abstract test. null empties an optional field. A change replaces only the fields it names, a records field as a whole.",
               },
               references: { type: "array", items: { type: "string" }, description: "The fingerprints of the items it references, besides those its items fields choose, or \"change:N\" for an item this write adds; a change replaces them all." },
               dependencies: { type: "array", items: { type: "string" }, description: "The fingerprints of the items it depends on, or \"change:N\" for an item this write adds; a change replaces them all." },

@@ -81,7 +81,7 @@ describe("item history", () => {
   it("carries an item's history and added time with it to another scope", () => {
     const { project, content } = lendingWithPurpose();
     const thing = newId();
-    recorded(project, T1, () => content.writeItems([{ type: "add", id: thing, register: "domain-model", kind: "thing", content: { name: "Loan", description: "Money lent." }, references: [], dependencies: [] }]));
+    recorded(project, T1, () => content.writeItems([{ type: "add", id: thing, register: "domain-model", kind: "thing", content: { name: "Loan", lowercaseName: "loan", plural: "Loans", lowercasePlural: "loans", description: "Money lent." }, references: [], dependencies: [] }]));
     recorded(project, T2, () => content.moveItems([thing], { scope: PRODUCT_LEVEL_ID, register: "domain-model" }));
     const moved = project.productLevel.storedIndex.get(thing)!.item;
     assert.equal(moved.addedAt, T1);

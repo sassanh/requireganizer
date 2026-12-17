@@ -36,6 +36,7 @@ import { autoScrollBehavior } from "lib/scroll";
 
 import { type FieldDefinition, itemsFields, nestedFields, ownFieldValues, referenceRuleCondition } from "../definition";
 import { type CoverageState, type ImpactState, type ItemState, type OutOfDateCause, type UnitState, type WorkflowModule } from "../module";
+import { standingForm } from "../nameForms";
 import { revisionOf, textValue, type ItemVersion } from "../records";
 import { inListOrder, mentionMarkup, type Thread } from "../threads";
 import { NotApprovedReason, SIGNABLE_CATEGORY_LABELS, REGISTER_PROGRESS_LABELS, threadPlace, unitInPlaceOf } from "../units";
@@ -324,7 +325,7 @@ const ImpactCard = observer(function ImpactCard({ state, controls }: { state: Im
   const candidates = module.activeItems(state.register);
   const ask = async () => {
     if (target == null || !controls.editable) return;
-    const changed = named == null ? label : mentionMarkup(named.name, named.id);
+    const changed = named == null ? label : mentionMarkup(named.name, named.id, standingForm(named));
     const sent = await perform(
       () => module.messageUnit(target, `Reference ${changed}: this item relies on its ${change} without referencing it.`),
       "The message could not be sent.",

@@ -96,7 +96,7 @@ async function projectWithAgent(storage: HostedSqlStorage) {
   const opened = await agent.agents.callAgentTool("open_thread", { agentId, scope, register: "domain-model", text: "Write the domain." });
   const thread = /Opened thread (\S+)/.exec(opened)?.[1];
   assert.ok(thread != null, opened);
-  const added = await agent.agents.callAgentTool("write_items", { agentId, scope, thread, changes: [{ action: "add", register: "domain-model", kind: "thing", fields: { name: "Loan", description: "A loan." } }] });
+  const added = await agent.agents.callAgentTool("write_items", { agentId, scope, thread, changes: [{ action: "add", register: "domain-model", kind: "thing", fields: { name: "Loan", lowercaseName: "loan", plural: "Loans", lowercasePlural: "loans", description: "A loan." } }] });
   let fingerprint = /fingerprint (\w+)/.exec(added)?.[1] ?? assert.fail(added);
   let changes = 0;
   const change = async (size: number): Promise<void> => {

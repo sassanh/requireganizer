@@ -42,8 +42,8 @@ export default function WrittenText({ text, variant = "body2", lead, marksChange
           del: ({ children }) => <Box component="del" sx={{ bgcolor: "error.light", color: "error.contrastText" }}>{children}</Box>,
           p: ({ children }) => <Typography component="p" variant={variant} sx={{ my: 1 }}>{children}</Typography>,
           a: ({ node: _node, href, children, ...props }) => {
-            const itemId = href == null ? null : mentionedItem(href);
-            return itemId == null ? <a href={href} {...props}>{children}</a> : <ItemMention itemId={itemId} />;
+            const mentioned = href == null ? null : mentionedItem(href);
+            return mentioned == null ? <a href={href} {...props}>{children}</a> : <ItemMention itemId={mentioned.itemId} form={mentioned.form} />;
           },
           // The app-wide CSS reset removes list indentation; without these
           // the outside-positioned markers overflow or misalign.

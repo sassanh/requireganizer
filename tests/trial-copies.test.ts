@@ -33,7 +33,7 @@ describe("trial copies", () => {
     const productLevel = project.productLevel;
     lending!.writeItems([
       { type: "add", id: newId(), register: "module-overview", kind: "purpose", content: { text: "Start." }, references: [], dependencies: [] },
-      { type: "add", id: newId(), register: "domain-model", kind: "thing", content: { name: "Loan", description: "A book lent to a member." }, references: [], dependencies: [] },
+      { type: "add", id: newId(), register: "domain-model", kind: "thing", content: { name: "Loan", lowercaseName: "loan", plural: "Loans", lowercasePlural: "loans", description: "A book lent to a member." }, references: [], dependencies: [] },
     ]);
     const purpose = lending!.itemsOf("module-overview")[0]!.id;
     const thing = lending!.itemsOf("domain-model")[0]!.id;

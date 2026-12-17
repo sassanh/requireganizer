@@ -55,7 +55,7 @@ describe("a code typed in full in a thread message", () => {
     const candidates = lending.messageMentionCandidates.filter(({ ownModule }) => !ownModule);
     const search = searchAt(`See ${code}`, candidates, false);
     assert.deepEqual(search, { start: 4, typed: code, hash: false });
-    assert.deepEqual(itemTypedInFull(search!, candidates.filter(({ ownCode }) => ownCode === code)), { typedInFull: true, id: catalogItem });
+    assert.deepEqual(itemTypedInFull(search!, candidates.filter(({ ownCode }) => ownCode === code)), { typedInFull: true, key: catalogItem });
   });
 
   it("still prefers the text's own module's item when it has one", () => {
@@ -64,6 +64,6 @@ describe("a code typed in full in a thread message", () => {
     const candidates = lending.messageMentionCandidates.filter(({ ownCode }) => ownCode === code);
     assert.ok(candidates.some(({ id }) => id === catalogItem));
     const search = searchAt(code, candidates, false)!;
-    assert.deepEqual(itemTypedInFull(search, candidates), { typedInFull: true, id: lendingItem });
+    assert.deepEqual(itemTypedInFull(search, candidates), { typedInFull: true, key: lendingItem });
   });
 });

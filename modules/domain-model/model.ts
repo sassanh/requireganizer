@@ -1,6 +1,22 @@
-import { chosenItems, type FieldPlace, type ItemContent, mentionsIn, type ModuleReader, type Offer, type ReadItem, REMOVED_ITEM, replaceMentions, ScopeLevel, textsValue, textValue } from "workflow";
+import {
+  chosenItems,
+  type FieldPlace,
+  type ItemContent,
+  mentionedName,
+  mentionsIn,
+  type ModuleReader,
+  NAME_FORMS,
+  type Offer,
+  type ReadItem,
+  REMOVED_ITEM,
+  replaceMentions,
+  ScopeLevel,
+  textsValue,
+  textValue,
+} from "workflow";
 
 import { FACT, KIND_OF_LINK, RELATIONSHIP, SET_OF_WORDS, THING } from "./identifiers";
+import { THING_NAME_FIELDS } from "./thingNames";
 import type { TypeOfValue } from "./typeOfValue";
 
 /** An entry of the model, with where it is held. */
@@ -27,6 +43,22 @@ export function chosenOne(content: ItemContent, field: string): string | null {
 /** A name as names are compared: letters of either case counting as the same. */
 export function sameName(name: string): string {
   return name.trim().toLocaleLowerCase();
+}
+
+/**
+ * Every name an entry of a kind goes by, as names are compared: a thing's
+ * name in each of its forms, which may be written alike, and any other
+ * entry's one name. Two entries share a name when they share any of them.
+ */
+export function comparedNames(kind: string, content: ItemContent): ReadonlySet<string> {
+  const fields = kind === THING ? NAME_FORMS.map((form) => THING_NAME_FIELDS[form]) : ["name"];
+  return new Set(fields.map((field) => sameName(textValue(content[field]))).filter((name) => name !== ""));
+}
+
+/** One name two entries both go by, as `comparedNames` compares them; null for none. */
+export function sharedName(kind: string, one: ItemContent, other: ItemContent): string | null {
+  const others = comparedNames(kind, other);
+  return [...comparedNames(kind, one)].find((name) => others.has(name)) ?? null;
 }
 
 /** How the page names an entry an items field of another entry has not chosen. */
@@ -73,6 +105,9 @@ export class ModelReading {
       get shownName() {
         return item.shownName;
       },
+      get nameForms() {
+        return item.nameForms;
+      },
       place,
     };
   }
@@ -109,11 +144,11 @@ export class ModelReading {
     return this.entry(id)?.shownName ?? REMOVED_ITEM;
   }
 
-  /** A text with each marked mention as the entry it marks is shown: by its name. */
+  /** A text with each marked mention as it shows the entry it marks: by its name, in the form the mention gives. */
   readable(text: string): string {
-    return replaceMentions(text, ({ itemId }) => {
+    return replaceMentions(text, ({ itemId, form }) => {
       const entry = this.entry(itemId);
-      return entry == null ? REMOVED_ITEM : entry.shownName;
+      return entry == null ? REMOVED_ITEM : mentionedName(entry, form);
     });
   }
 
@@ -171,8 +206,8 @@ export class ModelReading {
    */
   offered(kind: string): string[] {
     const own = this.own.itemsOf(kind);
-    const ownNames = new Set(own.map(({ content }) => sameName(textValue(content.name))));
-    const product = this.productLevel?.itemsOf(kind).filter(({ content }) => !ownNames.has(sameName(textValue(content.name)))) ?? [];
+    const ownNames = new Set(own.flatMap(({ content }) => [...comparedNames(kind, content)]));
+    const product = this.productLevel?.itemsOf(kind).filter(({ content }) => ![...comparedNames(kind, content)].some((name) => ownNames.has(name))) ?? [];
     return [...own, ...product].map(({ id }) => id);
   }
 

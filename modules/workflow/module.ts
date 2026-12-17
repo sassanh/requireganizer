@@ -22,6 +22,7 @@ import {
   type Workflow,
 } from "./definition";
 import { fingerprint } from "./hash";
+import { mentionedName, mentionFormProblem, NAME_FORMS, type NameForm, type NameForms } from "./nameForms";
 import {
   type Basis,
   chosenItems,
@@ -46,6 +47,7 @@ import {
   textValue,
 } from "./records";
 import {
+  addressOfMention,
   type Thread,
   type ThreadAnswer,
   type ThreadAuthor,
@@ -149,6 +151,8 @@ export interface ListedItem {
   kind: string;
   /** The name it is shown by, where its kind gives its items names. */
   name: string | null;
+  /** Its name in each form a marked mention may show it in, where its kind gives them; null otherwise. */
+  nameForms: NameForms | null;
   /** The names it is found by for a marked mention. */
   foundBy: readonly string[];
   /** Whether an item's text may mention it. */
@@ -161,6 +165,8 @@ export interface OwnItem {
   code: string;
   /** The name it is shown by, where its kind gives its items names; null otherwise. */
   name: string | null;
+  /** Its name in each form a marked mention may show it in, where its kind gives them; null otherwise. */
+  nameForms: NameForms | null;
   kind: string;
   /** Its text as it is now, after its kind's prefix. */
   text: string;
@@ -390,19 +396,38 @@ export function scopeProject({ scopes, scopeIdOf, displayNameOf, heldScopes, inP
 /** A mention candidate as a scope keeps it, with whether an item's text may mention it. */
 type ScopeMentionCandidate = MentionCandidate & { mentionableInItemText: boolean };
 
-/** An item a text may mark as mentioned, as the list of items for marked mentions offers and finds it. */
+/**
+ * An item a text may mark as mentioned, as the list of items for marked
+ * mentions offers and finds it: once, or, for an item whose kind gives its
+ * name forms, once in each form, a mention of it giving one. Two forms
+ * written alike are two candidates, told apart by their form.
+ */
 export interface MentionCandidate {
   id: string;
+  /** The form of its name a mention of it gives; null for an item whose kind gives no forms. */
+  form: NameForm | null;
   /** Its code, "Module name/CODE" for an item of another module. */
   code: string;
   /** Its code in its own module, with no module's name. */
   ownCode: string;
-  /** The name it is shown by, where its kind gives its items names. */
+  /** The name a mention of it shows: its name in the candidate's form, or the name it is shown by, where its kind gives its items names. */
   name: string | null;
   /** The names it is found by for a marked mention. */
   foundBy: readonly string[];
   /** Whether it is of the text's own module. */
   ownModule: boolean;
+}
+
+/** A mention candidate as the list of items for marked mentions keys it: its item, and its form if it gives one. */
+export function mentionCandidateKey({ id, form }: Pick<MentionCandidate, "id" | "form">): string {
+  return addressOfMention(id, form);
+}
+
+/** A listed item as a text of a scope may mark it mentioned: once, or once in each form of its name, found by that form alone. */
+function mentionCandidatesOf(item: ListedItem, codes: { code: string; ownCode: string; ownModule: boolean }): ScopeMentionCandidate[] {
+  const { id, name, nameForms, foundBy, mentionableInItemText } = item;
+  if (nameForms == null) return [{ id, form: null, ...codes, name, foundBy, mentionableInItemText }];
+  return NAME_FORMS.map((form) => ({ id, form, ...codes, name: nameForms[form], foundBy: [nameForms[form]], mentionableInItemText }));
 }
 
 /** An item that an item, coverage, impact or marked mention names, of this module or another, as the page names and previews it. */
@@ -415,6 +440,8 @@ export interface NamedItem {
   name: string;
   /** How the page shows it: by its name where its kind gives its items names, else as `name`. */
   shownName: string;
+  /** Its name in each form a marked mention may show it in, where its kind gives them; null otherwise. */
+  nameForms: NameForms | null;
   kind: string;
   /** Its text as it is now, after its kind's prefix. */
   text: string;
@@ -445,9 +472,9 @@ function itemName(code: string, moduleName: string | null): string {
   return moduleName == null ? code : `${moduleName}/${code}`;
 }
 
-/** Whether a name a marked mention gives is one the item it marks goes by: its code as the text's scope shows it, or its shown name. */
-export function isMentionNameOf(item: Pick<NamedItem, "name" | "shownName">, written: string): boolean {
-  return item.name === written || item.shownName === written;
+/** Whether a name a marked mention gives is one the item it marks goes by: its code as the text's scope shows it, or the name the mention shows, in the form it gives. */
+export function isMentionNameOf(item: Pick<NamedItem, "name" | "shownName" | "nameForms">, written: string, form: string | null): boolean {
+  return item.name === written || mentionedName(item, form) === written;
 }
 
 /** A unit named by the item it is on: the item itself, or its coverage or an impact on it. */
@@ -1486,6 +1513,9 @@ export function workflowModuleModel(workflow: Workflow) {
           get shownName() {
             return workflow.nameOf(item.kind, shownParts(item.kind, item.content)) ?? codeById(item.id)!;
           },
+          get nameForms() {
+            return workflow.nameFormsOf(item.kind, shownParts(item.kind, item.content));
+          },
         };
       }
 
@@ -1707,6 +1737,7 @@ export function workflowModuleModel(workflow: Workflow) {
         return {
           code: self.codeOf(id)!,
           name: workflow.nameOf(item.kind, self.shownParts(item.kind, item.content)),
+          nameForms: workflow.nameFormsOf(item.kind, self.shownParts(item.kind, item.content)),
           kind: item.kind,
           text: self.textOf(id),
           register,
@@ -1725,6 +1756,7 @@ export function workflowModuleModel(workflow: Workflow) {
           register: self.locate(id)!.register,
           kind,
           name: workflow.nameOf(kind, self.shownParts(kind, content)),
+          nameForms: workflow.nameFormsOf(kind, self.shownParts(kind, content)),
           foundBy: workflow.foundNamesOf(kind, self.shownParts(kind, content)),
           mentionableInItemText: workflow.mentionableInItemText(kind),
           removed,
@@ -1872,7 +1904,7 @@ export function workflowModuleModel(workflow: Workflow) {
 
       /** This scope's items as its own texts mark them mentioned, by their codes alone. */
       const ownMentionCandidates = views.cachedView((): ScopeMentionCandidate[] =>
-        listedItems().map(({ id, code, name, foundBy, mentionableInItemText }) => ({ id, code, ownCode: code, name, foundBy, ownModule: true, mentionableInItemText })),
+        listedItems().flatMap((item) => mentionCandidatesOf(item, { code: item.code, ownCode: item.code, ownModule: true })),
       );
 
       /**
@@ -1881,15 +1913,7 @@ export function workflowModuleModel(workflow: Workflow) {
        * name, whichever scope reads them, rather than once for each scope.
        */
       const mentionCandidatesAs = views.keyedView((moduleName: string): ScopeMentionCandidate[] =>
-        listedItems().map(({ id, code, name, foundBy, mentionableInItemText }) => ({
-          id,
-          code: itemName(code, moduleName),
-          ownCode: code,
-          name,
-          foundBy,
-          ownModule: false,
-          mentionableInItemText,
-        })),
+        listedItems().flatMap((item) => mentionCandidatesOf(item, { code: itemName(item.code, moduleName), ownCode: item.code, ownModule: false })),
       );
 
       /** Whether an item's text in `register`, of `itemId` or a new item for null, may mark `id` as mentioned: an item of a kind item text may mention, that the item may depend on, other than itself. */
@@ -2063,9 +2087,12 @@ export function workflowModuleModel(workflow: Workflow) {
       shownNameOf(id: string): string | null {
         return self.namedItem(id)?.shownName ?? null;
       },
-      /** A text with each marked mention as the item it marks is shown, for where the text shows as plain words, such as an option to find by typing. */
+      /** A text with each marked mention as it shows its item, for where the text shows as plain words, such as an option to find by typing. */
       readableText(text: string): string {
-        return replaceMentions(text, ({ itemId }) => self.namedItem(itemId)?.shownName ?? REMOVED_ITEM);
+        return replaceMentions(text, ({ itemId, form }) => {
+          const named = self.namedItem(itemId);
+          return named == null ? REMOVED_ITEM : mentionedName(named, form);
+        });
       },
       /** What a removed item of this scope that left its register said: as this scope keeps it, or once it is no longer kept, as a thread on it keeps it; null for none. */
       removedItemText(itemId: string): string | null {
@@ -2105,16 +2132,19 @@ export function workflowModuleModel(workflow: Workflow) {
       /**
        * What is wrong with each marked mention a text holds, one line each:
        * one that gives a code or name gives the current one of the item its
-       * id names. One that gives none is as a text keeps it, by id alone,
-       * which may name an item since removed.
+       * id names, and one of an item whose kind gives its name forms gives
+       * one of them, any other none. One that gives no code or name is as a
+       * text keeps it, by id and form alone, which may name an item since
+       * removed.
        */
       mentionProblems(text: string): string[] {
-        return mentionsIn(text).flatMap(({ writtenAs, itemId }) => {
-          if (writtenAs === "") return [];
+        return mentionsIn(text).flatMap(({ writtenAs, itemId, form }) => {
           const meant = self.namedItem(itemId);
-          const markup = mentionMarkup(writtenAs, itemId);
-          if (meant == null) return [`${markup}: ${itemId} names no item.`];
-          return isMentionNameOf(meant, writtenAs) ? [] : [`${markup}: the code of ${itemId} is ${meant.name}, not ${writtenAs}.`];
+          const markup = mentionMarkup(writtenAs, itemId, form);
+          if (meant == null) return writtenAs === "" ? [] : [`${markup}: ${itemId} names no item.`];
+          const formProblem = mentionFormProblem(meant, form);
+          if (formProblem != null) return [`${markup}: ${formProblem}`];
+          return writtenAs === "" || isMentionNameOf(meant, writtenAs, form) ? [] : [`${markup}: give ${meant.name} or ${mentionedName(meant, form)}, not ${writtenAs}.`];
         });
       },
       /** Why the answers cannot be given now, or null. */

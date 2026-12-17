@@ -146,6 +146,23 @@ function TextsEditor({ label, value, onChange }: { label: string; value: readonl
   );
 }
 
+/**
+ * A record with one field set, and each text field filled from it filled
+ * anew, as its `filledFrom` makes it, while it is empty or still holds what
+ * that made of the field's text before; and so on, for a field filled from
+ * one filled anew.
+ */
+function filledIn(fields: readonly FieldDefinition[], record: RecordContent, name: string, value: FieldValue): RecordContent {
+  let next: RecordContent = { ...record, [name]: value };
+  for (const field of fields) {
+    if (field.type !== "text" || field.filledFrom?.field !== name) continue;
+    const { fill } = field.filledFrom;
+    const held = textValue(record[field.name]);
+    if (held === "" || held === fill(textValue(record[name]))) next = filledIn(fields, next, field.name, fill(textValue(value)));
+  }
+  return next;
+}
+
 interface Placement {
   content: RecordContent;
   path: FieldPlace["path"];
@@ -173,7 +190,7 @@ const FieldsEditor = observer(function FieldsEditor({
 }) {
   const { module } = useWorkflowView();
   const place: FieldPlace = { content: placement.content, path: placement.path, record, module: module.reader };
-  const set = (name: string, value: FieldValue) => onChange({ ...record, [name]: value });
+  const set = (name: string, value: FieldValue) => onChange(filledIn(fields, record, name, value));
   return (
     <Stack spacing={1.5}>
       {fields.map((field, index) => {

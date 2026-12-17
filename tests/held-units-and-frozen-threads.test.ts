@@ -108,7 +108,7 @@ describe("the spec owner and agents, on what a cascade holds", () => {
     const shown = () => page.getSnapshot().store.openableScope(scope)!;
     const opened = await agent.agents.callAgentTool("open_thread", { agentId: bob, scope, register: "domain-model", text: "Write the domain." });
     const work = /Opened thread (\S+)/.exec(opened)?.[1] ?? assert.fail(opened);
-    const added = await agent.agents.callAgentTool("write_items", { agentId: bob, scope, thread: work, changes: [{ action: "add", register: "domain-model", kind: "thing", fields: { name: "Loan", description: "A loan." } }] });
+    const added = await agent.agents.callAgentTool("write_items", { agentId: bob, scope, thread: work, changes: [{ action: "add", register: "domain-model", kind: "thing", fields: { name: "Loan", lowercaseName: "loan", plural: "Loans", lowercasePlural: "loans", description: "A loan." } }] });
     await settle();
     const loan = shown().registerUnits("domain-model")[0]!.unitId;
 
