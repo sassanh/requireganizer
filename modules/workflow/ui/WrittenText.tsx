@@ -9,6 +9,9 @@ import { mentionedItem } from "../threads";
 import { rehypeChangeMarks } from "./changeMarks";
 import { ItemMention } from "./ItemChip";
 
+/** A mention inside words a change added or removed reads in their color, underlined, as the link's own color is lost on the mark's background. */
+const MARKED_MENTION_SX = { "& .MuiLink-root, & .MuiLink-root:hover, & .MuiLink-root:focus-visible": { color: "inherit", textDecoration: "underline" } } as const;
+
 const listSx = { my: 0.5, pl: 3, ml: 0, listStylePosition: "outside", minWidth: 0 } as const;
 
 /** A marked mention's address is kept as written; every other address as Markdown keeps it. */
@@ -38,8 +41,8 @@ export default function WrittenText({ text, variant = "body2", lead, marksChange
         rehypePlugins={marksChanges ? [rehypeChangeMarks] : []}
         urlTransform={urlTransform}
         components={{
-          ins: ({ children }) => <Box component="ins" sx={{ bgcolor: "success.light", color: "success.contrastText", textDecoration: "none" }}>{children}</Box>,
-          del: ({ children }) => <Box component="del" sx={{ bgcolor: "error.light", color: "error.contrastText" }}>{children}</Box>,
+          ins: ({ children }) => <Box component="ins" sx={{ bgcolor: "success.light", color: "success.contrastText", textDecoration: "none", ...MARKED_MENTION_SX }}>{children}</Box>,
+          del: ({ children }) => <Box component="del" sx={{ bgcolor: "error.light", color: "error.contrastText", ...MARKED_MENTION_SX }}>{children}</Box>,
           p: ({ children }) => <Typography component="p" variant={variant} sx={{ my: 1 }}>{children}</Typography>,
           a: ({ node: _node, href, children, ...props }) => {
             const mentioned = href == null ? null : mentionedItem(href);
