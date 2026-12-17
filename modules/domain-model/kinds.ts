@@ -1,7 +1,7 @@
 import type { ItemContent, ItemKindDefinition, ModuleReader, ShownParts, TextFieldDefinition } from "workflow";
 import { ScopeLevel, textsValue, textValue } from "workflow";
 
-import { COUNTS, DOMAIN_RULE, FACT, KIND_OF_LINK, MODULE_MARK, RELATIONSHIP, SET_OF_WORDS, THING } from "./identifiers";
+import { COUNTS, DOMAIN_RULE, FACT, KIND_OF_LINK, RELATIONSHIP, SET_OF_WORDS, THING } from "./identifiers";
 import { chosenOne, counted, ModelReading, NONE_CHOSEN, offeredOf, sameName, sidesOf } from "./model";
 import { typeField, typeNameIn } from "./typeOfValue";
 
@@ -52,7 +52,6 @@ function kindOfLinkName(parts: ShownParts): string {
 
 /** The six kinds of entry of a model, as a module's own model or the product-wide model holds them. */
 export function modelKinds(level: ScopeLevel): ItemKindDefinition[] {
-  const mark = level === ScopeLevel.Module ? { mark: MODULE_MARK } : {};
   return [
     {
       kind: THING,
@@ -72,7 +71,6 @@ export function modelKinds(level: ScopeLevel): ItemKindDefinition[] {
       display: (parts) => `${parts.text("name")}: ${parts.text("description")}`,
       names: { shownBy: (parts) => parts.text("name"), foundBy: (parts) => [parts.text("name")] },
       mentionableInItemText: true,
-      ...mark,
     },
     {
       kind: FACT,
@@ -100,7 +98,6 @@ export function modelKinds(level: ScopeLevel): ItemKindDefinition[] {
         foundBy: (parts) => [parts.text("name"), `${parts.names("thing")[0] ?? ""}'s ${parts.text("name")}`],
       },
       mentionableInItemText: true,
-      ...mark,
     },
     {
       kind: SET_OF_WORDS,
@@ -125,7 +122,6 @@ export function modelKinds(level: ScopeLevel): ItemKindDefinition[] {
       },
       display: (parts) => `${parts.text("name")}: ${parts.text("description")} Its words: ${textsValue(parts.content.words).join(", ")}.`,
       names: { shownBy: (parts) => parts.text("name"), foundBy: (parts) => [parts.text("name")] },
-      ...mark,
     },
     {
       kind: RELATIONSHIP,
@@ -157,7 +153,6 @@ export function modelKinds(level: ScopeLevel): ItemKindDefinition[] {
         return `${parts.text("name")}: each ${second} is related to ${counted(parts.text("firstCount"), first)}, and each ${first} to ${counted(parts.text("secondCount"), second)}`;
       },
       names: { shownBy: (parts) => parts.text("name"), foundBy: (parts) => [parts.text("name")] },
-      ...mark,
     },
     {
       kind: KIND_OF_LINK,
@@ -190,7 +185,6 @@ export function modelKinds(level: ScopeLevel): ItemKindDefinition[] {
       },
       display: kindOfLinkName,
       names: { shownBy: kindOfLinkName, foundBy: () => [] },
-      ...mark,
     },
     {
       kind: DOMAIN_RULE,
@@ -212,7 +206,6 @@ export function modelKinds(level: ScopeLevel): ItemKindDefinition[] {
       },
       display: (parts) => parts.text("text"),
       names: { shownBy: (parts) => new ModelReading(parts.module).readable(parts.text("text")), foundBy: () => [] },
-      ...mark,
     },
   ];
 }

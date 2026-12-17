@@ -8,7 +8,6 @@ import { type ReactNode, useEffect, useState } from "react";
 import { capitalized, newId } from "utilities";
 
 import type { FieldDefinition, FieldPlace, ItemsFieldDefinition } from "../definition";
-import { markedName } from "../module";
 import { chosenItems, type FieldValue, flagValue, type RecordContent, recordsValue, recordValue, textsValue, textValue } from "../records";
 import { perform, useWorkflowView } from "./context";
 import ItemChip, { ItemOption } from "./ItemChip";
@@ -51,7 +50,7 @@ const ItemsChoice = observer(function ItemsChoice({
     const named = module.namedItem(id);
     if (named == null) return id;
     const shows = module.readableText(textValue(module.findLinked(id)?.version.content[field.shows]));
-    return [markedName(named), shows === named.shownName ? "" : shows].filter((part) => part !== "").join(" ");
+    return [named.shownName, shows === named.shownName ? "" : shows].filter((part) => part !== "").join(" ");
   };
   const unchosen = options.filter(({ id }) => !slots.includes(id));
   return (

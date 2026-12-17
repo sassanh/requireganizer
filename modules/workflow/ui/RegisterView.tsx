@@ -35,7 +35,7 @@ import { returnShortcut, signShortcut, registerThreadShortcut, threadShortcut } 
 import { autoScrollBehavior } from "lib/scroll";
 
 import { type FieldDefinition, itemsFields, nestedFields, ownFieldValues, referenceRuleCondition } from "../definition";
-import { type CoverageState, type ImpactState, type ItemState, markedName, type OutOfDateCause, type UnitState, type WorkflowModule } from "../module";
+import { type CoverageState, type ImpactState, type ItemState, type OutOfDateCause, type UnitState, type WorkflowModule } from "../module";
 import { revisionOf, textValue, type ItemVersion } from "../records";
 import { inListOrder, mentionMarkup, type Thread } from "../threads";
 import { NotApprovedReason, SIGNABLE_CATEGORY_LABELS, REGISTER_PROGRESS_LABELS, threadPlace, unitInPlaceOf } from "../units";
@@ -174,7 +174,7 @@ const ItemCard = observer(function ItemCard({ state, controls }: { state: ItemSt
       unitId={state.unitId}
       title={
         <Stack direction="row" sx={{ alignItems: "baseline", gap: 1 }}>
-          <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>{named == null ? state.code : markedName(named)}</Typography>
+          <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>{named == null ? state.code : named.shownName}</Typography>
           <Typography variant="caption" color="text.secondary">{definition.label}</Typography>
         </Stack>
       }

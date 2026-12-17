@@ -151,8 +151,6 @@ export interface ListedItem {
   name: string | null;
   /** The names it is found by for a marked mention. */
   foundBy: readonly string[];
-  /** The mark its kind shows with it wherever the page names it; null for none. */
-  mark: string | null;
   /** Whether an item's text may mention it. */
   mentionableInItemText: boolean;
   removed: boolean;
@@ -163,8 +161,6 @@ export interface OwnItem {
   code: string;
   /** The name it is shown by, where its kind gives its items names; null otherwise. */
   name: string | null;
-  /** The mark its kind shows with it wherever the page names it; null for none. */
-  mark: string | null;
   kind: string;
   /** Its text as it is now, after its kind's prefix. */
   text: string;
@@ -405,8 +401,6 @@ export interface MentionCandidate {
   name: string | null;
   /** The names it is found by for a marked mention. */
   foundBy: readonly string[];
-  /** The mark its kind shows with it wherever the page names it; null for none. */
-  mark: string | null;
   /** Whether it is of the text's own module. */
   ownModule: boolean;
 }
@@ -421,8 +415,6 @@ export interface NamedItem {
   name: string;
   /** How the page shows it: by its name where its kind gives its items names, else as `name`. */
   shownName: string;
-  /** The mark its kind shows with it wherever the page names it; null for none. */
-  mark: string | null;
   kind: string;
   /** Its text as it is now, after its kind's prefix. */
   text: string;
@@ -433,16 +425,6 @@ export interface NamedItem {
   approved: boolean;
   /** Whether it is signable, in its own register in its own scope. */
   signable: boolean;
-}
-
-/** A text after a mark, as the page shows a marked name; the text alone without a mark. */
-export function afterMark(mark: string | null, text: string): string {
-  return mark == null ? text : `${mark} ${text}`;
-}
-
-/** An item's name as the page shows it wherever it names the item: after its kind's mark, if it has one. */
-export function markedName(item: { mark: string | null; shownName: string }): string {
-  return afterMark(item.mark, item.shownName);
 }
 
 /** How many shares a scope's units fall in for the views of their threads. */
@@ -1504,7 +1486,6 @@ export function workflowModuleModel(workflow: Workflow) {
           get shownName() {
             return workflow.nameOf(item.kind, shownParts(item.kind, item.content)) ?? codeById(item.id)!;
           },
-          mark: workflow.markOf(item.kind),
         };
       }
 
@@ -1726,7 +1707,6 @@ export function workflowModuleModel(workflow: Workflow) {
         return {
           code: self.codeOf(id)!,
           name: workflow.nameOf(item.kind, self.shownParts(item.kind, item.content)),
-          mark: workflow.markOf(item.kind),
           kind: item.kind,
           text: self.textOf(id),
           register,
@@ -1746,7 +1726,6 @@ export function workflowModuleModel(workflow: Workflow) {
           kind,
           name: workflow.nameOf(kind, self.shownParts(kind, content)),
           foundBy: workflow.foundNamesOf(kind, self.shownParts(kind, content)),
-          mark: workflow.markOf(kind),
           mentionableInItemText: workflow.mentionableInItemText(kind),
           removed,
         })),
@@ -1893,7 +1872,7 @@ export function workflowModuleModel(workflow: Workflow) {
 
       /** This scope's items as its own texts mark them mentioned, by their codes alone. */
       const ownMentionCandidates = views.cachedView((): ScopeMentionCandidate[] =>
-        listedItems().map(({ id, code, name, foundBy, mark, mentionableInItemText }) => ({ id, code, ownCode: code, name, foundBy, mark, ownModule: true, mentionableInItemText })),
+        listedItems().map(({ id, code, name, foundBy, mentionableInItemText }) => ({ id, code, ownCode: code, name, foundBy, ownModule: true, mentionableInItemText })),
       );
 
       /**
@@ -1902,13 +1881,12 @@ export function workflowModuleModel(workflow: Workflow) {
        * name, whichever scope reads them, rather than once for each scope.
        */
       const mentionCandidatesAs = views.keyedView((moduleName: string): ScopeMentionCandidate[] =>
-        listedItems().map(({ id, code, name, foundBy, mark, mentionableInItemText }) => ({
+        listedItems().map(({ id, code, name, foundBy, mentionableInItemText }) => ({
           id,
           code: itemName(code, moduleName),
           ownCode: code,
           name,
           foundBy,
-          mark,
           ownModule: false,
           mentionableInItemText,
         })),
@@ -2094,11 +2072,11 @@ export function workflowModuleModel(workflow: Workflow) {
         if (self.storedIndex.has(itemId) && self.locate(itemId) == null) return self.textOf(itemId);
         return self.threads.find((thread) => thread.removedUnit != null && thread.unitId != null && parseUnitId(thread.unitId).itemId === itemId)?.removedUnit?.text ?? null;
       },
-      /** A unit as the page shows it: an item by its marked name, a coverage or an impact by the item it is on. */
+      /** A unit as the page shows it: an item by its name, a coverage or an impact by the item it is on. */
       unitShownLabel(unitId: string): string {
         const address = parseUnitId(unitId);
         const named = self.namedItem(address.itemId);
-        return unitNamed(address, named != null ? markedName(named) : (self.threads.find((thread) => thread.unitId === unitId)?.removedUnit?.name ?? REMOVED_ITEM));
+        return unitNamed(address, named != null ? named.shownName : (self.threads.find((thread) => thread.unitId === unitId)?.removedUnit?.name ?? REMOVED_ITEM));
       },
       /** A unit as agents read it and kept records name it: an item by its code, a coverage or an impact by the item it is on. */
       unitLabel(unitId: string): string {

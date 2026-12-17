@@ -16,6 +16,3 @@ export const KINDS_OF_VALUE = ["text", "whole number", "decimal number", "date",
 
 /** How many of a side's thing each thing of the other side of a relationship is related to. */
 export const COUNTS = ["exactly one", "at most one", "at least one", "any number"] as const;
-
-/** The mark every entry of a module's own model is shown with, and no product-wide entry. */
-export const MODULE_MARK = "◆";

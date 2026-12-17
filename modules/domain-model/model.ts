@@ -1,4 +1,4 @@
-import { chosenItems, type FieldPlace, type ItemContent, markedName, mentionsIn, type ModuleReader, type Offer, type ReadItem, REMOVED_ITEM, replaceMentions, ScopeLevel, textsValue, textValue } from "workflow";
+import { chosenItems, type FieldPlace, type ItemContent, mentionsIn, type ModuleReader, type Offer, type ReadItem, REMOVED_ITEM, replaceMentions, ScopeLevel, textsValue, textValue } from "workflow";
 
 import { FACT, KIND_OF_LINK, RELATIONSHIP, SET_OF_WORDS, THING } from "./identifiers";
 import type { TypeOfValue } from "./typeOfValue";
@@ -60,14 +60,13 @@ export class ModelReading {
   }
 
   private placed(item: ReadItem, place: ScopeLevel): Entry {
-    const { id, kind, code, content, references, mark } = item;
+    const { id, kind, code, content, references } = item;
     return {
       id,
       kind,
       code,
       content,
       references,
-      mark,
       get text() {
         return item.text;
       },
@@ -110,11 +109,11 @@ export class ModelReading {
     return this.entry(id)?.shownName ?? REMOVED_ITEM;
   }
 
-  /** A text with each marked mention as the entry it marks is shown: by its marked name. */
+  /** A text with each marked mention as the entry it marks is shown: by its name. */
   readable(text: string): string {
     return replaceMentions(text, ({ itemId }) => {
       const entry = this.entry(itemId);
-      return entry == null ? REMOVED_ITEM : markedName(entry);
+      return entry == null ? REMOVED_ITEM : entry.shownName;
     });
   }
 

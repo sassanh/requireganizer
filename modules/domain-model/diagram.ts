@@ -1,4 +1,4 @@
-import { afterMark, markedName, textValue } from "workflow";
+import { textValue } from "workflow";
 
 import { KIND_OF_LINK, RELATIONSHIP, THING } from "./identifiers";
 import { chosenOne, counted, type Entry, type ModelReading, sidesOf } from "./model";
@@ -30,7 +30,7 @@ export interface DiagramContent {
  * The diagram of a model: at the product level, the product-wide things,
  * relationships and kind-of links; for a module, its own things,
  * relationships and kind-of links and the product-wide things they relate
- * to or are kinds of. Every entry of a module's own model carries its mark.
+ * to or are kinds of.
  */
 export function diagramOf(model: ModelReading): DiagramContent {
   const own = (kind: string): Entry[] => model.entriesOf(kind).filter(({ place }) => place === model.level);
@@ -46,8 +46,8 @@ export function diagramOf(model: ModelReading): DiagramContent {
     ...things.map((thing): DiagramNode => ({
       id: thing.id,
       kind: THING,
-      title: markedName(thing),
-      lines: model.factsOf(thing.id).map((fact) => `${afterMark(fact.mark, textValue(fact.content.name))}: ${typeNameIn(model, fact.content)}`),
+      title: thing.shownName,
+      lines: model.factsOf(thing.id).map((fact) => `${textValue(fact.content.name)}: ${typeNameIn(model, fact.content)}`),
     })),
     ...relationships.map((relationship): DiagramNode => {
       const [firstSide, secondSide] = sidesOf(relationship);
@@ -55,7 +55,7 @@ export function diagramOf(model: ModelReading): DiagramContent {
       return {
         id: relationship.id,
         kind: RELATIONSHIP,
-        title: markedName(relationship),
+        title: relationship.shownName,
         lines: [
           `each ${second} → ${counted(textValue(relationship.content.firstCount), first)}`,
           `each ${first} → ${counted(textValue(relationship.content.secondCount), second)}`,

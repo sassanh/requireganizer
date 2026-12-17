@@ -4,7 +4,7 @@ import { Box, Chip, Link, Stack, Tooltip, Typography } from "@mui/material";
 import { observer } from "mobx-react-lite";
 import { createContext, type FocusEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent, type ReactNode, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 
-import { markedName, type NamedItem, type OutOfDateCause } from "../module";
+import { type NamedItem, type OutOfDateCause } from "../module";
 import { LINK_REASON_LABELS, type LinkReason, REMOVED_ITEM } from "../units";
 import { type MessagePlace, placeOf, useNamingModule, useOpenUnit, useWorkflowView } from "./context";
 import { SIGNATURE_STATE_CHIP_VARIANT, SIGNATURE_STATE_PALETTE, signatureStateOf } from "./signatureState";
@@ -28,7 +28,7 @@ export function useMentionName(): (id: string) => string {
 }
 
 /**
- * An item as a chip or a mention reads: its marked name, then `detail`, such
+ * An item as a chip or a mention reads: its name, then `detail`, such
  * as the name an items field shows, then each reason it makes an out-of-date
  * item out of date, such as "REQ-40 · not approved".
  */
@@ -37,7 +37,7 @@ export function useItemLabel(): (id: string, options?: { detail?: string; reason
   return (id, { detail, reasons = [] } = {}) => {
     const named = naming.namedItem(id);
     if (named == null) return REMOVED_ITEM;
-    const name = detail == null || detail === named.code || detail === named.shownName ? markedName(named) : `${markedName(named)} ${detail}`;
+    const name = detail == null || detail === named.code || detail === named.shownName ? named.shownName : `${named.shownName} ${detail}`;
     return reasons.length === 0 ? name : `${name} · ${reasons.map((reason) => LINK_REASON_LABELS[reason]).join(" and ")}`;
   };
 }
@@ -47,7 +47,7 @@ function ItemPreview({ item, change }: { item: NamedItem; change: OutOfDateCause
   return (
     <Stack spacing={0.5} sx={{ py: 0.5 }}>
       <Stack direction="row" sx={{ alignItems: "baseline", gap: 1 }}>
-        <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>{markedName(item)}</Typography>
+        <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>{item.shownName}</Typography>
         {item.shownName !== item.name && <Typography variant="caption">{item.name}</Typography>}
         <Typography variant="caption">{item.labels.kind}</Typography>
       </Stack>
@@ -256,7 +256,7 @@ const ItemChip = observer(function ItemChip({
 
 /**
  * A marked mention inside running text, such as an item's text or a thread
- * message: the item's marked name as a link in the sentence, in its font,
+ * message: the item's name as a link in the sentence, in its font,
  * size and line height, or "a removed item" in grey once the item is removed.
  * Hovering or focusing it previews the item, as a chip does, and clicking it
  * or pressing Enter on it opens the item in its register and module.

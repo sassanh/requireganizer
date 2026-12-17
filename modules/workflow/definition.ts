@@ -14,8 +14,6 @@ export interface ReadItem {
   text: string;
   /** How the page shows it: by its name where its kind gives its items names, else by its code. */
   shownName: string;
-  /** The mark its kind shows with it wherever the page names it; null for none. */
-  mark: string | null;
 }
 
 /** Whether a scope is a module or the product level. */
@@ -367,8 +365,6 @@ export interface ItemKindDefinition {
   mentionableInItemText?: boolean;
   /** How its items are named, where they have names; shown by their codes when left out. */
   names?: ItemNames;
-  /** A mark shown with each of its items wherever the page names one; none when left out. */
-  mark?: string;
 }
 
 /** A kind of item a stage holds: what its items cover and reference of the stages the stage builds on. */
@@ -949,11 +945,6 @@ export class Workflow {
   foundNamesOf(kind: string, parts: ShownParts): string[] {
     const names = this.kind(kind).names;
     return names == null ? [] : [...new Set(names.foundBy(parts).filter((name) => name !== ""))];
-  }
-
-  /** The mark shown with each item of a kind wherever the page names one; null for none. */
-  markOf(kind: string): string | null {
-    return this.kind(kind).mark ?? null;
   }
 
   /** The items an item's text marks as mentioned, in any of its text fields at any depth, each once. */
