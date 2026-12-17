@@ -442,7 +442,7 @@ export const STAGE_REGISTER_KIND: StageRegisterKind = {
   [STAGE_REGISTER_KIND_BRAND]: true,
   name: "stage",
   dependencies: [
-    { registers: DependableRegisters.NotStages, scopes: [DependencyScope.OwnScope, DependencyScope.ProductLevel] },
+    { registers: DependableRegisters.NotStages, scopes: [DependencyScope.OwnScope, DependencyScope.ProductLevel, DependencyScope.ModuleItDependsOn] },
     { registers: DependableRegisters.OwnRegister, scopes: [DependencyScope.OwnScope] },
     { registers: DependableRegisters.OwnStageOrOneItBuildsOn, scopes: [DependencyScope.ModuleItDependsOn, DependencyScope.ProductLevel] },
   ],
