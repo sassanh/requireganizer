@@ -31,12 +31,12 @@ export const COUNTS_EXPAND: SxProps<Theme> = {
  * in grey, how many are open, those waiting included. A half with nothing
  * to count leaves; nothing shows while no thread is open. Each half shows
  * its number, and, within an element with `COUNTS_EXPAND`, its words too on
- * hover. Small, it marks an icon at its top right corner, as a badge does.
+ * hover. It shows alike wherever it is, on an icon too.
  */
-export function ThreadCounts({ waiting, open, small = false }: { waiting: number; open: number; small?: boolean }) {
+export function ThreadCounts({ waiting, open }: { waiting: number; open: number }) {
   if (open === 0) return null;
-  const height = small ? 16 : 20;
-  const half = { px: small ? 0.5 : 0.75, minWidth: height, textAlign: "center", whiteSpace: "nowrap" } as const;
+  const height = 20;
+  const half = { px: 0.75, minWidth: height, textAlign: "center", whiteSpace: "nowrap" } as const;
   const words = (count: number, word: string) => (
     <>
       {count}
@@ -58,15 +58,15 @@ export function ThreadCounts({ waiting, open, small = false }: { waiting: number
     </>
   );
   return (
-    <Box component="span" aria-hidden sx={{ display: "inline-flex", borderRadius: 10, overflow: "hidden", fontSize: small ? 10 : 12, fontWeight: 500, lineHeight: `${height}px`, height, flexShrink: 0 }}>
+    <Box component="span" aria-hidden sx={{ display: "inline-flex", borderRadius: 10, overflow: "hidden", fontSize: 12, fontWeight: 500, lineHeight: `${height}px`, height, flexShrink: 0 }}>
       {waiting > 0 && (
         <Box component="span" sx={{ ...half, bgcolor: "warning.main", color: "warning.contrastText" }}>
           {words(waiting, "wait")}
         </Box>
       )}
-      {/* A mid grey with white text reads in both the light and the dark theme. */}
+      {/* White on this dark grey has a contrast of 10:1, readable in both the light and the dark theme. */}
       {open > waiting && (
-        <Box component="span" sx={{ ...half, bgcolor: "grey.600", color: "common.white" }}>
+        <Box component="span" sx={{ ...half, bgcolor: "grey.800", color: "common.white" }}>
           {words(open, "open")}
         </Box>
       )}

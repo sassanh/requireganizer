@@ -66,19 +66,16 @@ export function useAvailableAgents(): number {
 
 /**
  * Every thread of the product level and every module, dropped down from its top-bar button or
- * opened with its key, in three lists, with how many agents are available
- * for every thread. Its badge is a thread badge for the whole project: how
+ * opened with its key, in three lists. Its badge is a thread badge for the whole project: how
  * many threads wait for the spec owner and how many are open.
  */
 const ThreadsControls = observer(function ThreadsControls() {
-  const agents = useAgents().view;
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLButtonElement>(null);
   const groups = useThreadGroups();
   const forYou = groups.get("waiting")!.length;
   const openCount = forYou + groups.get("agent")!.length;
   const counts = countText(forYou, openCount);
-  const available = availableCount(agents);
   const binding = useMemo<ShortcutBinding>(
     () => ({ id: "open-threads", ...threadsShortcut, when: (event) => !isEditableTarget(event.target) && !isOverlayTarget(event.target), action: () => setOpen(true) }),
     [],
@@ -96,8 +93,8 @@ const ThreadsControls = observer(function ThreadsControls() {
           <Box component="span" sx={{ position: "relative", display: "inline-flex" }}>
             <Forum />
             {/* At the icon's top right corner, as a badge sits, leaving most of the icon in sight; its words slide out to the right. */}
-            <Box component="span" sx={{ position: "absolute", top: -6, left: "calc(100% - 8px)", display: "inline-flex", zIndex: 1 }}>
-              <ThreadCounts small waiting={forYou} open={openCount} />
+            <Box component="span" sx={{ position: "absolute", top: -8, left: "calc(100% - 10px)", display: "inline-flex", zIndex: 1 }}>
+              <ThreadCounts waiting={forYou} open={openCount} />
             </Box>
           </Box>
         </IconButton>
@@ -115,9 +112,6 @@ const ThreadsControls = observer(function ThreadsControls() {
         slotProps={{ paper: { sx: { width: "min(760px, calc(100vw - 32px))", height: "min(70vh, 640px)", display: "flex", flexDirection: "column", p: 2 } } }}
       >
         <Stack spacing={1.5} sx={{ flexGrow: 1, minHeight: 0 }}>
-          <Typography variant="caption" color="text.secondary">
-            {available} {available === 1 ? "agent" : "agents"} available
-          </Typography>
           <ThreadList onGo={() => setOpen(false)} />
         </Stack>
       </Popover>
