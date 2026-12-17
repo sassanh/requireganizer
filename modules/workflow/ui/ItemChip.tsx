@@ -5,7 +5,7 @@ import { observer } from "mobx-react-lite";
 import { createContext, type FocusEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent, type ReactNode, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { type NamedItem, type OutOfDateCause } from "../module";
-import { mentionedName, NAME_FORM_LABELS, type NameForm } from "../nameForms";
+import { mentionedName } from "../nameForms";
 import { LINK_REASON_LABELS, type LinkReason, REMOVED_ITEM } from "../units";
 import { type MessagePlace, placeOf, useNamingModule, useOpenUnit, useWorkflowView } from "./context";
 import { SIGNATURE_STATE_CHIP_VARIANT, SIGNATURE_STATE_PALETTE, signatureStateOf } from "./signatureState";
@@ -317,29 +317,14 @@ export const ItemMention = observer(function ItemMention({
   );
 });
 
-/**
- * An item offered in a list to choose from: its chip, then its whole text,
- * wrapped rather than cut; with `form`, offered to be mentioned in that form
- * of its name, first the name in that form and the form's label, so two forms
- * written alike are told apart.
- */
-export const ItemOption = observer(function ItemOption({ itemId, form = null }: { itemId: string; form?: NameForm | null }) {
+/** An item offered in a list to choose from: its chip, then its whole text, wrapped rather than cut. */
+export const ItemOption = observer(function ItemOption({ itemId }: { itemId: string }) {
   const { module } = useWorkflowView();
   const named = module.namedItem(itemId);
   return (
     <Stack direction="row" sx={{ gap: 1, alignItems: "baseline", minWidth: 0 }}>
       <ItemChip itemId={itemId} opens={false} />
-      {named != null && (
-        <Box sx={{ minWidth: 0 }}>
-          {form != null && (
-            <Typography variant="body2">
-              <Box component="span" sx={{ fontWeight: 600 }}>{mentionedName(named, form)}</Box>{" "}
-              <Typography component="span" variant="caption" color="text.secondary">{NAME_FORM_LABELS[form]}</Typography>
-            </Typography>
-          )}
-          <WrittenText text={named.text} />
-        </Box>
-      )}
+      {named != null && <Box sx={{ minWidth: 0 }}><WrittenText text={named.text} /></Box>}
     </Stack>
   );
 });

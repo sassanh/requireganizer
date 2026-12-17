@@ -22,7 +22,7 @@ import {
   type Workflow,
 } from "./definition";
 import { fingerprint } from "./hash";
-import { mentionedName, mentionFormProblem, NAME_FORMS, type NameForm, type NameForms } from "./nameForms";
+import { mentionedName, mentionFormProblem, type NameForms } from "./nameForms";
 import {
   type Basis,
   chosenItems,
@@ -47,7 +47,6 @@ import {
   textValue,
 } from "./records";
 import {
-  addressOfMention,
   type Thread,
   type ThreadAnswer,
   type ThreadAuthor,
@@ -396,38 +395,26 @@ export function scopeProject({ scopes, scopeIdOf, displayNameOf, heldScopes, inP
 /** A mention candidate as a scope keeps it, with whether an item's text may mention it. */
 type ScopeMentionCandidate = MentionCandidate & { mentionableInItemText: boolean };
 
-/**
- * An item a text may mark as mentioned, as the list of items for marked
- * mentions offers and finds it: once, or, for an item whose kind gives its
- * name forms, once in each form, a mention of it giving one. Two forms
- * written alike are two candidates, told apart by their form.
- */
+/** An item a text may mark as mentioned, as the list of items for marked mentions offers and finds it. */
 export interface MentionCandidate {
   id: string;
-  /** The form of its name a mention of it gives; null for an item whose kind gives no forms. */
-  form: NameForm | null;
   /** Its code, "Module name/CODE" for an item of another module. */
   code: string;
   /** Its code in its own module, with no module's name. */
   ownCode: string;
-  /** The name a mention of it shows: its name in the candidate's form, or the name it is shown by, where its kind gives its items names. */
+  /** The name it is shown by, where its kind gives its items names. */
   name: string | null;
+  /** Its name in each form, where its kind gives them: a mention of it then gives one, chosen once the item is. */
+  nameForms: NameForms | null;
   /** The names it is found by for a marked mention. */
   foundBy: readonly string[];
   /** Whether it is of the text's own module. */
   ownModule: boolean;
 }
 
-/** A mention candidate as the list of items for marked mentions keys it: its item, and its form if it gives one. */
-export function mentionCandidateKey({ id, form }: Pick<MentionCandidate, "id" | "form">): string {
-  return addressOfMention(id, form);
-}
-
-/** A listed item as a text of a scope may mark it mentioned: once, or once in each form of its name, found by that form alone. */
-function mentionCandidatesOf(item: ListedItem, codes: { code: string; ownCode: string; ownModule: boolean }): ScopeMentionCandidate[] {
-  const { id, name, nameForms, foundBy, mentionableInItemText } = item;
-  if (nameForms == null) return [{ id, form: null, ...codes, name, foundBy, mentionableInItemText }];
-  return NAME_FORMS.map((form) => ({ id, form, ...codes, name: nameForms[form], foundBy: [nameForms[form]], mentionableInItemText }));
+/** A listed item as a text of a scope may mark it mentioned. */
+function mentionCandidateOf({ id, name, nameForms, foundBy, mentionableInItemText }: ListedItem, codes: { code: string; ownCode: string; ownModule: boolean }): ScopeMentionCandidate {
+  return { id, ...codes, name, nameForms, foundBy, mentionableInItemText };
 }
 
 /** An item that an item, coverage, impact or marked mention names, of this module or another, as the page names and previews it. */
@@ -1904,7 +1891,7 @@ export function workflowModuleModel(workflow: Workflow) {
 
       /** This scope's items as its own texts mark them mentioned, by their codes alone. */
       const ownMentionCandidates = views.cachedView((): ScopeMentionCandidate[] =>
-        listedItems().flatMap((item) => mentionCandidatesOf(item, { code: item.code, ownCode: item.code, ownModule: true })),
+        listedItems().map((item) => mentionCandidateOf(item, { code: item.code, ownCode: item.code, ownModule: true })),
       );
 
       /**
@@ -1913,7 +1900,7 @@ export function workflowModuleModel(workflow: Workflow) {
        * name, whichever scope reads them, rather than once for each scope.
        */
       const mentionCandidatesAs = views.keyedView((moduleName: string): ScopeMentionCandidate[] =>
-        listedItems().flatMap((item) => mentionCandidatesOf(item, { code: itemName(item.code, moduleName), ownCode: item.code, ownModule: false })),
+        listedItems().map((item) => mentionCandidateOf(item, { code: itemName(item.code, moduleName), ownCode: item.code, ownModule: false })),
       );
 
       /** Whether an item's text in `register`, of `itemId` or a new item for null, may mark `id` as mentioned: an item of a kind item text may mention, that the item may depend on, other than itself. */

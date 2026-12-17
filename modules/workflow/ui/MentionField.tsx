@@ -6,7 +6,7 @@ import Mention, { type MentionNodeAttrs } from "@tiptap/extension-mention";
 import Paragraph from "@tiptap/extension-paragraph";
 import Text from "@tiptap/extension-text";
 import { UndoRedo } from "@tiptap/extensions";
-import { type Editor, EditorContent, type JSONContent, NodeViewWrapper, ReactNodeViewRenderer, type ReactNodeViewProps, useEditor } from "@tiptap/react";
+import { type Editor, EditorContent, Extension, type JSONContent, NodeViewWrapper, ReactNodeViewRenderer, type ReactNodeViewProps, useEditor } from "@tiptap/react";
 import type { SuggestionOptions, SuggestionProps } from "@tiptap/suggestion";
 import { observer } from "mobx-react-lite";
 import {
@@ -22,10 +22,11 @@ import {
   useState,
 } from "react";
 
-import { type MentionCandidate, mentionCandidateKey } from "../module";
+import type { MentionCandidate } from "../module";
+import { NAME_FORM_LABELS, NAME_FORMS, NameForm, type NameForms } from "../nameForms";
 import { mentionMarkup, mentionsIn } from "../threads";
 import { useNamingModule } from "./context";
-import { ItemMention, ItemOption, useMentionName } from "./ItemChip";
+import ItemChip, { ItemMention, ItemOption, useMentionName } from "./ItemChip";
 
 /** A message or an item's text being written, as its editor holds it: paragraphs of plain text and marked mentions. */
 export type MessageDraft = JSONContent;
@@ -144,34 +145,59 @@ export function searchAt(before: string, items: readonly MentionCandidate[], inI
   return full == null ? null : { start: before.length - full.length, typed: full, hash: false };
 }
 
-/**
- * The candidate typed in full, by its code as the list writes it or its name
- * as a marked mention of it shows it, after a "#" in any case, or, without a
- * "#", by its code in its own module: by its key, the one candidate that has
- * it or, when several have it, the one of them that has it in the case
- * typed, as "loans" rather than "Loans", then the one of them of the text's
- * own module; null when none of them or more than one of them is, as for two
- * forms of an item's name written alike. `typedInFull` is false when no
- * candidate has it.
- */
-export function itemTypedInFull(search: Omit<MentionSearch, "start">, items: readonly MentionCandidate[]): { typedInFull: boolean; key: string | null } {
-  const inCase = (text: string) => text === search.typed;
-  const having = (same: (text: string) => boolean) => items.filter(({ code, ownCode, name }) => same(code) || (!search.hash && same(ownCode)) || (name != null && same(name)));
-  const found = search.hash ? having((text) => text.toLowerCase() === search.typed.toLowerCase()) : having(inCase);
-  if (found.length === 0) return { typedInFull: false, key: null };
-  const typedInCase = found.length > 1 && search.hash ? having(inCase) : [];
-  const narrowed = typedInCase.length > 0 ? typedInCase : found;
-  if (narrowed.length === 1) return { typedInFull: true, key: mentionCandidateKey(narrowed[0]!) };
-  const own = narrowed.filter(({ ownModule }) => ownModule);
-  return { typedInFull: true, key: own.length === 1 ? mentionCandidateKey(own[0]!) : null };
+/** The names an item goes by as a mention shows it: the name it is shown by, and each form of its name. */
+function shownNames({ name, nameForms }: MentionCandidate): string[] {
+  return [...(name == null ? [] : [name]), ...(nameForms == null ? [] : Object.values(nameForms))];
 }
 
-/** The list a suggestion opened: what is typed, where, and how to accept an item for it. */
+/**
+ * The item typed in full, by its code as the list writes it or a name a
+ * marked mention of it shows, in any form of the name, or, without a "#", by
+ * its code in its own module: the one item that has it or, when several
+ * have it, the one of them of the text's own module; null when none of them
+ * or more than one of them is. `typedInFull` is false when no item has it.
+ */
+export function itemTypedInFull(search: Omit<MentionSearch, "start">, items: readonly MentionCandidate[]): { typedInFull: boolean; id: string | null } {
+  const same = (text: string) => (search.hash ? text.toLowerCase() === search.typed.toLowerCase() : text === search.typed);
+  const having = items.filter((item) => same(item.code) || (!search.hash && same(item.ownCode)) || shownNames(item).some(same));
+  if (having.length === 0) return { typedInFull: false, id: null };
+  if (having.length === 1) return { typedInFull: true, id: having[0]!.id };
+  const own = having.filter(({ ownModule }) => ownModule);
+  return { typedInFull: true, id: own.length === 1 ? own[0]!.id : null };
+}
+
+/**
+ * The form of an item's name typed in full, in its case, when it is one
+ * form's alone: the form the mention then gives without asking. Null when
+ * no form or more than one is written so, as "Sheep" in both numbers.
+ */
+export function formTypedInFull(forms: NameForms, typed: string): NameForm | null {
+  const written = NAME_FORMS.filter((form) => forms[form] === typed);
+  return written.length === 1 ? written[0]! : null;
+}
+
+/**
+ * The form the list of forms highlights first, as what is typed suggests
+ * it: the form written as typed, else the first that starts with it in its
+ * case, else the first written as typed in any case; else, by the case of the
+ * first letter typed, the capitalized or the lowercase singular.
+ */
+export function formSuggested(forms: NameForms, typed: string): NameForm {
+  const first = typed.charAt(0);
+  return (
+    NAME_FORMS.find((form) => forms[form] === typed) ??
+    NAME_FORMS.find((form) => typed !== "" && forms[form].startsWith(typed)) ??
+    NAME_FORMS.find((form) => forms[form].toLowerCase() === typed.toLowerCase()) ??
+    (first !== first.toLowerCase() ? NameForm.CapitalizedSingular : NameForm.LowercaseSingular)
+  );
+}
+
+/** The list a suggestion opened: what is typed, where, and how to accept an item, in a form of its name or none, for it. */
 interface OpenList {
   from: number;
   typed: string;
   hash: boolean;
-  accept: (item: MentionCandidate) => void;
+  accept: (id: string, form: NameForm | null) => void;
 }
 
 /** What the editor's suggestions ask of the field, as it renders now. */
@@ -180,6 +206,8 @@ interface ListControls {
   inItemText: boolean;
   nameOf: (itemId: string) => string;
   keyDown: (event: globalThis.KeyboardEvent) => boolean;
+  /** Takes Esc while the list shows the forms of an item's name, going back to the items; false otherwise. */
+  escape: () => boolean;
 }
 
 /**
@@ -193,9 +221,9 @@ function suggestion(
   showList: (list: OpenList | null) => void,
 ): Omit<SuggestionOptions<MentionCandidate, MentionNodeAttrs>, "editor"> {
   // The mention node holds a form beside the attributes it is typed with.
-  const attributes = ({ id, form }: MentionCandidate): MentionAttributes => ({ id, form });
+  const attributes = (id: string, form: NameForm | null): MentionAttributes => ({ id, form });
   const show = (props: SuggestionProps<MentionCandidate, MentionNodeAttrs>) =>
-    showList({ from: props.range.from, typed: props.query, hash, accept: (candidate) => props.command(attributes(candidate)) });
+    showList({ from: props.range.from, typed: props.query, hash, accept: (id, form) => props.command(attributes(id, form)) });
   return {
     char: "#",
     findSuggestionMatch: ({ $position }) => {
@@ -268,8 +296,7 @@ const EditorInput = forwardRef<
  * A thread message, or with `itemText` an item's text, being written: plain
  * text, and marked mentions shown as their items' names. Typing "#"
  * opens the list of items for marked mentions: in a thread message items of
- * any module, in an item's text only those it may mention; an item whose
- * kind gives its name forms once in each form. What follows the
+ * any module, in an item's text only those it may mention. What follows the
  * "#" narrows it to the items whose code or name holds it. Typing in full
  * without a "#" an item's code, in a thread message, as the list writes it or
  * as its own module does, or a name an item is found by, in an item's text,
@@ -277,8 +304,11 @@ const EditorInput = forwardRef<
  * typed in full is highlighted; when several have it, the one of the text's
  * own module, and none when none or more than one of them is. ↑ and ↓ move
  * the highlight, Enter or Tab accepts it and Esc closes the list; clicking an
- * item accepts it. Accepting replaces the typed text, and its "#", with a
- * marked mention of the item.
+ * item accepts it. Accepting an item whose kind gives its name forms shows
+ * the forms in its place, the one what is typed suggests highlighted, to be
+ * chosen the same way, Esc going back to the items; unless one form alone is
+ * typed in full, which is taken at once. Accepting replaces the typed text,
+ * and its "#", with a marked mention of the item, in the form chosen.
  */
 const MentionField = observer(function MentionField({
   label,
@@ -317,7 +347,10 @@ const MentionField = observer(function MentionField({
   const [list, setList] = useState<OpenList | null>(null);
   const [focused, setFocused] = useState(false);
   const [highlight, setHighlight] = useState<{ search: string; index: number } | null>(null);
+  const [formsOf, setFormsOf] = useState<{ search: string; id: string } | null>(null);
   const [extensions] = useState(() => [
+    // Esc while the list shows an item's forms goes back to the items, before the suggestion closes the list.
+    Extension.create({ name: "formsEscape", priority: 1000, addKeyboardShortcuts: () => ({ Escape: () => controls.current?.escape() ?? false }) }),
     Document,
     Paragraph.extend({ addKeyboardShortcuts: () => ({ "Shift-Enter": ({ editor }) => editor.commands.splitBlock() }) }),
     Text,
@@ -336,14 +369,38 @@ const MentionField = observer(function MentionField({
   ]);
 
   const matches = list == null ? [] : matchesOf(list, candidates);
-  const open = focused && matches.length > 0;
-  const typedInFull = list == null ? { typedInFull: false, key: null } : itemTypedInFull(list, matches);
-  const isTyped = (candidate: MentionCandidate) => mentionCandidateKey(candidate) === typedInFull.key;
-  // The candidate typed in full shows first, so it is never left out of those shown.
-  const shown = (typedInFull.key == null ? matches : [...matches.filter(isTyped), ...matches.filter((candidate) => !isTyped(candidate))]).slice(0, SHOWN);
+  const typedInFull = list == null ? { typedInFull: false, id: null } : itemTypedInFull(list, matches);
+  // The item typed in full shows first, so it is never left out of the items shown.
+  const shown = (typedInFull.id == null ? matches : [...matches.filter(({ id }) => id === typedInFull.id), ...matches.filter(({ id }) => id !== typedInFull.id)]).slice(0, SHOWN);
   const searchKey = list == null ? "" : `${list.from}:${list.typed}`;
-  const initial = !typedInFull.typedInFull ? 0 : typedInFull.key == null ? -1 : shown.findIndex(isTyped);
-  const highlighted = highlight?.search === searchKey ? highlight.index : initial;
+  // The item whose form is being chosen, while the search that found it lasts.
+  const choosing = formsOf != null && formsOf.search === searchKey ? (matches.find(({ id }) => id === formsOf.id) ?? null) : null;
+  const choosingForms = choosing?.nameForms ?? null;
+  const rowCount = choosingForms != null ? NAME_FORMS.length : shown.length;
+  const stepKey = choosingForms != null ? `${searchKey} forms` : searchKey;
+  const initial =
+    choosingForms != null
+      ? NAME_FORMS.indexOf(formSuggested(choosingForms, list?.typed ?? ""))
+      : !typedInFull.typedInFull
+        ? 0
+        : typedInFull.id == null
+          ? -1
+          : shown.findIndex(({ id }) => id === typedInFull.id);
+  const highlighted = highlight?.search === stepKey ? highlight.index : initial;
+  const open = focused && rowCount > 0;
+
+  /** Accepts an item: at once where its kind gives no name forms or one form is typed in full, else by showing its forms to choose from. */
+  const acceptItem = (item: MentionCandidate) => {
+    if (list == null) return;
+    if (item.nameForms == null) return list.accept(item.id, null);
+    const typed = formTypedInFull(item.nameForms, list.typed);
+    if (typed != null) return list.accept(item.id, typed);
+    setFormsOf({ search: searchKey, id: item.id });
+  };
+  const acceptRow = (index: number) => {
+    if (choosing != null) list?.accept(choosing.id, NAME_FORMS[index]!);
+    else acceptItem(shown[index]!);
+  };
 
   const editor = useEditor({
     extensions,
@@ -375,19 +432,25 @@ const MentionField = observer(function MentionField({
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       const step = event.key === "ArrowDown" ? 1 : -1;
       const from = highlighted >= 0 ? highlighted : step === 1 ? -1 : 0;
-      setHighlight({ search: searchKey, index: (from + step + shown.length) % shown.length });
+      setHighlight({ search: stepKey, index: (from + step + rowCount) % rowCount });
       return true;
     }
     const plain = !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
     if ((event.key === "Enter" || event.key === "Tab") && plain && highlighted >= 0) {
-      list.accept(shown[highlighted]!);
+      acceptRow(highlighted);
       return true;
     }
     return false;
   };
 
+  const escape = (): boolean => {
+    if (!open || choosing == null) return false;
+    setFormsOf(null);
+    return true;
+  };
+
   useLayoutEffect(() => {
-    controls.current = { items: () => candidates, inItemText: itemText != null, nameOf, keyDown };
+    controls.current = { items: () => candidates, inItemText: itemText != null, nameOf, keyDown, escape };
   });
 
   useEffect(() => {
@@ -419,23 +482,50 @@ const MentionField = observer(function MentionField({
       />
       <Popper open={open} anchorEl={field.current} placement="top-start" sx={{ zIndex: (theme) => theme.zIndex.modal + 1 }}>
         <Paper elevation={8} sx={{ width: 440, maxWidth: "calc(100vw - 32px)", maxHeight: 320, overflowY: "auto" }}>
-          <List dense role="listbox" id={listId} aria-label="Items to mention">
-            {shown.map((item, index) => (
-              <ListItemButton
-                key={mentionCandidateKey(item)}
-                id={`${listId}-${index}`}
-                role="option"
-                tabIndex={-1}
-                selected={index === highlighted}
-                aria-selected={index === highlighted}
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => list?.accept(item)}
-              >
-                <ItemOption itemId={item.id} form={item.form} />
-              </ListItemButton>
-            ))}
-          </List>
-          {matches.length > SHOWN && (
+          {choosing != null && choosingForms != null ? (
+            <>
+              <Box sx={{ px: 2, pt: 1 }}>
+                <ItemChip itemId={choosing.id} opens={false} />
+              </Box>
+              <List dense role="listbox" id={listId} aria-label="Forms of its name">
+                {NAME_FORMS.map((form, index) => (
+                  <ListItemButton
+                    key={form}
+                    id={`${listId}-${index}`}
+                    role="option"
+                    tabIndex={-1}
+                    selected={index === highlighted}
+                    aria-selected={index === highlighted}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => acceptRow(index)}
+                  >
+                    <Typography variant="body2">
+                      <Box component="span" sx={{ fontWeight: 600 }}>{choosingForms[form]}</Box>{" "}
+                      <Typography component="span" variant="caption" color="text.secondary">{NAME_FORM_LABELS[form]}</Typography>
+                    </Typography>
+                  </ListItemButton>
+                ))}
+              </List>
+            </>
+          ) : (
+            <List dense role="listbox" id={listId} aria-label="Items to mention">
+              {shown.map((item, index) => (
+                <ListItemButton
+                  key={item.id}
+                  id={`${listId}-${index}`}
+                  role="option"
+                  tabIndex={-1}
+                  selected={index === highlighted}
+                  aria-selected={index === highlighted}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => acceptRow(index)}
+                >
+                  <ItemOption itemId={item.id} />
+                </ListItemButton>
+              ))}
+            </List>
+          )}
+          {choosing == null && matches.length > SHOWN && (
             <Typography variant="caption" color="text.secondary" sx={{ display: "block", px: 2, pb: 1 }}>
               {matches.length - SHOWN} more: type more to find them.
             </Typography>
