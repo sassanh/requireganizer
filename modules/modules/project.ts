@@ -70,7 +70,7 @@ const ProjectModel = types
           if (threadRules === undefined) threadRules = getEnv<ProjectEnvironment>(self).threadRules?.(self as unknown as ProjectStore) ?? null;
           return threadRules;
         },
-        moduleDependencies: () => PROJECT_MODULE_DEPENDENCIES,
+        scopeDependencies: () => PROJECT_MODULE_DEPENDENCIES,
       },
       viewsOf(self),
     );

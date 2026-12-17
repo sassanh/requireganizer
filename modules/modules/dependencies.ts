@@ -1,4 +1,4 @@
-import { type Item, type ItemContent, type ItemKindDefinition, type KindExamples, type ModuleDependencies, type ModuleReader, type RegisterDefinition, type RegisterKind, type Scope, textValue } from "workflow";
+import { type Item, type ItemContent, type ItemKindDefinition, type KindExamples, type ScopeDependencies, type ModuleReader, type RegisterDefinition, type RegisterKind, type Scope, textValue } from "workflow";
 
 /** The register of a module holding its module dependencies. */
 export const MODULE_DEPENDENCIES = "module-dependencies";
@@ -114,8 +114,11 @@ function dependencyItemsOf(scope: Scope): readonly Item[] {
   return items;
 }
 
+/** How a published rule names a module another module's items may depend on: what Modules gives Workflow's rules in place of its generic words. */
+export const MODULE_DEPENDED_ON_WORDS = "a module its own module depends on";
+
 /** Which modules each module depends on, as its module dependencies say: what Modules gives the project for the engine to keep to. */
-export const PROJECT_MODULE_DEPENDENCIES: ModuleDependencies = {
+export const PROJECT_MODULE_DEPENDENCIES: ScopeDependencies = {
   itemOf(from, onId) {
     const naming = dependencyItemsOf(from).filter((item) => namedModule(item.content) === onId);
     const chosen = naming.find((item) => !item.removed) ?? naming[0];

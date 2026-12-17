@@ -39,7 +39,7 @@ export interface ModuleReader {
   readonly id: string | null;
   /** The modules taking part in its project, itself among them when it is one, in the order the page lists them, each read the same way. */
   readonly modules: readonly ModuleReader[];
-  /** Whether its items may depend on the items of `module`, another module of its project, as the module dependencies of the project say. */
+  /** Whether its items may depend on the items of `module`, another module of its project, as the project's scope dependencies say. */
   dependsOn(module: ModuleReader): boolean;
 }
 
@@ -387,8 +387,8 @@ export enum DependencyScope {
   /** The depending item's own scope. */
   OwnScope = "own scope",
   ProductLevel = "product level",
-  /** A module that a module dependency of the depending item's own module names: a scope that is neither. */
-  ModuleItDependsOn = "module it depends on",
+  /** Another scope that the depending item's own scope lets its items depend on, as the project's scope dependencies say: a scope that is neither. */
+  ScopeItMayDependOn = "scope it may depend on",
 }
 
 /** Which registers hold an item that a dependency names. */
@@ -438,9 +438,9 @@ export const STAGE_REGISTER_KIND: StageRegisterKind = {
   [STAGE_REGISTER_KIND_BRAND]: true,
   name: "stage",
   dependencies: [
-    { registers: DependableRegisters.NotStages, scopes: [DependencyScope.OwnScope, DependencyScope.ProductLevel, DependencyScope.ModuleItDependsOn] },
+    { registers: DependableRegisters.NotStages, scopes: [DependencyScope.OwnScope, DependencyScope.ProductLevel, DependencyScope.ScopeItMayDependOn] },
     { registers: DependableRegisters.OwnRegister, scopes: [DependencyScope.OwnScope] },
-    { registers: DependableRegisters.OwnStageOrOneItBuildsOn, scopes: [DependencyScope.ModuleItDependsOn, DependencyScope.ProductLevel] },
+    { registers: DependableRegisters.OwnStageOrOneItBuildsOn, scopes: [DependencyScope.ScopeItMayDependOn, DependencyScope.ProductLevel] },
   ],
 };
 
@@ -479,12 +479,8 @@ export function isStageDefinition(register: RegisterDefinition): register is Sta
   return register.registerKind[STAGE_REGISTER_KIND_BRAND] === true;
 }
 
-/** How a published rule names a scope. */
-const SCOPE_WORDS: Record<DependencyScope, string> = {
-  [DependencyScope.OwnScope]: "its own scope",
-  [DependencyScope.ProductLevel]: "the product level",
-  [DependencyScope.ModuleItDependsOn]: "a module its own module depends on",
-};
+/** How a published rule names a scope another scope lets its items depend on, when the workflow's definition gives no words of its own. */
+const SCOPE_IT_MAY_DEPEND_ON_WORDS = "a scope its own scope lets it depend on";
 
 /** A list of words joined as a sentence lists them: "a", "a or b", "a, b or c". */
 function listed(words: readonly string[], separator: string, last: string): string {
@@ -496,7 +492,7 @@ function listed(words: readonly string[], separator: string, last: string): stri
  * named `name`, may depend on, as one clause of a published rule, worded
  * from the same places the system checks a dependency against.
  */
-function dependencyLimit(name: string, places: readonly DependencyPlace<DependableRegisters>[]): string {
+function dependencyLimit(name: string, places: readonly DependencyPlace<DependableRegisters>[], scopeWords: Readonly<Record<DependencyScope, string>>): string {
   const registersWords = (registers: DependableRegisters): string => {
     switch (registers) {
       case DependableRegisters.OwnRegister:
@@ -510,7 +506,7 @@ function dependencyLimit(name: string, places: readonly DependencyPlace<Dependab
     }
   };
   if (places.length === 0) return `an item of a ${name} depends on no item`;
-  const clauses = places.map(({ registers, scopes }) => `${registersWords(registers)}, of ${listed(scopes.map((scope) => SCOPE_WORDS[scope]), ", ", " or ")}`);
+  const clauses = places.map(({ registers, scopes }) => `${registersWords(registers)}, of ${listed(scopes.map((scope) => scopeWords[scope]), ", ", " or ")}`);
   return `an item of a ${name} may depend only on an item of ${listed(clauses, "; ", "; or ")}`;
 }
 
@@ -556,6 +552,12 @@ export interface WorkflowDefinition {
   registers: readonly RegisterDefinition[];
   /** By kind. */
   examples: Readonly<Record<string, KindExamples>>;
+  /**
+   * How a published rule names a scope another scope lets its items depend
+   * on, in the words of the module that decides which scopes those are, such
+   * as "a module its own module depends on"; generic words when left out.
+   */
+  scopeItMayDependOnWords?: string;
 }
 
 /** The stages a register builds on directly: none for a register that is not a stage. */
@@ -703,8 +705,8 @@ export class Workflow {
    * source of both the check of a dependency and the rule that states it.
    * Each scope a place names holds when the target's scope is: `scope`
    * itself for the own scope; the product level of `scope`'s project for
-   * the product level; another module that `scope` depends on for a module
-   * it depends on.
+   * the product level; another scope that `scope` may depend on for a scope
+   * it may depend on.
    */
   mayDependOn(register: string, scope: ModuleReader, target: DependencyTarget): boolean {
     const own = this.register(register);
@@ -714,7 +716,7 @@ export class Workflow {
           return target.scope === scope;
         case DependencyScope.ProductLevel:
           return target.scope === scope.productLevel;
-        case DependencyScope.ModuleItDependsOn:
+        case DependencyScope.ScopeItMayDependOn:
           return target.scope !== scope && target.scope !== scope.productLevel && scope.dependsOn(target.scope);
       }
     };
@@ -743,7 +745,11 @@ export class Workflow {
   /** Which items an item of a register may depend on, as one clause: what a refused dependency and the published rules say. */
   dependencyLimit(register: string): string {
     const { registerKind } = this.register(register);
-    return dependencyLimit(registerKind.name, registerKind.dependencies);
+    return dependencyLimit(registerKind.name, registerKind.dependencies, {
+      [DependencyScope.OwnScope]: "its own scope",
+      [DependencyScope.ProductLevel]: "the product level",
+      [DependencyScope.ScopeItMayDependOn]: this.definition.scopeItMayDependOnWords ?? SCOPE_IT_MAY_DEPEND_ON_WORDS,
+    });
   }
 
   /** The published rules every kind of a register holds after its own. */

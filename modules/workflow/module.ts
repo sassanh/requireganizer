@@ -297,20 +297,20 @@ export interface ScopeProject {
   readonly inPreview: boolean;
   /** What another module decides of threads in place of parts of the stage rule; null for a project that follows the stage rule alone. */
   readonly threadRules: ThreadWorkRules | null;
-  /** Which modules each module depends on, as another module decides it. */
-  readonly moduleDependencies: ModuleDependencies;
+  /** Which other scopes each scope lets its items depend on, as another module decides it. */
+  readonly scopeDependencies: ScopeDependencies;
 }
 
 /**
- * Which modules each module of a project depends on, as another module
- * decides it from items it keeps: a module's items depend on another
- * module's items only through the item by which their own module depends on
- * that module, and count as depending on that item too.
+ * Which other scopes each scope of a project lets its items depend on, as
+ * another module decides it from items it keeps: a scope's items depend on
+ * another scope's items only through the item by which their own scope may
+ * depend on that scope, and count as depending on that item too.
  */
-export interface ModuleDependencies {
+export interface ScopeDependencies {
   /**
-   * The item of the module `from` by which it depends on the module its
-   * project holds under `onId`, and whether it is removed: one that is not
+   * The item of the scope `from` by which its items may depend on the scope
+   * its project holds under `onId`, and whether it is removed: one that is not
    * removed when it has one, else a removed one it still stores; null for
    * none.
    */
@@ -359,11 +359,11 @@ export interface ScopeProjectSource {
   heldScopes: () => readonly Scope[];
   inPreview: () => boolean;
   threadRules: () => ThreadWorkRules | null;
-  moduleDependencies: () => ModuleDependencies;
+  scopeDependencies: () => ScopeDependencies;
 }
 
 /** The project holding `scopes`, each stored item of them found by one index of the whole project, cached as long as `views` live. */
-export function scopeProject({ scopes, scopeIdOf, displayNameOf, heldScopes, inPreview, threadRules, moduleDependencies }: ScopeProjectSource, views: OwnedViews): ScopeProject {
+export function scopeProject({ scopes, scopeIdOf, displayNameOf, heldScopes, inPreview, threadRules, scopeDependencies }: ScopeProjectSource, views: OwnedViews): ScopeProject {
   const index = views.cachedView(() => new Map(scopes().flatMap((module) => [...module.scope.storedIndex.keys()].map((id): [string, ProjectScope] => [id, module]))));
   return {
     get scopes() {
@@ -381,8 +381,8 @@ export function scopeProject({ scopes, scopeIdOf, displayNameOf, heldScopes, inP
     get threadRules() {
       return threadRules();
     },
-    get moduleDependencies() {
-      return moduleDependencies();
+    get scopeDependencies() {
+      return scopeDependencies();
     },
   };
 }
@@ -798,7 +798,7 @@ export function workflowModuleModel(workflow: Workflow) {
                     heldScopes: () => live.heldScopes.map((scope) => (Object.is(scope, self) ? copy : scope)),
                     inPreview: () => live.inPreview,
                     threadRules: () => live.threadRules,
-                    moduleDependencies: () => live.moduleDependencies,
+                    scopeDependencies: () => live.scopeDependencies,
                   },
                   trialViews,
                 ),
@@ -973,11 +973,11 @@ export function workflowModuleModel(workflow: Workflow) {
       }
 
       /**
-       * The item of this module by which it depends on another module, for
-       * each module other than this one that holds one of `ids`, as the
-       * project's module dependencies give it.
+       * The item of this scope by which its items may depend on another
+       * module, for each module other than this one that holds one of `ids`,
+       * as the project's scope dependencies give it.
        */
-      function moduleDependencyItemsFor(ids: readonly string[]): string[] {
+      function scopeDependencyItemsFor(ids: readonly string[]): string[] {
         const live = project();
         if (live == null) return [];
         return [
@@ -985,7 +985,7 @@ export function workflowModuleModel(workflow: Workflow) {
             ids.flatMap((id) => {
               const holder = live.scopeOf(id);
               if (holder == null || holder.level !== ScopeLevel.Module || Object.is(holder.scope, self)) return [];
-              const item = live.moduleDependencies.itemOf(thisScope, holder.id);
+              const item = live.scopeDependencies.itemOf(thisScope, holder.id);
               return item == null ? [] : [item.id];
             }),
           ),
@@ -1002,7 +1002,7 @@ export function workflowModuleModel(workflow: Workflow) {
       function derivedDependenciesOf(kind: string, content: ItemContent, register: string, itemId: string | null, listed: readonly string[] = []): string[] {
         const single = singleItemsOf(workflow.kind(kind).dependsOnSingle ?? [], [register]);
         const own = [...workflow.chosenDependencies(kind, content, reader), ...single, ...workflow.mentionedItems(kind, content)];
-        return [...new Set([...own, ...moduleDependencyItemsFor([...own, ...listed])])].filter((id) => id !== itemId);
+        return [...new Set([...own, ...scopeDependencyItemsFor([...own, ...listed])])].filter((id) => id !== itemId);
       }
 
       /** Every item an item depends on: those it counts as depending on, then those it lists, each once. */
@@ -1468,7 +1468,7 @@ export function workflowModuleModel(workflow: Workflow) {
           const live = project();
           const on = live?.scopes.find(({ scope, level }) => level === ScopeLevel.Module && Object.is(scope.reader, module)) ?? null;
           if (live == null || on == null || Object.is(on.scope, self)) return false;
-          const item = live.moduleDependencies.itemOf(thisScope, on.id);
+          const item = live.scopeDependencies.itemOf(thisScope, on.id);
           return item != null && !item.removed;
         },
       };
