@@ -17,8 +17,10 @@ import WrittenText from "./WrittenText";
  * that it keeps the register from being complete; and its last message cut to
  * one line. Shown in its own register, with `onOpenHere`, a thread on the register
  * itself is on "the register", which opens it there; with `hereLabel` too, a
- * thread on anything shows as that label, which opens it there. Nothing shows
- * once no thread there is open.
+ * thread on anything shows as that label, which opens it there. With
+ * `onOpenOwnerHere`, what the thread is on opens the thread right there
+ * rather than going to where it is. Nothing shows once no thread there is
+ * open.
  */
 const ThreadRow = observer(function ThreadRow({
   register,
@@ -29,6 +31,7 @@ const ThreadRow = observer(function ThreadRow({
   actions = null,
   onOpenHere,
   hereLabel,
+  onOpenOwnerHere,
 }: {
   register: string;
   /** Where the thread is, as `threadPlace` names it. */
@@ -44,6 +47,8 @@ const ThreadRow = observer(function ThreadRow({
   onOpenHere?: (anchor: HTMLElement) => void;
   /** With `onOpenHere`, what the thread shows as, whatever it is on, opening it here rather than going to where it is. */
   hereLabel?: string;
+  /** Open the thread at what it is on, the chip naming it, rather than going to where it is. */
+  onOpenOwnerHere?: (anchor: HTMLElement) => void;
 }) {
   const labelOf = useAuthorLabel();
   const { module } = useWorkflowView();
@@ -74,7 +79,9 @@ const ThreadRow = observer(function ThreadRow({
       {onOpenHere != null && (hereLabel != null || thread.unitId == null) ? (
         <Chip size="small" variant="outlined" label={hereLabel ?? "The register"} title={hereLabel} {...{ [THREAD_BUTTON]: true }} onClick={(event) => onOpenHere(event.currentTarget)} sx={{ maxWidth: 320 }} />
       ) : (
-        <ThreadOwner thread={thread} moduleName={moduleName} />
+        <Box component="span" sx={{ display: "inline-flex", minWidth: 0 }} {...(onOpenOwnerHere == null ? {} : { [THREAD_BUTTON]: true })}>
+          <ThreadOwner thread={thread} moduleName={moduleName} onOpenHere={onOpenOwnerHere} />
+        </Box>
       )}
       {thread.unitId == null && module.blocksWhatItIsOn(thread) && (
         <Typography variant="caption" color="warning.main" sx={{ whiteSpace: "nowrap" }}>

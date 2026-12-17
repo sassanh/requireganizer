@@ -210,7 +210,8 @@ interface ItemChipTarget {
  * the item makes the item naming it out of date; with `change`, the preview
  * shows how the item changed. With `as`, it stands for the item's coverage or
  * an impact on it, which it names and opens instead; with `thread`, opening
- * it opens that thread there.
+ * it opens that thread there; with `onOpen`, clicking it does that instead
+ * of opening anything.
  */
 const ItemChip = observer(function ItemChip({
   itemId,
@@ -220,6 +221,7 @@ const ItemChip = observer(function ItemChip({
   opens = true,
   as = null,
   thread = null,
+  onOpen,
   onDelete,
 }: {
   itemId: string;
@@ -231,6 +233,8 @@ const ItemChip = observer(function ItemChip({
   as?: ItemChipTarget | null;
   /** The thread opening it opens, with the focus on that message. */
   thread?: MessagePlace | null;
+  /** What clicking it does in place of opening it, such as opening a thread right where the chip is. */
+  onOpen?: (chip: HTMLElement) => void;
   onDelete?: (event: unknown) => void;
 }) {
   const label = useItemLabel();
@@ -244,7 +248,7 @@ const ItemChip = observer(function ItemChip({
       color={SIGNATURE_STATE_PALETTE[state]}
       {...preview}
       label={shownLabel}
-      onClick={open ?? undefined}
+      onClick={onOpen != null ? (event: MouseEvent<HTMLElement>) => onOpen(event.currentTarget) : (open ?? undefined)}
       onDelete={onDelete}
     />
   );

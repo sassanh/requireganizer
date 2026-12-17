@@ -38,7 +38,8 @@ export function ThreadMarkNote({ mark }: { mark: ThreadMark | null }) {
  * a unit, as a card: what it is on, when it was resolved, its first message
  * and who wrote in it last. Shown in its own register, with `onOpen`, the card
  * opens it there, and a thread on the register itself is on "the register";
- * elsewhere what it is on is the way there. A footer, when given, shows
+ * elsewhere what it is on is the way there, or, with `onOpenOwnerHere`,
+ * opens it right there. A footer, when given, shows
  * under it. Nothing shows for an open thread, which its row shows.
  */
 const ThreadCard = observer(function ThreadCard({
@@ -47,6 +48,7 @@ const ThreadCard = observer(function ThreadCard({
   marks = [],
   footer = null,
   onOpen,
+  onOpenOwnerHere,
 }: {
   thread: Thread;
   /** The module's name, shown with a register's name while the project has modules turned on. */
@@ -54,6 +56,8 @@ const ThreadCard = observer(function ThreadCard({
   marks?: readonly (ThreadMark & { threadId: string })[];
   footer?: ReactNode;
   onOpen?: (card: HTMLElement) => void;
+  /** Open the thread at what it is on, the chip naming it, rather than going to where it is. */
+  onOpenOwnerHere?: (anchor: HTMLElement) => void;
 }) {
   const labelOf = useAuthorLabel();
   if (shown.resolution == null) return null;
@@ -90,8 +94,12 @@ const ThreadCard = observer(function ThreadCard({
       }}
     >
       <Stack direction="row" sx={{ alignItems: "center", gap: 1 }}>
-        <Box sx={{ minWidth: 0, flexGrow: 1 }} onClick={(event) => event.stopPropagation()}>
-          {shown.unitId == null && onOpen != null ? <Typography variant="subtitle2">The register</Typography> : <ThreadOwner thread={shown} moduleName={moduleName} />}
+        <Box sx={{ minWidth: 0, flexGrow: 1 }} onClick={(event) => event.stopPropagation()} {...(onOpenOwnerHere == null ? {} : { [THREAD_BUTTON]: true })}>
+          {shown.unitId == null && onOpen != null ? (
+            <Typography variant="subtitle2">The register</Typography>
+          ) : (
+            <ThreadOwner thread={shown} moduleName={moduleName} onOpenHere={onOpenOwnerHere} />
+          )}
         </Box>
         <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: "nowrap" }}>
           Resolved{shown.resolution.at == null ? "" : ` ${new Date(shown.resolution.at).toLocaleString()}`}

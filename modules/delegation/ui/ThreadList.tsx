@@ -12,9 +12,10 @@ import { useCascade, useCascades } from "cascades/ui";
 import InModule from "components/InModule";
 import { attempt } from "components/notices";
 import { howLongSince } from "lib/elapsed";
+import { requestPlace } from "lib/placeRequests";
 import type { Store } from "store";
 import { inListOrder, type Thread, threadPlace } from "workflow";
-import { CountedLabel, ItemPreviewProvider, THREAD_GRID, ThreadCard, ThreadRow, useWaitsForSpecOwner } from "workflow/ui";
+import { CountedLabel, ItemPreviewProvider, THREAD_GRID, ThreadCard, ThreadRow, ThreadView, useWaitsForSpecOwner } from "workflow/ui";
 
 import type { WaitingView } from "../host";
 import { choicesFor } from "./choices";
@@ -155,12 +156,16 @@ export function useThreadGroups(): Map<Group, ListedThread[]> {
  * register, and its unit when it is on one; while it waits for an agent,
  * since when, which agent has it and since when, or that no agent has it,
  * with the ways to act on it; and, once resolved, whether it was resolved
- * while its cascade was parked.
+ * while its cascade was parked. What it is on opens the thread right there,
+ * over the list, with a way to go to where it is.
  */
 const Listed = observer(function Listed({ listed, onGo }: { listed: ListedThread; onGo: () => void }) {
   const { view } = useDelegation();
   const agents = useAgents().view.agents;
   const { thread, place, scopeId, scopeName, store } = listed;
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const openHere = (chip: HTMLElement) => setAnchor(anchor == null ? chip : null);
+  const on = thread.unitId == null ? store.registerLabel(thread.register) : thread.removedUnit != null ? `${thread.removedUnit.name} (removed)` : store.unitLabel(thread.unitId);
   const cascade = useCascade({ scopeId, threadId: thread.id });
   const waiting = view.waiting.find((each) => each.scopeId === scopeId && each.thread.id === thread.id) ?? null;
   const labelOf = (agentId: string) => labelOfId(agents, agentId);
@@ -187,9 +192,30 @@ const Listed = observer(function Listed({ listed, onGo }: { listed: ListedThread
           who={waiting?.holder == null ? undefined : `“${labelOf(waiting.holder.agentId)}” has it`}
           context={context}
           actions={waiting == null ? null : <WaitActions waiting={waiting} />}
+          onOpenOwnerHere={openHere}
         />
       ) : (
-        <ThreadCard thread={thread} moduleName={scopeName} footer={context} />
+        <ThreadCard thread={thread} moduleName={scopeName} footer={context} onOpenOwnerHere={openHere} />
+      )}
+      {anchor != null && (
+        <ThreadView
+          register={thread.register}
+          place={place}
+          form="overlay"
+          anchor={anchor}
+          editable
+          autoFocus
+          focusMessage={null}
+          onMessageFocused={() => {}}
+          onShow={() => {}}
+          title={`${scopeName == null ? "" : `${scopeName}: `}Thread on ${on}`}
+          onGoTo={() => {
+            setAnchor(null);
+            onGo();
+            requestPlace({ scopeId, register: thread.register, unitId: place }, { leavePreview: true, message: { threadId: thread.id, index: Math.max(0, thread.messages.length - 1) } });
+          }}
+          onClose={() => setAnchor(null)}
+        />
       )}
     </InModule>
   );
@@ -230,9 +256,11 @@ export const ScopeOpenThreads = observer(function ScopeOpenThreads({ scopeId }: 
   return (
     <>
       <Chip size="small" variant="outlined" label={count} aria-label={`${count}. List them`} aria-haspopup="dialog" onClick={(event) => setAnchor(event.currentTarget)} />
+      {/* A thread opens over it, so the focus may leave it. */}
       <Popover
         open={anchor != null}
         anchorEl={anchor}
+        disableEnforceFocus
         onClose={() => setAnchor(null)}
         anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
         slotProps={{ paper: { "aria-label": count, sx: { width: "min(640px, calc(100vw - 32px))", maxHeight: "min(60vh, 520px)", overflowY: "auto", p: 2 } } }}

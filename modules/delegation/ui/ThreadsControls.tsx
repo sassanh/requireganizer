@@ -93,8 +93,10 @@ const ThreadsControls = observer(function ThreadsControls() {
       </ActionTooltip>
       {/* A fixed size, so switching lists never resizes it. */}
       {/* Hung from the window's right edge, just below the top bar, so it sits aside rather than over the middle of the page. */}
+      {/* A thread opens over it, so the focus may leave it. */}
       <Popover
         open={open}
+        disableEnforceFocus
         onClose={() => setOpen(false)}
         anchorReference="anchorPosition"
         anchorPosition={{ top: anchor.current?.getBoundingClientRect().bottom ?? 64, left: typeof window === "undefined" ? 0 : window.innerWidth - 8 }}
