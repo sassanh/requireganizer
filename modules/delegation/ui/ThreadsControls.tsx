@@ -95,9 +95,9 @@ const ThreadsControls = observer(function ThreadsControls() {
         >
           <Box component="span" sx={{ position: "relative", display: "inline-flex" }}>
             <Forum />
-            {/* At the icon's top right, as a badge sits; it grows to the left when it shows its counts in full, over its own icon rather than the next. */}
-            <Box component="span" sx={{ position: "absolute", top: -9, right: -12, display: "inline-flex" }}>
-              <ThreadCounts waiting={forYou} open={openCount} />
+            {/* At the icon's top right corner, as a badge sits, leaving most of the icon in sight; its words slide out to the right. */}
+            <Box component="span" sx={{ position: "absolute", top: -6, left: "calc(100% - 8px)", display: "inline-flex", zIndex: 1 }}>
+              <ThreadCounts small waiting={forYou} open={openCount} />
             </Box>
           </Box>
         </IconButton>

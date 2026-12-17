@@ -19,12 +19,10 @@ export function countText(waiting: number, open: number): string {
 /**
  * On the element a thread badge is in, such as the badge itself or a button
  * it marks: hovering over it or giving it the focus shows the badge's
- * counts in full.
+ * counts in full, its words sliding in and out.
  */
 export const COUNTS_EXPAND: SxProps<Theme> = {
-  "& .counts-full": { display: "none" },
-  "&:hover .counts-full, &:focus-visible .counts-full": { display: "inline" },
-  "&:hover .counts-short, &:focus-visible .counts-short": { display: "none" },
+  "&:hover .counts-word, &:focus-visible .counts-word": { maxWidth: "4em", opacity: 1 },
 };
 
 /**
@@ -33,28 +31,42 @@ export const COUNTS_EXPAND: SxProps<Theme> = {
  * in grey, how many are open, those waiting included. A half with nothing
  * to count leaves; nothing shows while no thread is open. Each half shows
  * its number, and, within an element with `COUNTS_EXPAND`, its words too on
- * hover.
+ * hover. Small, it marks an icon at its top right corner, as a badge does.
  */
-export function ThreadCounts({ waiting, open }: { waiting: number; open: number }) {
+export function ThreadCounts({ waiting, open, small = false }: { waiting: number; open: number; small?: boolean }) {
   if (open === 0) return null;
-  const half = { px: 0.75, minWidth: 20, textAlign: "center", whiteSpace: "nowrap" } as const;
+  const height = small ? 16 : 20;
+  const half = { px: small ? 0.5 : 0.75, minWidth: height, textAlign: "center", whiteSpace: "nowrap" } as const;
   const words = (count: number, word: string) => (
     <>
-      <span className="counts-short">{count}</span>
-      <span className="counts-full">
-        {count} {word}
-      </span>
+      {count}
+      <Box
+        component="span"
+        className="counts-word"
+        sx={{
+          display: "inline-block",
+          verticalAlign: "top",
+          overflow: "hidden",
+          maxWidth: 0,
+          opacity: 0,
+          transition: "max-width 150ms ease-out, opacity 150ms ease-out",
+          "@media (prefers-reduced-motion: reduce)": { transition: "none" },
+        }}
+      >
+        &nbsp;{word}
+      </Box>
     </>
   );
   return (
-    <Box component="span" aria-hidden sx={{ display: "inline-flex", borderRadius: 10, overflow: "hidden", fontSize: 12, lineHeight: "20px", height: 20, flexShrink: 0 }}>
+    <Box component="span" aria-hidden sx={{ display: "inline-flex", borderRadius: 10, overflow: "hidden", fontSize: small ? 10 : 12, fontWeight: 500, lineHeight: `${height}px`, height, flexShrink: 0 }}>
       {waiting > 0 && (
         <Box component="span" sx={{ ...half, bgcolor: "warning.main", color: "warning.contrastText" }}>
           {words(waiting, "wait")}
         </Box>
       )}
+      {/* A mid grey with white text reads in both the light and the dark theme. */}
       {open > waiting && (
-        <Box component="span" sx={{ ...half, color: "text.primary", bgcolor: (theme) => (theme.palette.mode === "dark" ? theme.palette.grey[700] : theme.palette.grey[300]) }}>
+        <Box component="span" sx={{ ...half, bgcolor: "grey.600", color: "common.white" }}>
           {words(open, "open")}
         </Box>
       )}
@@ -64,8 +76,8 @@ export function ThreadCounts({ waiting, open }: { waiting: number; open: number 
 
 /**
  * The badge of some open threads: `ThreadCounts` for them, which opens a
- * list of them right there, those waiting for the spec owner first and
- * marked in the attention colour, each row as the lists of threads show it.
+ * list of them right there, those waiting for the spec owner first, each
+ * marked in the attention colour by its own edge, each row as the lists of threads show it.
  * Nothing shows while none is open.
  */
 export const ThreadCountBadge = observer(function ThreadCountBadge({ listed }: { listed: readonly ListedThread[] }) {
@@ -75,11 +87,8 @@ export const ThreadCountBadge = observer(function ThreadCountBadge({ listed }: {
   const waiting = listed.filter(({ thread }) => waitsForSpecOwner(thread));
   const rest = listed.filter(({ thread }) => !waitsForSpecOwner(thread));
   const counts = countText(waiting.length, listed.length);
-  const row = (each: ListedThread, waits: boolean) => (
-    <Box key={each.key} sx={{ borderLeft: 3, borderColor: waits ? "warning.main" : "transparent", pl: 1 }}>
-      <Listed listed={each} onGo={() => setAnchor(null)} />
-    </Box>
-  );
+  // A row waiting for the spec owner already shows that on its own edge, in the attention colour.
+  const row = (each: ListedThread) => <Listed key={each.key} listed={each} onGo={() => setAnchor(null)} />;
   return (
     <>
       <ButtonBase
@@ -109,8 +118,8 @@ export const ThreadCountBadge = observer(function ThreadCountBadge({ listed }: {
             </Typography>
           ) : (
             <Stack spacing={0.75}>
-              {waiting.map((each) => row(each, true))}
-              {rest.map((each) => row(each, false))}
+              {waiting.map(row)}
+              {rest.map(row)}
             </Stack>
           )}
         </ItemPreviewProvider>
