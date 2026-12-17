@@ -293,17 +293,19 @@ export const ItemMention = observer(function ItemMention({
       {...preview}
       variant="inherit"
       color={named == null ? "text.secondary" : "inherit"}
-      underline={named == null ? "none" : "always"}
-      sx={{
-        cursor: open == null ? "default" : "pointer",
-        borderRadius: 0.5,
-        // Read as part of the sentence: the text's own color over a faint dotted line, the link's color only under the pointer or the keyboard.
-        textDecorationStyle: "dotted",
-        textDecorationColor: (theme) => theme.vars.palette.text.disabled,
-        textUnderlineOffset: "0.2em",
-        "&:hover, &:focus-visible": { color: "primary.main", textDecorationColor: "currentColor" },
-        "&:focus-visible": { outline: (theme) => `2px solid ${theme.vars.palette.primary.main}`, outlineOffset: 1 },
-      }}
+      underline={named == null ? "none" : "hover"}
+      sx={[
+        {
+          cursor: open == null ? "default" : "pointer",
+          borderRadius: 0.5,
+          textDecorationThickness: "1px",
+          textUnderlineOffset: "0.2em",
+          "&:hover, &:focus-visible": { color: "primary.main" },
+          "&:focus-visible": { outline: (theme) => `2px solid ${theme.vars.palette.primary.main}`, outlineOffset: 1 },
+        },
+        // On a light page the link's color is close to the text's, so it is used whole on slightly heavier text; on a dark page it stands out, so it is softened toward the text's.
+        named != null && ((theme) => ({ color: "primary.main", fontWeight: 500, ...theme.applyStyles("dark", { color: `color-mix(in srgb, ${theme.vars.palette.primary.main} 65%, ${theme.vars.palette.text.primary})`, fontWeight: "inherit" }) })),
+      ]}
     >
       {label(itemId)}
     </Link>
