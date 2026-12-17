@@ -1,4 +1,5 @@
 import { attempt, notify } from "components/notices";
+import { joinedUnitText, unitText } from "lib/errors";
 import type { Store } from "store";
 import type { UnsignedReason } from "workflow";
 
@@ -48,7 +49,7 @@ export function signProposed(holderOf: (unitId: string) => Store | null, cascade
       // A unit resting on one another set signed later in the act is tried again, while the act still signs something.
       waiting = signed.length > signedBefore ? again : [];
     }
-    const left = unsigned.map(({ store, unitId, reason }) => `${store.unitLabel(unitId)} (${UNSIGNED_REASONS[reason]})`);
-    notify(`Signed ${signed.length} of ${signable.length}.${left.length === 0 ? "" : ` Left unsigned: ${left.join(", ")}.`}`);
+    const left = unsigned.map(({ store, unitId, reason }) => unitText`${store.namedUnit(unitId)} (${UNSIGNED_REASONS[reason]})`);
+    notify(left.length === 0 ? `Signed ${signed.length} of ${signable.length}.` : unitText`Signed ${signed.length} of ${signable.length}. Left unsigned: ${joinedUnitText(left, ", ")}.`);
   }, "The set could not be signed.");
 }

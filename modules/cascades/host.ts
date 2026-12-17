@@ -536,14 +536,14 @@ export class CascadesHost {
       for (const unitId of hold.units.keys()) {
         holds[unitId] = { ...place, label };
         const signing = live.closedToSigning(unitId);
-        if (signing != null) closedToSigning[unitId] = signing;
+        if (signing != null) closedToSigning[unitId] = String(signing);
       }
       const reasons: Record<string, string> = {};
       for (const store of new Set(hold.units.values())) {
         const scopeId = project.idOf(store);
         for (const register of store.workflow.registerIds) {
           const reason = live.closedToWrites(scopeId, place.threadId, register);
-          if (reason != null) reasons[registerKey(scopeId, register)] = reason;
+          if (reason != null) reasons[registerKey(scopeId, register)] = String(reason);
         }
       }
       if (Object.keys(reasons).length > 0) closedToWrites[place.threadId] = reasons;

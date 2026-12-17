@@ -1,7 +1,7 @@
 import { observable, runInAction } from "mobx";
 
 import type { AgentId } from "agents/record";
-import { UserFacingError } from "lib/errors";
+import { joinedUnitText, unitText, type UnitText, UserFacingError } from "lib/errors";
 import { type ProjectStore, scopeDisplayName } from "modules";
 import type { Store } from "store";
 import { newId } from "utilities";
@@ -344,7 +344,7 @@ export class CascadesDesk {
   }
 
   /** Why an open thread cannot be resolved now: its cascade, not parked, holds units not signed yet; null when it can be. */
-  resolveProblem(place: ThreadPlace): string | null {
+  resolveProblem(place: ThreadPlace): UnitText | null {
     const live = this.live();
     const hold = live.holdOf(place.threadId);
     if (hold == null) return null;
@@ -353,11 +353,11 @@ export class CascadesDesk {
       const state = store.unitState(unitId);
       if (state == null) return [];
       const signed = state.kind === "item" ? state.signsAs == null : state.signatureCounts;
-      return signed ? [] : [hold.cascade.store.unitLabel(unitId)];
+      return signed ? [] : [{ ...hold.cascade.store.namedUnit(unitId), scopeId: live.project.idOf(store) }];
     });
     if (unsigned.length === 0) return null;
-    const named = unsigned.length > 5 ? `${unsigned.slice(0, 5).join(", ")} and ${unsigned.length - 5} more` : unsigned.join(", ");
-    return `The thread still holds what is not signed: ${named}. Sign it first, or park the thread and then resolve it, which drops its unsigned changes.`;
+    const named = unsigned.length > 5 ? unitText`${joinedUnitText(unsigned.slice(0, 5), ", ")} and ${unsigned.length - 5} more` : joinedUnitText(unsigned, ", ");
+    return unitText`The thread still holds what is not signed: ${named}. Sign it first, or park the thread and then resolve it, which drops its unsigned changes.`;
   }
 
   /** Every item the open project stores now, by id, with its kind and version, as an action is about to change them; and the thread whose cascade holds each held item. */

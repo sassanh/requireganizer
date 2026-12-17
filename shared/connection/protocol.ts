@@ -4,6 +4,7 @@ import type { AgentsHostApi, AgentsHostEvent } from "agents";
 import type { CascadesHostApi, CascadesHostEvent, ReachedThread } from "cascades";
 import type { AssignTarget, ConfirmationNote, DelegationHostApi, DelegationHostEvent, WaitingThreadState } from "delegation";
 import type { FocusPlace, ListedRestorePoint, ListedSteps, PreviewTarget, StateDifference, StepListTarget } from "history";
+import type { UnitTextPart } from "lib/errors";
 import type { DeleteOptions, ProjectIdentity } from "lib/projectStorage";
 import type { ProjectSessionSnapshot } from "project-session";
 import type { ExportOptions, ModuleContent, ModuleState, ProjectState } from "storage";
@@ -192,6 +193,8 @@ export interface WireError {
   confirmation?: { threads: readonly WaitingThreadState[]; notes: readonly ConfirmationNote[] };
   /** For a change of the spec owner's refused because it would make cascades' Holds overlap: the threads of those cascades. */
   reached?: readonly ReachedThread[];
+  /** For a user-facing failure whose message names units: the message with them. */
+  text?: readonly UnitTextPart[];
 }
 
 export type ResponseMessage = { type: "response"; id: number } & (

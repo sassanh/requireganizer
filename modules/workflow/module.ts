@@ -1,7 +1,7 @@
 import { comparer } from "mobx";
 import { addMiddleware, cast, destroy, getEnv, getRoot, getSnapshot, hasEnv, hasParent, type IAnyStateTreeNode, type Instance, recordPatches, types } from "mobx-state-tree";
 
-import { UserFacingError } from "lib/errors";
+import { type NamedUnit, unitText, type UnitText, UserFacingError } from "lib/errors";
 import { newId } from "utilities";
 
 import { OwnedViews, viewsOf } from "./cachedViews";
@@ -342,7 +342,7 @@ export interface ThreadWorkRules {
    */
   closedToMessages(scopeId: string | null, threadId: string | null, register: string): string | null;
   /** Why a register of the scope the project holds under `scopeId` is closed now to the writes made for a thread; null while it is open. It takes the place of the stage rule for them. */
-  closedToWrites(scopeId: string | null, threadId: string, register: string): string | null;
+  closedToWrites(scopeId: string | null, threadId: string, register: string): string | UnitText | null;
   /**
    * Why a unit that a thread's own work holds cannot be signed yet, apart
    * from its signature; null when it can. It takes the place of the stage
@@ -350,7 +350,7 @@ export interface ThreadWorkRules {
    * signed, as they are once an act that signs them first comes to the
    * unit; only the project's host is asked that.
    */
-  closedToSigning(unitId: string, signedFirst?: ReadonlySet<string>): string | null;
+  closedToSigning(unitId: string, signedFirst?: ReadonlySet<string>): string | UnitText | null;
   /** The items an open thread's own work changed, which are kept after they leave their registers, as named items are, while that work may still bring them back. */
   keptItems(): ReadonlySet<string>;
 }
@@ -1374,7 +1374,7 @@ export function workflowModuleModel(workflow: Workflow) {
        * say of its writes; for an item a thread's own work holds, as they say
        * of that thread's writes, whoever writes it; else by the stage rule.
        */
-      function writeClosed(register: string, itemId: string | null, forThread: string | null): string | null {
+      function writeClosed(register: string, itemId: string | null, forThread: string | null): string | UnitText | null {
         const rules = threadRules();
         const holding = forThread ?? (itemId == null ? null : (rules?.holdingThread(itemId) ?? null));
         return rules == null || holding == null ? stageClosed(register, "writing") : rules.closedToWrites(ownId(), holding, register);
@@ -1410,7 +1410,7 @@ export function workflowModuleModel(workflow: Workflow) {
        * stage rule; null when it can. With `signedFirst`, the thread rules
        * take the items it names as signed.
        */
-      function signingClosed(unitId: string, signedFirst?: ReadonlySet<string>): string | null {
+      function signingClosed(unitId: string, signedFirst?: ReadonlySet<string>): string | UnitText | null {
         const state = unitState(unitId);
         if (state == null) return "That no longer exists.";
         const rules = threadRules();
@@ -2112,6 +2112,16 @@ export function workflowModuleModel(workflow: Workflow) {
         const said = [self, ...self.otherScopes.map(({ scope }) => scope)].map((scope) => scope.removedItemText(id)).find((text) => text != null);
         return self.itemNameOf(id) ?? said ?? self.unitLabel(id);
       },
+      /** A unit as a text naming it holds it: shown as its chip on the page, read by `unitLabel` elsewhere. */
+      namedUnit(unitId: string): NamedUnit {
+        return { scopeId: self.reader.id ?? "", unitId, label: self.unitLabel(unitId) };
+      },
+    }))
+    .views((self) => ({
+      /** An item a link holds as a text naming it holds it: shown as its chip on the page, read by `linkName` elsewhere. */
+      namedLink(id: string): NamedUnit {
+        return { ...self.namedUnit(id), label: self.linkName(id) };
+      },
     }))
     .views((self) => ({
       /**
@@ -2596,9 +2606,17 @@ export function workflowModuleModel(workflow: Workflow) {
         const heldBefore = (id: string): ReadonlySet<string> => held.get(id) ?? new Set();
         // Whether a register is closed to each change is decided on the project as it is before the write, never part way through it, so a write and its trial decide alike.
         const closed = changes.map((change) => {
-          if (change.type === "add") return workflow.isRegister(change.register) ? self.writeClosed(change.register, null, forThread) : null;
-          const located = self.locate(change.item);
-          return located == null ? null : self.writeClosed(located.register, located.item.id, forThread);
+          const located = change.type === "add" ? null : self.locate(change.item);
+          const why =
+            change.type === "add"
+              ? workflow.isRegister(change.register)
+                ? self.writeClosed(change.register, null, forThread)
+                : null
+              : located == null
+                ? null
+                : self.writeClosed(located.register, located.item.id, forThread);
+          // A write's problems are read as plain text, by agents and the page alike.
+          return why == null ? null : String(why);
         });
         const single = changes.length === 1;
         // Every item the write adds exists before any links are set, so that the write's changes can name each other; each add links only the item it added itself.
@@ -2865,7 +2883,7 @@ export function workflowModuleModel(workflow: Workflow) {
           const closed = self.signingClosed(unitId);
           if (closed != null) throw new UserFacingError(closed);
           if (self.signingCovers(unitId) !== shown) {
-            throw new UserFacingError(`${self.unitLabel(unitId)} changed since it was shown, so it was not signed. Read it again, then sign.`);
+            throw new UserFacingError(unitText`${self.namedUnit(unitId)} changed since it was shown, so it was not signed. Read it again, then sign.`);
           }
           if (!self.signable(unitId)) return;
           signUnit(unitId, signer, null);

@@ -19,10 +19,9 @@ import { ActionTooltip } from "actions/ActionHint";
 import { redoAlternateShortcut, redoShortcut, stepsShortcut, undoShortcut } from "actions/actions";
 import { labelOfId } from "agents";
 import { useAgents } from "agents/ui";
-import { notify } from "components/notices";
+import { notifyFailure } from "components/notices";
 import type { FocusPlace, ListedStep, ListedSteps, StepListTarget, StepPlace } from "history";
 import { isEditableTarget, isOverlayTarget, type ShortcutBinding, useShortcut } from "hooks/shortcuts";
-import { getUserFacingErrorMessage } from "lib/errors";
 import { requestPlace } from "lib/placeRequests";
 import { previewHref } from "lib/routes";
 import { useProject } from "projectContext";
@@ -33,7 +32,7 @@ import DifferenceList, { DifferenceFromNowOverlay } from "./DifferenceList";
 
 /** Run a history request; a refusal, such as while an outside change waits, says why. */
 function attempt(request: () => Promise<unknown>, fallback: string): void {
-  request().catch((error: unknown) => notify(getUserFacingErrorMessage(error, fallback), "error"));
+  request().catch((error: unknown) => notifyFailure(error, fallback));
 }
 
 /** Undo or redo, then show where it puts the focus. */
@@ -122,7 +121,7 @@ function HistoryPanel({ onClose }: { onClose: () => void }) {
       (steps) => {
         if (!cancelled) setListed(steps);
       },
-      (error: unknown) => notify(getUserFacingErrorMessage(error, "Could not list the history."), "error"),
+      (error: unknown) => notifyFailure(error, "Could not list the history."),
     );
     return () => {
       cancelled = true;

@@ -41,6 +41,7 @@ import { pagePatches, withoutItemHistory } from "./withoutItemHistory";
 function wireError(error: unknown): WireError {
   if (error instanceof ConfirmationNeededError) return { name: error.name, message: error.message, confirmation: { threads: error.threads, notes: error.notes } };
   if (error instanceof HoldsReachedError) return { name: error.name, message: error.message, reached: error.threads };
+  if (error instanceof UserFacingError && error.text != null) return { name: error.name, message: error.message, text: error.text.parts };
   return error instanceof Error
     ? { name: error.name, message: error.message }
     : { name: "Error", message: String(error) };

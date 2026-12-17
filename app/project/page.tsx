@@ -20,7 +20,7 @@ import { ActionTooltip } from "actions/ActionHint";
 import { switchModuleShortcut } from "actions/actions";
 import { AgentsButton, LetInPrompt } from "agents/ui";
 import { PersistentAlert, ProjectActionsMenu } from "components";
-import { notify } from "components/notices";
+import { notifyFailure } from "components/notices";
 import { ConfirmationHost, ScopeAgentsTab, ScopeWorkingSign, ThreadsControls } from "delegation/ui";
 import { HistoryControls, PreviewControls, RestorePointsControls } from "history/ui";
 import {
@@ -29,7 +29,6 @@ import {
   useShortcut,
   type ShortcutBinding,
 } from "hooks/shortcuts";
-import { getUserFacingErrorMessage } from "lib/errors";
 import { previewHref, previewOf } from "lib/routes";
 import { scopeDisplayName } from "modules";
 import { EnableModulesDialog, ModulesPage } from "modules/ui";
@@ -207,7 +206,7 @@ function Home() {
     }
     if (preview?.target.kind === target.kind && preview.target.id === target.id) return;
     openPreview(target).catch((error: unknown) => {
-      notify(getUserFacingErrorMessage(error, "That earlier state could not be shown, so the project shows as it is now."), "error");
+      notifyFailure(error, "That earlier state could not be shown, so the project shows as it is now.");
       router.replace(previewHref(pathname, window.location.search, null));
     });
   }, [activeProject, projectId, status, previewParam, preview, openPreview, closePreview, router, pathname]);

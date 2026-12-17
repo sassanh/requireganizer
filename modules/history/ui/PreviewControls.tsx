@@ -7,10 +7,9 @@ import { useCallback, useMemo } from "react";
 
 import { ActionTooltip } from "actions/ActionHint";
 import { closePreviewShortcut, nextMarkShortcut, previousMarkShortcut } from "actions/actions";
-import { notify } from "components/notices";
+import { notifyFailure } from "components/notices";
 import { scopeRankOf, type PreviewTarget, type UnitPlace } from "history";
 import { isEditableTarget, isOverlayTarget, type ShortcutBinding, useShortcut } from "hooks/shortcuts";
-import { getUserFacingErrorMessage } from "lib/errors";
 import { requestPlace, shownFocus } from "lib/placeRequests";
 import { previewHref } from "lib/routes";
 import { scopeIdsInPageOrder } from "modules";
@@ -86,7 +85,7 @@ export default function PreviewControls() {
     router.push(previewHref(pathname, searchParams.toString(), null), { scroll: false });
     const request = target.kind === "restore point" ? restoreToRestorePoint(target.id) : goTo(target);
     request.catch((error: unknown) =>
-      notify(getUserFacingErrorMessage(error, target.kind === "restore point" ? "Could not restore it." : "Could not go to it."), "error"),
+      notifyFailure(error, target.kind === "restore point" ? "Could not restore it." : "Could not go to it."),
     );
   };
   const marks = difference.units.length + difference.threads.length;

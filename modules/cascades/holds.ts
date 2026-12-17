@@ -1,3 +1,4 @@
+import { joinedUnitText, type NamedUnit, unitText, type UnitText } from "lib/errors";
 import type { ProjectStore } from "modules";
 import type { Store } from "store";
 import { type ItemVersion, type Scope, type Thread, type ThreadWorkRules, unitRestsOn, viewsOf } from "workflow";
@@ -36,12 +37,12 @@ const NONE: ReadonlySet<string> = new Set();
 /** How many unit labels a refusal names before it counts the rest. */
 const NAMED_UNITS = 3;
 
-/** Units named in a sentence, the first few by label and the rest counted. */
-function namedUnits(labels: readonly string[]): string {
-  const named = labels.slice(0, NAMED_UNITS);
-  const rest = labels.length - named.length;
+/** Units named in a sentence, the first few each by itself and the rest counted. */
+function namedUnits(units: readonly NamedUnit[]): UnitText {
+  const named = units.slice(0, NAMED_UNITS);
+  const rest = units.length - named.length;
   const list = rest > 0 ? [...named, `${rest} more`] : named;
-  return list.length <= 1 ? list.join("") : `${list.slice(0, -1).join(", ")} and ${list.at(-1)}`;
+  return list.length <= 1 ? joinedUnitText(list, "") : unitText`${joinedUnitText(list.slice(0, -1), ", ")} and ${list.at(-1)!}`;
 }
 
 /** Every item reached from `roots` through the items that rest on each, directly or through other items, `roots` included, each once; an item `admits` refuses is neither reached nor gone through. */
@@ -416,13 +417,13 @@ export class ProjectCascades implements ThreadWorkRules {
    * outside the cascade closes it. A thread with no Hold, such as a parked
    * one, is open everywhere.
    */
-  closedToWrites(scopeId: string | null, threadId: string, register: string): string | null {
+  closedToWrites(scopeId: string | null, threadId: string, register: string): UnitText | null {
     const hold = this.holdOf(threadId);
     const store = scopeId == null ? null : this.storeWithId(scopeId);
     if (hold == null || store == null || !store.workflow.isRegister(register)) return null;
     const unsigned = this.unsignedBelow(hold, store, register);
     if (unsigned.length === 0) return null;
-    return `${store.workflow.register(register).label} is closed to this thread's writes until what its cascade holds in the stages it builds on is signed: ${namedUnits(unsigned.map((unitId) => store.unitLabel(unitId)))}.`;
+    return unitText`${store.workflow.register(register).label} is closed to this thread's writes until what its cascade holds in the stages it builds on is signed: ${namedUnits(unsigned.map((unitId) => store.namedUnit(unitId)))}.`;
   }
 
   /**
@@ -430,7 +431,7 @@ export class ProjectCascades implements ThreadWorkRules {
    * is signed, whatever else is unsigned; the items of `signedFirst` count
    * as signed, as an act that signs them first leaves them.
    */
-  closedToSigning(unitId: string, signedFirst: ReadonlySet<string> = NONE): string | null {
+  closedToSigning(unitId: string, signedFirst: ReadonlySet<string> = NONE): string | UnitText | null {
     const hold = this.holdOfUnit(unitId);
     const store = hold?.units.get(unitId);
     const state = store?.unitState(unitId);
@@ -443,7 +444,7 @@ export class ProjectCascades implements ThreadWorkRules {
       return holder != null && !unitSigned(holder, itemId);
     });
     if (unsigned.length === 0) return null;
-    return `${store.unitLabel(unitId)} can be signed once what it rests on is signed: ${namedUnits(unsigned.map((itemId) => store.linkName(itemId)))}.`;
+    return unitText`${store.namedUnit(unitId)} can be signed once what it rests on is signed: ${namedUnits(unsigned.map((itemId) => store.namedLink(itemId)))}.`;
   }
 
   /**

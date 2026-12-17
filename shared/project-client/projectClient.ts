@@ -30,7 +30,7 @@ import {
 } from "connection";
 import { type AssignTarget, ConfirmationNeededError, DelegationClient, type DelegationHostApi, type DelegationRequest, storeActionName } from "delegation";
 import type { FocusPlace, ListedRestorePoint, ListedSteps, PreviewTarget, StateDifference, StepListTarget } from "history";
-import { UserFacingError } from "lib/errors";
+import { UnitText, UserFacingError } from "lib/errors";
 import { type DeleteOptions, type ProjectIdentity, ProjectOpenError } from "lib/projectStorage";
 import { blankProjectState, createProjectStore, type ProjectStore } from "modules";
 import type { ProjectSessionSnapshot } from "project-session";
@@ -59,7 +59,7 @@ const MAX_RECONNECT_DELAY_MS = 8000;
 function errorFromWire(error: WireError): Error {
   if (error.confirmation != null) return new ConfirmationNeededError(error.confirmation.threads, error.confirmation.notes);
   if (error.reached != null) return new HoldsReachedError(error.reached);
-  if (error.name === "UserFacingError") return new UserFacingError(error.message);
+  if (error.name === "UserFacingError") return new UserFacingError(error.text == null ? error.message : new UnitText(error.text));
   if (error.name === "ProjectOpenError") return new ProjectOpenError(error.message);
   const rebuilt = new Error(error.message);
   rebuilt.name = error.name;

@@ -2,6 +2,7 @@ import { Alert, Snackbar } from "@mui/material";
 import { useEffect, useRef, useState } from "react";
 
 import { subscribeNotices, type Notice } from "./notices";
+import NoticeText from "./NoticeText";
 
 const NOTICE_MILLISECONDS = 2500;
 /** Snackbar exit fade length: the queue advances only after it finishes. */
@@ -60,7 +61,7 @@ export function NoticeHost() {
         variant="filled"
         sx={{ width: "100%" }}
       >
-        {current?.message ?? ""}
+        {current?.text == null ? (current?.message ?? "") : <NoticeText text={current.text} />}
       </Alert>
     </Snackbar>
   );

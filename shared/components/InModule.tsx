@@ -12,10 +12,23 @@ import { type OpenUnit, unitOpenerContext, workflowViewContext } from "workflow/
  * thread there shows it in its module and register in the project now, after
  * `onLeave`. Each item in it is named as the page around it names it.
  */
-export default function InModule({ store, scopeId, onLeave, children }: { store: Store; scopeId: string; onLeave?: () => void; children: ReactNode }) {
+export default function InModule({
+  store,
+  scopeId,
+  onLeave,
+  namedFrom: given,
+  children,
+}: {
+  store: Store;
+  scopeId: string;
+  onLeave?: () => void;
+  /** The module items are named from, where nothing around it names them, such as outside every register. */
+  namedFrom?: Store;
+  children: ReactNode;
+}) {
   // Items are named as the page around names them: where it shows another module, from that module.
   const around = useContext(workflowViewContext);
-  const namedFrom = around == null ? undefined : (around.namedFrom ?? around.module);
+  const namedFrom = around == null ? given : (around.namedFrom ?? around.module);
   const view = useMemo(() => ({ module: store, workflow: store.workflow, preview: null, ...(namedFrom == null || namedFrom === store ? {} : { namedFrom }) }), [store, namedFrom]);
   const openUnit = useCallback<OpenUnit>(
     (place) => {

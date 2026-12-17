@@ -29,10 +29,9 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { ActionTooltip } from "actions/ActionHint";
 import { restorePointsShortcut } from "actions/actions";
-import { notify } from "components/notices";
+import { notifyFailure } from "components/notices";
 import type { ListedRestorePoint } from "history";
 import { isEditableTarget, isOverlayTarget, type ShortcutBinding, useShortcut } from "hooks/shortcuts";
-import { getUserFacingErrorMessage } from "lib/errors";
 import { previewHref } from "lib/routes";
 import { useProject } from "projectContext";
 import { ExportDialog } from "storage/ui";
@@ -95,7 +94,7 @@ function RestorePointsPanel({ onClose }: { onClose: () => void }) {
   const refresh = useCallback(
     () =>
       listRestorePoints().then(setPoints, (error: unknown) =>
-        notify(getUserFacingErrorMessage(error, "Could not list the restore points."), "error"),
+        notifyFailure(error, "Could not list the restore points."),
       ),
     [listRestorePoints],
   );
@@ -113,7 +112,7 @@ function RestorePointsPanel({ onClose }: { onClose: () => void }) {
         return true;
       },
       (error: unknown) => {
-        notify(getUserFacingErrorMessage(error, fallback), "error");
+        notifyFailure(error, fallback);
         void refresh();
         return false;
       },

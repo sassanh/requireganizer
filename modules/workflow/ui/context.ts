@@ -2,8 +2,7 @@
 
 import { createContext, useContext } from "react";
 
-import { notify } from "components/notices";
-import { getUserFacingErrorMessage } from "lib/errors";
+import { notifyFailure } from "components/notices";
 
 import type { Workflow } from "../definition";
 import type { UnitState, WorkflowModule } from "../module";
@@ -208,7 +207,7 @@ export async function perform(action: () => unknown, failure: string): Promise<b
     await action();
     return true;
   } catch (error) {
-    notify(getUserFacingErrorMessage(error, failure), "error");
+    notifyFailure(error, failure);
     return false;
   }
 }
