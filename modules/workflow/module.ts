@@ -221,6 +221,17 @@ export interface Scope {
   linkingItems(): ReadonlyMap<string, string[]>;
   coverageStates(register: string): CoverageState[];
   impactStates(register: string): ImpactState[];
+  /** Where a stage's coverages are, read without their standing, so that what decides a unit's standing can read it. */
+  coverageUnits(register: string): CoverageUnit[];
+  /** Where a stage's impacts are, read without their standing, as `coverageUnits` is. */
+  impactUnits(register: string): ImpactUnit[];
+  /**
+   * Whether an item of it is out of date through `linkId`: its signature
+   * covers its version now, and rests on another version of that item than
+   * the one there is, or the item is removed or gone. It reads no unit's
+   * standing, as `coverageUnits` reads none.
+   */
+  outOfDateThrough(itemId: string, linkId: string): boolean;
   /** Its items out of date because of `id`, which may be another scope's. */
   outOfDateBecauseOf(id: string): string[];
   shownNameOf(id: string): string | null;
@@ -512,6 +523,21 @@ export interface ItemState extends UnitStateBase {
   outOfDate: boolean;
   /** What a signature now would record it as, or null when it would record nothing new. */
   signsAs: SignableCategory | null;
+}
+
+/** Where a coverage is: the item it covers and the items of its stage referencing that item, by id, whatever its signature and standing. */
+export interface CoverageUnit {
+  unitId: string;
+  itemId: string;
+  referencing: string[];
+}
+
+/** Where an impact is: the item it is on, as its stage took it in and as it is now, whatever its signature and standing. */
+export interface ImpactUnit {
+  unitId: string;
+  itemId: string;
+  before: ItemVersion;
+  after: ItemVersion;
 }
 
 export interface CoverageState extends UnitStateBase {
@@ -1132,6 +1158,14 @@ export function workflowModuleModel(workflow: Workflow) {
         return state == null ? null : { approved: state.approved, outOfDate: state.outOfDate };
       }
 
+      function outOfDateThrough(itemId: string, linkId: string): boolean {
+        const located = locate(itemId);
+        if (located == null || located.item.signature?.covers !== revisionById(itemId) || sameBasis(located.item.basis, currentBasisOf(located.item)) || !linksOf(located.item).includes(linkId)) return false;
+        const linked = findLinked(linkId);
+        const restedOn = located.item.basis[linkId];
+        return linked == null || linked.version.removed || restedOn == null || revisionOf(restedOn) !== revisionOf(linked.version);
+      }
+
       /** A register's items that are not removed. */
       const activeItems = views.keyedView((register: string): Item[] => itemsOf(register).filter(({ removed }) => !removed), comparer.shallow);
 
@@ -1169,60 +1203,71 @@ export function workflowModuleModel(workflow: Workflow) {
       const keptCoverages = keptAlike<CoverageState>();
       const keptImpacts = keptAlike<ImpactState>();
 
-      /** A stage's coverages, derived together: each rests on which of the stage's items reference what; none for a register of another register kind. */
-      const derivedCoverages = views.keyedView((register: string): CoverageState[] => {
-        const referencingIndex = new Map<string, Item[]>();
+      /**
+       * Where a stage's coverages are: on each item of the stages it builds
+       * on that it covers, with the stage's items referencing it, by id; none
+       * for a register of another register kind. It reads no unit's standing,
+       * so what is worked out from it, such as what a thread's work holds, can
+       * decide that standing in turn.
+       */
+      const coverageUnits = views.keyedView((register: string): CoverageUnit[] => {
+        const referencingIndex = new Map<string, string[]>();
         for (const item of activeItems(register)) {
           for (const reference of referencesOf(item)) {
-            referencingIndex.set(reference, [...(referencingIndex.get(reference) ?? []), item]);
+            referencingIndex.set(reference, [...(referencingIndex.get(reference) ?? []), item.id]);
           }
         }
         const stage = workflow.asStage(register);
-        const stored = stageNode(register)?.coverages;
-        if (stage == null || stored == null) return [];
-        return keptCoverages(register, stage.buildsOn.flatMap((basis) =>
+        if (stage == null || stageNode(register)?.coverages == null) return [];
+        return stage.buildsOn.flatMap((basis) =>
           activeItems(basis)
             .filter(({ kind }) => workflow.coveredKinds(stage, basis).includes(kind))
-            .map((covered) => {
-              const referencing = [...(referencingIndex.get(covered.id) ?? [])].sort((left, right) => left.id.localeCompare(right.id));
-              const checked = fingerprint({
-                item: [covered.id, revisionById(covered.id)],
-                referencing: referencing.map(({ id }) => [id, revisionById(id)]),
-              });
-              const unitId = coverageUnitId(register, covered.id);
-              const signature = stored.get(covered.id) ?? null;
-              const signatureCounts = signature?.covers === checked;
-              const openThread = openThreadOf(unitId);
-              const reasons: NotApprovedReason[] = [];
-              if (!signatureCounts) reasons.push(NotApprovedReason.NoSignature);
-              if (openThread != null && blocksWhatItIsOn(openThread)) reasons.push(NotApprovedReason.OpenThread);
-              return finish<CoverageState>({
-                kind: "coverage",
-                unitId,
-                register,
-                itemId: covered.id,
-                covers: checked,
-                referencing: referencing.map(({ id }) => id),
-                signature,
-                signatureCounts,
-                openThread,
-                reasons,
-              });
-            }),
-        ));
+            .map(({ id }) => ({ unitId: coverageUnitId(register, id), itemId: id, referencing: [...(referencingIndex.get(id) ?? [])].sort((left, right) => left.localeCompare(right)) })),
+        );
+      }, comparer.structural);
+
+      /** A stage's coverages, derived together: each rests on which of the stage's items reference what; none for a register of another register kind. */
+      const derivedCoverages = views.keyedView((register: string): CoverageState[] => {
+        const stored = stageNode(register)?.coverages;
+        if (stored == null) return [];
+        return keptCoverages(register, coverageUnits(register).map(({ unitId, itemId, referencing }) => {
+          const checked = fingerprint({
+            item: [itemId, revisionById(itemId)],
+            referencing: referencing.map((id) => [id, revisionById(id)]),
+          });
+          const signature = stored.get(itemId) ?? null;
+          const signatureCounts = signature?.covers === checked;
+          const openThread = openThreadOf(unitId);
+          const reasons: NotApprovedReason[] = [];
+          if (!signatureCounts) reasons.push(NotApprovedReason.NoSignature);
+          if (openThread != null && blocksWhatItIsOn(openThread)) reasons.push(NotApprovedReason.OpenThread);
+          return finish<CoverageState>({
+            kind: "coverage",
+            unitId,
+            register,
+            itemId,
+            covers: checked,
+            referencing,
+            signature,
+            signatureCounts,
+            openThread,
+            reasons,
+          });
+        }));
       }, comparer.shallow);
 
       const coverageState = unitOf("coverage", derivedCoverages);
       const coverageStates = derivedCoverages;
 
       /**
-       * A stage's impacts, derived together from what it took in and the
+       * Where a stage's impacts are, worked out from what it took in and the
        * threads on it: one on each item that changed since the stage took it
        * in, as the item is now, wherever the project stores it. A stage
        * holding no item that is not removed asks for none: nothing in it can
-       * rely on a change; nor does a register of another register kind.
+       * rely on a change; nor does a register of another register kind. It
+       * reads no unit's standing, as `coverageUnits` reads none.
        */
-      const derivedImpacts = views.keyedView((register: string): ImpactState[] => {
+      const impactUnits = views.keyedView((register: string): ImpactUnit[] => {
         const stage = stageNode(register);
         if (stage == null || activeItems(register).length === 0) return [];
         const asked = [...stage.intake.entries()].flatMap(([id, taken]) => {
@@ -1240,10 +1285,17 @@ export function workflowModuleModel(workflow: Workflow) {
         // In the order of the items they are on, as coverages are; those on items not in their registers last, by id.
         const places = itemPlaces();
         const placeOf = (id: string) => places.get(id) ?? Number.POSITIVE_INFINITY;
-        const ordered = [...asked, ...discussed].sort((left, right) => placeOf(left.id) - placeOf(right.id) || left.id.localeCompare(right.id));
-        return keptImpacts(register, ordered.map(({ id, before, after }) => {
+        return [...asked, ...discussed]
+          .sort((left, right) => placeOf(left.id) - placeOf(right.id) || left.id.localeCompare(right.id))
+          .map(({ id, before, after }) => ({ unitId: impactUnitId(register, id), itemId: id, before, after }));
+      }, comparer.structural);
+
+      /** A stage's impacts, derived together, each where `impactUnits` places it, with its signature and standing. */
+      const derivedImpacts = views.keyedView((register: string): ImpactState[] => {
+        const stage = stageNode(register);
+        if (stage == null) return [];
+        return keptImpacts(register, impactUnits(register).map(({ unitId, itemId: id, before, after }) => {
           const covers = revisionOf(after);
-          const unitId = impactUnitId(register, id);
           const signature = stage.impacts.get(id) ?? null;
           const signatureCounts = signature?.covers === covers;
           const openThread = openThreadOf(unitId);
@@ -1605,6 +1657,9 @@ export function workflowModuleModel(workflow: Workflow) {
         itemStanding,
         coverageStates,
         impactStates,
+        coverageUnits,
+        impactUnits,
+        outOfDateThrough,
         registerUnits,
         /** Whether a register holds an item. */
         holdsItems: (register: string) => itemsOf(register).length > 0,

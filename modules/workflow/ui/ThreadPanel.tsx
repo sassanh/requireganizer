@@ -139,9 +139,13 @@ const ThreadPanel = observer(function ThreadPanel({
 }) {
   const { module, preview } = useWorkflowView();
   const nameOf = useMentionName();
-  const open = threads.find(({ resolution }) => resolution == null) ?? null;
-  const resolved = threads.filter(({ resolution }) => resolution != null);
   const slots = useWorkflowSlots();
+  const open = threads.find(({ resolution }) => resolution == null) ?? null;
+  // The unit's own resolved threads and those another module shows with them, in the order they were resolved.
+  const resolved = [...threads.filter(({ resolution }) => resolution != null), ...(unitId == null ? [] : (slots.resolvedThreads?.(unitId) ?? []))]
+    .map((thread, index) => ({ thread, index }))
+    .sort((left, right) => (left.thread.resolution?.at ?? "").localeCompare(right.thread.resolution?.at ?? "") || left.index - right.index)
+    .map(({ thread }) => thread);
   const draftKey = unitId ?? open?.id ?? (opensOnRegister ? `register:${register}` : "");
   const [draft, setDraftState] = useState(() => drafts.get(draftKey) ?? null);
   const setDraft = (value: MessageDraft | null) => {
@@ -150,8 +154,8 @@ const ThreadPanel = observer(function ThreadPanel({
   };
   const [showResolved, setShowResolved] = useState(false);
   const sendLabel = "Send";
-  /** Why the open thread takes no message now: as another module says of it, or as the thread rules or the stage rule say of its register; null while it takes them. */
-  const closed = open == null ? null : (slots.threadClosed?.(open.id) ?? module.threadClosed(open.id, register, "thread replies"));
+  /** Why the open thread takes no message now: as another module says of it, or as the thread rules or the stage rule say of its register; with no open thread, why none opens on the unit, as another module says; null while it takes them. */
+  const closed = open == null ? (unitId == null ? null : (slots.unitClosed?.(unitId) ?? null)) : (slots.threadClosed?.(open.id) ?? module.threadClosed(open.id, register, "thread replies"));
   /** Whether a message can be written here: in the open thread while it takes messages, or opening one. */
   const writes = editable && closed == null && (unitId != null || open != null || opensOnRegister);
 
@@ -281,7 +285,7 @@ const ThreadPanel = observer(function ThreadPanel({
           </Stack>
         </Stack>
       )}
-      {preview == null && open != null && closed != null && (
+      {preview == null && closed != null && (
         <Typography variant="caption" color="text.secondary">
           {closed}
         </Typography>

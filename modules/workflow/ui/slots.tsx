@@ -72,6 +72,10 @@ export interface WorkflowSlots {
   dock?: () => ReactNode;
   /** Why another module takes no message in an open thread now, such as one whose work is set aside; null while it takes them. */
   threadClosed?: (threadId: string) => string | null;
+  /** Why another module opens no thread on a unit now, such as one another thread's work holds; null while one opens. */
+  unitClosed?: (unitId: string) => string | null;
+  /** Resolved threads on other places that another module shows among a unit's resolved threads, such as those whose work changed it. */
+  resolvedThreads?: (unitId: string) => readonly Thread[];
   /** An agent, by the id another module gives it, as that module names it. */
   agentLabel?: (agentId: string) => string;
   /** Beside an open thread's send button, before its own buttons, such as a way to ask for something besides an answer. */

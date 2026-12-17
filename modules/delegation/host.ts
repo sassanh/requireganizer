@@ -364,15 +364,16 @@ export class DelegationHost {
    * What decides whether an agent can take a thread of a register, the
    * thread or one it opens, apart from the agent: a parked thread is taken
    * only to be unparked, while it asks for that or `unparking` is about to
-   * ask it; taken for work, `forWork`, by an agent working on no other
-   * thread.
+   * ask it; a frozen thread is taken by none; taken for work, `forWork`, by
+   * an agent working on no other thread.
    */
   private takeContext(scopeId: string, register: string, thread: ThreadPlace | null, unparking = false, forWork = true): TakeContext {
     const { store } = this.desk.scope(scopeId);
     const parked = thread != null && !unparking && this.cascades.isParked(thread);
+    const frozen = thread == null ? null : this.cascades.frozen(thread);
     return {
       thread,
-      closed: parked ? "The thread is parked: it takes nothing but a request to unpark it." : store.threadClosed(thread?.threadId ?? null, register, "assignment"),
+      closed: parked ? "The thread is parked: it takes nothing but a request to unpark it." : (frozen ?? store.threadClosed(thread?.threadId ?? null, register, "assignment")),
       startedIn: this.desk.kept.startedIn,
       forWork,
       workingOn: this.workingOn(),
@@ -605,6 +606,8 @@ export class DelegationHost {
     const thread = place == null ? null : this.desk.threadAt(place);
     if (place != null && (thread == null || thread.resolution != null)) throw new UserFacingError("That thread is no longer open.");
     if (place != null && this.cascades.isParked(place)) throw new UserFacingError("The thread is parked: it takes nothing but a request to unpark it.");
+    const frozen = place == null ? null : this.cascades.frozen(place);
+    if (frozen != null) throw new UserFacingError(frozen);
     if (place == null) {
       const problem = reviewAskProblem(asked, this.desk.kept, this.desk.reviewAnswersOf, register);
       if (problem != null) throw new UserFacingError(problem);

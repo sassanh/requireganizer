@@ -7,7 +7,7 @@ import type { ProjectSession } from "project-session";
 import type { Store } from "store";
 import { type ItemHistory, type ItemReturn, type ItemVersion, parseUnitId, type Thread } from "workflow";
 
-import { isParked, openNotes, type ParkedChange, parkedAnnotation, resolvedWhileParked, sameVersion, standingReviewAnswers } from "./cascade";
+import { frozenText, heldUnitText, isParked, openNotes, type ParkedChange, parkedAnnotation, resolvedWhileParked, sameVersion, standingReviewAnswers } from "./cascade";
 import { CascadesDesk, type ParkedChangeNow, type ProjectItems } from "./desk";
 import { type Overlap, type ProjectCascades } from "./holds";
 import { notedUnitId } from "./notes";
@@ -356,24 +356,34 @@ export class CascadesHost {
 
   /**
    * Refuse a store action of the spec owner's that a cascade refuses: a
-   * message in a parked thread, and resolving an open thread whose cascade
-   * holds what is not signed. Gives what the project holds before the
-   * action, for `storeActionDone`.
+   * message in a parked or a frozen thread, opening a thread on a unit a
+   * cascade holds, and resolving an open thread whose cascade holds what is
+   * not signed. Gives what the project holds before the action, for
+   * `storeActionDone`.
    */
   clearStoreAction(store: Store, name: string, args: readonly unknown[]): ProjectItems {
-    const parkedThread = (thread: Thread | undefined) => {
-      if (thread != null && isParked(thread)) {
-        throw new UserFacingError("The thread is parked: it takes nothing but a request to unpark it. Unpark it, or ask an agent to unpark it.");
-      }
+    const live = this.live();
+    const refuseMessage = (thread: Thread | undefined) => {
+      if (thread == null || thread.resolution != null) return;
+      if (isParked(thread)) throw new UserFacingError("The thread is parked: it takes nothing but a request to unpark it. Unpark it, or ask an agent to unpark it.");
+      const holder = live.frozenBy(thread.id);
+      if (holder != null) throw new UserFacingError(frozenText(this.desk.threadLabel(holder.place)));
     };
     const threadNamed = (id: unknown) => (typeof id === "string" ? store.threads.find((thread) => thread.id === id) : undefined);
     switch (name) {
       case "replyAsSpecOwner":
-        parkedThread(threadNamed(args[0]));
+        refuseMessage(threadNamed(args[0]));
         break;
-      case "messageUnit":
-        parkedThread(typeof args[0] === "string" ? (store.openThreadOf(args[0]) ?? undefined) : undefined);
+      case "messageUnit": {
+        if (typeof args[0] !== "string") break;
+        const open = store.openThreadOf(args[0]);
+        const holder = live.holdOfUnit(args[0])?.cascade ?? null;
+        if (open == null && holder != null) {
+          throw new UserFacingError(heldUnitText(this.desk.threadLabel(holder.place)));
+        }
+        refuseMessage(open ?? undefined);
         break;
+      }
       case "resolveThread": {
         const thread = threadNamed(args[0]);
         const problem = thread == null || isParked(thread) ? null : this.desk.resolveProblem({ scopeId: this.scopeIdOf(store), threadId: thread.id });
@@ -507,11 +517,14 @@ export class CascadesHost {
     const project = snapshot.store;
     const live = this.desk.cascadesOf(project);
     const cascades: CascadeView[] = [];
+    const resolvedOn: CascadesView["resolvedOn"] = {};
     for (const store of project.allScopes) {
       const scopeId = project.idOf(store);
       for (const thread of store.threads) {
         const shown = this.cascadeView(live, scopeId, thread);
         if (shown != null) cascades.push(shown);
+        if (thread.resolution == null || shown == null) continue;
+        for (const itemId of shown.changed) if (itemId !== thread.unitId) (resolvedOn[itemId] ??= []).push({ scopeId, threadId: thread.id });
       }
     }
     const holds: CascadesView["holds"] = {};
@@ -536,7 +549,12 @@ export class CascadesHost {
       if (Object.keys(reasons).length > 0) closedToWrites[place.threadId] = reasons;
     }
     const nonBlocking = live.allOpen().flatMap(({ thread }) => (live.blocksWhatItIsOn(thread.id) ? [] : [thread.id]));
-    return { cascades, holds, nonBlocking, closedToWrites, closedToSigning, keptItems: [...live.keptItems()] };
+    const frozen: CascadesView["frozen"] = {};
+    for (const { thread } of live.allOpen()) {
+      const holder = live.frozenBy(thread.id);
+      if (holder != null) frozen[thread.id] = { ...holder.place, label: this.desk.threadLabel(holder.place) };
+    }
+    return { cascades, holds, resolvedOn, frozen, nonBlocking, closedToWrites, closedToSigning, keptItems: [...live.keptItems()] };
   }
 
   /** A thread's cascade as the page shows it; null for one with nothing to show. */
@@ -544,7 +562,8 @@ export class CascadesHost {
     const place = { scopeId, threadId: thread.id };
     const cascade = this.desk.cascade(place);
     const open = live.open(thread.id);
-    const changed = this.desk.changedOf(place).map(({ itemId }) => itemId);
+    // A resolved thread keeps counting each item it changed, whatever changed the item since.
+    const changed = thread.resolution == null ? this.desk.changedOf(place).map(({ itemId }) => itemId) : this.desk.changedByResolved(place);
     const notes = openNotes(thread, cascade).map((note): NoteView => {
       const { body } = note;
       const said = { id: note.id, scopeId, threadId: thread.id, messageId: note.messageId, agentId: note.agentId, at: note.at };
@@ -624,5 +643,11 @@ export class CascadesHost {
   /** Whether a thread is open and parked. */
   isParked(place: ThreadPlace): boolean {
     return this.desk.isParked(place);
+  }
+
+  /** Why an open thread is frozen, naming the thread whose cascade holds what it is on; null for a thread that is not frozen. */
+  frozen(place: ThreadPlace): string | null {
+    const holder = this.live().frozenBy(place.threadId);
+    return holder == null ? null : frozenText(this.desk.threadLabel(holder.place));
   }
 }

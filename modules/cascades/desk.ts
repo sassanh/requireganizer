@@ -236,6 +236,29 @@ export class CascadesDesk {
     return live.open(place.threadId)?.changed ?? changedItems(this.cascade(place), (itemId) => live.versionOf(itemId));
   }
 
+  /**
+   * The items a resolved thread's cascade changed, in the order it first
+   * changed them: each that a change of the cascade's set to a version the
+   * item has had since, as its history keeps it, or has now. A change an
+   * undo took back, or one that parking set aside and resolving dropped,
+   * left no such version, so it does not count; a later change of the item
+   * by another thread does not take it away.
+   */
+  changedByResolved(place: ThreadPlace): string[] {
+    const live = this.live();
+    const reached = new Map<string, Set<string>>();
+    for (const { changes } of this.cascade(place).writes) {
+      for (const { itemId, after } of changes) reached.set(itemId, (reached.get(itemId) ?? new Set()).add(revisionOf(after)));
+    }
+    return [...reached].flatMap(([itemId, revisions]) => {
+      const stored = live.storeOfItem(itemId)?.storedIndex.get(itemId)?.item;
+      const now = live.versionOf(itemId);
+      if (stored == null || now == null) return [];
+      const had = revisions.has(revisionOf(now)) || stored.history.some(({ version }) => revisions.has(revisionOf(version)));
+      return had ? [itemId] : [];
+    });
+  }
+
   /** The replies of a thread that are Review answers and still stand, by message id. */
   reviewAnswerIds(place: ThreadPlace): string[] {
     const thread = this.threadAt(place);

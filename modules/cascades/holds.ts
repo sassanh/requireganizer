@@ -1,6 +1,6 @@
 import type { ProjectStore } from "modules";
 import type { Store } from "store";
-import { type ItemVersion, LinkReason, type Scope, SignableCategory, type Thread, type ThreadWorkRules, unitRestsOn, viewsOf } from "workflow";
+import { type ItemVersion, type Scope, type Thread, type ThreadWorkRules, unitRestsOn, viewsOf } from "workflow";
 
 import { type ChangedItem, changedItems, isParked, type ParkedChange, parkedChangesOf, sameVersion } from "./cascade";
 import { cascadeIn, type CascadesRecord, type ThreadPlace, threadKey } from "./record";
@@ -58,15 +58,15 @@ export function restingClosure(roots: Iterable<string>, linkersOf: (itemId: stri
 }
 
 /** The coverages and impacts of a module or the product level whose signatures would cover an item `covered` says it covers, each with the first such item it covers. */
-export function coveringUnits(scope: Pick<Scope, "workflow" | "coverageStates" | "impactStates">, covered: (itemId: string) => boolean): { unitId: string; itemId: string }[] {
+export function coveringUnits(scope: Pick<Scope, "workflow" | "coverageUnits" | "impactUnits">, covered: (itemId: string) => boolean): { unitId: string; itemId: string }[] {
   return scope.workflow.registerIds.flatMap((register) => {
     if (!scope.workflow.isStage(register)) return [];
     return [
-      ...scope.coverageStates(register).flatMap(({ unitId, itemId, referencing }) => {
+      ...scope.coverageUnits(register).flatMap(({ unitId, itemId, referencing }) => {
         const first = [itemId, ...referencing].find(covered);
         return first == null ? [] : [{ unitId, itemId: first }];
       }),
-      ...scope.impactStates(register).flatMap(({ unitId, itemId }) => (covered(itemId) ? [{ unitId, itemId }] : [])),
+      ...scope.impactUnits(register).flatMap(({ unitId, itemId }) => (covered(itemId) ? [{ unitId, itemId }] : [])),
     ];
   });
 }
@@ -249,10 +249,15 @@ export class ProjectCascades implements ThreadWorkRules {
     return [...taken];
   }
 
-  /** Whether an item is out of date through a change of `changed`: unchanged since it was signed, its signature resting on another version of `changed` than the one there is. */
+  /**
+   * Whether an item is out of date through a change of `changed`: unchanged
+   * since it was signed, its signature resting on another version of
+   * `changed` than the one there is. Read from the versions alone, since
+   * whether a thread on the item keeps it from being approved depends on
+   * what cascades hold.
+   */
   private putOutOfDateBy(itemId: string, changed: string): boolean {
-    const state = this.storeOfItem(itemId)?.itemState(itemId);
-    return state?.signsAs === SignableCategory.OutOfDate && state.outOfDateCauses.some(({ id, reasons }) => id === changed && (reasons.includes(LinkReason.Changed) || reasons.includes(LinkReason.Removed)));
+    return this.storeOfItem(itemId)?.outOfDateThrough(itemId, changed) === true;
   }
 
   /** The overlaps of the open cascades' Holds as the project is now, which only a change made outside Requireganizer leaves. */
@@ -341,7 +346,20 @@ export class ProjectCascades implements ThreadWorkRules {
 
   blocksWhatItIsOn(threadId: string): boolean {
     const open = this.open(threadId);
-    return open == null || (open.parked == null && open.changed.length === 0);
+    return open == null || (open.parked == null && open.changed.length === 0 && this.frozenBy(threadId) == null);
+  }
+
+  /**
+   * The cascade that keeps an open thread frozen: the thread's own cascade
+   * has no change, parked or not, and that other cascade holds the unit
+   * the thread is on. Null for a thread that is not frozen.
+   */
+  frozenBy(threadId: string): OpenCascade | null {
+    const open = this.open(threadId);
+    const unitId = open?.thread.unitId ?? null;
+    if (open == null || open.parked != null || open.changed.length > 0 || unitId == null) return null;
+    const holder = this.holdOfUnit(unitId)?.cascade ?? null;
+    return holder == null || holder.thread.id === threadId ? null : holder;
   }
 
   holdingThread(unitId: string): string | null {
@@ -387,7 +405,7 @@ export class ProjectCascades implements ThreadWorkRules {
     });
   }
 
-  /** A thread's messages are never held up: a thread takes them whether or not its stage is closed, as a parked thread's are refused apart from its own rules. */
+  /** A thread's messages are never held up: a thread takes them whether or not its stage is closed, as a parked or a frozen thread's are refused apart from its own rules. */
   closedToMessages(): string | null {
     return null;
   }

@@ -7,7 +7,7 @@ import { type ReactNode, useMemo, useState } from "react";
 import { labelOfId } from "agents";
 import { ContextDialog, NameField, useAgents } from "agents/ui";
 import { type ThreadPlace, threadKey } from "cascades";
-import { useCascade } from "cascades/ui";
+import { useCascade, useCascades } from "cascades/ui";
 import { attempt } from "components/notices";
 import { howLongAgo } from "lib/elapsed";
 import { type ThreadSendProps, useThreadAllowed, type WorkflowSlots, workflowSlotsContext } from "workflow/ui";
@@ -61,15 +61,16 @@ const RegisterAsks = observer(function RegisterAsks({ register }: { register: st
 });
 
 /**
- * The Review request of an open thread that is not parked and has anything
+ * The Review request of an open thread that is neither parked nor frozen and has anything
  * to review: "Ask to review" before its first Review answer; once it has
  * one, "Review what changed" and "Review everything".
  */
 const ThreadReview = observer(function ThreadReview({ place, register }: { place: ThreadPlace; register: string }) {
   const { view } = useDelegation();
+  const cascades = useCascades();
   const cascade = useCascade(place);
   const review = view.threadReviews[threadKey(place)];
-  if (cascade?.parked != null || review == null) return null;
+  if (cascade?.parked != null || cascades.view.frozen[place.threadId] != null || review == null) return null;
   if (!review.answered) return <ReviewRequestButton scopeId={place.scopeId} register={register} threadId={place.threadId} of="everything" label="Ask to review" />;
   const changed = review.parts.reduce((sum, part) => sum + part.changed, 0);
   return <ReviewMenuButton scopeId={place.scopeId} register={register} threadId={place.threadId} changed={changed} />;

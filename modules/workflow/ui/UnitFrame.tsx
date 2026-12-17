@@ -127,6 +127,7 @@ const UnitFrame = observer(function UnitFrame({
   children: ReactNode;
 }) {
   const { module, preview } = useWorkflowView();
+  const slots = useWorkflowSlots();
   const frame = useRef<HTMLDivElement>(null);
   const contentShown = useFrameContentShown(unitId, frame);
   const mark = preview?.of(unitId) ?? null;
@@ -134,7 +135,7 @@ const UnitFrame = observer(function UnitFrame({
   const state = signatureStateOf(approved, signable);
   /** The reasons a signature would settle, so their chips show orange while the others stay neutral. */
   const settles = new Set(signable ? module.signatureSettles(unitId) : []);
-  const threads = module.threadsOf(unitId);
+  const threads = [...module.threadsOf(unitId), ...(slots.resolvedThreads?.(unitId) ?? [])];
   const open = threads.find(({ resolution }) => resolution == null);
   const waitsForSpecOwner = useWaitsForSpecOwner();
   const waitsForYou = open != null && waitsForSpecOwner(open);
@@ -197,7 +198,7 @@ const UnitFrame = observer(function UnitFrame({
         {actions}
         <Slot name="unit" props={{ unitId, preview: preview != null }} />
         <UnitMenu unitId={unitId} preview={preview != null} menu={menu} />
-        {(opensThreads || threads.length > 0) && (
+        {((opensThreads && slots.unitClosed?.(unitId) == null) || threads.length > 0) && (
           <ActionTooltip name={threadTitle === "" ? threadLabel : threadTitle} shortcut={threadShortcut}>
             <Button
               {...{ [THREAD_BUTTON]: true }}

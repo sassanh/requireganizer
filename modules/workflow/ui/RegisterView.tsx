@@ -880,7 +880,7 @@ const RegisterView = observer(function RegisterView({ register }: { register: st
         }
         return;
       case threadShortcut.key:
-        if (unit != null && ((opensThreads && module.unitState(unit) != null) || threadsAt(module, register, unit).length > 0)) {
+        if (unit != null && ((opensThreads && module.unitState(unit) != null) || threadsAt(module, register, unit).length > 0 || (slots.resolvedThreads?.(unit).length ?? 0) > 0)) {
           event.preventDefault();
           const card = cards().find((candidate) => candidate.dataset.unitCard === unit);
           openThread(unit, card?.querySelector<HTMLElement>("[data-unit-actions]") ?? card ?? null);

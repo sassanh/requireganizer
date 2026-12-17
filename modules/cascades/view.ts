@@ -72,7 +72,15 @@ export interface CascadesView {
   cascades: CascadeView[];
   /** The thread holding each unit under a Hold, by the unit's id. */
   holds: Record<string, NamedThread>;
-  /** The open threads that keep nothing they are on from being approved or complete: those with changes, and those parked. */
+  /**
+   * The resolved threads to show among an item's resolved threads besides
+   * those on the item itself, by the item's id: each resolved thread whose
+   * cascade changed the item.
+   */
+  resolvedOn: Record<string, ThreadPlace[]>;
+  /** Each frozen thread, by its id, with the thread whose cascade holds what it is on: it takes no message and is assigned to no agent. */
+  frozen: Record<string, NamedThread>;
+  /** The open threads that keep nothing they are on from being approved or complete: those with changes, those parked, and those frozen. */
   nonBlocking: string[];
   /** Why a register is closed to the writes made for a thread, by thread id, then by `scopeId/register`; a register not named is open to them. */
   closedToWrites: Record<string, Record<string, string>>;
@@ -82,7 +90,7 @@ export interface CascadesView {
   keptItems: string[];
 }
 
-export const EMPTY_CASCADES_VIEW: CascadesView = { cascades: [], holds: {}, nonBlocking: [], closedToWrites: {}, closedToSigning: {}, keptItems: [] };
+export const EMPTY_CASCADES_VIEW: CascadesView = { cascades: [], holds: {}, resolvedOn: {}, frozen: {}, nonBlocking: [], closedToWrites: {}, closedToSigning: {}, keptItems: [] };
 
 /** The key `closedToWrites` names a register of a module or of the product level by. */
 export const registerKey = (scopeId: string, register: string): string => `${scopeId}/${register}`;

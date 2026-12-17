@@ -18,6 +18,7 @@ import type { Store } from "store";
 import { inListOrder, type Thread, threadPlace } from "workflow";
 import { THREAD_BUTTON, ThreadRow, ThreadView, useWorkflowSlots, useWorkflowView, type WorkflowSlots, workflowSlotsContext } from "workflow/ui";
 
+import { frozenText, heldUnitText } from "../cascade";
 import type { ThreadPlace } from "../record";
 import type { NamedThread, NoteView, ParkRequestView, ReachedThread } from "../view";
 import { type CascadesPageValue, useCascade, useCascades } from "./context";
@@ -462,8 +463,10 @@ function lockFor(place: ThreadPlace | null): WorkflowSlots["lock"] {
  * those the slots already hold: the thread holding a unit, the findings and
  * choices open on it, a thread's cascade with the ways to go through it,
  * sign what it proposes, park and unpark it, the Review answers, and the
- * lock while a cascade is gone through. A parked thread takes no message.
- * Nothing shows in a preview of an earlier state.
+ * lock while a cascade is gone through. A parked thread takes no message,
+ * nor does a frozen one, and no thread opens on a unit a cascade holds. A
+ * resolved thread shows among the resolved threads of each item its
+ * cascade changed. Nothing shows in a preview of an earlier state.
  */
 export default function CascadesWorkflowSlots({ children }: { children: ReactNode }) {
   const cascades = useCascades();
@@ -554,7 +557,19 @@ export default function CascadesWorkflowSlots({ children }: { children: ReactNod
       },
       shownAlone,
       dock: () => (goingThroughPlace == null ? (outer.dock?.() ?? null) : <GoingThroughPanel place={goingThroughPlace} groups={groups} group={group} />),
-      threadClosed: (threadId) => (parked.has(threadId) ? PARKED : (outer.threadClosed?.(threadId) ?? null)),
+      threadClosed: (threadId) => {
+        if (parked.has(threadId)) return PARKED;
+        const holder = cascades.view.frozen[threadId];
+        return holder != null ? frozenText(holder.label) : (outer.threadClosed?.(threadId) ?? null);
+      },
+      resolvedThreads: (unitId) => [
+        ...(outer.resolvedThreads?.(unitId) ?? []),
+        ...(cascades.view.resolvedOn[unitId] ?? []).flatMap(({ scopeId, threadId }) => cascades.scopeStore(scopeId)?.threads.find(({ id }) => id === threadId) ?? []),
+      ],
+      unitClosed: (unitId) => {
+        const holder = cascades.view.holds[unitId];
+        return holder != null ? heldUnitText(holder.label) : (outer.unitClosed?.(unitId) ?? null);
+      },
     };
   }, [cascades, outer, goingThroughPlace, goingThrough, parkPrompt, shownAlone, groups, group]);
   return (

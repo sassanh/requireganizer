@@ -171,3 +171,13 @@ export function proposalCandidates(covers: (unitId: string) => string | null, th
 export function changedSince(now: (noted: Pick<NotedUnit, "itemId" | "unit">) => string | null, noted: NotedUnit): boolean {
   return now(noted) !== noted.revision;
 }
+
+/** Why a frozen thread takes no message and is assigned to no agent, naming the thread whose cascade holds what it is on. */
+export function frozenText(holder: string): string {
+  return `The thread is frozen while “${holder}” holds what it is on: it takes no message and is assigned to no agent until that cascade no longer holds it.`;
+}
+
+/** Why no thread opens on a unit a cascade holds, naming the thread whose cascade holds it. */
+export function heldUnitText(holder: string): string {
+  return `No thread opens on what a cascade holds: “${holder}” holds it, so send your message in that thread.`;
+}
