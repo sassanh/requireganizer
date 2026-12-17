@@ -23,6 +23,8 @@ export interface ThreadSendProps {
 export interface WorkflowSlots {
   /** Under a register's header. */
   register?: (props: { register: string; preview: boolean }) => ReactNode;
+  /** On a register's button in the register panel, beside its label, such as a badge of its open threads. */
+  registerBadge?: (props: { register: string; preview: boolean }) => ReactNode;
   /** After a register's own open threads, as rows like theirs: threads of other places shown there too, such as a thread whose cascade holds a unit of the register. */
   registerThreads?: (props: { register: string; preview: boolean }) => ReactNode;
   /** In a unit's frame, beside its actions. */

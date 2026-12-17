@@ -21,7 +21,7 @@ import { switchModuleShortcut } from "actions/actions";
 import { AgentsButton, LetInPrompt } from "agents/ui";
 import { PersistentAlert, ProjectActionsMenu } from "components";
 import { notifyFailure } from "components/notices";
-import { ConfirmationHost, ScopeAgentsTab, ScopeOpenThreads, ScopeWorkingSign, ThreadsControls } from "delegation/ui";
+import { ConfirmationHost, ScopeAgentsTab, ScopeNameThreads, ScopeOpenThreads, ScopeWorkingSign, ThreadsControls, useAvailableAgents } from "delegation/ui";
 import { HistoryControls, PreviewControls, RestorePointsControls } from "history/ui";
 import {
   isEditableTarget,
@@ -73,6 +73,7 @@ function Home() {
     closePreview,
   } = useProject();
   const shownName = scopeDisplayName({ modulesEnabled, modules }, shownId);
+  const availableAgents = useAvailableAgents();
   const persistence = usePersistence();
   const router = useRouter();
   const pathname = usePathname();
@@ -320,11 +321,12 @@ function Home() {
               </Button>
             </ActionTooltip>
           ) : null}
+          <ScopeNameThreads scopeId={shownId} />
           <ScopeWorkingSign scopeId={shownId} />
         </Stack>
         <PreviewControls />
         <ThreadsControls />
-        <AgentsButton tabs={[{ label: "Modules", content: <ScopeAgentsTab /> }]} />
+        <AgentsButton tabs={[{ label: "Modules", content: <ScopeAgentsTab /> }]} available={availableAgents} />
         <HistoryControls />
         <RestorePointsControls />
         </Toolbar>

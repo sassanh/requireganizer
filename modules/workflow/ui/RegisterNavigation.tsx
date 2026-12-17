@@ -12,7 +12,7 @@ import { REGISTER_PROGRESS_LABELS } from "../units";
 import { useWorkflowView } from "./context";
 import { useIdleSince } from "./frameSchedule";
 import { type SignatureState, registerSignatureState } from "./signatureState";
-import { useWaitsForSpecOwner, useWorkflowSlots } from "./slots";
+import { useWorkflowSlots } from "./slots";
 
 const PROGRESS_ICONS: Record<RegisterProgress, typeof CheckCircle> = {
   empty: RadioButtonUnchecked,
@@ -43,34 +43,27 @@ function RegisterButton({
   onSelect: (register: string) => void;
   summary: RegisterSummary | null;
 }) {
-  const { module, workflow, preview } = useWorkflowView();
-  const waitsForSpecOwner = useWaitsForSpecOwner();
+  const { workflow, preview } = useWorkflowView();
+  const { registerBadge } = useWorkflowSlots();
   const isSelected = register === selected;
   const marked = preview?.count(register) ?? 0;
-  const waitingThreads = summary == null ? 0 : module.threadsOfRegister(register).filter(waitsForSpecOwner).length;
   // Only a stage shows its state as a mark: the registers before the stages have no state to show.
   const ProgressIcon = summary == null || !workflow.isStage(register) ? null : PROGRESS_ICONS[summary.progress];
   return (
     <ListItemButton
       selected={isSelected}
       aria-current={isSelected ? "page" : undefined}
-      onClick={() => onSelect(register)}
+      // A click in what opens over the page from the button, such as a list of threads, is not on the button.
+      onClick={(event) => {
+        if (event.currentTarget.contains(event.target as Node)) onSelect(register);
+      }}
       sx={{ borderRadius: 1, mb: 0.5, alignItems: "stretch", flexDirection: "column", gap: 0.5, borderLeft: 3, borderColor: isSelected ? "primary.light" : "transparent" }}
     >
       <Stack direction="row" sx={{ alignItems: "center", gap: 1 }}>
         <Typography variant="subtitle2" sx={{ flexGrow: 1, fontWeight: isSelected ? 700 : 500 }}>
           {workflow.register(register).label}
         </Typography>
-        {waitingThreads > 0 && (
-          <Tooltip title={`${waitingThreads} ${waitingThreads === 1 ? "thread waits" : "threads wait"} for you`}>
-            <Box
-              component="span"
-              sx={{ minWidth: 20, px: 0.75, borderRadius: 10, bgcolor: "warning.main", color: "warning.contrastText", fontSize: 12, lineHeight: "20px", textAlign: "center" }}
-            >
-              {waitingThreads}
-            </Box>
-          </Tooltip>
-        )}
+        {registerBadge?.({ register, preview: preview != null })}
         {marked > 0 && (
           <Tooltip title="What bringing this state back would add, change or remove here">
             <Box

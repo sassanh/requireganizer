@@ -1,7 +1,7 @@
 "use client";
 
 import { Forum } from "@mui/icons-material";
-import { Badge, Divider, IconButton, MenuItem, Popover, Stack, TextField, Typography } from "@mui/material";
+import { Box, Divider, IconButton, MenuItem, Popover, Stack, TextField, Typography } from "@mui/material";
 import { observer } from "mobx-react-lite";
 import { useEffect, useMemo, useRef, useState } from "react";
 
@@ -17,6 +17,7 @@ import { availableCount } from "./choices";
 import Confirmation from "./Confirmation";
 import { useDelegation } from "./context";
 import { threadsShortcut } from "./shortcuts";
+import { COUNTS_EXPAND, countText, ThreadCounts } from "./ThreadCount";
 import ThreadList, { useThreadGroups } from "./ThreadList";
 
 /** In the agents dialog's tab of its own: the agent of the product level and of each module, set, changed and cleared by the spec owner, one row each. */
@@ -58,18 +59,25 @@ export const ScopeAgentsTab = observer(function ScopeAgentsTab() {
   );
 });
 
+/** How many agents are available for every thread, as the agents button's badge counts them. */
+export function useAvailableAgents(): number {
+  return availableCount(useAgents().view);
+}
+
 /**
  * Every thread of the product level and every module, dropped down from its top-bar button or
  * opened with its key, in three lists, with how many agents are available
- * for every thread. Its badges count, top right in the attention colour,
- * the threads waiting for the spec owner and, bottom right, the agents
- * available for every thread.
+ * for every thread. Its badge is a thread badge for the whole project: how
+ * many threads wait for the spec owner and how many are open.
  */
 const ThreadsControls = observer(function ThreadsControls() {
   const agents = useAgents().view;
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLButtonElement>(null);
-  const forYou = useThreadGroups().get("waiting")!.length;
+  const groups = useThreadGroups();
+  const forYou = groups.get("waiting")!.length;
+  const openCount = forYou + groups.get("agent")!.length;
+  const counts = countText(forYou, openCount);
   const available = availableCount(agents);
   const binding = useMemo<ShortcutBinding>(
     () => ({ id: "open-threads", ...threadsShortcut, when: (event) => !isEditableTarget(event.target) && !isOverlayTarget(event.target), action: () => setOpen(true) }),
@@ -81,14 +89,17 @@ const ThreadsControls = observer(function ThreadsControls() {
       <ActionTooltip name="Threads" shortcut={threadsShortcut}>
         <IconButton
           ref={anchor}
-          aria-label={`Threads: ${forYou} ${forYou === 1 ? "waits" : "wait"} for you, ${available} ${available === 1 ? "agent" : "agents"} available`}
+          aria-label={counts === "" ? "Threads" : `Threads: ${counts}`}
           onClick={() => setOpen(true)}
+          sx={COUNTS_EXPAND}
         >
-          <Badge color="default" showZero badgeContent={available} anchorOrigin={{ vertical: "bottom", horizontal: "right" }}>
-            <Badge color="warning" badgeContent={forYou}>
-              <Forum />
-            </Badge>
-          </Badge>
+          <Box component="span" sx={{ position: "relative", display: "inline-flex" }}>
+            <Forum />
+            {/* At the icon's top right, as a badge sits; it grows to the left when it shows its counts in full, over its own icon rather than the next. */}
+            <Box component="span" sx={{ position: "absolute", top: -9, right: -12, display: "inline-flex" }}>
+              <ThreadCounts waiting={forYou} open={openCount} />
+            </Box>
+          </Box>
         </IconButton>
       </ActionTooltip>
       {/* A fixed size, so switching lists never resizes it. */}

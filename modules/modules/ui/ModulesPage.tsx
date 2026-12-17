@@ -28,7 +28,7 @@ import { type ModuleSummary, PRODUCT_LEVEL_ID, PRODUCT_LEVEL_LABEL } from "modul
 import { useProject } from "projectContext";
 import type { Store } from "store";
 import { unitInPlaceOf } from "workflow";
-import { useWaitsForSpecOwner, useWorkflowSlots } from "workflow/ui";
+import { useWorkflowSlots } from "workflow/ui";
 
 import { arrangeShortcut } from "./shortcuts";
 
@@ -133,15 +133,12 @@ function CardSlotArea({ slot, scopeId }: { slot: CardSlot | undefined; scopeId: 
   );
 }
 
-/** What in a module waits for the spec owner, as chips: units to sign and threads; nothing shows when nothing does. */
+/** The units of a module waiting for the spec owner to sign them, as a chip; nothing shows while none does. */
 const WaitingBadges = observer(function WaitingBadges({ store }: { store: Store }) {
-  const waitsForSpecOwner = useWaitsForSpecOwner();
   const toSign = store.workflow.registerIds.reduce((total, register) => total + Object.values(store.registerSummary(register).signable).reduce((sum, count) => sum + count, 0), 0);
-  const threads = store.threads.filter((thread) => thread.resolution == null && waitsForSpecOwner(thread)).length;
   return (
     <>
       {toSign > 0 && <Chip size="small" color="warning" variant="outlined" label={`${toSign} to sign`} />}
-      {threads > 0 && <Chip size="small" color="warning" variant="outlined" label={`${threads} ${threads === 1 ? "thread waits" : "threads wait"}`} />}
     </>
   );
 });

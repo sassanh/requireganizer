@@ -1,7 +1,7 @@
 "use client";
 
 import { SmartToy } from "@mui/icons-material";
-import { Box, Button, Chip, Popover, Stack, ToggleButton, ToggleButtonGroup, Tooltip, Typography } from "@mui/material";
+import { Box, Button, Chip, Stack, ToggleButton, ToggleButtonGroup, Tooltip, Typography } from "@mui/material";
 import { observer } from "mobx-react-lite";
 import { useState } from "react";
 
@@ -113,7 +113,7 @@ export function WaitRow({ waiting }: { waiting: WaitingView }) {
 }
 
 /** A thread of a module, as the lists of threads show it, with its module and where it is. */
-interface ListedThread {
+export interface ListedThread {
   key: string;
   thread: Thread;
   /** Where the thread is, as `threadPlace` names it. */
@@ -159,7 +159,7 @@ export function useThreadGroups(): Map<Group, ListedThread[]> {
  * while its cascade was parked. What it is on opens the thread right there,
  * over the list, with a way to go to where it is.
  */
-const Listed = observer(function Listed({ listed, onGo }: { listed: ListedThread; onGo: () => void }) {
+export const Listed = observer(function Listed({ listed, onGo }: { listed: ListedThread; onGo: () => void }) {
   const { view } = useDelegation();
   const agents = useAgents().view.agents;
   const { thread, place, scopeId, scopeName, store } = listed;
@@ -242,46 +242,6 @@ export function useScopeOpenThreads(scopeId: string): ListedThread[] {
     ({ thread }) => thread,
   );
 }
-
-/**
- * How many threads are open in a module or the product level, as
- * `useScopeOpenThreads` counts them; it opens a list of them right there,
- * each row as the lists of threads show it. Nothing shows while none is open.
- */
-export const ScopeOpenThreads = observer(function ScopeOpenThreads({ scopeId }: { scopeId: string }) {
-  const listed = useScopeOpenThreads(scopeId);
-  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
-  if (listed.length === 0 && anchor == null) return null;
-  const count = `${listed.length} open ${listed.length === 1 ? "thread" : "threads"}`;
-  return (
-    <>
-      <Chip size="small" variant="outlined" label={count} aria-label={`${count}. List them`} aria-haspopup="dialog" onClick={(event) => setAnchor(event.currentTarget)} />
-      {/* A thread opens over it, so the focus may leave it. */}
-      <Popover
-        open={anchor != null}
-        anchorEl={anchor}
-        disableEnforceFocus
-        onClose={() => setAnchor(null)}
-        anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
-        slotProps={{ paper: { "aria-label": count, sx: { width: "min(640px, calc(100vw - 32px))", maxHeight: "min(60vh, 520px)", overflowY: "auto", p: 2 } } }}
-      >
-        <ItemPreviewProvider>
-          {listed.length === 0 ? (
-            <Typography variant="body2" color="text.secondary">
-              No thread is open here.
-            </Typography>
-          ) : (
-            <Stack spacing={0.75}>
-              {listed.map((each) => (
-                <Listed key={each.key} listed={each} onGo={() => setAnchor(null)} />
-              ))}
-            </Stack>
-          )}
-        </ItemPreviewProvider>
-      </Popover>
-    </>
-  );
-});
 
 /**
  * All threads of the product level and every module in three lists, one shown at a time, switched

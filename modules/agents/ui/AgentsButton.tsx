@@ -11,8 +11,13 @@ import AgentsDialog, { type AgentsTab } from "./AgentsDialog";
 import { useAgents } from "./context";
 import { agentsShortcut } from "./shortcuts";
 
-/** Opens the agents and templates, with the tabs other modules add, from the top bar or with its key; its badge counts the coding agents asking to be let in. */
-export default function AgentsButton({ tabs }: { tabs?: readonly AgentsTab[] }) {
+/**
+ * Opens the agents and templates, with the tabs other modules add, from the
+ * top bar or with its key. Its badges count, top right in the attention
+ * colour, the coding agents asking to be let in and, bottom right, when
+ * another module gives it, how many agents are available.
+ */
+export default function AgentsButton({ tabs, available }: { tabs?: readonly AgentsTab[]; available?: number }) {
   const { view } = useAgents();
   const [open, setOpen] = useState(false);
   const asking = view.agents.filter((agent) => agent.askingToLetIn).length;
@@ -21,12 +26,19 @@ export default function AgentsButton({ tabs }: { tabs?: readonly AgentsTab[] }) 
     [],
   );
   useShortcut(binding);
+  const said = [
+    ...(asking === 0 ? [] : [`${asking} ${asking === 1 ? "asks" : "ask"} to be let in`]),
+    ...(available == null ? [] : [`${available} ${available === 1 ? "agent" : "agents"} available`]),
+  ];
+  const label = said.length === 0 ? "Agents" : `Agents: ${said.join(", ")}`;
   return (
     <>
       <ActionTooltip name="Agents" shortcut={agentsShortcut}>
-        <IconButton aria-label={asking === 0 ? "Agents" : `Agents: ${asking} ${asking === 1 ? "asks" : "ask"} to be let in`} onClick={() => setOpen(true)}>
-          <Badge color="warning" badgeContent={asking}>
-            <SmartToy />
+        <IconButton aria-label={label} onClick={() => setOpen(true)}>
+          <Badge color="default" showZero invisible={available == null} badgeContent={available} anchorOrigin={{ vertical: "bottom", horizontal: "right" }}>
+            <Badge color="warning" badgeContent={asking}>
+              <SmartToy />
+            </Badge>
           </Badge>
         </IconButton>
       </ActionTooltip>

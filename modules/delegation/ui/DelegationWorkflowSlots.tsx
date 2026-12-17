@@ -18,6 +18,7 @@ import AskCard from "./AskCard";
 import { type DelegationPageValue, useDelegation } from "./context";
 import { ReviewAssignButton, ReviewMenuButton, ReviewRequestButton } from "./ReviewRequest";
 import SendChoice, { openSendChoice } from "./SendChoice";
+import { RegisterOpenThreads } from "./ThreadCount";
 import { WaitRow } from "./ThreadList";
 import WorkingSign from "./WorkingSign";
 
@@ -286,6 +287,7 @@ export default function DelegationWorkflowSlots({ children }: { children: ReactN
     }
     return {
       register: ({ register, preview }) => (preview ? null : <RegisterAsks register={register} />),
+      registerBadge: ({ register, preview }) => (preview ? null : <RegisterOpenThreads register={register} />),
       unit: ({ unitId, preview }) => (preview ? null : <WorkingSign place={{ kind: "unit", scopeId: delegation.shownScopeId, unitId }} />),
       thread: ({ threadId, preview }) => (preview ? null : <ThreadWaiting threadId={threadId} />),
       sendActions: ({ threadId, preview }) => (preview ? null : <ThreadReviewBeside threadId={threadId} />),
