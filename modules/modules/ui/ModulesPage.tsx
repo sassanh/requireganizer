@@ -63,44 +63,49 @@ function errorText(caught: unknown): string {
 /**
  * One strip segment per register, each opening the module on that register: filled
  * when complete, and for the first that is not, orange and filled as far as
- * its units are approved.
+ * its units are approved. The registers that are not stages, such as the
+ * domain model, come first as dots, apart from the stages' pills.
  */
 const RegisterStrip = observer(function RegisterStrip({ store, onOpenRegister }: { store: Store; onOpenRegister: (register: string) => void }) {
   const registers = store.workflow.registerIds.map((register) => {
     const summary = store.registerSummary(register);
-    return { register, label: store.workflow.register(register).label, complete: summary.progress === "complete", approved: summary.approved, total: summary.total };
+    return { register, label: store.workflow.register(register).label, stage: store.workflow.isStage(register), complete: summary.progress === "complete", approved: summary.approved, total: summary.total };
   });
   const edge = registers.find(({ complete }) => !complete) ?? null;
   const completed = registers.filter(({ complete }) => complete).length;
+  const segment = ({ register, label, stage, complete, approved, total }: (typeof registers)[number]) => {
+    const current = register === edge?.register;
+    const state = complete ? "complete" : current ? `${approved} of ${total} approved` : "not complete";
+    const filled = total === 0 ? 0 : (100 * approved) / total;
+    return (
+      <Tooltip key={register} title={`Open ${label}: ${state}`}>
+        <ButtonBase
+          aria-label={`Open ${label}, ${state}`}
+          onClick={(event) => {
+            event.stopPropagation();
+            onOpenRegister(register);
+          }}
+          sx={{
+            ...(stage ? { flex: 1 } : { flexShrink: 0, width: 14 }),
+            height: 14,
+            borderRadius: 7,
+            bgcolor: complete ? "primary.main" : "transparent",
+            ...(current ? { backgroundImage: (theme: Theme) => `linear-gradient(to right, ${theme.vars.palette.warning.main} ${filled}%, transparent ${filled}%)` } : {}),
+            border: 1,
+            borderColor: complete ? "primary.main" : current ? "warning.main" : "divider",
+            "&:hover, &.Mui-focusVisible": { outline: 2, outlineColor: "primary.main", outlineOffset: 1 },
+          }}
+        />
+      </Tooltip>
+    );
+  };
+  const others = registers.filter(({ stage }) => !stage);
+  const stages = registers.filter(({ stage }) => stage);
   return (
     <Stack sx={{ gap: 0.75 }}>
-      <Stack direction="row" sx={{ gap: 0.5 }}>
-        {registers.map(({ register, label, complete, approved, total }) => {
-          const current = register === edge?.register;
-          const state = complete ? "complete" : current ? `${approved} of ${total} approved` : "not complete";
-          const filled = total === 0 ? 0 : (100 * approved) / total;
-          return (
-            <Tooltip key={register} title={`Open ${label}: ${state}`}>
-              <ButtonBase
-                aria-label={`Open ${label}, ${state}`}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onOpenRegister(register);
-                }}
-                sx={{
-                  flex: 1,
-                  height: 14,
-                  borderRadius: 7,
-                  bgcolor: complete ? "primary.main" : "transparent",
-                  ...(current ? { backgroundImage: (theme: Theme) => `linear-gradient(to right, ${theme.vars.palette.warning.main} ${filled}%, transparent ${filled}%)` } : {}),
-                  border: 1,
-                  borderColor: complete ? "primary.main" : current ? "warning.main" : "divider",
-                  "&:hover, &.Mui-focusVisible": { outline: 2, outlineColor: "primary.main", outlineOffset: 1 },
-                }}
-              />
-            </Tooltip>
-          );
-        })}
+      <Stack direction="row" sx={{ gap: 1.5 }}>
+        {others.length > 0 && <Stack direction="row" sx={{ gap: 0.5, flexShrink: 0 }}>{others.map(segment)}</Stack>}
+        {stages.length > 0 && <Stack direction="row" sx={{ gap: 0.5, flex: 1 }}>{stages.map(segment)}</Stack>}
       </Stack>
       <Typography variant="body2">{edge == null ? "Every register complete" : edge.label}</Typography>
       <Typography variant="caption" color="text.secondary">
@@ -128,19 +133,33 @@ function CardSlotArea({ slot, scopeId }: { slot: CardSlot | undefined; scopeId: 
   );
 }
 
-/** What in a module waits for the spec owner: units to sign and threads; nothing shows when nothing does. */
+/** What in a module waits for the spec owner, as chips: units to sign and threads; nothing shows when nothing does. */
 const WaitingBadges = observer(function WaitingBadges({ store }: { store: Store }) {
   const waitsForSpecOwner = useWaitsForSpecOwner();
   const toSign = store.workflow.registerIds.reduce((total, register) => total + Object.values(store.registerSummary(register).signable).reduce((sum, count) => sum + count, 0), 0);
   const threads = store.threads.filter((thread) => thread.resolution == null && waitsForSpecOwner(thread)).length;
-  if (toSign === 0 && threads === 0) return null;
   return (
-    <Stack direction="row" sx={{ gap: 0.75, flexWrap: "wrap" }}>
+    <>
       {toSign > 0 && <Chip size="small" color="warning" variant="outlined" label={`${toSign} to sign`} />}
       {threads > 0 && <Chip size="small" color="warning" variant="outlined" label={`${threads} ${threads === 1 ? "thread waits" : "threads wait"}`} />}
-    </Stack>
+    </>
   );
 });
+
+/**
+ * Under a card's strip, so the strip sits at the same height on every card:
+ * what waits for the spec owner, then what the card's slot gives; it takes
+ * no room while neither shows anything.
+ */
+function CardFooter({ store, slot, scopeId }: { store: Store | null; slot: CardSlot | undefined; scopeId: string }) {
+  return (
+    // The slot's own area stays in it while empty, hidden, so the footer goes once none of what it holds shows anything.
+    <Stack direction="row" sx={{ gap: 0.75, flexWrap: "wrap", alignItems: "center", "&:not(:has(> :not(:empty)))": { display: "none" } }}>
+      {store != null && <WaitingBadges store={store} />}
+      <CardSlotArea slot={slot} scopeId={scopeId} />
+    </Stack>
+  );
+}
 
 /** A module of the list: its name, how far its spec has come and what waits; it opens the module, and the open one is framed. */
 function ModuleCard({ module, onOpen, onError, slot }: { module: ModuleSummary; onOpen: (id: string, register?: string) => void; onError: (message: string) => void; slot: CardSlot | undefined }) {
@@ -194,7 +213,8 @@ function ModuleCard({ module, onOpen, onError, slot }: { module: ModuleSummary; 
             <NameField name={module.name} label="Module" rename={(name) => renameModule(module.id, name)} onDone={() => setRenaming(false)} />
           </Box>
         ) : (
-          <Typography variant="h6" sx={{ flexGrow: 1, minWidth: 0, overflowWrap: "anywhere" }}>
+          // Two lines kept for every name, so the strip under it sits at the same height on every card.
+          <Typography variant="h6" sx={{ flexGrow: 1, minWidth: 0, overflowWrap: "anywhere", minHeight: (theme) => `calc(2em * ${theme.typography.h6.lineHeight})` }}>
             {module.name}
           </Typography>
         )}
@@ -209,9 +229,8 @@ function ModuleCard({ module, onOpen, onError, slot }: { module: ModuleSummary; 
           <MoreVert fontSize="small" />
         </IconButton>
       </Stack>
-      <CardSlotArea slot={slot} scopeId={module.id} />
       {store != null && <RegisterStrip store={store} onOpenRegister={(register) => onOpen(module.id, register)} />}
-      {store != null && <WaitingBadges store={store} />}
+      <CardFooter store={store} slot={slot} scopeId={module.id} />
       <Menu
         anchorEl={menuAnchor}
         open={menuAnchor != null}
@@ -284,9 +303,8 @@ const ProductLevelCard = observer(function ProductLevelCard({ onOpen, slot }: { 
       }}
     >
       <Typography variant="h6">{PRODUCT_LEVEL_LABEL}</Typography>
-      <CardSlotArea slot={slot} scopeId={PRODUCT_LEVEL_ID} />
       {store != null && <RegisterStrip store={store} onOpenRegister={(register) => onOpen(PRODUCT_LEVEL_ID, register)} />}
-      {store != null && <WaitingBadges store={store} />}
+      <CardFooter store={store} slot={slot} scopeId={PRODUCT_LEVEL_ID} />
     </Paper>
   );
 });

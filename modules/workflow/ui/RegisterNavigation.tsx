@@ -1,7 +1,7 @@
 "use client";
 
 import { CheckCircle, Lock, RadioButtonUnchecked, Timelapse } from "@mui/icons-material";
-import { Box, LinearProgress, List, ListItemButton, Stack, Tooltip, Typography } from "@mui/material";
+import { Box, Divider, LinearProgress, List, ListItemButton, ListSubheader, Stack, Tooltip, Typography } from "@mui/material";
 import { observer } from "mobx-react-lite";
 
 import { VISUALLY_HIDDEN } from "components/visuallyHidden";
@@ -27,7 +27,11 @@ const STATE_ICON_COLORS: Record<SignatureState, "action" | "warning" | "success"
   "not-signable": "action",
 };
 
-/** One register to choose: its label and what a preview marks in it, then, once known, its state and its approvals. */
+/**
+ * One register to choose: its label and what a preview marks in it, then,
+ * once known, its approvals and, for a stage, its state: whether it is
+ * closed and how far it has come.
+ */
 function RegisterButton({
   register,
   selected,
@@ -44,7 +48,8 @@ function RegisterButton({
   const isSelected = register === selected;
   const marked = preview?.count(register) ?? 0;
   const waitingThreads = summary == null ? 0 : module.threadsOfRegister(register).filter(waitsForSpecOwner).length;
-  const ProgressIcon = summary == null ? null : PROGRESS_ICONS[summary.progress];
+  // Only a stage shows its state as a mark: the registers before the stages have no state to show.
+  const ProgressIcon = summary == null || !workflow.isStage(register) ? null : PROGRESS_ICONS[summary.progress];
   return (
     <ListItemButton
       selected={isSelected}
@@ -112,9 +117,11 @@ function RegisterButton({
 }
 
 /**
- * Every register with its state, for a stage also open or closed, and its approvals, and whether the
- * module is complete. A preview shows its registers first and their state once
- * the page is idle: working it out derives every unit of every register.
+ * Every register with its approvals, for a stage also its state, open or
+ * closed, and whether the module is complete: first the registers that are
+ * not stages, such as the domain model, then, under a heading, the stages.
+ * A preview shows its registers first and their state once the page is
+ * idle: working it out derives every unit of every register.
  */
 const RegisterNavigation = observer(function RegisterNavigation({
   selected,
@@ -127,8 +134,14 @@ const RegisterNavigation = observer(function RegisterNavigation({
   const alone = useWorkflowSlots().shownAlone?.units ?? null;
   const stateShown = useIdleSince(preview == null ? null : module);
   const summaries = stateShown ? workflow.registerIds.map((register) => module.registerSummary(register)) : null;
+  const summaryOf = new Map(summaries?.map((summary) => [summary.register, summary]));
   const needsAttention = summaries?.filter(({ open, progress }) => open !== false && progress !== "complete") ?? [];
   const holdsSignable = summaries?.some((summary) => registerSignatureState(summary) === "signable") === true;
+  // While units are shown alone, a register showing none of them goes, unless it is the one shown.
+  const shown = workflow.registerIds.filter((register) => alone == null || register === selected || module.registerUnits(register).some(({ unitId }) => alone.has(unitId)));
+  const others = shown.filter((register) => !workflow.isStage(register));
+  const stages = shown.filter((register) => workflow.isStage(register));
+  const button = (register: string) => <RegisterButton key={register} register={register} selected={selected} onSelect={onSelect} summary={summaryOf.get(register) ?? null} />;
   return (
     <Stack sx={{ width: 280, flexShrink: 0, gap: 1, p: 1.5, overflowY: "auto" }}>
       {summaries != null && (
@@ -145,14 +158,23 @@ const RegisterNavigation = observer(function RegisterNavigation({
           Not complete: {needsAttention.map(({ register }) => workflow.register(register).label).join(", ")}
         </Typography>
       )}
-      <List disablePadding>
-        {workflow.registerIds.map((register, index) =>
-          // While units are shown alone, a register showing none of them goes, unless it is the one shown.
-          alone != null && register !== selected && !module.registerUnits(register).some(({ unitId }) => alone.has(unitId)) ? null : (
-            <RegisterButton key={register} register={register} selected={selected} onSelect={onSelect} summary={summaries?.[index] ?? null} />
-          ),
-        )}
-      </List>
+      {others.length > 0 && <List disablePadding>{others.map(button)}</List>}
+      {others.length > 0 && stages.length > 0 && <Divider />}
+      {stages.length > 0 && (
+        <List
+          disablePadding
+          aria-label="Stages"
+          subheader={
+            others.length > 0 ? (
+              <ListSubheader disableSticky disableGutters sx={{ px: 1, bgcolor: "transparent", lineHeight: "28px", typography: "overline", color: "text.secondary" }}>
+                Stages
+              </ListSubheader>
+            ) : undefined
+          }
+        >
+          {stages.map(button)}
+        </List>
+      )}
     </Stack>
   );
 });

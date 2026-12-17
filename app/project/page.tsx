@@ -21,7 +21,7 @@ import { switchModuleShortcut } from "actions/actions";
 import { AgentsButton, LetInPrompt } from "agents/ui";
 import { PersistentAlert, ProjectActionsMenu } from "components";
 import { notifyFailure } from "components/notices";
-import { ConfirmationHost, ScopeAgentsTab, ScopeWorkingSign, ThreadsControls } from "delegation/ui";
+import { ConfirmationHost, ScopeAgentsTab, ScopeOpenThreads, ScopeWorkingSign, ThreadsControls } from "delegation/ui";
 import { HistoryControls, PreviewControls, RestorePointsControls } from "history/ui";
 import {
   isEditableTarget,
@@ -38,8 +38,13 @@ import { OutsideChangeDialog } from "storage/ui";
 import { Store, useStore } from "store";
 import { threadDockContext, useWorkflowSlots } from "workflow/ui";
 
-/** Delegation's agent work sign, on each card of the list of modules. */
-const workingSignOf = (scopeId: string) => <ScopeWorkingSign scopeId={scopeId} />;
+/** Delegation's agent work sign and the count of open threads, on each card of the list of modules. */
+const cardSlotOf = (scopeId: string) => (
+  <>
+    <ScopeWorkingSign scopeId={scopeId} />
+    <ScopeOpenThreads scopeId={scopeId} />
+  </>
+);
 
 /** A bar across the top of the page while what it shows is on its way. */
 function LoadingBar({ label }: { label: string }) {
@@ -350,7 +355,7 @@ function Home() {
         >
           <Box sx={{ flexGrow: 1, minHeight: 0, minWidth: 0, display: "flex" }}>
             {showingModules ? (
-              <ModulesPage onOpen={openModule} onAdded={moduleAdded} cardSlot={workingSignOf} />
+              <ModulesPage onOpen={openModule} onAdded={moduleAdded} cardSlot={cardSlotOf} />
             ) : !moduleSettled ? (
               <LoadingBar label="Opening the module" />
             ) : (

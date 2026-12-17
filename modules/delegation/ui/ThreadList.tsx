@@ -1,14 +1,14 @@
 "use client";
 
 import { SmartToy } from "@mui/icons-material";
-import { Box, Button, Chip, Stack, ToggleButton, ToggleButtonGroup, Tooltip, Typography } from "@mui/material";
+import { Box, Button, Chip, Popover, Stack, ToggleButton, ToggleButtonGroup, Tooltip, Typography } from "@mui/material";
 import { observer } from "mobx-react-lite";
 import { useState } from "react";
 
 import { labelOfId } from "agents";
 import { useAgents } from "agents/ui";
 import { threadKey } from "cascades";
-import { useCascade } from "cascades/ui";
+import { useCascade, useCascades } from "cascades/ui";
 import InModule from "components/InModule";
 import { attempt } from "components/notices";
 import { howLongSince } from "lib/elapsed";
@@ -192,6 +192,66 @@ const Listed = observer(function Listed({ listed, onGo }: { listed: ListedThread
         <ThreadCard thread={thread} moduleName={scopeName} footer={context} />
       )}
     </InModule>
+  );
+});
+
+/**
+ * The open threads of a module or the product level: each thread opened in
+ * it, and each open thread of another place whose cascade's Hold has a unit
+ * in it, as a register lists a thread holding its units. In the order
+ * threads are listed.
+ */
+export function useScopeOpenThreads(scopeId: string): ListedThread[] {
+  const { holds } = useCascades().view;
+  const here = useDelegation().scopeStore(scopeId);
+  const own = useEveryThread().filter(({ thread }) => thread.resolution == null);
+  const holding = new Set<string>();
+  if (here != null) {
+    for (const [unitId, holder] of Object.entries(holds)) {
+      if (holder.scopeId !== scopeId && here.unitState(unitId) != null) holding.add(`${holder.scopeId} ${holder.threadId}`);
+    }
+  }
+  return inListOrder(
+    own.filter((listed) => listed.scopeId === scopeId || holding.has(listed.key)),
+    ({ thread }) => thread,
+  );
+}
+
+/**
+ * How many threads are open in a module or the product level, as
+ * `useScopeOpenThreads` counts them; it opens a list of them right there,
+ * each row as the lists of threads show it. Nothing shows while none is open.
+ */
+export const ScopeOpenThreads = observer(function ScopeOpenThreads({ scopeId }: { scopeId: string }) {
+  const listed = useScopeOpenThreads(scopeId);
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  if (listed.length === 0 && anchor == null) return null;
+  const count = `${listed.length} open ${listed.length === 1 ? "thread" : "threads"}`;
+  return (
+    <>
+      <Chip size="small" variant="outlined" label={count} aria-label={`${count}. List them`} aria-haspopup="dialog" onClick={(event) => setAnchor(event.currentTarget)} />
+      <Popover
+        open={anchor != null}
+        anchorEl={anchor}
+        onClose={() => setAnchor(null)}
+        anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
+        slotProps={{ paper: { "aria-label": count, sx: { width: "min(640px, calc(100vw - 32px))", maxHeight: "min(60vh, 520px)", overflowY: "auto", p: 2 } } }}
+      >
+        <ItemPreviewProvider>
+          {listed.length === 0 ? (
+            <Typography variant="body2" color="text.secondary">
+              No thread is open here.
+            </Typography>
+          ) : (
+            <Stack spacing={0.75}>
+              {listed.map((each) => (
+                <Listed key={each.key} listed={each} onGo={() => setAnchor(null)} />
+              ))}
+            </Stack>
+          )}
+        </ItemPreviewProvider>
+      </Popover>
+    </>
   );
 });
 
