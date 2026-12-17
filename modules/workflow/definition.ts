@@ -85,6 +85,12 @@ export interface TextFieldDefinition extends FieldBase {
   /** The only texts it may hold where it sits, when they depend on the rest of the item. */
   offered?: (place: FieldPlace) => Offer;
   /**
+   * Whether its text is plain words, read as written, such as a name an
+   * item is shown or found by: it holds no marked mention. A text that is
+   * not may mark items as mentioned.
+   */
+  plain?: boolean;
+  /**
    * Another text field of the same record whose text the editor fills it
    * from, as `fill` makes it, while it is empty or still holds what `fill`
    * made of that field's text; the writer may write it otherwise.
@@ -973,13 +979,13 @@ export class Workflow {
     return names == null ? [] : [...new Set(names.foundBy(parts).filter((name) => name !== ""))];
   }
 
-  /** The items an item's text marks as mentioned, in any of its text fields at any depth, each once. */
+  /** The items an item's text marks as mentioned, in any of its text fields that are not plain, at any depth, each once. */
   mentionedItems(kind: string, content: ItemContent): readonly string[] {
     const cached = this.mentionsCache.get(content);
     if (cached != null) return cached;
     const mentioned = [
       ...new Set(
-        placedFields(this.kind(kind).fields, content).flatMap(({ field, value }) => (field.type === "text" ? mentionsIn(textValue(value)).map(({ itemId }) => itemId) : [])),
+        placedFields(this.kind(kind).fields, content).flatMap(({ field, value }) => (field.type === "text" && field.plain !== true ? mentionsIn(textValue(value)).map(({ itemId }) => itemId) : [])),
       ),
     ];
     this.mentionsCache.set(content, mentioned);

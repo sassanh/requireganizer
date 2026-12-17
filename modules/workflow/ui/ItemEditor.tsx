@@ -200,6 +200,19 @@ const FieldsEditor = observer(function FieldsEditor({
             if (field.offered != null) {
               return <Select key={field.name} label={field.label} value={textValue(value)} values={field.offered(place).values} required={field.required} onChange={(chosen) => set(field.name, chosen)} />;
             }
+            if (field.plain === true) {
+              return (
+                <TextField
+                  key={field.name}
+                  label={field.label}
+                  helperText={field.description}
+                  size="small"
+                  autoFocus={autoFocus && index === 0}
+                  value={textValue(value)}
+                  onChange={(event) => set(field.name, event.target.value)}
+                />
+              );
+            }
             return (
               <MentionTextField
                 key={field.name}

@@ -142,6 +142,7 @@ const LITERAL_FIELD: FieldDefinition = {
   description: `The value written out: a text in double quotes such as "Dune", a whole number such as 3, a decimal number written with a point such as 2.5, a date as year-month-day such as 2026-11-29, a time of day as hours and minutes such as 14:05, a date and time such as 2026-11-29 14:05, yes or no, a duration as a number followed by ${DURATION_UNITS.join(", ")} such as 200 ms, a word of its set of words as written, or a list as its values in square brackets, separated by commas, such as [1, 2]. An empty value is chosen as empty, and an entity is never written out.`,
   type: "text",
   required: false,
+  plain: true,
 };
 
 const EMPTY_FIELD: FieldDefinition = {
@@ -229,7 +230,7 @@ const OPERATION_FIELD: FieldDefinition = {
 };
 
 export const STEP_FIELDS: readonly FieldDefinition[] = [
-  { name: "name", label: "Name", description: "A name by which later steps use its result; optional.", type: "text", required: false },
+  { name: "name", label: "Name", description: "A name by which later steps use its result; optional.", type: "text", required: false, plain: true },
   OPERATION_FIELD,
   {
     name: "inputs",

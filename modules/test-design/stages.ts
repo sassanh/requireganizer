@@ -14,6 +14,9 @@ const text = (name: string, label: string, description: string, required = true)
   required,
 });
 
+/** A name steps and phrases refer to by its words: plain words, holding no marked mention. */
+const name = (field: string, label: string, description: string): TextFieldDefinition => ({ ...text(field, label, description), plain: true });
+
 /** The stages of Test design, as the workflow engine takes them. */
 export const TEST_DESIGN_STAGES: readonly StageDefinition[] = [
   {
@@ -51,7 +54,7 @@ export const TEST_DESIGN_STAGES: readonly StageDefinition[] = [
           "Operations are written for the acceptance criteria as best understood, and an operation found missing while writing abstract tests is added then.",
         ],
         fields: [
-          text("name", "Name", "A short name, unique in the boundary."),
+          name("name", "Name", "A short name, unique in the boundary."),
           {
             name: "kind",
             label: "Kind",
@@ -68,7 +71,7 @@ export const TEST_DESIGN_STAGES: readonly StageDefinition[] = [
             description: "Its inputs, each with a name unique in the operation and a type: a kind of value, a set of words or a thing of the model, or a list of one of them.",
             type: "records",
             fields: [
-              text("name", "Name", "The input's name, as its place in the phrase writes it."),
+              name("name", "Name", "The input's name, as its place in the phrase writes it."),
               ...TYPE_FIELDS,
             ],
             required: false,
@@ -80,7 +83,7 @@ export const TEST_DESIGN_STAGES: readonly StageDefinition[] = [
             entry: "refusal",
             description: "For an action only: the refusals it can give, each with a name unique in the action and its meaning.",
             type: "records",
-            fields: [text("name", "Name", "The refusal's name."), text("meaning", "Meaning", "What the refusal means.")],
+            fields: [name("name", "Name", "The refusal's name."), text("meaning", "Meaning", "What the refusal means.")],
             required: false,
           },
           { name: "completesLater", label: "Completes later", description: "For an action or an observation: it completes some time after it is called.", type: "flag", required: false },
@@ -153,7 +156,7 @@ export const TEST_DESIGN_STAGES: readonly StageDefinition[] = [
             description: "For a test written once for several sets of values: the table's columns, each with a name and a type other than a thing or a list of things, each used by some step.",
             type: "records",
             fields: [
-              text("name", "Name", "The column's name, which steps use in place of a value."),
+              name("name", "Name", "The column's name, which steps use in place of a value."),
               ...COLUMN_TYPE_FIELDS,
             ],
             required: false,

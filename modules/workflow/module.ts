@@ -2418,6 +2418,8 @@ export function workflowModuleModel(workflow: Workflow) {
                 if (field.required) problems.push(`${name} is missing ${field.label}.`);
               } else if (field.type === "choice" && !field.options.includes(textValue(value).trim())) {
                 problems.push(`${label} must be one of ${field.options.join(", ")}.`);
+              } else if (field.type === "text" && field.plain === true) {
+                if (mentionsIn(textValue(value)).length > 0) problems.push(`${label} is plain words: write it without a marked mention.`);
               } else if (field.type === "text") {
                 problems.push(...self.mentionProblems(textValue(value)).map((problem) => `${label}: ${problem}`));
               }

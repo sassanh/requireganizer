@@ -8,6 +8,9 @@ import { typeField, typeNameIn } from "./typeOfValue";
 
 const text = (name: string, label: string, description: string): TextFieldDefinition => ({ name, label, description, type: "text", required: true });
 
+/** A name an entry is shown or found by: plain words, holding no marked mention. */
+const name = (field: string, label: string, description: string): TextFieldDefinition => ({ ...text(field, label, description), plain: true });
+
 const NAME_CASE = "letters of either case count as the same";
 
 /** Where a model is held, as a refusal names it. */
@@ -68,17 +71,17 @@ export function modelKinds(level: ScopeLevel): ItemKindDefinition[] {
         "Its sentence says what one such thing is, not what the product does with it.",
       ],
       fields: [
-        text("name", "Name", `The word the domain uses for one such thing, capitalized as at the start of a sentence; no other thing of ${placeOf(level)} goes by it in any form.`),
+        name("name", "Name", `The word the domain uses for one such thing, capitalized as at the start of a sentence; no other thing of ${placeOf(level)} goes by it in any form.`),
         {
-          ...text(THING_NAME_FIELDS[NameForm.LowercaseSingular], "Lowercase name", "The name as it is written inside a sentence, such as “loan” for “Loan”; a word that keeps its capitals, such as “URL”, keeps them."),
+          ...name(THING_NAME_FIELDS[NameForm.LowercaseSingular], "Lowercase name", "The name as it is written inside a sentence, such as “loan” for “Loan”; a word that keeps its capitals, such as “URL”, keeps them."),
           filledFrom: { field: THING_NAME_FIELDS[NameForm.CapitalizedSingular], fill: lowercaseName },
         },
         {
-          ...text(THING_NAME_FIELDS[NameForm.CapitalizedPlural], "Plural", "The word the domain uses for more than one such thing, capitalized as the name is."),
+          ...name(THING_NAME_FIELDS[NameForm.CapitalizedPlural], "Plural", "The word the domain uses for more than one such thing, capitalized as the name is."),
           filledFrom: { field: THING_NAME_FIELDS[NameForm.CapitalizedSingular], fill: pluralName },
         },
         {
-          ...text(THING_NAME_FIELDS[NameForm.LowercasePlural], "Lowercase plural", "The plural as it is written inside a sentence."),
+          ...name(THING_NAME_FIELDS[NameForm.LowercasePlural], "Lowercase plural", "The plural as it is written inside a sentence."),
           filledFrom: { field: THING_NAME_FIELDS[NameForm.CapitalizedPlural], fill: lowercaseName },
         },
         text("description", "Sentence", "One sentence saying what one such thing is."),
@@ -102,7 +105,7 @@ export function modelKinds(level: ScopeLevel): ItemKindDefinition[] {
       ],
       fields: [
         { name: "thing", label: "Thing", description: `The thing of ${placeOf(level)} that holds the fact.`, type: "items", of: THING, shows: "name", single: true, required: true },
-        text("name", "Name", "The word the domain uses for the fact; no other fact of the same thing has it."),
+        name("name", "Name", "The word the domain uses for the fact; no other fact of the same thing has it."),
         text("description", "Sentence", "One sentence saying what the fact is."),
         typeField("The kind of value the fact takes: a kind of value, or a set of words whose words are its values."),
       ],
@@ -124,7 +127,7 @@ export function modelKinds(level: ScopeLevel): ItemKindDefinition[] {
       question: "Which words can a fact's value be, when it can be only one of them?",
       rules: ["Its words are the only values a fact taking it can have, each once."],
       fields: [
-        text("name", "Name", `The name of the set; no other set of words of ${placeOf(level)} has it.`),
+        name("name", "Name", `The name of the set; no other set of words of ${placeOf(level)} has it.`),
         text("description", "Sentence", "One sentence saying what the set holds."),
         { name: "words", label: "Words", description: "The words a value of the set can be, at least one, each once.", type: "texts", required: true },
       ],
@@ -152,7 +155,7 @@ export function modelKinds(level: ScopeLevel): ItemKindDefinition[] {
         "A relationship is held in the module whose thing it relates, or in the product-wide model when it relates only product-wide things.",
       ],
       fields: [
-        text("name", "Name", "What the relationship means; no other relationship between the same two things has it."),
+        name("name", "Name", "What the relationship means; no other relationship between the same two things has it."),
         { name: "first", label: "Thing", description: "The thing at one side.", type: "items", of: THING, shows: "name", single: true, required: true, otherScopesToo: true, offered: offeredOf(THING, "thing") },
         { name: "firstCount", label: "How many of it", description: "How many of this side's thing each thing of the other side is related to.", type: "choice", options: COUNTS, required: true },
         { name: "second", label: "Other thing", description: "The thing at the other side; the same thing for a thing related to itself.", type: "items", of: THING, shows: "name", single: true, required: true, otherScopesToo: true, offered: offeredOf(THING, "thing") },
