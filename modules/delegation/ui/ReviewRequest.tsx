@@ -25,10 +25,13 @@ const MORE = "more";
 
 /** A control that cannot be used now, with a tooltip saying why; a disabled control takes no pointer, so the tooltip goes on a wrapper. */
 function Why({ why, children }: { why: string | null; children: ReactElement }) {
-  if (why == null) return children;
+  // Always wrapped, so a Stack's spacing never resets a child's own margin
+  // (a checkbox row's negative left margin), with or without a tooltip.
+  const wrapped = <span style={{ display: "inline-flex", width: "fit-content" }}>{children}</span>;
+  if (why == null) return wrapped;
   return (
     <Tooltip title={why} placement="right">
-      <span style={{ display: "inline-flex", width: "fit-content" }}>{children}</span>
+      {wrapped}
     </Tooltip>
   );
 }
