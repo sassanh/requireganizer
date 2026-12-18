@@ -39,15 +39,22 @@ function Why({ why, children }: { why: string | null; children: ReactElement }) 
 /** How many units, as the panel says it. */
 const unitCount = (count: number) => `${count} ${count === 1 ? "unit" : "units"}`;
 
+/** How many units a Review request carries from a part of what it may cover, as `of` asks. */
+const carried = (part: ReviewPartView, of: ReviewOf) => (of === "what changed" ? part.changed : part.units);
+
+/** Whether a Review request would carry a unit from a part, as `of` asks; a part that carries none is never chosen. */
+const carriesAny = (part: ReviewPartView | undefined, of: ReviewOf): part is ReviewPartView => part != null && carried(part, of) > 0;
+
 /**
  * What a Review request in a thread whose changes hold a unit covers, chosen
  * in the panel: one module or the product level among those the changes
  * hold a unit in, at first the one the page shows, and of it the registers
  * that are not stages and the earliest stage, each holding such a unit,
  * all chosen at first, each with how many units the request carries from
- * it, as `of` asks; a choice left with one option is fixed, saying why.
+ * it, as `of` asks; a part that carries none is left out, not chosen, saying
+ * why, and a choice left with one option is fixed, saying why.
  */
-function CoverChoice({
+export function CoverChoice({
   review,
   of,
   chosenScope,
@@ -68,22 +75,22 @@ function CoverChoice({
   const store = scopeStore(chosenScope);
   const parts = review.parts.filter(({ scopeId }) => scopeId === chosenScope);
   const stagePart = store == null ? undefined : parts.find(({ register }) => store.workflow.isStage(register));
+  const unchanged = (label: string) => `Nothing to review: nothing this thread's changes hold in ${label} changed since the latest Review answer, and nothing it found there is open.`;
   const slots: { key: string; label: string; part: ReviewPartView | undefined; nothing: string; means?: string }[] = [
-    ...(store == null ? [] : store.workflow.registerIds.filter((register) => !store.workflow.isStage(register))).map((register) => ({
-      key: register,
-      label: store!.workflow.register(register).label,
-      part: parts.find((part) => part.register === register),
-      nothing: `Nothing to review: this thread's changes hold nothing in ${store!.workflow.register(register).label}.`,
-    })),
+    ...(store == null ? [] : store.workflow.registerIds.filter((register) => !store.workflow.isStage(register))).map((register) => {
+      const part = parts.find((each) => each.register === register);
+      const label = store!.workflow.register(register).label;
+      return { key: register, label, part, nothing: part == null ? `Nothing to review: this thread's changes hold nothing in ${label}.` : unchanged(label) };
+    }),
     {
       key: "stage",
       label: stagePart == null || store == null ? "Current stage" : `Current stage: ${store.workflow.register(stagePart.register).label}`,
       means: "The earliest stage where this thread has unsigned work.",
       part: stagePart,
-      nothing: "Nothing to review: this thread's changes hold nothing in any stage.",
+      nothing: stagePart == null || store == null ? "Nothing to review: this thread's changes hold nothing in any stage." : unchanged(store.workflow.register(stagePart.register).label),
     },
   ];
-  const available = slots.filter(({ part }) => part != null);
+  const available = slots.filter(({ part }) => carriesAny(part, of));
   return (
     <Stack spacing={0.5}>
       <Why why={scopeIds.length === 1 ? `This thread's changes hold work only in ${scopeLabel(chosenScope)}.` : null}>
@@ -99,24 +106,25 @@ function CoverChoice({
         What to review
       </Typography>
       {slots.map(({ key, label, part, nothing, means }) => {
-        const fixed = part != null && available.length === 1;
-        const why = part == null ? nothing : fixed ? `The only part of ${scopeLabel(chosenScope)} with work to review.` : (means ?? null);
-        const checked = part != null && chosenRegisters.includes(part.register);
+        const open = carriesAny(part, of);
+        const fixed = open && available.length === 1;
+        const why = !open ? nothing : fixed ? `The only part of ${scopeLabel(chosenScope)} with work to review.` : (means ?? null);
+        const checked = open && chosenRegisters.includes(part.register);
         return (
           <Why key={key} why={why}>
             <FormControlLabel
-              disabled={part == null || fixed}
+              disabled={!open || fixed}
               control={
                 <Checkbox
                   size="small"
                   checked={checked}
                   onChange={(event) => {
-                    if (part == null) return;
+                    if (!open) return;
                     onRegisters(event.target.checked ? [...chosenRegisters, part.register] : chosenRegisters.filter((register) => register !== part.register));
                   }}
                 />
               }
-              label={`${label} (${unitCount(part == null ? 0 : of === "what changed" ? part.changed : part.units)})`}
+              label={`${label} (${unitCount(part == null ? 0 : carried(part, of))})`}
             />
           </Why>
         );
@@ -184,8 +192,8 @@ const ReviewPanel = observer(function ReviewPanel({
   const hasMore = choices.others.length > 0 || choices.templates.length > 0;
   const target: AssignTarget | null = chosen.startsWith("agent:") ? { agent: chosen.slice("agent:".length) } : chosen.startsWith("template:") ? { template: chosen.slice("template:".length) } : null;
   const held = review?.held === true;
-  const covered = review == null ? [] : review.parts.filter((part) => !held || (part.scopeId === chosenScope && chosenRegisters.includes(part.register)));
-  const count = review == null ? store.registerUnits(register).length : covered.reduce((sum, part) => sum + (of === "what changed" ? part.changed : part.units), 0);
+  const covered = review == null ? [] : review.parts.filter((part) => !held || (part.scopeId === chosenScope && chosenRegisters.includes(part.register) && carriesAny(part, of)));
+  const count = review == null ? store.registerUnits(register).length : covered.reduce((sum, part) => sum + carried(part, of), 0);
   const ownWork =
     assigning != null && threadId != null
       ? (delegation.view.reviewRequestOwnWork[threadKey({ scopeId, threadId })] ?? [])
