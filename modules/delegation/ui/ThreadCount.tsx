@@ -5,7 +5,7 @@ import { observer } from "mobx-react-lite";
 import { useState } from "react";
 
 import { useCascades } from "cascades/ui";
-import { ItemPreviewProvider, useWaitsForSpecOwner } from "workflow/ui";
+import { ItemPreviewProvider, LeaveProvider, useLeaving, useWaitsForSpecOwner } from "workflow/ui";
 
 import { threadCountPlaces } from "../threadCounts";
 import { useDelegation } from "./context";
@@ -83,12 +83,13 @@ export function ThreadCounts({ waiting, open }: { waiting: number; open: number 
 export const ThreadCountBadge = observer(function ThreadCountBadge({ listed }: { listed: readonly ListedThread[] }) {
   const waitsForSpecOwner = useWaitsForSpecOwner();
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const leave = useLeaving(() => setAnchor(null));
   if (listed.length === 0 && anchor == null) return null;
   const waiting = listed.filter(({ thread }) => waitsForSpecOwner(thread));
   const rest = listed.filter(({ thread }) => !waitsForSpecOwner(thread));
   const counts = countText(waiting.length, listed.length);
   // A row waiting for the spec owner already shows that on its own edge, in the attention colour.
-  const row = (each: ListedThread) => <Listed key={each.key} listed={each} onGo={() => setAnchor(null)} />;
+  const row = (each: ListedThread) => <Listed key={each.key} listed={each} />;
   return (
     <>
       <ButtonBase
@@ -111,18 +112,20 @@ export const ThreadCountBadge = observer(function ThreadCountBadge({ listed }: {
         anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
         slotProps={{ paper: { "aria-label": counts === "" ? "Open threads" : counts, sx: { width: "min(640px, calc(100vw - 32px))", maxHeight: "min(60vh, 520px)", overflowY: "auto", p: 2 } } }}
       >
-        <ItemPreviewProvider>
-          {listed.length === 0 ? (
-            <Typography variant="body2" color="text.secondary">
-              No thread is open here.
-            </Typography>
-          ) : (
-            <Stack spacing={0.75}>
-              {waiting.map(row)}
-              {rest.map(row)}
-            </Stack>
-          )}
-        </ItemPreviewProvider>
+        <LeaveProvider value={leave}>
+          <ItemPreviewProvider>
+            {listed.length === 0 ? (
+              <Typography variant="body2" color="text.secondary">
+                No thread is open here.
+              </Typography>
+            ) : (
+              <Stack spacing={0.75}>
+                {waiting.map(row)}
+                {rest.map(row)}
+              </Stack>
+            )}
+          </ItemPreviewProvider>
+        </LeaveProvider>
       </Popover>
     </>
   );

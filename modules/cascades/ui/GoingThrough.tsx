@@ -26,7 +26,8 @@ export interface GoingThroughValue {
   place: ThreadPlace | null;
   /** The group gone through, by its id; null for the first one. */
   groupId: string | null;
-  start(place: ThreadPlace): void;
+  /** Starts going through the cascade of the thread at `place`, at the group `groupId`, or the first one for none. */
+  start(place: ThreadPlace, groupId?: string): void;
   chooseGroup(groupId: string): void;
   end(): void;
 }
@@ -63,6 +64,11 @@ function rankOfUnits(scopeIds: readonly string[], scopeStore: CascadesPageValue[
   return rank;
 }
 
+/** The id of the group of a cascade's pointer, by the pointer's note's id. */
+export function pointerGroupId(noteId: string): string {
+  return `pointer:${noteId}`;
+}
+
 /** The groups of a cascade: the items changed for its thread, every unit it holds, the units with an open finding, those with an open choice, each open pointer with its text, the units it proposes, those it leaves out only because they rest on units with a finding or a choice, and all of them; none for a group that holds nothing. */
 function groupsOf(work: CascadeView, held: readonly string[], rank: ReadonlyMap<string, number>): Group[] {
   const ordered = (unitIds: Iterable<string>) => [...new Set(unitIds)].sort((left, right) => (rank.get(left) ?? Infinity) - (rank.get(right) ?? Infinity));
@@ -75,7 +81,7 @@ function groupsOf(work: CascadeView, held: readonly string[], rank: ReadonlyMap<
     { id: "waiting", label: "Waiting", section: "units", unitIds: ordered(work.waiting.map(({ unitId }) => unitId)) },
     { id: "findings", label: "Findings", section: "open", unitIds: ordered(noted("finding")) },
     { id: "choices", label: "Choices", section: "open", unitIds: ordered(noted("choice")) },
-    ...pointers.map((note): Group => ({ id: `pointer:${note.id}`, label: note.body.text, section: "pointers", unitIds: ordered(note.body.places.map(({ unitId }) => unitId)) })),
+    ...pointers.map((note): Group => ({ id: pointerGroupId(note.id), label: note.body.text, section: "pointers", unitIds: ordered(note.body.places.map(({ unitId }) => unitId)) })),
   ];
   const all: Group = { id: "all", label: "All", section: "units", unitIds: ordered(groups.flatMap(({ unitIds }) => unitIds)) };
   return [...groups, all].filter(({ unitIds }) => unitIds.length > 0);

@@ -16,6 +16,7 @@ import type { Thread } from "../threads";
 import { threadPlace } from "../units";
 import { type MessagePlace, messageAttributes, messageElement, perform, useWorkflowView } from "./context";
 import { useMentionName } from "./ItemChip";
+import { useLeave } from "./leaving";
 import MentionField, { type MessageDraft, messageText } from "./MentionField";
 import { Slot, useAuthorLabel, useWorkflowSlots } from "./slots";
 import WrittenText from "./WrittenText";
@@ -140,6 +141,7 @@ const ThreadPanel = observer(function ThreadPanel({
   const { module, preview } = useWorkflowView();
   const nameOf = useMentionName();
   const slots = useWorkflowSlots();
+  const leave = useLeave();
   const open = threads.find(({ resolution }) => resolution == null) ?? null;
   // The unit's own resolved threads and those another module shows with them, in the order they were resolved.
   const resolved = [...threads.filter(({ resolution }) => resolution != null), ...(unitId == null ? [] : (slots.resolvedThreads?.(unitId) ?? []))]
@@ -215,7 +217,7 @@ const ThreadPanel = observer(function ThreadPanel({
       sx={{ minHeight: 0, flexGrow: 1 }}
       // The send and resolve shortcuts work from anywhere in the panel, the message field included.
       onKeyDown={(event) => {
-        if (open != null && !isEditableTarget(event.target) && slots.threadKey?.(open.id, event.nativeEvent) === true) {
+        if (open != null && !isEditableTarget(event.target) && slots.threadKey?.(open.id, event.nativeEvent, leave) === true) {
           event.preventDefault();
           return;
         }

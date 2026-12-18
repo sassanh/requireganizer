@@ -9,6 +9,7 @@ import type { WorkflowModule } from "../module";
 import type { Thread } from "../threads";
 import { threadPlace } from "../units";
 import { type MessagePlace, useNamingModule, useWorkflowView } from "./context";
+import { LeaveProvider, useLeaving } from "./leaving";
 import { useWaitsForSpecOwner, useWorkflowSlots } from "./slots";
 import ThreadPanel from "./ThreadPanel";
 
@@ -93,7 +94,7 @@ const ThreadView = observer(function ThreadView({
   onShow: (place: string) => void;
   /** Dock the overlay at the right; without it, the overlay offers no docking. */
   onDock?: () => void;
-  /** Go to where the thread is, for threads opened away from their register; the overlay offers it in place of docking. */
+  /** Go to where the thread is, for threads opened away from their register, once the thread and the overlays around it close; the overlay offers it in place of docking. */
   onGoTo?: () => void;
   /** What the overlay is titled, such as the thread named with its module when opened away from its register; by default what the thread is on. */
   title?: string;
@@ -104,50 +105,62 @@ const ThreadView = observer(function ThreadView({
   const naming = useNamingModule();
   const slots = useWorkflowSlots();
   const waitsForSpecOwner = useWaitsForSpecOwner();
+  // Leaving from the thread closes it, unless it is docked, which stays beside the page.
+  const leave = useLeaving(form === "docked" ? () => {} : onClose);
   const threads = place == null ? [] : threadsAt(module, register, place);
   const open = threads.find(({ resolution }) => resolution == null) ?? null;
   const onUnit = place != null && module.unitState(place) != null;
   if (place != null && !onUnit && threads.length === 0) return null;
   const body = (
-    <Stack spacing={1} sx={{ p: 1.5, minHeight: 0, height: form === "overlay" ? undefined : "100%", maxHeight: "inherit" }}>
-      <Stack direction="row" sx={{ alignItems: "center", gap: 0.5 }}>
-        <Stack direction="row" sx={{ alignItems: "center", gap: 1, flexGrow: 1, minWidth: 0 }}>
-          <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
-            {title ?? (place == null ? "New thread on the register" : `Thread on ${placeLabel(module, naming, place, threads)}`)}
-          </Typography>
-          {open != null && waitsForSpecOwner(open) && <Chip size="small" color="warning" label="Waits for you" />}
-        </Stack>
-        {open != null && slots.threadActions?.({ threadId: open.id, preview: preview != null })}
-        {onGoTo != null ? (
-          <Tooltip title="Go to the thread">
-            <IconButton size="small" onClick={onGoTo}><OpenInNew fontSize="small" /></IconButton>
-          </Tooltip>
-        ) : (
-          form === "overlay" &&
-          onDock != null && (
-            <Tooltip title="Dock at the right">
-              <IconButton size="small" onClick={onDock}><ViewSidebar fontSize="small" /></IconButton>
+    <LeaveProvider value={leave}>
+      <Stack spacing={1} sx={{ p: 1.5, minHeight: 0, height: form === "overlay" ? undefined : "100%", maxHeight: "inherit" }}>
+        <Stack direction="row" sx={{ alignItems: "center", gap: 0.5 }}>
+          <Stack direction="row" sx={{ alignItems: "center", gap: 1, flexGrow: 1, minWidth: 0 }}>
+            <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
+              {title ?? (place == null ? "New thread on the register" : `Thread on ${placeLabel(module, naming, place, threads)}`)}
+            </Typography>
+            {open != null && waitsForSpecOwner(open) && <Chip size="small" color="warning" label="Waits for you" />}
+          </Stack>
+          {open != null && slots.threadActions?.({ threadId: open.id, preview: preview != null })}
+          {onGoTo != null ? (
+            <Tooltip title="Go to the thread">
+              <IconButton
+                size="small"
+                onClick={() => {
+                  leave();
+                  onGoTo();
+                }}
+              >
+                <OpenInNew fontSize="small" />
+              </IconButton>
             </Tooltip>
-          )
-        )}
-        <Tooltip title="Close (Esc)">
-          <IconButton size="small" onClick={onClose}><Close fontSize="small" /></IconButton>
-        </Tooltip>
+          ) : (
+            form === "overlay" &&
+            onDock != null && (
+              <Tooltip title="Dock at the right">
+                <IconButton size="small" onClick={onDock}><ViewSidebar fontSize="small" /></IconButton>
+              </Tooltip>
+            )
+          )}
+          <Tooltip title="Close (Esc)">
+            <IconButton size="small" onClick={onClose}><Close fontSize="small" /></IconButton>
+          </Tooltip>
+        </Stack>
+        <ThreadPanel
+          key={place}
+          register={register}
+          unitId={onUnit ? place : null}
+          opensOnRegister={place == null}
+          threads={threads}
+          editable={editable}
+          autoFocus={autoFocus}
+          focusMessage={focusMessage}
+          onMessageFocused={onMessageFocused}
+          onThreadStarted={(threadId) => onShow(threadPlace({ id: threadId, unitId: null }))}
+          onClose={onClose}
+        />
       </Stack>
-      <ThreadPanel
-        key={place}
-        register={register}
-        unitId={onUnit ? place : null}
-        opensOnRegister={place == null}
-        threads={threads}
-        editable={editable}
-        autoFocus={autoFocus}
-        focusMessage={focusMessage}
-        onMessageFocused={onMessageFocused}
-        onThreadStarted={(threadId) => onShow(threadPlace({ id: threadId, unitId: null }))}
-        onClose={onClose}
-      />
-    </Stack>
+    </LeaveProvider>
   );
   const closeOnEscape = (content: ReactNode) => (
     <Stack

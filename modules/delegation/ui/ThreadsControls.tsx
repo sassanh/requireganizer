@@ -10,6 +10,7 @@ import { agentLabel } from "agents";
 import { useAgents } from "agents/ui";
 import { attempt } from "components/notices";
 import { isEditableTarget, isOverlayTarget, type ShortcutBinding, useShortcut } from "hooks/shortcuts";
+import { LeaveProvider, useLeaving } from "workflow/ui";
 
 import { availableForEveryThread } from "../availability";
 import type { ConfirmationRequest } from "../client";
@@ -71,6 +72,7 @@ export function useAvailableAgents(): number {
  */
 const ThreadsControls = observer(function ThreadsControls() {
   const [open, setOpen] = useState(false);
+  const leave = useLeaving(() => setOpen(false));
   const anchor = useRef<HTMLButtonElement>(null);
   const groups = useThreadGroups();
   const forYou = groups.get("waiting")!.length;
@@ -112,7 +114,9 @@ const ThreadsControls = observer(function ThreadsControls() {
         slotProps={{ paper: { sx: { width: "min(760px, calc(100vw - 32px))", height: "min(70vh, 640px)", display: "flex", flexDirection: "column", p: 2 } } }}
       >
         <Stack spacing={1.5} sx={{ flexGrow: 1, minHeight: 0 }}>
-          <ThreadList onGo={() => setOpen(false)} />
+          <LeaveProvider value={leave}>
+            <ThreadList />
+          </LeaveProvider>
         </Stack>
       </Popover>
     </>

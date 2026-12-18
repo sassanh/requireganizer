@@ -1,7 +1,7 @@
 "use client";
 
 import { FactCheck, PauseCircleOutlined, PlaylistPlay } from "@mui/icons-material";
-import { Alert, AlertTitle, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Stack, Typography } from "@mui/material";
+import { Alert, AlertTitle, Box, Button, ButtonBase, Chip, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Stack, Typography } from "@mui/material";
 import { observer } from "mobx-react-lite";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 
@@ -16,13 +16,13 @@ import { howLongAgo } from "lib/elapsed";
 import { requestPlace, shownFocus } from "lib/placeRequests";
 import type { Store } from "store";
 import { inListOrder, type Thread, threadPlace } from "workflow";
-import { THREAD_BUTTON, ThreadRow, ThreadView, useWorkflowSlots, useWorkflowView, type WorkflowSlots, workflowSlotsContext, WrittenText } from "workflow/ui";
+import { THREAD_BUTTON, ThreadRow, ThreadView, useLeave, useWorkflowSlots, useWorkflowView, type WorkflowSlots, workflowSlotsContext, WrittenText } from "workflow/ui";
 
 import { frozenText, heldUnitText } from "../cascade";
 import type { ThreadPlace } from "../record";
 import type { NamedThread, NoteView, ParkRequestView, ReachedThread } from "../view";
 import { type CascadesPageValue, useCascade, useCascades } from "./context";
-import { GoingThroughPanel, goingThroughContext, type GoingThroughValue, scopesHolding, useCascadeGroups, useGoingThrough } from "./GoingThrough";
+import { GoingThroughPanel, goingThroughContext, type GoingThroughValue, pointerGroupId, scopesHolding, useCascadeGroups, useGoingThrough } from "./GoingThrough";
 import { signProposed } from "./signing";
 
 /** What a parked thread says in place of a box for messages. */
@@ -119,7 +119,7 @@ const UnitHeld = observer(function UnitHeld({ unitId }: { unitId: string }) {
         onClick={(event) => setAnchor(anchor == null ? event.currentTarget : null)}
       />
       {anchor != null && store != null && thread != null && (
-        <InModule store={store} scopeId={holder.scopeId} onLeave={() => setAnchor(null)}>
+        <InModule store={store} scopeId={holder.scopeId}>
           <ThreadView
             register={thread.register}
             place={threadPlace(thread)}
@@ -131,10 +131,7 @@ const UnitHeld = observer(function UnitHeld({ unitId }: { unitId: string }) {
             onMessageFocused={() => {}}
             onShow={() => {}}
             title={holder.label}
-            onGoTo={() => {
-              setAnchor(null);
-              openThread(cascades, holder);
-            }}
+            onGoTo={() => openThread(cascades, holder)}
             onClose={() => setAnchor(null)}
           />
         </InModule>
@@ -182,7 +179,7 @@ const HeldThreadRow = observer(function HeldThreadRow({ holder, store, thread }:
   const { preview } = useWorkflowView();
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   return (
-    <InModule store={store} scopeId={holder.scopeId} onLeave={() => setAnchor(null)}>
+    <InModule store={store} scopeId={holder.scopeId}>
       <ThreadRow
         register={thread.register}
         place={threadPlace(thread)}
@@ -201,10 +198,7 @@ const HeldThreadRow = observer(function HeldThreadRow({ holder, store, thread }:
           onMessageFocused={() => {}}
           onShow={() => {}}
           title={holder.label}
-          onGoTo={() => {
-            setAnchor(null);
-            openThread(cascades, holder);
-          }}
+          onGoTo={() => openThread(cascades, holder)}
           onClose={() => setAnchor(null)}
         />
       )}
@@ -321,11 +315,17 @@ function holderStore(cascades: CascadesPageValue, unitId: string): Store | null 
 /**
  * The ways to act on a thread's cascade from the thread, each null while it
  * is not open: going through it while it is not parked and holds a unit,
- * has an open finding, choice or pointer, or proposes a unit; and parking
- * it while it has unsigned changes. The thread's buttons and its keys both
- * act through these.
+ * has an open finding, choice or pointer, or proposes a unit, once `leave`
+ * closes the overlays the thread shows in; and parking it while it has
+ * unsigned changes. The thread's buttons and its keys both act through these.
  */
-function cascadeActions(cascades: CascadesPageValue, threadId: string, parkPrompt: ParkPromptValue, start: (place: ThreadPlace) => void): { goThrough: (() => void) | null; park: (() => void) | null } {
+function cascadeActions(
+  cascades: CascadesPageValue,
+  threadId: string,
+  parkPrompt: ParkPromptValue,
+  start: (place: ThreadPlace, groupId?: string) => void,
+  leave: () => void,
+): { goThrough: ((groupId?: string) => void) | null; park: (() => void) | null } {
   const scopeId = cascades.scopes.find(({ id }) => cascades.scopeStore(id)?.threads.some((thread) => thread.id === threadId))?.id ?? null;
   const cascade = scopeId == null ? null : cascades.view.cascades.find((each) => each.scopeId === scopeId && each.threadId === threadId);
   if (scopeId == null || cascade == null) return { goThrough: null, park: null };
@@ -335,7 +335,12 @@ function cascadeActions(cascades: CascadesPageValue, threadId: string, parkPromp
   const store = cascades.scopeStore(scopeId);
   const label = store == null ? "This thread" : `the thread on ${store.registerLabel(cascade.register)}`;
   return {
-    goThrough: goesThrough ? () => start(place) : null,
+    goThrough: goesThrough
+      ? (groupId) => {
+          leave();
+          start(place, groupId);
+        }
+      : null,
     park: cascade.parkable ? () => parkPrompt.ask({ threads: [{ ...place, label, parkable: true }], why: "Parking sets its unsigned changes aside and stops its cascade holding, so other work can go ahead." }) : null,
   };
 }
@@ -344,12 +349,12 @@ function cascadeActions(cascades: CascadesPageValue, threadId: string, parkPromp
 const CascadeActions = observer(function CascadeActions({ threadId, parkPrompt }: { threadId: string; parkPrompt: ParkPromptValue }) {
   const cascades = useCascades();
   const goingThrough = useGoingThrough();
-  const { goThrough, park } = cascadeActions(cascades, threadId, parkPrompt, goingThrough.start);
+  const { goThrough, park } = cascadeActions(cascades, threadId, parkPrompt, goingThrough.start, useLeave());
   return (
     <>
       {goThrough != null && (
         <ActionTooltip name="Go through" shortcut={goThroughShortcut}>
-          <IconButton size="small" color="primary" aria-label="Go through" onClick={goThrough}>
+          <IconButton size="small" color="primary" aria-label="Go through" onClick={() => goThrough()}>
             <PlaylistPlay fontSize="small" />
           </IconButton>
         </ActionTooltip>
@@ -366,7 +371,8 @@ const CascadeActions = observer(function CascadeActions({ threadId, parkPrompt }
 });
 
 /**
- * Under an open thread's state: what its cascade holds; a way to go through
+ * Under an open thread's state: what its cascade holds, each count opening
+ * going through it at the group that lists what it counts; a way to go through
  * it while it is not parked and holds a unit, has an open finding, choice or
  * pointer, or proposes a unit; while the offer stands, a way to sign the
  * proposed units in one act; a way to park it while it has unsigned changes;
@@ -379,19 +385,23 @@ const CascadeSummary = observer(function CascadeSummary({ threadId, parkPrompt, 
   const cascades = useCascades();
   const { scopeStore } = cascades;
   const goingThrough = useGoingThrough();
+  const leave = useLeave();
   const scopeId = cascades.scopes.find(({ id }) => scopeStore(id)?.threads.some((thread) => thread.id === threadId))?.id ?? null;
   const place = scopeId == null ? null : { scopeId, threadId };
   const cascade = useCascade(place);
   if (place == null || cascade == null) return null;
   const store = scopeStore(place.scopeId);
   const count = (kind: NoteView["body"]["kind"]) => cascade.notes.filter(({ body }) => body.kind === kind).length;
+  const firstPointer = cascade.notes.find(({ body }) => body.kind === "pointer");
+  // Each count opens going through at the group that lists what it counts: the pointers at the first of them.
   const stats = [
-    { label: "changed", count: cascade.changed.length },
-    { label: count("finding") === 1 ? "finding" : "findings", count: count("finding") },
-    { label: count("choice") === 1 ? "choice" : "choices", count: count("choice") },
-    { label: count("pointer") === 1 ? "pointer" : "pointers", count: count("pointer") },
-    { label: "proposed", count: cascade.proposed.length },
+    { label: "changed", count: cascade.changed.length, groupId: "changed" },
+    { label: count("finding") === 1 ? "finding" : "findings", count: count("finding"), groupId: "findings" },
+    { label: count("choice") === 1 ? "choice" : "choices", count: count("choice"), groupId: "choices" },
+    { label: count("pointer") === 1 ? "pointer" : "pointers", count: count("pointer"), groupId: firstPointer == null ? "" : pointerGroupId(firstPointer.id) },
+    { label: "proposed", count: cascade.proposed.length, groupId: "proposed" },
   ].filter((stat) => stat.count > 0);
+  const { goThrough } = cascadeActions(cascades, threadId, parkPrompt, goingThrough.start, leave);
   const label = store?.threads.find(({ id }) => id === threadId) == null ? "" : `the thread on ${store!.registerLabel(cascade.register)}`;
   /** Unpark the thread; while that would reach into what other threads hold, ask to park them, then try again. */
   const unpark = async (): Promise<void> => {
@@ -408,15 +418,33 @@ const CascadeSummary = observer(function CascadeSummary({ threadId, parkPrompt, 
       {/* While it is gone through, its groups count what the summary would. */}
       {!goneThrough && stats.length > 0 && (
       <Box sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(76px, 1fr))", gap: 0.75 }}>
-        {stats.map(({ label: statLabel, count: shown }) => (
-          <Box key={statLabel} sx={{ px: 1, py: 0.5, borderRadius: 1, border: 1, borderColor: "divider", bgcolor: "action.hover", minWidth: 0 }}>
+        {stats.map(({ label: statLabel, count: shown, groupId }) => (
+          <ButtonBase
+            key={statLabel}
+            disabled={goThrough == null || locked}
+            aria-label={`Go through ${shown} ${statLabel}`}
+            onClick={() => goThrough?.(groupId)}
+            sx={{
+              display: "block",
+              textAlign: "left",
+              px: 1,
+              py: 0.5,
+              borderRadius: 1,
+              border: 1,
+              borderColor: "divider",
+              bgcolor: "action.hover",
+              minWidth: 0,
+              "&:hover": { borderColor: "primary.main" },
+              "&.Mui-focusVisible": { outline: 2, outlineColor: "primary.main" },
+            }}
+          >
             <Typography variant="subtitle2" sx={{ fontWeight: 700, lineHeight: 1.3 }}>
               {shown}
             </Typography>
             <Typography variant="caption" color="text.secondary" noWrap sx={{ display: "block", lineHeight: 1.3 }}>
               {statLabel}
             </Typography>
-          </Box>
+          </ButtonBase>
         ))}
       </Box>
       )}
@@ -479,7 +507,7 @@ export default function CascadesWorkflowSlots({ children }: { children: ReactNod
     () => ({
       place: goingThroughPlace,
       groupId: going?.groupId ?? null,
-      start: (place) => setGoing({ place, from: shownFocus(), groupId: null }),
+      start: (place, groupId) => setGoing({ place, from: shownFocus(), groupId: groupId ?? null }),
       chooseGroup: (groupId) => setGoing((current) => (current == null ? null : { ...current, groupId })),
       // Ending goes back to where going through started; on its thread's register, with the thread open again.
       end: () => {
@@ -546,10 +574,10 @@ export default function CascadesWorkflowSlots({ children }: { children: ReactNod
       ),
       // While the spec owner goes through a cascade, the page offers nothing but messages in its thread.
       lock: lockFor(goingThroughPlace),
-      threadKey: (threadId, event) => {
-        if (outer.threadKey?.(threadId, event) === true) return true;
+      threadKey: (threadId, event, leave) => {
+        if (outer.threadKey?.(threadId, event, leave) === true) return true;
         if (goingThroughPlace != null) return false;
-        const { goThrough, park } = cascadeActions(cascades, threadId, parkPrompt, goingThrough.start);
+        const { goThrough, park } = cascadeActions(cascades, threadId, parkPrompt, goingThrough.start, leave);
         const act = matchesShortcut(goThroughShortcut, event) ? goThrough : matchesShortcut(parkShortcut, event) ? park : null;
         act?.();
         return act != null;

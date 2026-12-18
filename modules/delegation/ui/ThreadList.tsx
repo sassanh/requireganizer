@@ -159,7 +159,7 @@ export function useThreadGroups(): Map<Group, ListedThread[]> {
  * while its cascade was parked. What it is on opens the thread right there,
  * over the list, with a way to go to where it is.
  */
-export const Listed = observer(function Listed({ listed, onGo }: { listed: ListedThread; onGo: () => void }) {
+export const Listed = observer(function Listed({ listed }: { listed: ListedThread }) {
   const { view } = useDelegation();
   const agents = useAgents().view.agents;
   const { thread, place, scopeId, scopeName, store } = listed;
@@ -183,7 +183,7 @@ export const Listed = observer(function Listed({ listed, onGo }: { listed: Liste
     </Typography>
   );
   return (
-    <InModule store={store} scopeId={scopeId} onLeave={onGo}>
+    <InModule store={store} scopeId={scopeId}>
       {thread.resolution == null ? (
         <ThreadRow
           register={thread.register}
@@ -210,8 +210,6 @@ export const Listed = observer(function Listed({ listed, onGo }: { listed: Liste
           onShow={() => {}}
           title={`${scopeName == null ? "" : `${scopeName}: `}Thread on ${on}`}
           onGoTo={() => {
-            setAnchor(null);
-            onGo();
             requestPlace({ scopeId, register: thread.register, unitId: place }, { leavePreview: true, message: { threadId: thread.id, index: Math.max(0, thread.messages.length - 1) } });
           }}
           onClose={() => setAnchor(null)}
@@ -249,7 +247,7 @@ export function useScopeOpenThreads(scopeId: string): ListedThread[] {
  * spec owner, those an agent has, and the resolved. It opens on those
  * waiting for the spec owner.
  */
-const ThreadList = observer(function ThreadList({ onGo }: { /** The list is left, to show a thread where it is. */ onGo: () => void }) {
+const ThreadList = observer(function ThreadList() {
   const [group, setGroup] = useState<Group>("waiting");
   const grouped = useThreadGroups();
   const shown = grouped.get(group)!;
@@ -284,13 +282,13 @@ const ThreadList = observer(function ThreadList({ onGo }: { /** The list is left
           ) : group === "resolved" ? (
             <Box sx={THREAD_GRID}>
               {shown.map((listed) => (
-                <Listed key={listed.key} listed={listed} onGo={onGo} />
+                <Listed key={listed.key} listed={listed} />
               ))}
             </Box>
           ) : (
             <Stack spacing={0.75}>
               {shown.map((listed) => (
-                <Listed key={listed.key} listed={listed} onGo={onGo} />
+                <Listed key={listed.key} listed={listed} />
               ))}
             </Stack>
           )}

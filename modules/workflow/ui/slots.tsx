@@ -42,8 +42,8 @@ export interface WorkflowSlots {
   threadActions?: (props: { threadId: string; preview: boolean }) => ReactNode;
   /** Under an open thread's state. */
   thread?: (props: { threadId: string; preview: boolean }) => ReactNode;
-  /** What another module does with a key pressed in an open thread outside a field, such as a shortcut of its own; true once it took the key. */
-  threadKey?: (threadId: string, event: KeyboardEvent) => boolean;
+  /** What another module does with a key pressed in an open thread outside a field, such as a shortcut of its own, given the way to leave the thread and the overlays around it; true once it took the key. */
+  threadKey?: (threadId: string, event: KeyboardEvent, leave: () => void) => boolean;
   /** Under a thread message, on lines of their own. */
   message?: (props: { threadId: string; messageId: string; preview: boolean }) => ReactNode;
   /** In place of a thread message's text, such as for a message that asks for something besides an answer; null to show its text. */
