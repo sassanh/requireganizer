@@ -1,6 +1,6 @@
 "use client";
 
-import { Box, Chip, Link, Stack, Tooltip, Typography } from "@mui/material";
+import { Box, Chip, Link, Stack, Tooltip, Typography, useTheme } from "@mui/material";
 import { observer } from "mobx-react-lite";
 import { createContext, type FocusEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent, type ReactNode, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 
@@ -67,8 +67,8 @@ const PREVIEW_DELAY_MS = 100;
 interface ItemPreviews {
   /** Show `content` beside `anchor`, a chip or mention, once the pointer rests on it, or at once on keyboard focus. */
   show(anchor: HTMLElement, content: ReactNode, at: "pointer" | "focus"): void;
-  /** Take the preview of `anchor` away, if it shows or is about to. */
-  hide(anchor: HTMLElement): void;
+  /** Take the preview of `anchor` away, if it shows or is about to: shortly once the pointer leaves it, at once otherwise. */
+  hide(anchor: HTMLElement, at: "pointer" | "focus"): void;
 }
 
 const itemPreviewContext = createContext<ItemPreviews | null>(null);
@@ -77,36 +77,49 @@ const itemPreviewContext = createContext<ItemPreviews | null>(null);
  * The one preview every item chip and mention of the page shows its item in:
  * MUI's tooltip, beside whichever one the pointer rests on or the keyboard
  * focuses. A register shows hundreds of them, and a tooltip of each one's own
- * would cost more to render than all the rest of its card.
+ * would cost more to render than all the rest of its card. The pointer may
+ * move from the chip or mention onto the preview, which stays while the
+ * pointer is on it or on a preview opened from it, so its text can be
+ * selected and its own chips and mentions previewed.
  */
 export function ItemPreviewProvider({ children }: { children: ReactNode }) {
   const id = useId();
+  // How long a preview stays once the pointer leaves its chip or mention or the preview, so the pointer can cross between them, as MUI's tooltip waits.
+  const leaveDelay = useTheme().transitions.duration.shortest;
   const [shown, setShown] = useState<{ anchor: HTMLElement; content: ReactNode } | null>(null);
-  /** The chip or mention whose preview shows once the pointer has rested on it long enough. */
-  const pending = useRef<{ anchor: HTMLElement; timer: ReturnType<typeof setTimeout> } | null>(null);
-  const cancel = () => {
-    if (pending.current != null) clearTimeout(pending.current.timer);
-    pending.current = null;
-  };
-  const previews = useMemo<ItemPreviews>(
-    () => ({
-      show: (anchor, content, at) => {
+  /** What happens next to the preview of a chip or mention, once the pointer has rested on it or left it long enough. */
+  const next = useRef<{ anchor: HTMLElement; timer: ReturnType<typeof setTimeout> } | null>(null);
+  const previews = useMemo(() => {
+    const cancel = () => {
+      if (next.current != null) clearTimeout(next.current.timer);
+      next.current = null;
+    };
+    const later = (anchor: HTMLElement, delay: number, change: () => void) => {
+      cancel();
+      const timer = setTimeout(() => {
+        next.current = null;
+        change();
+      }, delay);
+      next.current = { anchor, timer };
+    };
+    const close = (anchor: HTMLElement) => setShown((current) => (current?.anchor === anchor ? null : current));
+    return {
+      show: (anchor: HTMLElement, content: ReactNode, at: "pointer" | "focus") => {
+        const open = () => setShown({ anchor, content });
+        if (at === "pointer") return later(anchor, PREVIEW_DELAY_MS, open);
         cancel();
-        const open = () => {
-          pending.current = null;
-          setShown({ anchor, content });
-        };
-        if (at === "focus") open();
-        else pending.current = { anchor, timer: setTimeout(open, PREVIEW_DELAY_MS) };
+        open();
       },
-      hide: (anchor) => {
-        if (pending.current?.anchor === anchor) cancel();
-        setShown((current) => (current?.anchor === anchor ? null : current));
+      hide: (anchor: HTMLElement, at: "pointer" | "focus") => {
+        if (at === "pointer") return later(anchor, leaveDelay, () => close(anchor));
+        if (next.current?.anchor === anchor) cancel();
+        close(anchor);
       },
-    }),
-    [],
-  );
-  useEffect(() => cancel, []);
+      /** Keeps the preview while the pointer is on it. */
+      stay: cancel,
+    } satisfies ItemPreviews & { stay: () => void };
+  }, [leaveDelay]);
+  useEffect(() => previews.stay, [previews]);
 
   // The chip or mention is described by its preview while it shows, and Escape takes the preview away, as for MUI's tooltip.
   useEffect(() => {
@@ -127,7 +140,17 @@ export function ItemPreviewProvider({ children }: { children: ReactNode }) {
     <itemPreviewContext.Provider value={previews}>
       {children}
       {shown != null && (
-        <Tooltip id={id} open title={shown.content} describeChild disableInteractive slotProps={{ tooltip: { sx: { maxWidth: 440 } }, popper: { anchorEl: shown.anchor } }}>
+        <Tooltip
+          id={id}
+          open
+          // A chip or mention in the preview previews its item in a preview of its own, above this one.
+          title={<ItemPreviewProvider>{shown.content}</ItemPreviewProvider>}
+          describeChild
+          slotProps={{
+            tooltip: { sx: { maxWidth: 440 } },
+            popper: { anchorEl: shown.anchor, onMouseEnter: previews.stay, onMouseLeave: () => previews.hide(shown.anchor, "pointer") },
+          }}
+        >
           <Box component="span" sx={{ display: "none" }} />
         </Tooltip>
       )}
@@ -142,7 +165,7 @@ function usePreview(content: () => ReactNode) {
   const anchor = useRef<HTMLElement | null>(null);
   useEffect(
     () => () => {
-      if (anchor.current != null) previews.hide(anchor.current);
+      if (anchor.current != null) previews.hide(anchor.current, "focus");
     },
     [previews],
   );
@@ -152,12 +175,12 @@ function usePreview(content: () => ReactNode) {
   };
   return {
     onMouseEnter: (event: MouseEvent<HTMLElement>) => show(event.currentTarget, "pointer"),
-    onMouseLeave: (event: MouseEvent<HTMLElement>) => previews.hide(event.currentTarget),
+    onMouseLeave: (event: MouseEvent<HTMLElement>) => previews.hide(event.currentTarget, "pointer"),
     // Only focus the keyboard gave, as MUI's tooltip opens: a click focuses the element too.
     onFocus: (event: FocusEvent<HTMLElement>) => {
       if (event.currentTarget.matches(":focus-visible")) show(event.currentTarget, "focus");
     },
-    onBlur: (event: FocusEvent<HTMLElement>) => previews.hide(event.currentTarget),
+    onBlur: (event: FocusEvent<HTMLElement>) => previews.hide(event.currentTarget, "focus"),
   };
 }
 
