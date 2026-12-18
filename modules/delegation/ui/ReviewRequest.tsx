@@ -13,7 +13,7 @@ import { attempt } from "components/notices";
 import { ownWorkText } from "../desk";
 import type { AssignTarget, ReviewPartView, ThreadReviewView } from "../host";
 import { choicesFor, firstAgent } from "./choices";
-import { useDelegation } from "./context";
+import { useDelegation, useOpenedFrom } from "./context";
 
 /** What a Review request asks for: everything the thread or the register is on, or what changed since the thread's latest Review answer. */
 export type ReviewOf = "everything" | "what changed";
@@ -165,13 +165,14 @@ const ReviewPanel = observer(function ReviewPanel({
   assigning?: string | null;
 }) {
   const delegation = useDelegation();
+  const openedFrom = useOpenedFrom();
   const agents = useAgents().view;
   const store = delegation.scopeStore(scopeId);
   const place = { scopeId, register, threadId };
   const choices = store == null ? null : choicesFor(agents, delegation.view, store, place, "review");
   const preselected = firstAgent(delegation.view, place, "review");
   const review = threadId == null ? null : (delegation.view.threadReviews[threadKey({ scopeId, threadId })] ?? null);
-  const firstScope = review == null ? scopeId : (review.parts.find((part) => part.scopeId === delegation.shownScopeId) ?? review.parts[0])?.scopeId ?? scopeId;
+  const firstScope = review == null ? scopeId : (review.parts.find((part) => part.scopeId === openedFrom) ?? review.parts[0])?.scopeId ?? scopeId;
   const [chosenScope, setChosenScope] = useState(firstScope);
   const partsOf = (chosen: string) => (review?.parts ?? []).filter((part) => part.scopeId === chosen).map((part) => part.register);
   const [chosenRegisters, setChosenRegisters] = useState<string[]>(() => partsOf(firstScope));
