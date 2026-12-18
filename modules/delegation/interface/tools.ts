@@ -85,11 +85,17 @@ export interface AgentReading {
   scope: ScopeName;
   productLevel: ScopeName | null;
   fingerprints: FingerprintIndex;
+  /** A module or the product level of the open project, by its id; null for one that is not open. */
+  scopeNamed(id: string): ScopeName | null;
 }
 
 function agentReading({ scope, fingerprints, work }: ToolCall): AgentReading {
   const productLevel = work.desk.productLevel();
-  return { scope: scopeName(scope), productLevel: productLevel == null ? null : scopeName(productLevel), fingerprints };
+  const scopeNamed = (id: string) => {
+    const found = work.desk.scopes().find((open) => open.id === id);
+    return found == null ? null : scopeName(found);
+  };
+  return { scope: scopeName(scope), productLevel: productLevel == null ? null : scopeName(productLevel), fingerprints, scopeNamed };
 }
 
 /** A read tool another module gives agents. It works on the module or the product level a call names, as get_items does. */

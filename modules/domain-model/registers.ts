@@ -3,10 +3,10 @@ import { DependableRegisters, DependencyScope, type RegisterDefinition, type Reg
 import { MODEL } from "./identifiers";
 import { modelKinds } from "./kinds";
 
-/** The register kind of a model: an entry depends only on entries of its own model and of the product-wide model. */
+/** The register kind of a model: an entry depends only on entries of its own model and of the models of the scopes its items may depend on. */
 export const MODEL_REGISTER_KIND: RegisterKind = {
   name: "domain model",
-  dependencies: [{ registers: DependableRegisters.OwnRegisterKind, scopes: [DependencyScope.OwnScope, DependencyScope.ProductLevel] }],
+  dependencies: [{ registers: DependableRegisters.OwnRegisterKind, scopes: [DependencyScope.OwnScope, DependencyScope.ProductLevel, DependencyScope.ScopeItMayDependOn] }],
 };
 
 /** A model register: a module's own model, or the product-wide model. */

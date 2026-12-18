@@ -13,23 +13,23 @@ export function movable(kind: string): boolean {
  * words, each then held where the things it speaks of are defined: a set of
  * words alone; a thing with its facts; and a module's thing, moved to the
  * whole product, also with the module's relationships, kind-of links making
- * it a kind of something, and domain rules that then speak only of
- * product-wide things and facts.
+ * it a kind of something, and domain rules that then speak of none of the
+ * module's own things.
  */
 export function movingWith(model: ModelReading, id: string): string[] {
   const entry = model.entry(id);
   if (entry == null || entry.kind !== THING) return [id];
-  const moving = new Set([id, ...model.factsOf(id).filter(({ place }) => place === entry.place).map((fact) => fact.id)]);
-  if (model.level !== ScopeLevel.Module || entry.place !== ScopeLevel.Module) return [...moving];
-  const own = (kind: string) => model.entriesOf(kind).filter(({ place }) => place === ScopeLevel.Module);
+  const moving = new Set([id, ...model.factsOf(id).filter(({ scope }) => Object.is(scope, entry.scope)).map((fact) => fact.id)]);
+  if (model.level !== ScopeLevel.Module || !model.isOwn(entry)) return [...moving];
+  const own = (kind: string) => model.entriesOf(kind).filter((candidate) => model.isOwn(candidate));
   for (const relationship of own(RELATIONSHIP)) {
-    if (model.speaksOnlyOfProductWide(sidesOf(relationship), moving)) moving.add(relationship.id);
+    if (!model.speaksOfOwn(sidesOf(relationship), moving)) moving.add(relationship.id);
   }
   for (const link of own(KIND_OF_LINK)) {
     if (chosenOne(link.content, "kind") === id) moving.add(link.id);
   }
   for (const rule of own(DOMAIN_RULE)) {
-    if (model.speaksOnlyOfProductWide(mentionsIn(textValue(rule.content.text)).map(({ itemId }) => itemId), moving)) moving.add(rule.id);
+    if (!model.speaksOfOwn(mentionsIn(textValue(rule.content.text)).map(({ itemId }) => itemId), moving)) moving.add(rule.id);
   }
   return [...moving];
 }

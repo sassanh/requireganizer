@@ -29,18 +29,18 @@ export interface DiagramContent {
 /**
  * The diagram of a model: at the product level, the product-wide things,
  * relationships and kind-of links; for a module, its own things,
- * relationships and kind-of links and the product-wide things they relate
- * to or are kinds of.
+ * relationships and kind-of links and the things of other scopes they
+ * relate to or are kinds of.
  */
 export function diagramOf(model: ModelReading): DiagramContent {
-  const own = (kind: string): Entry[] => model.entriesOf(kind).filter(({ place }) => place === model.level);
+  const own = (kind: string): Entry[] => model.entriesOf(kind).filter((entry) => model.isOwn(entry));
   const relationships = own(RELATIONSHIP);
   const links = own(KIND_OF_LINK);
   const spokenOf = new Set([
     ...relationships.flatMap((entry) => sidesOf(entry)),
     ...links.flatMap(({ content }) => [chosenOne(content, "kind"), chosenOne(content, "of")]),
   ]);
-  const things = [...own(THING), ...model.entriesOf(THING).filter(({ id, place }) => place !== model.level && spokenOf.has(id))];
+  const things = [...own(THING), ...model.entriesOf(THING).filter((thing) => !model.isOwn(thing) && spokenOf.has(thing.id))];
   const shown = new Set(things.map(({ id }) => id));
   const nodes: DiagramNode[] = [
     ...things.map((thing): DiagramNode => ({

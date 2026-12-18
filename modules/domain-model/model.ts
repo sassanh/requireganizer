@@ -19,9 +19,9 @@ import { FACT, KIND_OF_LINK, RELATIONSHIP, SET_OF_WORDS, THING } from "./identif
 import { THING_NAME_FIELDS } from "./thingNames";
 import type { TypeOfValue } from "./typeOfValue";
 
-/** An entry of the model, with where it is held. */
+/** An entry of the model, with the scope whose model holds it. */
 export interface Entry extends ReadItem {
-  place: ScopeLevel;
+  scope: ModuleReader;
 }
 
 /** A thing that a thing holds, and the thing it holds it from: itself, or a thing it is a kind of. */
@@ -75,23 +75,29 @@ export function sidesOf(relationship: { content: ItemContent }): [string | null,
 }
 
 /**
- * The model one module sees, or the product-wide model at the product
- * level: its own entries and, for a module, the product-wide entries.
+ * The model a scope's entries may depend on: at the product level, the
+ * product-wide model; for a module, its own model, the product-wide model
+ * and the own model of each module whose items its items may depend on.
  * Every rule of the model reads it here, the same way for every kind, every
  * view and every agent.
  */
 export class ModelReading {
   /** Where the model is held: a module's own model, or the product-wide model. */
   readonly level: ScopeLevel;
-  /** The product level's reader, for a module's model. */
-  readonly productLevel: ModuleReader | null;
+  /** The scopes whose models this one reads: its own first, then, for a module, the product level and each module its items may depend on. */
+  readonly scopes: readonly ModuleReader[];
 
   constructor(readonly own: ModuleReader) {
     this.level = own.level;
-    this.productLevel = own.level === ScopeLevel.Module ? own.productLevel : null;
+    if (own.level !== ScopeLevel.Module) {
+      this.scopes = [own];
+    } else {
+      const productLevel = own.productLevel;
+      this.scopes = [own, ...(productLevel == null ? [] : [productLevel]), ...own.modules.filter((module) => !Object.is(module, own) && own.dependsOn(module))];
+    }
   }
 
-  private placed(item: ReadItem, place: ScopeLevel): Entry {
+  private placed(item: ReadItem, scope: ModuleReader): Entry {
     const { id, kind, code, content, references } = item;
     return {
       id,
@@ -108,34 +114,36 @@ export class ModelReading {
       get nameForms() {
         return item.nameForms;
       },
-      place,
+      scope,
     };
   }
 
-  /** The entries of a kind this model sees, none removed: its own, then the product-wide ones. */
+  /** The entries of a kind this model reads, none removed: its own first, then those of each other scope it reads. */
   entriesOf(kind: string): Entry[] {
-    return [
-      ...this.own.itemsOf(kind).map((item) => this.placed(item, this.level)),
-      ...(this.productLevel?.itemsOf(kind).map((item) => this.placed(item, ScopeLevel.Product)) ?? []),
-    ];
+    return this.scopes.flatMap((scope) => scope.itemsOf(kind).map((item) => this.placed(item, scope)));
   }
 
-  /** An entry this model sees, whatever its phase; null for one it does not see. */
+  /** An entry this model reads, whatever its phase; null for one it does not read. */
   entry(id: string): Entry | null {
-    const own = this.own.item(id);
-    if (own != null) return this.placed(own, this.level);
-    const product = this.productLevel?.item(id) ?? null;
-    return product == null ? null : this.placed(product, ScopeLevel.Product);
+    for (const scope of this.scopes) {
+      const item = scope.item(id);
+      if (item != null) return this.placed(item, scope);
+    }
+    return null;
+  }
+
+  /** Whether an entry is held in this model's own scope. */
+  isOwn(entry: Entry): boolean {
+    return Object.is(entry.scope, this.own);
   }
 
   /**
-   * Whether what an entry speaks of is only product-wide entries, at least
-   * one, for a module's model: entries the product level holds, or those
-   * of `leaving`, which leave the module for the product level. A side or
-   * a thing not chosen is not one.
+   * Whether what an entry speaks of holds at least one entry of this
+   * model's own scope, other than those of `leaving`, which leave it. A
+   * side or a thing not chosen is none.
    */
-  speaksOnlyOfProductWide(spokenOf: readonly (string | null)[], leaving: ReadonlySet<string> = new Set()): boolean {
-    return spokenOf.length > 0 && spokenOf.every((id) => id != null && (leaving.has(id) || this.productLevel?.item(id) != null));
+  speaksOfOwn(spokenOf: readonly (string | null)[], leaving: ReadonlySet<string> = new Set()): boolean {
+    return spokenOf.some((id) => id != null && !leaving.has(id) && this.own.item(id) != null);
   }
 
   /** The name an entry is shown by, as the page shows it in place of its code; "a removed item" for one this model does not see, and "none chosen" for none. */
@@ -152,7 +160,7 @@ export class ModelReading {
     });
   }
 
-  /** The things and facts a domain rule's text mentions that this model sees, each once. */
+  /** The things and facts a domain rule's text mentions that this model reads, each once. */
   mentionedBy(rule: { content: ItemContent }): Entry[] {
     const ids = [...new Set(mentionsIn(textValue(rule.content.text)).map(({ itemId }) => itemId))];
     return ids.flatMap((id) => {
@@ -199,16 +207,9 @@ export class ModelReading {
     return [thing, ...this.ancestorsOf(thing)].flatMap((from) => this.relationshipsOf(from).map(({ entry, other }) => ({ entry, other, from })));
   }
 
-  /**
-   * The entries of a kind a module's entry may choose: its own, and the
-   * product-wide ones no entry of the module shares a name with, since the
-   * module takes such a name to mean its own.
-   */
+  /** The entries of a kind an entry of this model may choose: each this model reads. */
   offered(kind: string): string[] {
-    const own = this.own.itemsOf(kind);
-    const ownNames = new Set(own.flatMap(({ content }) => [...comparedNames(kind, content)]));
-    const product = this.productLevel?.itemsOf(kind).filter(({ content }) => ![...comparedNames(kind, content)].some((name) => ownNames.has(name))) ?? [];
-    return [...own, ...product].map(({ id }) => id);
+    return this.entriesOf(kind).map(({ id }) => id);
   }
 
   /** A type of value as the page reads it: a kind of value, or the name of a set of words; "none chosen" for none. */
@@ -222,18 +223,18 @@ export class ModelReading {
     return textsValue(set.content.words);
   }
 
-  /** The things of this model, its own then the product-wide ones. */
+  /** The things this model reads, its own first. */
   get things(): Entry[] {
     return this.entriesOf(THING);
   }
 
-  /** The sets of words of this model, its own then the product-wide ones. */
+  /** The sets of words this model reads, its own first. */
   get setsOfWords(): Entry[] {
     return this.entriesOf(SET_OF_WORDS);
   }
 }
 
-/** The entries of a kind of the model an items field offers where it sits, as `ModelReading.offered` gives them, named `label` in its rule. */
+/** The entries of a kind an items field offers where it sits, as `ModelReading.offered` gives them, named `label` in its rule. */
 export function offeredOf(kind: string, label: string): (place: FieldPlace) => Offer {
   return (place) => {
     const model = new ModelReading(place.module);
@@ -241,7 +242,7 @@ export function offeredOf(kind: string, label: string): (place: FieldPlace) => O
       values: model.offered(kind),
       rule:
         model.level === ScopeLevel.Module
-          ? `a ${label} of this module, or a product-wide one that no ${label} of this module shares a name with.`
+          ? `a ${label} of this module's model, of the product-wide model, or of the model of a module whose items its items may depend on.`
           : `a product-wide ${label}.`,
     };
   };

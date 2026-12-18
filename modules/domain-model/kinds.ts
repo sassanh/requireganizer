@@ -45,10 +45,10 @@ function nameTaken(reader: ModuleReader, kind: string, label: string, content: I
   return [];
 }
 
-/** The problem of an entry that speaks only of product-wide things, written in a module. */
-function belongsToProduct(model: ModelReading, spokenOf: readonly string[], what: string): string[] {
-  if (!model.speaksOnlyOfProductWide(spokenOf)) return [];
-  return [`${what} that speaks only of product-wide things is held in the product-wide model: write it at the product level.`];
+/** The problem of an entry of a module's model that speaks of none of that module's own things. */
+function speaksOfNoOwnThing(model: ModelReading, spokenOf: readonly string[], what: string): string[] {
+  if (model.level !== ScopeLevel.Module || model.speaksOfOwn(spokenOf)) return [];
+  return [`${what} speaks of none of this module's own things: speak of one of them, or write it in the model of the scope whose things it speaks of.`];
 }
 
 /** A kind-of link as the page shows and names it: "Hardcover is a kind of Book". */
@@ -152,7 +152,7 @@ export function modelKinds(level: ScopeLevel): ItemKindDefinition[] {
       rules: [
         "Its name says what the relationship means, such as a member borrowing a book.",
         "For each side, it says how many of that side's thing each thing of the other side is related to.",
-        "A relationship is held in the module whose thing it relates, or in the product-wide model when it relates only product-wide things.",
+        "In a module's model, it relates at least one thing of that module.",
       ],
       fields: [
         name("name", "Name", "What the relationship means; no other relationship between the same two things has it."),
@@ -165,7 +165,7 @@ export function modelKinds(level: ScopeLevel): ItemKindDefinition[] {
       check: (content, reader, itemId) => {
         const reading = new ModelReading(reader);
         const sides = [...new Set(sidesOf({ content }).filter((side): side is string => side != null))];
-        const misplaced = belongsToProduct(reading, sides, "A relationship");
+        const misplaced = speaksOfNoOwnThing(reading, sides, "A relationship");
         return misplaced.length > 0 ? misplaced : relationshipNameTaken(reading, content, itemId);
       },
       display: (parts) => {
@@ -182,7 +182,7 @@ export function modelKinds(level: ScopeLevel): ItemKindDefinition[] {
       question: "Which thing is a kind of another, holding every fact and relationship the other holds?",
       rules: [
         "A thing is a kind of one other thing at most, and never, through the things it is a kind of, a kind of itself.",
-        "A product-wide thing is never a kind of a module's thing.",
+        "It makes a thing a kind of only a thing that the items of the first thing's scope may depend on, so a product-wide thing is never a kind of a module's thing.",
       ],
       fields: [
         { name: "kind", label: "Thing", description: `The thing of ${placeOf(level)} that is a kind of the other.`, type: "items", of: THING, shows: "name", single: true, required: true },
@@ -215,14 +215,14 @@ export function modelKinds(level: ScopeLevel): ItemKindDefinition[] {
       rules: [
         "It states what holds at all times, not what the product does.",
         "It marks each thing and fact it speaks of as mentioned.",
-        "A domain rule is held in the module whose thing or fact it mentions, or in the product-wide model when it mentions only product-wide ones.",
+        "In a module's model, it mentions at least one thing or fact of that module.",
       ],
       fields: [text("text", "Rule", 'What must always hold, with each thing and fact it speaks of marked as mentioned: type "#" to mention one.')],
       check: (content, reader) => {
         const reading = new ModelReading(reader);
         const mentioned = reading.mentionedBy({ content });
         if (mentioned.length === 0) return ["A domain rule mentions at least one thing or fact: mark each it speaks of as mentioned."];
-        return belongsToProduct(reading, mentioned.map(({ id }) => id), "A domain rule");
+        return speaksOfNoOwnThing(reading, mentioned.map(({ id }) => id), "A domain rule");
       },
       display: (parts) => parts.text("text"),
       names: { shownBy: (parts) => new ModelReading(parts.module).readable(parts.text("text")), foundBy: () => [] },
