@@ -58,11 +58,12 @@ export interface WorkflowSlots {
    * Another module's lock of the page, such as while the spec owner goes
    * through what a thread brought: the page offers no way to change the
    * project, undoing, redoing, going to a step and resolving included, but
-   * a signature where `signable` says and what `allows` says of a thread,
-   * such as a message in it. It keeps editing out of the spec owner's way
-   * and refuses nothing the project is asked.
+   * a signature where `signable` says, editing, removing or returning to its
+   * signed version an item where `edits` says, and what `allows` says of a
+   * thread, such as a message in it. It keeps editing out of the spec
+   * owner's way and refuses nothing the project is asked.
    */
-  lock?: { signable(unitId: string): boolean; allows(threadId: string): boolean } | null;
+  lock?: { signable(unitId: string): boolean; edits(itemId: string): boolean; allows(threadId: string): boolean } | null;
   /**
    * The units the page shows alone, such as one group of what a thread
    * brought while the spec owner goes through it: every other unit is
@@ -115,6 +116,11 @@ export function useCanSign(): (unitId: string) => boolean {
 /** Whether an act of a thread, such as a message in it, goes ahead now: nothing locks the project, or the lock allows the thread. A thread not yet opened, `null`, is allowed only while nothing locks the project. */
 export function threadAllowed(lock: WorkflowSlots["lock"], threadId: string | null): boolean {
   return lock == null || (threadId != null && lock.allows(threadId));
+}
+
+/** Whether an item can be edited, removed or returned to its signed version now as far as another module's lock says: nothing locks the project, or the lock lets the item be edited. */
+export function itemEditAllowed(lock: WorkflowSlots["lock"], itemId: string): boolean {
+  return lock == null || lock.edits(itemId);
 }
 
 /** `threadAllowed` by the lock of the slots the page has. */

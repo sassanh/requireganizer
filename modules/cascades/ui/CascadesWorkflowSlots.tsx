@@ -20,9 +20,9 @@ import { THREAD_BUTTON, ThreadRow, ThreadView, useLeave, useWorkflowSlots, useWo
 
 import { frozenText, heldUnitText } from "../cascade";
 import type { ThreadPlace } from "../record";
-import type { NamedThread, NoteView, ParkRequestView, ReachedThread } from "../view";
+import type { CascadesView, NamedThread, NoteView, ParkRequestView, ReachedThread } from "../view";
 import { type CascadesPageValue, useCascade, useCascades } from "./context";
-import { GoingThroughPanel, goingThroughContext, type GoingThroughValue, pointerGroupId, scopesHolding, useCascadeGroups, useGoingThrough } from "./GoingThrough";
+import { GoingThroughPanel, goingThroughContext, type GoingThroughValue, type Group, pointerGroupId, sameGroup, scopesHolding, useCascadeGroups, useGoingThrough } from "./GoingThrough";
 import { signProposed } from "./signing";
 
 /** What a parked thread says in place of a box for messages. */
@@ -379,7 +379,8 @@ const CascadeActions = observer(function CascadeActions({ threadId, parkPrompt }
  * while it is parked, that it is, and the one way to unpark it; and each
  * request to park made in it, open to the spec owner's decision until they
  * decide it. While a cascade is gone through, none of these changes
- * anything, so none is offered.
+ * anything, so none is offered, but the way to sign in one act what the
+ * cascade gone through proposes, as it holds those units.
  */
 const CascadeSummary = observer(function CascadeSummary({ threadId, parkPrompt, locked, goneThrough }: { threadId: string; parkPrompt: ParkPromptValue; locked: boolean; goneThrough: boolean }) {
   const cascades = useCascades();
@@ -450,7 +451,7 @@ const CascadeSummary = observer(function CascadeSummary({ threadId, parkPrompt, 
       )}
       <Stack direction="row" sx={{ alignItems: "center", gap: 1, flexWrap: "wrap", "&:empty": { display: "none" } }}>
         {cascade.parked != null && <Chip size="small" color="warning" label={`Parked: ${counted(cascade.parked.changes, "change", "changes")} set aside`} />}
-        {cascade.offered && store != null && !locked && (
+        {cascade.offered && store != null && (!locked || goneThrough) && (
           <Button size="small" variant="contained" onClick={() => signProposed((unitId) => holderStore(cascades, unitId), cascade)}>
             Sign these {cascade.proposed.length}
           </Button>
@@ -479,10 +480,20 @@ const MessageNote = observer(function MessageNote({ threadId, messageId }: { thr
   return <Chip size="small" color="success" variant="outlined" icon={<FactCheck />} label="Review answer" sx={{ alignSelf: "flex-start" }} />;
 });
 
-/** The lock of the page while the spec owner goes through a cascade: it offers no signature, and messages only in the cascade's thread; none while nothing is gone through. */
-function lockFor(place: ThreadPlace | null): WorkflowSlots["lock"] {
+/**
+ * The lock of the page while the spec owner goes through a cascade: it
+ * offers a signature and editing only on the units that cascade holds, by
+ * `holds` read when asked, and messages only in its thread; none while
+ * nothing is gone through. Every other rule on signing and editing a unit
+ * still applies.
+ */
+export function lockFor(place: ThreadPlace | null, holds: () => CascadesView["holds"]): WorkflowSlots["lock"] {
   if (place == null) return null;
-  return { signable: () => false, allows: (threadId) => threadId === place.threadId };
+  const heldHere = (unitId: string) => {
+    const holder = holds()[unitId];
+    return holder != null && holder.scopeId === place.scopeId && holder.threadId === place.threadId;
+  };
+  return { signable: heldHere, edits: heldHere, allows: (threadId) => threadId === place.threadId };
 }
 
 /**
@@ -498,17 +509,21 @@ function lockFor(place: ThreadPlace | null): WorkflowSlots["lock"] {
 export default function CascadesWorkflowSlots({ children }: { children: ReactNode }) {
   const cascades = useCascades();
   const outer = useWorkflowSlots();
-  const [going, setGoing] = useState<{ place: ThreadPlace; from: ReturnType<typeof shownFocus>; groupId: string | null } | null>(null);
+  /** Going through: where, from where, the group chosen, and the group gone through as it was last shown, kept in place until another is chosen. */
+  const [going, setGoing] = useState<{ place: ThreadPlace; from: ReturnType<typeof shownFocus>; groupId: string | null; kept: Group | null } | null>(null);
   const goingThroughPlace = going?.place ?? null;
   const [parking, setParking] = useState<ParkAsk | null>(null);
-  const groups = useCascadeGroups(goingThroughPlace);
-  const group = going == null ? null : (groups.find(({ id }) => id === going.groupId) ?? groups[0] ?? null);
+  const groups = useCascadeGroups(goingThroughPlace, going?.kept ?? null);
+  const chosenId = going?.kept?.id ?? going?.groupId ?? null;
+  const group = going == null ? null : (groups.find(({ id }) => id === chosenId) ?? groups[0] ?? null);
+  // The group gone through keeps each unit it shows in place, such as one signed meanwhile, until the spec owner chooses another group or ends.
+  if (going != null && group != null && !sameGroup(going.kept, group)) setGoing({ ...going, kept: group });
   const goingThrough = useMemo<GoingThroughValue>(
     () => ({
       place: goingThroughPlace,
       groupId: going?.groupId ?? null,
-      start: (place, groupId) => setGoing({ place, from: shownFocus(), groupId: groupId ?? null }),
-      chooseGroup: (groupId) => setGoing((current) => (current == null ? null : { ...current, groupId })),
+      start: (place, groupId) => setGoing({ place, from: shownFocus(), groupId: groupId ?? null, kept: null }),
+      chooseGroup: (groupId) => setGoing((current) => (current == null ? null : { ...current, groupId, kept: null })),
       // Ending goes back to where going through started; on its thread's register, with the thread open again.
       end: () => {
         setGoing(null);
@@ -572,8 +587,8 @@ export default function CascadesWorkflowSlots({ children }: { children: ReactNod
           {!props.preview && <MessageNote threadId={props.threadId} messageId={props.messageId} />}
         </>
       ),
-      // While the spec owner goes through a cascade, the page offers nothing but messages in its thread.
-      lock: lockFor(goingThroughPlace),
+      // While the spec owner goes through a cascade, the page offers nothing but messages in its thread and signing and editing what it holds.
+      lock: lockFor(goingThroughPlace, () => cascades.view.holds),
       threadKey: (threadId, event, leave) => {
         if (outer.threadKey?.(threadId, event, leave) === true) return true;
         if (goingThroughPlace != null) return false;

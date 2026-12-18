@@ -47,7 +47,7 @@ import ItemChip, { ItemOption, useItemLabel } from "./ItemChip";
 import ItemEditor, { type EditorTarget } from "./ItemEditor";
 import { ItemHistoryDialog } from "./ItemHistory";
 import { SIGNATURE_STATE_PALETTE, registerSignatureState } from "./signatureState";
-import { Slot, useCanSign, useWaitsForSpecOwner, useWorkflowSlots } from "./slots";
+import { itemEditAllowed, Slot, useCanSign, useWaitsForSpecOwner, useWorkflowSlots } from "./slots";
 import ThreadCard, { THREAD_GRID, ThreadMarkNote } from "./ThreadCard";
 import { useThreadDock } from "./threadDock";
 import ThreadRow from "./ThreadRow";
@@ -61,7 +61,7 @@ interface CardControls {
   edit: (itemId: string) => void;
   sign: (unitId: string) => void;
   editable: boolean;
-  /** Whether an item can be edited now: by the stage rule, or as the thread rules say of an item a thread's own work holds. */
+  /** Whether an item can be edited now: by the stage rule, or as the thread rules say of an item a thread's own work holds, and as another module's lock lets it. */
   editsItem: (itemId: string) => boolean;
   /** Whether a thread can be opened on a unit now. */
   opensThreads: boolean;
@@ -1000,7 +1000,7 @@ const RegisterView = observer(function RegisterView({ register }: { register: st
       edit: (itemId) => handlers.current.requestEditor({ register, kind: module.itemState(itemId)!.itemKind, itemId }),
       sign: (unitId) => void handlers.current.sign(unitId),
       editable,
-      editsItem: (itemId) => preview == null && slots.lock == null && module.writeClosed(register, itemId, null) == null,
+      editsItem: (itemId) => preview == null && itemEditAllowed(slots.lock, itemId) && module.writeClosed(register, itemId, null) == null,
       opensThreads,
     }),
     [register, module, editable, opensThreads, preview, slots.lock],

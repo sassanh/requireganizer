@@ -14,7 +14,7 @@ import { howLongAgo } from "lib/elapsed";
 import { getUserFacingErrorMessage } from "lib/errors";
 import { requestPlace } from "lib/placeRequests";
 import type { Store } from "store";
-import { parseUnitId, REMOVED_ITEM, threadPlace } from "workflow";
+import { NotApprovedReason, parseUnitId, REMOVED_ITEM, threadPlace, type UnitState } from "workflow";
 import { ItemPreviewProvider, messageElement, ThreadView, useThreadDock, WrittenText } from "workflow/ui";
 
 import type { ThreadPlace } from "../record";
@@ -87,8 +87,35 @@ function groupsOf(work: CascadeView, held: readonly string[], rank: ReadonlyMap<
   return [...groups, all].filter(({ unitIds }) => unitIds.length > 0);
 }
 
-/** The groups of the cascade of a thread, as `groupsOf` gives them; none for no thread. */
-export function useCascadeGroups(place: ThreadPlace | null): Group[] {
+/**
+ * The groups of a cascade, with the group gone through, `kept`, keeping in
+ * place each unit it has shown since the spec owner chose it: a unit the
+ * cascade no longer counts in it, such as one signed meanwhile, stays where
+ * it was among the others, in the order the spec shows them, and so does
+ * the group once it would count none. Each unit that joins it meanwhile
+ * takes its place in that order. Every other group is as the cascade gives
+ * it; no kept group, null, leaves them all so.
+ */
+export function withKept(groups: readonly Group[], kept: Group | null, rank: ReadonlyMap<string, number>): Group[] {
+  if (kept == null) return [...groups];
+  const now = groups.find(({ id }) => id === kept.id);
+  const unitIds = [...new Set([...kept.unitIds, ...(now?.unitIds ?? [])])].sort((left, right) => (rank.get(left) ?? Infinity) - (rank.get(right) ?? Infinity));
+  const shown: Group = { ...(now ?? kept), unitIds };
+  if (now != null) return groups.map((each) => (each === now ? shown : each));
+  // A group that would count none stays among the others: before the All group, or last.
+  const all = groups.findIndex(({ id }) => id === "all");
+  const at = kept.id === "all" || all < 0 ? groups.length : all;
+  return [...groups.slice(0, at), shown, ...groups.slice(at)];
+}
+
+/** Whether two groups are the same group showing the same units in the same order; no group, null, is the same only as none. */
+export function sameGroup(left: Group | null, right: Group | null): boolean {
+  if (left == null || right == null) return left === right;
+  return left.id === right.id && left.unitIds.length === right.unitIds.length && left.unitIds.every((unitId, at) => unitId === right.unitIds[at]);
+}
+
+/** The groups of the cascade of a thread, as `groupsOf` gives them, with the group gone through, `kept`, kept in place as `withKept` keeps it; none for no thread. */
+export function useCascadeGroups(place: ThreadPlace | null, kept: Group | null = null): Group[] {
   const cascades = useCascades();
   const { scopeStore, view } = cascades;
   const scopeKey = cascades.scopes.map(({ id }) => id).join("\n");
@@ -98,8 +125,8 @@ export function useCascadeGroups(place: ThreadPlace | null): Group[] {
   return useMemo(() => {
     if (work == null) return [];
     const held = Object.entries(holds).flatMap(([unitId, holder]) => (holder.scopeId === work.scopeId && holder.threadId === work.threadId ? [unitId] : []));
-    return groupsOf(work, held, rank);
-  }, [work, holds, rank]);
+    return withKept(groupsOf(work, held, rank), kept, rank);
+  }, [work, holds, rank, kept]);
 }
 
 /** The modules and the product level holding any of these units, by id. */
@@ -165,8 +192,13 @@ function ChangesOn({ store, item, openReply }: { store: Store; item: ItemChanges
   );
 }
 
+/** Whether a unit is signed as it is now: its signature counts and it is not out of date. */
+export function signedAsItIs(state: Pick<UnitState, "signatureCounts" | "reasons">): boolean {
+  return state.signatureCounts && !state.reasons.includes(NotApprovedReason.OutOfDate);
+}
+
 /**
- * Why a unit is in a cascade: its changes; for a unit the cascade holds
+ * Why a unit is in a cascade, and whether it is signed as it is: its changes; for a unit the cascade holds
  * without changing it, the items it changed through which it holds the
  * unit; each open finding and choice on it; each open pointer naming it;
  * whether it is proposed; and, when it is left out only because it rests on
@@ -182,9 +214,13 @@ const OnUnit = observer(function OnUnit({ work, unitId, changes, through, openRe
   const proposed = work.proposed.find((unit) => unit.unitId === unitId);
   const waiting = work.waiting.find((unit) => unit.unitId === unitId);
   const labelOfUnit = (id: string) => whereIs(cascades, id)?.store.unitLabel(id) ?? REMOVED_ITEM;
+  const state = where?.store.unitState(unitId) ?? null;
   return (
     <Stack spacing={1}>
-      <Typography variant="subtitle1">{where == null ? REMOVED_ITEM : where.store.unitLabel(unitId)}</Typography>
+      <Stack direction="row" sx={{ alignItems: "center", gap: 1 }}>
+        <Typography variant="subtitle1">{where == null ? REMOVED_ITEM : where.store.unitLabel(unitId)}</Typography>
+        {state != null && signedAsItIs(state) && <Chip size="small" color="success" variant="outlined" label="Signed" />}
+      </Stack>
       {changed != null && where != null && <ChangesOn store={where.store} item={changed} openReply={openReply} />}
       {changed == null && through.length > 0 && <Typography variant="body2">Held, as it rests on what the thread changed: {through.map(nameOf).join(", ")}.</Typography>}
       {notes.map((note) => (
@@ -208,14 +244,15 @@ const OnUnit = observer(function OnUnit({ work, unitId, changes, through, openRe
 });
 
 /**
- * Going through a cascade while the project is read-only, beside the page
- * and taking its own height from it: its groups in their rows, each with
- * how many units it holds, a pointer's leading to the message it came with;
- * each unit of the chosen group in turn, in the order the spec shows them,
- * shown in its register with the focus on it, with why it is in the
- * cascade; and, in a column of its own, its thread as a thread shows,
- * open to the spec owner's messages, the only change the project takes
- * meanwhile.
+ * Going through a cascade while the project is read-only but for the units
+ * the cascade holds, which the spec owner can sign and edit, beside the
+ * page and taking its own height from it: its groups in their rows, each
+ * with how many units it holds, a pointer's leading to the message it came
+ * with; each unit of the chosen group in turn, in the order the spec shows
+ * them, shown in its register with the focus on it, with why it is in the
+ * cascade, and marked signed once it is signed as it is, staying in place
+ * until another group is chosen; and, in a column of its own, its thread as
+ * a thread shows, open to the spec owner's messages.
  */
 export const GoingThroughPanel = observer(function GoingThroughPanel({ place, groups, group }: { place: ThreadPlace; groups: readonly Group[]; group: Group | null }) {
   const cascades = useCascades();
@@ -309,7 +346,7 @@ export const GoingThroughPanel = observer(function GoingThroughPanel({ place, gr
           <Stack spacing={1.5} sx={{ flexGrow: 1, minWidth: 0, overflowY: "auto", p: 2 }}>
             <Stack direction="row" sx={{ alignItems: "center", gap: 1, flexWrap: "wrap" }}>
               <Typography variant="subtitle1" sx={{ flexGrow: 1 }}>
-                Going through the cascade of the thread on {store.registerLabel(work.register)} · read-only but for messages in its thread
+                Going through the cascade of the thread on {store.registerLabel(work.register)} · read-only but for what it holds and messages in its thread
               </Typography>
               <Button size="small" onClick={end}>
                 End

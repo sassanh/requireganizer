@@ -1,0 +1,124 @@
+import assert from "node:assert/strict";
+import { before, describe, it } from "node:test";
+
+import { memorySessions, type TemplatesSource } from "../modules/agents";
+import type { Group } from "../modules/cascades/ui/GoingThrough";
+import { MemoryPersistenceAdapter } from "../modules/storage/persistence";
+import { linkInProcess } from "../shared/connection";
+import { HostClient, ProjectClient } from "../shared/project-client";
+import { ProjectHost } from "../shared/project-host";
+import { ProjectSession } from "../shared/project-session";
+import { newId } from "../shared/utilities";
+import { registerDomGlobals } from "./support/domGlobals";
+
+const noTemplates = (): TemplatesSource => ({ read: () => [], subscribe: () => () => {}, save: () => {} });
+const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+/** The page's parts read here, loaded once the DOM globals are in place. */
+async function pageParts() {
+  const { lockFor } = await import("../modules/cascades/ui/CascadesWorkflowSlots");
+  const { withKept, sameGroup, signedAsItIs } = await import("../modules/cascades/ui/GoingThrough");
+  const { itemEditAllowed, threadAllowed } = await import("../modules/workflow/ui/slots");
+  return { lockFor, withKept, sameGroup, signedAsItIs, itemEditAllowed, threadAllowed };
+}
+
+describe("going through a cascade", () => {
+  before(registerDomGlobals);
+
+  it("lets the spec owner sign and edit what the cascade holds, an edit joining it, and nothing outside it", async () => {
+    const { lockFor, itemEditAllowed, threadAllowed, signedAsItIs } = await pageParts();
+    const session = new ProjectSession(new MemoryPersistenceAdapter());
+    session.start();
+    const host = new ProjectHost(session, noTemplates(), memorySessions());
+    const page = new ProjectClient(() => linkInProcess(host));
+    page.open();
+    await settle();
+    await page.selectProject((await page.createProject("P")).id, "P");
+    const agent = new HostClient(() => linkInProcess(host, { store: false }));
+    agent.open();
+    agent.agents.actAsCodingAgent({ session: null, sessionId: null, details: { tool: "test", toolVersion: null, host: null, sessionless: true, reachable: false } }, true);
+    await settle();
+    const bob = /id is (\w+)/.exec(await agent.agents.callAgentTool("name_yourself", { name: "Bob" }))?.[1] ?? assert.fail("Bob got no id.");
+    await page.agents.answerLetIn(bob, true);
+    await settle();
+    const { scopes } = JSON.parse(await agent.agents.callAgentTool("get_workflow_state", { agentId: bob })) as { scopes: { id: string }[] };
+    const scope = scopes[0]!.id;
+    const shown = () => page.getSnapshot().store.openableScope(scope)!;
+
+    // The spec owner's own signed item, which no cascade holds.
+    const book = newId();
+    await Promise.resolve(shown().writeItems([{ type: "add", id: book, register: "domain-model", kind: "thing", content: { name: "Book", lowercaseName: "book", plural: "Books", lowercasePlural: "books", description: "A book." }, references: [], dependencies: [] }]));
+    await settle();
+    await Promise.resolve(shown().sign(book, shown().signingCovers(book)!));
+    await settle();
+
+    // An agent's thread adds a loan, which its cascade holds.
+    const opened = await agent.agents.callAgentTool("open_thread", { agentId: bob, scope, register: "domain-model", text: "Write the domain." });
+    const work = /Opened thread (\S+)/.exec(opened)?.[1] ?? assert.fail(opened);
+    await agent.agents.callAgentTool("write_items", { agentId: bob, scope, thread: work, changes: [{ action: "add", register: "domain-model", kind: "thing", fields: { name: "Loan", lowercaseName: "loan", plural: "Loans", lowercasePlural: "loans", description: "A loan." } }] });
+    await settle();
+    const loan = shown().registerUnits("domain-model").find(({ unitId }) => unitId !== book)!.unitId;
+    const holds = () => page.cascades.getView().holds;
+    assert.equal(holds()[loan]?.threadId, work);
+
+    // Nothing gone through, nothing is locked.
+    assert.equal(lockFor(null, holds), null);
+
+    // Going through the cascade: its loan can be signed and edited, the book cannot, and messages go only to its thread.
+    const lock = lockFor({ scopeId: scope, threadId: work }, holds)!;
+    assert.equal(lock.signable(loan), true);
+    assert.equal(itemEditAllowed(lock, loan), true);
+    assert.equal(lock.signable(book), false);
+    assert.equal(itemEditAllowed(lock, book), false);
+    assert.equal(threadAllowed(lock, work), true);
+    assert.equal(threadAllowed(lock, "another"), false);
+    assert.equal(threadAllowed(lock, null), false);
+
+    // The spec owner's edit of the loan joins the same cascade, which still holds it.
+    await Promise.resolve(shown().writeItems([{ type: "change", item: loan, content: { name: "Loan", lowercaseName: "loan", plural: "Loans", lowercasePlural: "loans", description: "A loan of a book." } }]));
+    await settle();
+    const cascade = page.cascades.getView().cascades.find(({ threadId }) => threadId === work) ?? assert.fail("The thread has no cascade.");
+    assert.deepEqual(cascade.changed, [loan]);
+    const reasons = await page.cascades.readCascadeReasons(scope, work);
+    assert.deepEqual(reasons.changes.find(({ itemId }) => itemId === loan)?.changes.map(({ by }) => by.kind), ["agent", "spec owner"]);
+    assert.equal(holds()[loan]?.threadId, work);
+    assert.equal(lock.signable(loan), true);
+
+    // Signed, the loan is held no more: signed as it is, and no longer open to signing or editing while going through.
+    assert.equal(signedAsItIs(shown().unitState(loan)!), false);
+    await Promise.resolve(shown().sign(loan, shown().signingCovers(loan)!));
+    await settle();
+    assert.equal(holds()[loan], undefined);
+    assert.equal(signedAsItIs(shown().unitState(loan)!), true);
+    assert.equal(lock.signable(loan), false);
+    assert.equal(itemEditAllowed(lock, loan), false);
+  });
+
+  it("keeps each unit the group gone through has shown in place until another group is chosen", async () => {
+    const { withKept, sameGroup } = await pageParts();
+    const rank = new Map(["a", "b", "c", "d"].map((unitId, at) => [unitId, at]));
+    const group = (id: string, unitIds: string[]): Group => ({ id, label: id, section: "units", unitIds });
+    const kept = group("held", ["a", "b", "c"]);
+
+    // B signed meanwhile: the cascade no longer counts it, but the group keeps it where it was.
+    const now = withKept([group("changed", ["a"]), group("held", ["a", "c"]), group("all", ["a", "c"])], kept, rank);
+    assert.deepEqual(now.find(({ id }) => id === "held")?.unitIds, ["a", "b", "c"]);
+    assert.deepEqual(now.find(({ id }) => id === "all")?.unitIds, ["a", "c"]);
+
+    // A unit joining the group takes its place in the order the spec shows them.
+    assert.deepEqual(withKept([group("held", ["d", "a"])], group("held", ["a", "c"]), rank)[0]?.unitIds, ["a", "c", "d"]);
+
+    // Every unit signed: the group stays, before the All group.
+    const signed = withKept([group("changed", ["a"]), group("all", ["a"])], kept, rank);
+    assert.deepEqual(signed.map(({ id }) => id), ["changed", "held", "all"]);
+    assert.deepEqual(signed[1]?.unitIds, ["a", "b", "c"]);
+
+    // No group kept, such as once another is chosen: the groups are as the cascade gives them.
+    assert.deepEqual(withKept([group("held", ["a"])], null, rank), [group("held", ["a"])]);
+
+    assert.equal(sameGroup(kept, group("held", ["a", "b", "c"])), true);
+    assert.equal(sameGroup(kept, group("held", ["a", "c"])), false);
+    assert.equal(sameGroup(kept, group("changed", ["a", "b", "c"])), false);
+    assert.equal(sameGroup(null, null), true);
+  });
+});

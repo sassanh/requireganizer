@@ -12,7 +12,7 @@ import { chosenItems, type FieldValue, flagValue, type RecordContent, recordsVal
 import { perform, useWorkflowView } from "./context";
 import ItemChip, { ItemOption } from "./ItemChip";
 import { MentionTextField } from "./MentionField";
-import { useWorkflowSlots } from "./slots";
+import { itemEditAllowed, useWorkflowSlots } from "./slots";
 
 interface Option {
   id: string;
@@ -398,8 +398,9 @@ const ItemEditor = observer(function ItemEditor({
   const dependencyOptions: Option[] = module.listableDependencies(kind, register, content, itemId).map(shownOption);
   const labelOf = (options: Option[], id: string) => options.find((candidate) => candidate.id === id) ?? option(id, module.shownNameOf(id) ?? id);
 
-  /** While another module locks the page, the editor keeps what was written but offers no saving. */
-  const locked = useWorkflowSlots().lock != null;
+  /** While another module locks the page, the editor keeps what was written but offers no saving, unless the lock lets the item it edits be edited; a new item never is. */
+  const lock = useWorkflowSlots().lock ?? null;
+  const locked = lock != null && (itemId == null || !itemEditAllowed(lock, itemId));
   const save = async () => {
     if (locked) return;
     const saved = await perform(
