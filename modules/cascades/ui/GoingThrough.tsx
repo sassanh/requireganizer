@@ -127,6 +127,12 @@ function signableOf(cascades: CascadesPageValue, heldKey: string): string[] {
   return (heldKey === "" ? [] : heldKey.split("\n")).filter((unitId) => whereIs(cascades, unitId)?.store.signable(unitId) === true);
 }
 
+/** The units the cascade of the thread at `place` holds that the spec owner can sign now, each signable in its module or product level. */
+export function signableHeld(cascades: CascadesPageValue, place: ThreadPlace): string[] {
+  const held = Object.entries(cascades.view.holds).flatMap(([unitId, holder]) => (holder.scopeId === place.scopeId && holder.threadId === place.threadId ? [unitId] : []));
+  return signableOf(cascades, held.join("\n"));
+}
+
 /**
  * Of the units a cascade holds, those the spec owner can sign now, as the
  * sign action offers it while going through the cascade: each signable in

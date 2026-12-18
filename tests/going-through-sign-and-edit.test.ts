@@ -123,13 +123,13 @@ describe("going through a cascade", () => {
     assert.equal(sameGroup(null, null), true);
   });
 
-  it("keeps the Signable group to the units the spec owner can sign now: a signed unit leaves it, and a unit that becomes signable joins it", async () => {
+  it("keeps the Signable group and the thread's count of what is signable to the units the spec owner can sign now: a signed unit leaves them, and a unit that becomes signable joins them", async () => {
     const React = await import("react");
     const { act } = await import("react");
     const { createRoot } = await import("react-dom/client");
     const { observer } = await import("mobx-react-lite");
-    const { cascadesContext } = await import("../modules/cascades/ui/context");
-    const { useCascadeGroups, withKept, SIGNABLE_GROUP } = await import("../modules/cascades/ui/GoingThrough");
+    const { cascadesContext, useCascades } = await import("../modules/cascades/ui/context");
+    const { useCascadeGroups, withKept, SIGNABLE_GROUP, signableHeld } = await import("../modules/cascades/ui/GoingThrough");
     const session = new ProjectSession(new MemoryPersistenceAdapter());
     session.start();
     const host = new ProjectHost(session, noTemplates(), memorySessions());
@@ -167,9 +167,12 @@ describe("going through a cascade", () => {
 
     // The page as it goes through the thread's cascade with the Signable group chosen, as the page keeps it, reading the cascades again as they change.
     let groups: ReturnType<typeof useCascadeGroups> = [];
+    /** What the thread's header counts as signable, as it reads the cascades. */
+    let counted: string[] = [];
     let kept: ReturnType<typeof useCascadeGroups>[number] | null = null;
     const Probe = () => {
       groups = useCascadeGroups({ scopeId: scope, threadId: work }, kept);
+      counted = signableHeld(useCascades(), { scopeId: scope, threadId: work });
       return null;
     };
     const Page = observer(function Page() {
@@ -182,6 +185,7 @@ describe("going through a cascade", () => {
     await act(async () => root.render(React.createElement(Page)));
     const signable = () => groups.find(({ id }) => id === SIGNABLE_GROUP)?.unitIds;
     assert.deepEqual(signable(), [book]);
+    assert.deepEqual(counted, [book]);
     kept = groups.find(({ id }) => id === SIGNABLE_GROUP)!;
 
     // The book signed: it leaves the group, and the loan, now signable, joins it.
@@ -190,6 +194,7 @@ describe("going through a cascade", () => {
       await settle();
     });
     assert.deepEqual(signable(), [loan]);
+    assert.deepEqual(counted, [loan]);
 
     // The loan signed too: the group, still chosen, stays with nothing in it.
     kept = groups.find(({ id }) => id === SIGNABLE_GROUP)!;
@@ -198,6 +203,7 @@ describe("going through a cascade", () => {
       await settle();
     });
     assert.deepEqual(signable(), []);
+    assert.deepEqual(counted, []);
     await act(async () => root.unmount());
 
     // Kept in place, the Signable group holds only what is signable now: nothing of what it showed stays.

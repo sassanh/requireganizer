@@ -22,7 +22,7 @@ import { frozenText, heldUnitText } from "../cascade";
 import type { ThreadPlace } from "../record";
 import type { CascadesView, NamedThread, NoteView, ParkRequestView, ReachedThread } from "../view";
 import { type CascadesPageValue, useCascade, useCascades } from "./context";
-import { GoingThroughPanel, goingThroughContext, type GoingThroughValue, type Group, pointerGroupId, sameGroup, scopesHolding, useCascadeGroups, useGoingThrough } from "./GoingThrough";
+import { GoingThroughPanel, goingThroughContext, type GoingThroughValue, type Group, pointerGroupId, sameGroup, scopesHolding, SIGNABLE_GROUP, signableHeld, useCascadeGroups, useGoingThrough } from "./GoingThrough";
 import { signProposed } from "./signing";
 
 /** What a parked thread says in place of a box for messages. */
@@ -371,8 +371,10 @@ const CascadeActions = observer(function CascadeActions({ threadId, parkPrompt }
 });
 
 /**
- * Under an open thread's state: what its cascade holds, each count opening
- * going through it at the group that lists what it counts; a way to go through
+ * Under an open thread's state: what its cascade holds, with how many of
+ * its units the spec owner can sign now, kept up to date as they sign,
+ * each count opening going through it at the group that lists what it
+ * counts; a way to go through
  * it while it is not parked and holds a unit, has an open finding, choice or
  * pointer, or proposes a unit; while the offer stands, a way to sign the
  * proposed units in one act; a way to park it while it has unsigned changes;
@@ -397,6 +399,7 @@ const CascadeSummary = observer(function CascadeSummary({ threadId, parkPrompt, 
   // Each count opens going through at the group that lists what it counts: the pointers at the first of them.
   const stats = [
     { label: "changed", count: cascade.changed.length, groupId: "changed" },
+    { label: "signable", count: signableHeld(cascades, place).length, groupId: SIGNABLE_GROUP },
     { label: count("finding") === 1 ? "finding" : "findings", count: count("finding"), groupId: "findings" },
     { label: count("choice") === 1 ? "choice" : "choices", count: count("choice"), groupId: "choices" },
     { label: count("pointer") === 1 ? "pointer" : "pointers", count: count("pointer"), groupId: firstPointer == null ? "" : pointerGroupId(firstPointer.id) },
