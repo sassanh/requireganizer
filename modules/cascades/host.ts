@@ -5,7 +5,7 @@ import { joinedUnitText, unitText, type UnitText, UserFacingError } from "lib/er
 import type { ProjectStore } from "modules";
 import type { ProjectSession } from "project-session";
 import type { Store } from "store";
-import { type ItemHistory, type ItemReturn, type ItemVersion, parseUnitId, type Thread } from "workflow";
+import { type ItemHistory, type ItemReturn, type ItemVersion, parseUnitId, type Thread, withTrialCopies } from "workflow";
 
 import { frozenText, heldUnitText, isParked, openNotes, type ParkedChange, parkedAnnotation, resolvedWhileParked, sameVersion, standingReviewAnswers } from "./cascade";
 import { CascadesDesk, type ParkedChangeNow, type ProjectItems } from "./desk";
@@ -309,8 +309,9 @@ export class CascadesHost {
   /**
    * Refuse unparking a parked thread with each item it parked set to the
    * version `items` gives it: when an item would break the rules a write
-   * checks, apart from the stage rule, tried on a copy of each module or the
-   * product level the items go to; or when its Hold, worked out again from
+   * checks, apart from the stage rule, tried on copies of the modules and the
+   * product level the items go to, standing together in one trial of the
+   * project, so an item reads the items returning beside it; or when its Hold, worked out again from
    * its changes, would overlap another cascade's Hold. Changes nothing.
    */
   checkUnpark(place: ThreadPlace, items: readonly ItemSetTo[]): void {
@@ -320,12 +321,10 @@ export class CascadesHost {
     if (refusal != null) throw new UserFacingError(refusal);
     const byStore = new Map<Store, ItemReturn[]>();
     for (const { store, entry } of this.returnsOf(items)) if (entry.version != null) byStore.set(store, [...(byStore.get(store) ?? []), entry]);
-    const problems = [...byStore].flatMap(([store, entries]) =>
-      store.withTrialCopy((trial) => {
-        trial.returnItems(entries);
-        return trial.itemProblems(entries.map(({ id }) => id));
-      }),
-    );
+    const problems = withTrialCopies([...byStore.keys()], (copyOf) => {
+      for (const [store, entries] of byStore) copyOf(store).returnItems(entries);
+      return [...byStore].flatMap(([store, entries]) => copyOf(store).itemProblems(entries.map(({ id }) => id)));
+    });
     if (problems.length > 0) throw new UserFacingError(joinedUnitText(problems, "\n"));
   }
 

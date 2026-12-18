@@ -1,5 +1,5 @@
 import { comparer } from "mobx";
-import { addMiddleware, cast, destroy, getEnv, getRoot, getSnapshot, hasEnv, hasParent, type IAnyStateTreeNode, type Instance, recordPatches, types } from "mobx-state-tree";
+import { addMiddleware, cast, destroy, getEnv, getRoot, getSnapshot, getType, hasEnv, hasParent, type IAnyStateTreeNode, type Instance, recordPatches, types } from "mobx-state-tree";
 
 import { joinedUnitText, type NamedUnit, unitText, type UnitText, UserFacingError } from "lib/errors";
 import { newId } from "utilities";
@@ -390,6 +390,64 @@ export function scopeProject({ scopes, scopeIdOf, displayNameOf, heldScopes, inP
       return scopeDependencies();
     },
   };
+}
+
+/** The project a scope is part of: the one holding it, or for a trial copy the one its environment gives; null for a scope on its own. */
+function projectOf(scope: IAnyStateTreeNode): ScopeProject | null {
+  if (hasParent(scope)) return getRoot(scope) as unknown as ScopeProject;
+  return hasEnv(scope) ? getEnv<TrialEnvironment>(scope).project : null;
+}
+
+/**
+ * What `attempt` gives on copies of `scopes`, all of one project, each
+ * standing in its own place in one trial of that project, so that changes
+ * tried on several of them read each other's: trying changes while the
+ * project stays as it is. `copyOf` gives the copy of each of `scopes`. The
+ * copies and the project they stand in end once `attempt` returns or throws.
+ */
+export function withTrialCopies<S extends Scope, Result>(scopes: readonly S[], attempt: (copyOf: (scope: S) => S) => Result): Result {
+  const nodes = scopes as unknown as readonly IAnyStateTreeNode[];
+  const live = nodes.length === 0 ? null : projectOf(nodes[0]!);
+  if (nodes.some((node) => projectOf(node) !== live)) throw new Error("Trial copies are made of scopes of one project.");
+  const copies = new Map<Scope, S>();
+  const originals = new Map<Scope, Scope>();
+  const trialViews = new OwnedViews();
+  const environment: TrialEnvironment = {
+    project:
+      live == null
+        ? null
+        : scopeProject(
+            {
+              scopes: () => live.scopes.map((entry) => {
+                const copy = copies.get(entry.scope);
+                return copy == null ? entry : { ...entry, scope: copy };
+              }),
+              scopeIdOf: (scope) => live.scopeIdOf(originals.get(scope) ?? scope),
+              displayNameOf: (id) => live.displayNameOf(id),
+              heldScopes: () => live.heldScopes.map((scope) => copies.get(scope) ?? scope),
+              inPreview: () => live.inPreview,
+              threadRules: () => live.threadRules,
+              scopeDependencies: () => live.scopeDependencies,
+            },
+            trialViews,
+          ),
+  };
+  try {
+    for (const scope of new Set(scopes)) {
+      const node = scope as unknown as IAnyStateTreeNode;
+      const copy = getType(node).create(getSnapshot(node), environment) as S;
+      copies.set(scope, copy);
+      originals.set(copy, scope);
+    }
+    return attempt((scope) => {
+      const copy = copies.get(scope);
+      if (copy == null) throw new Error("A trial copy is asked of a scope it was not made of.");
+      return copy;
+    });
+  } finally {
+    for (const copy of copies.values()) destroy(copy as unknown as IAnyStateTreeNode);
+    trialViews.end();
+  }
 }
 
 /** A mention candidate as a scope keeps it, with whether an item's text may mention it. */
@@ -784,11 +842,8 @@ export function workflowModuleModel(workflow: Workflow) {
 
       const views = viewsOf(self);
 
-      /** The project this scope is part of: the one holding it, or for a trial copy the one its environment gives; null for a scope on its own. */
-      const project = (): ScopeProject | null => {
-        if (hasParent(self)) return getRoot(self) as unknown as ScopeProject;
-        return hasEnv(self) ? getEnv<TrialEnvironment>(self).project : null;
-      };
+      /** The project this scope is part of, as `projectOf` finds it. */
+      const project = (): ScopeProject | null => projectOf(self);
 
       /** What another module decides of threads in place of parts of the stage rule; null while the stage rule alone applies. */
       const threadRules = (): ThreadWorkRules | null => project()?.threadRules ?? null;
@@ -796,34 +851,9 @@ export function workflowModuleModel(workflow: Workflow) {
       /** Whether an open thread keeps the unit or the register it is on from being approved or complete: every one does under the stage rule alone. */
       const blocksWhatItIsOn = (thread: Thread): boolean => threadRules()?.blocksWhatItIsOn(thread.id) ?? true;
 
-      /** What `attempt` gives on a copy of this scope standing in its place in its project, trying changes while the project stays as it is; the copy and the project it stands in end once `attempt` returns or throws. */
+      /** What `attempt` gives on a copy of this scope standing in its place in its project, as `withTrialCopies` makes it. */
       function withTrialCopy<Result>(attempt: (copy: Scope) => Result): Result {
-        const live = project();
-        const trialViews = new OwnedViews();
-        const environment: TrialEnvironment = {
-          project:
-            live == null
-              ? null
-              : scopeProject(
-                  {
-                    scopes: () => live.scopes.map((entry) => (Object.is(entry.scope, self) ? { ...entry, scope: copy } : entry)),
-                    scopeIdOf: (scope) => live.scopeIdOf(Object.is(scope, copy) ? thisScope : scope),
-                    displayNameOf: (id) => live.displayNameOf(id),
-                    heldScopes: () => live.heldScopes.map((scope) => (Object.is(scope, self) ? copy : scope)),
-                    inPreview: () => live.inPreview,
-                    threadRules: () => live.threadRules,
-                    scopeDependencies: () => live.scopeDependencies,
-                  },
-                  trialViews,
-                ),
-        };
-        const copy: Scope = model.create(getSnapshot(self), environment);
-        try {
-          return attempt(copy);
-        } finally {
-          destroy(copy);
-          trialViews.end();
-        }
+        return withTrialCopies([thisScope], (copyOf) => attempt(copyOf(thisScope)));
       }
 
       /** This scope as its project holds it; null while it takes part in none, such as while the project has no modules. */
