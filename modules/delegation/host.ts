@@ -3,7 +3,7 @@ import { destroy } from "mobx-state-tree";
 import type { AgentId, AgentsHost, AgentView, CallingAgent } from "agents";
 import type { CascadesHost, NamedThread, ParkRequest, ThreadPlace } from "cascades";
 import { isParked, parseThreadKey, threadKey } from "cascades";
-import { UserFacingError } from "lib/errors";
+import { joinedUnitText, unitText, UserFacingError } from "lib/errors";
 import { createProjectStore, type ProjectStore } from "modules";
 import type { ProjectSession } from "project-session";
 import type { ProjectState } from "storage";
@@ -301,9 +301,9 @@ export class DelegationHost {
     cascades.guardUnparking((place) => {
       const problems = desk.workersOf(place).flatMap((agentId) => {
         const elsewhere = desk.worksElsewhere(agentId, place);
-        return elsewhere == null ? [] : [`“${this.labelOf(agentId)}”, one of its workers, works on “${cascades.desk.threadLabel(elsewhere)}” (thread ${elsewhere.threadId}).`];
+        return elsewhere == null ? [] : [unitText`“${this.labelOf(agentId)}”, one of its workers, works on “${cascades.desk.namedThreadLabel(elsewhere)}” (thread ${elsewhere.threadId}).`];
       });
-      if (problems.length > 0) throw new UserFacingError(`The thread cannot be unparked while an agent on its workers works on another thread, as an agent works on one thread at a time: ${problems.join(" ")} The spec owner can take it off one of the two threads' workers first.`);
+      if (problems.length > 0) throw new UserFacingError(unitText`The thread cannot be unparked while an agent on its workers works on another thread, as an agent works on one thread at a time: ${joinedUnitText(problems, " ")} The spec owner can take it off one of the two threads' workers first.`);
     });
     // The agent that asked for threads to be parked hears how the spec owner decided.
     cascades.onParkRequestDecided((place, request) => this.tellDecided(place, request));
@@ -401,7 +401,7 @@ export class DelegationHost {
     const agent = this.agents.registry.agent(target.agent);
     if (agent == null) throw new UserFacingError("That agent is no longer there.");
     const why = whyCannotTake(agent, this.takeContext(scopeId, register, thread, unparking, forWork));
-    if (why != null) throw new UserFacingError(`“${this.labelOf(agent.id)}” cannot take this thread. ${why}`);
+    if (why != null) throw new UserFacingError(unitText`“${this.labelOf(agent.id)}” cannot take this thread. ${why}`);
     return agent.id;
   }
 
@@ -739,9 +739,9 @@ export class DelegationHost {
       for (const agentId of agents) byAgent.set(agentId, [...(byAgent.get(agentId) ?? []), parseThreadKey(key)]);
     }
     const problems = [...byAgent].flatMap(([agentId, places]) =>
-      places.length < 2 ? [] : [`“${this.labelOf(agentId)}” would work on ${places.map((place) => `“${this.cascades.desk.threadLabel(place)}” (thread ${place.threadId})`).join(" and ")}.`],
+      places.length < 2 ? [] : [unitText`“${this.labelOf(agentId)}” would work on ${joinedUnitText(places.map((place) => unitText`“${this.cascades.desk.namedThreadLabel(place)}” (thread ${place.threadId})`), " and ")}.`],
     );
-    if (problems.length > 0) throw new UserFacingError(`This is refused and changes nothing: it would bring back threads that are not parked whose workers include the same agent, and an agent works on one thread at a time. ${problems.join(" ")} The spec owner can take it off one of those threads' workers first.`);
+    if (problems.length > 0) throw new UserFacingError(unitText`This is refused and changes nothing: it would bring back threads that are not parked whose workers include the same agent, and an agent works on one thread at a time. ${joinedUnitText(problems, " ")} The spec owner can take it off one of those threads' workers first.`);
   }
 
   /** The session changed: a project that opens brings what Delegation kept beside it. */
@@ -879,7 +879,9 @@ export class DelegationHost {
       pointOut: (places) => this.session.pointOut(places),
       cannotTake: (agentId, scopeId, register) => {
         const taker = this.agents.registry.agent(agentId);
-        return taker == null ? "It is no longer there." : whyCannotTake(taker, this.takeContext(scopeId, register, null));
+        if (taker == null) return "It is no longer there.";
+        const why = whyCannotTake(taker, this.takeContext(scopeId, register, null));
+        return why == null ? null : String(why);
       },
     };
   }

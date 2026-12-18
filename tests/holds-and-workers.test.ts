@@ -123,8 +123,8 @@ describe("thread workers", () => {
   });
 
   it("keep an agent from taking a second thread for work, but not for a review or its own thread", () => {
-    assert.match(whyCannotTake(agent as never, context(true, { scopeId: "s", threadId: "t2" }) as never) ?? "", /works on “Rename”/);
-    assert.match(whyCannotTake(agent as never, context(true, null) as never) ?? "", /works on “Rename”/);
+    assert.match(String(whyCannotTake(agent as never, context(true, { scopeId: "s", threadId: "t2" }) as never) ?? ""), /works on “Rename”/);
+    assert.match(String(whyCannotTake(agent as never, context(true, null) as never) ?? ""), /works on “Rename”/);
     assert.equal(whyCannotTake(agent as never, context(true, thread) as never), null);
     assert.equal(whyCannotTake(agent as never, context(false, { scopeId: "s", threadId: "t2" }) as never), null);
   });

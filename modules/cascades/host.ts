@@ -1,7 +1,7 @@
 import { runInAction } from "mobx";
 
 import type { AgentId } from "agents/record";
-import { UserFacingError } from "lib/errors";
+import { joinedUnitText, unitText, type UnitText, UserFacingError } from "lib/errors";
 import type { ProjectStore } from "modules";
 import type { ProjectSession } from "project-session";
 import type { Store } from "store";
@@ -100,7 +100,7 @@ export class CascadesHost {
     this.api = {
       parkThreads: (places, confirmed = []) => {
         const unparkable = places.filter((place) => !this.parkable(place));
-        if (unparkable.length > 0) throw new UserFacingError(`${unparkable.map((place) => `“${this.desk.threadLabel(place)}”`).join(", ")} cannot be parked now: only an open thread that is not parked and whose cascade holds something can be.`);
+        if (unparkable.length > 0) throw new UserFacingError(unitText`${joinedUnitText(unparkable.map((place) => unitText`“${this.desk.namedThreadLabel(place)}”`), ", ")} cannot be parked now: only an open thread that is not parked and whose cascade holds something can be.`);
         this.guard(places, confirmed);
         this.parkInStep(places);
       },
@@ -190,9 +190,9 @@ export class CascadesHost {
     const live = this.live();
     const plans = places.map((place) => {
       const open = live.open(place.threadId);
-      if (open == null || open.place.scopeId !== place.scopeId) throw new UserFacingError(`“${this.desk.threadLabel(place)}” is no longer open.`);
-      if (open.parked != null) throw new UserFacingError(`“${this.desk.threadLabel(place)}” is parked already.`);
-      if (live.holdOf(place.threadId) == null) throw new UserFacingError(`“${this.desk.threadLabel(place)}” holds nothing to park.`);
+      if (open == null || open.place.scopeId !== place.scopeId) throw new UserFacingError(unitText`“${this.desk.namedThreadLabel(place)}” is no longer open.`);
+      if (open.parked != null) throw new UserFacingError(unitText`“${this.desk.namedThreadLabel(place)}” is parked already.`);
+      if (live.holdOf(place.threadId) == null) throw new UserFacingError(unitText`“${this.desk.namedThreadLabel(place)}” holds nothing to park.`);
       // An item a change added is taken out, so its pair keeps its history to bring back with it.
       const pairs = live.unsignedChanges(place.threadId).map((pair): ParkedChange => {
         const item = pair.before == null ? live.storeOfItem(pair.itemId)?.storedIndex.get(pair.itemId)?.item : undefined;
@@ -326,7 +326,7 @@ export class CascadesHost {
         return trial.itemProblems(entries.map(({ id }) => id));
       }),
     );
-    if (problems.length > 0) throw new UserFacingError(problems.join("\n"));
+    if (problems.length > 0) throw new UserFacingError(joinedUnitText(problems, "\n"));
   }
 
   /**
@@ -367,7 +367,7 @@ export class CascadesHost {
       if (thread == null || thread.resolution != null) return;
       if (isParked(thread)) throw new UserFacingError("The thread is parked: it takes nothing but a request to unpark it. Unpark it, or ask an agent to unpark it.");
       const holder = live.frozenBy(thread.id);
-      if (holder != null) throw new UserFacingError(frozenText(this.desk.threadLabel(holder.place)));
+      if (holder != null) throw new UserFacingError(frozenText(this.desk.namedThreadLabel(holder.place)));
     };
     const threadNamed = (id: unknown) => (typeof id === "string" ? store.threads.find((thread) => thread.id === id) : undefined);
     switch (name) {
@@ -379,7 +379,7 @@ export class CascadesHost {
         const open = store.openThreadOf(args[0]);
         const holder = live.holdOfUnit(args[0])?.cascade ?? null;
         if (open == null && holder != null) {
-          throw new UserFacingError(heldUnitText(this.desk.threadLabel(holder.place)));
+          throw new UserFacingError(heldUnitText(this.desk.namedThreadLabel(holder.place)));
         }
         refuseMessage(open ?? undefined);
         break;
@@ -424,8 +424,8 @@ export class CascadesHost {
     const named = moved
       .allOpen()
       .filter(({ key }) => keys.has(key))
-      .map(({ place }) => `“${this.desk.threadLabel(place)}” (thread ${place.threadId})`);
-    throw new UserFacingError(`This is refused and changes nothing: it would bring back threads whose cascades hold the same items, coverages or impacts: ${named.join(", ")}.`);
+      .map(({ place }) => unitText`“${this.desk.namedThreadLabel(place)}” (thread ${place.threadId})`);
+    throw new UserFacingError(unitText`This is refused and changes nothing: it would bring back threads whose cascades hold the same items, coverages or impacts: ${joinedUnitText(named, ", ")}.`);
   }
 
   /** Refuse a store action of the spec owner's as `heldApart` would, trying it and taking it back, before anything else is done for it. Changes nothing. */
@@ -452,26 +452,27 @@ export class CascadesHost {
   }
 
   /** The note listing each finding, choice and pointer still open in a thread, which resolving it closes; null when nothing is open. */
-  openNotesText(place: ThreadPlace): string | null {
+  openNotesText(place: ThreadPlace): UnitText | null {
     const thread = this.desk.threadAt(place);
     if (thread == null) return null;
     const open = openNotes(thread, this.desk.cascade(place));
     if (open.length === 0) return null;
     // Named from the thread's module or product level, so a unit of another one carries its name.
     const store = this.live().storeWithId(place.scopeId);
-    const labelOf = (unitId: string) => store?.unitLabel(unitId) ?? "a removed unit";
+    const labelOf = (unitId: string) => (store == null ? "a removed unit" : { ...store.namedUnit(unitId), scopeId: place.scopeId });
+    const said = (text: string) => (store == null ? text : store.namedText(text));
     const recheck = (noted: Parameters<CascadesDesk["changedSince"]>[0]) => (this.desk.changedSince(noted) ? " (changed since: recheck)" : "");
     const named = open.map(({ body }) => {
       switch (body.kind) {
         case "finding":
-          return `the finding on ${labelOf(notedUnitId(body))}${recheck(body)}: ${body.how}`;
+          return unitText`the finding on ${labelOf(notedUnitId(body))}${recheck(body)}: ${said(body.how)}`;
         case "choice":
-          return `the choice on ${labelOf(notedUnitId(body))}${recheck(body)}: ${body.choice}`;
+          return unitText`the choice on ${labelOf(notedUnitId(body))}${recheck(body)}: ${said(body.choice)}`;
         case "pointer":
-          return `the pointer “${body.text}” to ${body.places.map(({ unitId }) => labelOf(unitId)).join(", ")}`;
+          return unitText`the pointer “${body.text}” to ${joinedUnitText(body.places.map(({ unitId }) => labelOf(unitId)), ", ")}`;
       }
     });
-    return `Resolving it closes what is still open in it: ${named.join("; ")}.`;
+    return unitText`Resolving it closes what is still open in it: ${joinedUnitText(named, "; ")}.`;
   }
 
   // The view.
@@ -646,8 +647,8 @@ export class CascadesHost {
   }
 
   /** Why an open thread is frozen, naming the thread whose cascade holds what it is on; null for a thread that is not frozen. */
-  frozen(place: ThreadPlace): string | null {
+  frozen(place: ThreadPlace): UnitText | null {
     const holder = this.live().frozenBy(place.threadId);
-    return holder == null ? null : frozenText(this.desk.threadLabel(holder.place));
+    return holder == null ? null : frozenText(this.desk.namedThreadLabel(holder.place));
   }
 }

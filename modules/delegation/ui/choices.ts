@@ -57,7 +57,9 @@ export function choicesFor(agents: AgentsView, view: DelegationView, store: Stor
   };
   const choice = (id: AgentId): AgentChoice | null => {
     const agent = agents.agents.find((candidate) => candidate.id === id);
-    return agent == null ? null : { id, label: agentLabel(agent), problem: whyCannotTake(agent, context) };
+    if (agent == null) return null;
+    const problem = whyCannotTake(agent, context);
+    return { id, label: agentLabel(agent), problem: problem == null ? null : String(problem) };
   };
   const offeredIds = [...new Set([firstAgent(view, place, track), view.scopeAgents[place.scopeId]].filter((id): id is AgentId => id != null))];
   const offered = offeredIds.flatMap((id) => choice(id) ?? []);
@@ -68,7 +70,7 @@ export function choicesFor(agents: AgentsView, view: DelegationView, store: Stor
   const others = agents.agents
     .filter((agent) => !offeredIds.includes(agent.id) && (availableForEveryThread(agent) || (agent.kind === "internal" && agent.name == null && !agent.archived && startedHere(agent.id))))
     .flatMap((agent) => choice(agent.id) ?? []);
-  return { offered, others, templates: agents.templates.map((template: TemplateView) => ({ id: template.id, name: template.name, problem: context.closed })) };
+  return { offered, others, templates: agents.templates.map((template: TemplateView) => ({ id: template.id, name: template.name, problem: context.closed == null ? null : String(context.closed) })) };
 }
 
 /** How many agents are available for every thread. */

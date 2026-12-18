@@ -1,7 +1,7 @@
 import { comparer } from "mobx";
 import { addMiddleware, cast, destroy, getEnv, getRoot, getSnapshot, hasEnv, hasParent, type IAnyStateTreeNode, type Instance, recordPatches, types } from "mobx-state-tree";
 
-import { type NamedUnit, unitText, type UnitText, UserFacingError } from "lib/errors";
+import { joinedUnitText, type NamedUnit, unitText, type UnitText, UserFacingError } from "lib/errors";
 import { newId } from "utilities";
 
 import { OwnedViews, viewsOf } from "./cachedViews";
@@ -250,13 +250,13 @@ export interface Scope {
   putIn(register: string, moved: readonly MovedItem[]): void;
   restoreSigned(itemId: string): void;
   /** Apply changes as far as they go, returning their problems: on a trial copy, as a check tries them before a change is made, for a thread, `forThread`, or for none. */
-  applyChanges(changes: readonly ItemChange[], forThread?: string | null): { outcome: ChangeOutcome; problems: string[] };
+  applyChanges(changes: readonly ItemChange[], forThread?: string | null): { outcome: ChangeOutcome; problems: UnitText[] };
   answerProblem(answers: readonly ThreadAnswer[]): string | null;
   recordCompletions(registers: readonly string[]): void;
   /** Return items of it to versions kept elsewhere, with no stage rule; it touches no other scope. */
   returnItems(returns: readonly ItemReturn[]): void;
   /** The problems of items of it as they stand, by the rules a write checks apart from the stage rule. */
-  itemProblems(ids: readonly string[]): string[];
+  itemProblems(ids: readonly string[]): UnitText[];
 }
 
 /** An item of a project as a scope finds it, in its register or kept after it left it, with the scope that holds it. */
@@ -1991,15 +1991,17 @@ export function workflowModuleModel(workflow: Workflow) {
         leaving(ids: readonly string[]): MovedItem[] {
           const problems = ids.flatMap((id) => {
             const located = self.locate(id);
-            if (located == null) return [`There is no item ${id}.`];
-            const name = self.codeOf(id)!;
-            if (self.isClosed(located.register)) return [`${name} is in ${workflow.register(located.register).label}, which is closed until the stages it builds on are complete.`];
-            if (located.item.removed) return [`${name} is removed.`];
-            if (located.item.references.length > 0 || self.referencesOf(located.item).length > 0) return [`${name} references items of its module, which it cannot keep elsewhere.`];
+            if (located == null) return [unitText`There is no item ${id}.`];
+            // An item that leaves is named by its code here, as a refusal names an item it links to.
+            const named = (other: string): NamedUnit => ({ scopeId: self.reader.id ?? "", unitId: other, label: self.codeOf(other)! });
+            const name = named(id);
+            if (self.isClosed(located.register)) return [unitText`${name} is in ${workflow.register(located.register).label}, which is closed until the stages it builds on are complete.`];
+            if (located.item.removed) return [unitText`${name} is removed.`];
+            if (located.item.references.length > 0 || self.referencesOf(located.item).length > 0) return [unitText`${name} references items of its module, which it cannot keep elsewhere.`];
             const referencing = (self.linkingItems().get(id) ?? []).filter((other) => self.referencesOf(self.locate(other)!.item).includes(id));
-            return referencing.length === 0 ? [] : [`${name} is referenced by ${referencing.map((other) => self.codeOf(other)).join(", ")}.`];
+            return referencing.length === 0 ? [] : [unitText`${name} is referenced by ${joinedUnitText(referencing.map(named), ", ")}.`];
           });
-          if (problems.length > 0) throw new UserFacingError(problems.join("\n"));
+          if (problems.length > 0) throw new UserFacingError(joinedUnitText(problems, "\n"));
           return ids.map((id) => {
             const { item } = self.locate(id)!;
             return { id, kind: item.kind, content: item.content, dependencies: [...item.dependencies], signature: item.signature, threads: self.threads.filter(({ unitId }) => unitId === id) };
@@ -2114,6 +2116,18 @@ export function workflowModuleModel(workflow: Workflow) {
       namedLink(id: string): NamedUnit {
         return { ...self.namedUnit(id), label: self.linkName(id) };
       },
+      /** A text with each marked mention as the item it names, shown as its chip on the page, read as `readableText` reads it elsewhere. */
+      namedText(text: string): UnitText {
+        const parts: (string | NamedUnit)[] = [];
+        let last = 0;
+        for (const { start, end, itemId, form } of mentionsIn(text)) {
+          const named = self.namedItem(itemId);
+          parts.push(text.slice(last, start), { ...self.namedUnit(itemId), label: named == null ? REMOVED_ITEM : mentionedName(named, form) });
+          last = end;
+        }
+        parts.push(text.slice(last));
+        return joinedUnitText(parts, "");
+      },
     }))
     .views((self) => ({
       /**
@@ -2147,8 +2161,8 @@ export function workflowModuleModel(workflow: Workflow) {
         return null;
       },
       /** Why the changes cannot be made, one line per problem; empty when they can. */
-      dependencyProblems(ids: readonly string[]): string[] {
-        const problems: string[] = [];
+      dependencyProblems(ids: readonly string[]): UnitText[] {
+        const problems: UnitText[] = [];
         // Dependencies may cross modules, so a cycle is followed through every module of the project.
         const dependenciesOf = (id: string): readonly string[] => {
           const holder = self.holderOf(id);
@@ -2158,19 +2172,19 @@ export function workflowModuleModel(workflow: Workflow) {
         for (const id of ids) {
           const located = self.locate(id);
           if (located == null) continue;
-          const name = self.codeOf(id)!;
+          const name = self.namedLink(id);
           for (const dependency of located.item.dependencies) {
             if (dependency === id) {
-              problems.push(`${name} depends on itself.`);
+              problems.push(unitText`${name} depends on itself.`);
               continue;
             }
             const holder = self.holderOf(dependency);
             if (holder == null) {
-              problems.push(`${name} depends on ${self.linkName(dependency)}, which is not in its register.`);
+              problems.push(unitText`${name} depends on ${self.namedLink(dependency)}, which is not in its register.`);
               continue;
             }
             if (!self.mayDependOn(located.register, { register: holder.located.register, scope: holder.scope })) {
-              problems.push(`${name} depends on ${self.itemNameOf(dependency)}, which it may not: ${workflow.dependencyLimit(located.register)}.`);
+              problems.push(unitText`${name} depends on ${self.namedLink(dependency)}, which it may not: ${workflow.dependencyLimit(located.register)}.`);
             }
           }
           // A mention of an item that has since left its register stays, shown as a mention of a removed item; a new one is checked with the item's links.
@@ -2178,7 +2192,7 @@ export function workflowModuleModel(workflow: Workflow) {
             const holder = self.holderOf(mentioned);
             if (mentioned === id || holder == null) continue;
             if (!self.mayDependOn(located.register, { register: holder.located.register, scope: holder.scope })) {
-              problems.push(`${name}'s text mentions ${self.itemNameOf(mentioned)}, which it may not depend on: ${workflow.dependencyLimit(located.register)}.`);
+              problems.push(unitText`${name}'s text mentions ${self.namedLink(mentioned)}, which it may not depend on: ${workflow.dependencyLimit(located.register)}.`);
             }
           }
           // Only dependencies can form a cycle; references always point to earlier stages.
@@ -2192,7 +2206,7 @@ export function workflowModuleModel(workflow: Workflow) {
             }
             return false;
           };
-          if (reaches(id)) problems.push(`${name}'s dependencies form a cycle.`);
+          if (reaches(id)) problems.push(unitText`${name}'s dependencies form a cycle.`);
         }
         return problems;
       },
@@ -2210,14 +2224,14 @@ export function workflowModuleModel(workflow: Workflow) {
         });
       },
       /** The problems of items as their kinds' rules find them; a choice an offer leaves out is no problem where it is of an item since gone that `heldBefore` gives, a link the item held before. */
-      kindProblems(ids: readonly string[], heldBefore: (id: string) => ReadonlySet<string>): string[] {
+      kindProblems(ids: readonly string[], heldBefore: (id: string) => ReadonlySet<string>): UnitText[] {
         return ids.flatMap((id) => {
           const located = self.locate(id);
           if (located == null) return [];
           const { item } = located;
           const definition = workflow.kind(item.kind);
-          const name = self.codeOf(id)!;
-          const problems: string[] = [];
+          const name = self.namedLink(id);
+          const problems: UnitText[] = [];
           for (const placed of placedFields(definition.fields, item.content)) {
             const { field } = placed;
             if (!("offered" in field) || field.offered == null) continue;
@@ -2227,11 +2241,11 @@ export function workflowModuleModel(workflow: Workflow) {
             for (const value of chosen) {
               // A choice of an item since gone that the item held before stays; every other choice is one the offer gives.
               if (offer.values.includes(value) || (heldBefore(id).has(value) && self.findLinked(value) == null)) continue;
-              const shown = field.type === "items" ? self.linkName(value) : field.type === "module" ? `"${self.moduleName(value)}"` : `"${value}"`;
-              problems.push(`${name}${placeLabel(placed.path)}: ${field.label} cannot be ${shown}: ${offer.rule}`);
+              const shown = field.type === "items" ? self.namedLink(value) : field.type === "module" ? `"${self.moduleName(value)}"` : `"${value}"`;
+              problems.push(unitText`${name}${placeLabel(placed.path)}: ${field.label} cannot be ${shown}: ${offer.rule}`);
             }
           }
-          problems.push(...(definition.check?.(item.content, self.reader, id) ?? []).map((problem) => `${name}: ${problem}`));
+          problems.push(...(definition.check?.(item.content, self.reader, id) ?? []).map((problem) => unitText`${name}: ${problem}`));
           return problems;
         });
       },
@@ -2334,81 +2348,81 @@ export function workflowModuleModel(workflow: Workflow) {
       }
 
       /** A record's problems against its fields: unknown fields, values of the wrong shape, required fields left empty, a choice outside its options, a marked mention giving another code. */
-      function shapeProblems(fields: readonly FieldDefinition[], content: RecordContent, name: string, entry: string): string[] {
-        const problems: string[] = [];
+      function shapeProblems(fields: readonly FieldDefinition[], content: RecordContent, name: string | NamedUnit | UnitText, entry: string): UnitText[] {
+        const problems: UnitText[] = [];
         const known = new Set(fields.map((field) => field.name));
         for (const key of Object.keys(content)) {
-          if (!known.has(key)) problems.push(`${name}: ${entry} has no field ${key}; it has ${[...known].join(", ")}.`);
+          if (!known.has(key)) problems.push(unitText`${name}: ${entry} has no field ${key}; it has ${[...known].join(", ")}.`);
         }
         for (const field of fields) {
           const value = content[field.name] ?? null;
-          const label = `${name}: ${field.label}`;
+          const label = unitText`${name}: ${field.label}`;
           const isTexts = Array.isArray(value) && value.every((part) => typeof part === "string");
           switch (field.type) {
             case "items": {
               const chosenKind = workflow.kind(field.of);
-              if (value != null && !isTexts) problems.push(`${label} must be a list of ${chosenKind.plural.toLowerCase()}.`);
-              else if (field.required && chosenItems(value).length === 0) problems.push(`${name} is missing ${field.label}: choose ${field.single ? "one" : "at least one"} ${chosenKind.label.toLowerCase()}.`);
-              else if (field.single && chosenItems(value).length > 1) problems.push(`${label} chooses one ${chosenKind.label.toLowerCase()} only.`);
+              if (value != null && !isTexts) problems.push(unitText`${label} must be a list of ${chosenKind.plural.toLowerCase()}.`);
+              else if (field.required && chosenItems(value).length === 0) problems.push(unitText`${name} is missing ${field.label}: choose ${field.single ? "one" : "at least one"} ${chosenKind.label.toLowerCase()}.`);
+              else if (field.single && chosenItems(value).length > 1) problems.push(unitText`${label} chooses one ${chosenKind.label.toLowerCase()} only.`);
               break;
             }
             case "texts":
-              if (value != null && !isTexts) problems.push(`${label} must be a list of texts.`);
-              else if (textsValue(value).some((part) => part.trim().length === 0)) problems.push(`${label} has an empty entry.`);
-              else if (field.required && textsValue(value).length === 0) problems.push(`${name} is missing ${field.label}: give at least one.`);
+              if (value != null && !isTexts) problems.push(unitText`${label} must be a list of texts.`);
+              else if (textsValue(value).some((part) => part.trim().length === 0)) problems.push(unitText`${label} has an empty entry.`);
+              else if (field.required && textsValue(value).length === 0) problems.push(unitText`${name} is missing ${field.label}: give at least one.`);
               break;
             case "flag":
-              if (value != null && typeof value !== "boolean") problems.push(`${label} must be true or false.`);
+              if (value != null && typeof value !== "boolean") problems.push(unitText`${label} must be true or false.`);
               break;
             case "record": {
               const record = recordValue(value);
-              if (value != null && (record == null || typeof value !== "object")) problems.push(`${label} must be an object of its fields.`);
+              if (value != null && (record == null || typeof value !== "object")) problems.push(unitText`${label} must be an object of its fields.`);
               else if (record == null || isEmptyValue(record)) {
-                if (field.required) problems.push(`${name} is missing ${field.label}.`);
-              } else problems.push(...shapeProblems(field.fields, record, `${name}, ${field.label.toLowerCase()}`, field.label.toLowerCase()));
+                if (field.required) problems.push(unitText`${name} is missing ${field.label}.`);
+              } else problems.push(...shapeProblems(field.fields, record, unitText`${name}, ${field.label.toLowerCase()}`, field.label.toLowerCase()));
               break;
             }
             case "one of": {
               const record = recordValue(value);
               const alternatives = field.alternatives.map(({ label: alternative }) => alternative.toLowerCase()).join(", ");
-              if (value != null && record == null) problems.push(`${label} must be an object holding one of ${alternatives}.`);
+              if (value != null && record == null) problems.push(unitText`${label} must be an object holding one of ${alternatives}.`);
               else if (record == null || isEmptyValue(record)) {
-                if (field.required) problems.push(`${name} is missing ${field.label}: give one of ${alternatives}.`);
+                if (field.required) problems.push(unitText`${name} is missing ${field.label}: give one of ${alternatives}.`);
               } else {
-                const nested = shapeProblems(field.alternatives, record, `${name}, ${field.label.toLowerCase()}`, field.label.toLowerCase());
+                const nested = shapeProblems(field.alternatives, record, unitText`${name}, ${field.label.toLowerCase()}`, field.label.toLowerCase());
                 if (nested.length > 0) problems.push(...nested);
-                else if (field.alternatives.filter((alternative) => !isEmptyValue(record[alternative.name])).length > 1) problems.push(`${label} holds exactly one of ${alternatives}: keep the one meant.`);
+                else if (field.alternatives.filter((alternative) => !isEmptyValue(record[alternative.name])).length > 1) problems.push(unitText`${label} holds exactly one of ${alternatives}: keep the one meant.`);
               }
               break;
             }
             case "records": {
               const records = recordsValue(value);
-              if (value != null && (!Array.isArray(value) || records.length !== value.length)) problems.push(`${label} must be a list of objects, one per ${field.entry}.`);
-              else if (field.required && records.length === 0) problems.push(`${name} is missing ${field.label}: give at least one ${field.entry}.`);
-              else records.forEach((record, index) => problems.push(...shapeProblems(field.fields, record, `${name}, ${field.entry} ${index + 1}`, `a ${field.entry}`)));
+              if (value != null && (!Array.isArray(value) || records.length !== value.length)) problems.push(unitText`${label} must be a list of objects, one per ${field.entry}.`);
+              else if (field.required && records.length === 0) problems.push(unitText`${name} is missing ${field.label}: give at least one ${field.entry}.`);
+              else records.forEach((record, index) => problems.push(...shapeProblems(field.fields, record, unitText`${name}, ${field.entry} ${index + 1}`, `a ${field.entry}`)));
               break;
             }
             case "module": {
               const modules = self.project?.scopes.filter(({ level }) => level === ScopeLevel.Module) ?? [];
-              if (value != null && typeof value !== "string") problems.push(`${label} must be the id of a module.`);
+              if (value != null && typeof value !== "string") problems.push(unitText`${label} must be the id of a module.`);
               else if (textValue(value).trim().length === 0) {
-                if (field.required) problems.push(`${name} is missing ${field.label}: give the id of a module.`);
+                if (field.required) problems.push(unitText`${name} is missing ${field.label}: give the id of a module.`);
               } else if (!modules.some(({ id }) => id === textValue(value).trim())) {
-                problems.push(`${label} must be the id of a module of the product: ${modules.map(({ id, name: moduleName }) => `${id} (${moduleName})`).join(", ")}.`);
+                problems.push(unitText`${label} must be the id of a module of the product: ${modules.map(({ id, name: moduleName }) => `${id} (${moduleName})`).join(", ")}.`);
               }
               break;
             }
             case "text":
             case "choice":
-              if (value != null && typeof value !== "string") problems.push(`${label} must be text.`);
+              if (value != null && typeof value !== "string") problems.push(unitText`${label} must be text.`);
               else if (textValue(value).trim().length === 0) {
-                if (field.required) problems.push(`${name} is missing ${field.label}.`);
+                if (field.required) problems.push(unitText`${name} is missing ${field.label}.`);
               } else if (field.type === "choice" && !field.options.includes(textValue(value).trim())) {
-                problems.push(`${label} must be one of ${field.options.join(", ")}.`);
+                problems.push(unitText`${label} must be one of ${field.options.join(", ")}.`);
               } else if (field.type === "text" && field.plain === true) {
-                if (mentionsIn(textValue(value)).length > 0) problems.push(`${label} is plain words: write it without a marked mention.`);
+                if (mentionsIn(textValue(value)).length > 0) problems.push(unitText`${label} is plain words: write it without a marked mention.`);
               } else if (field.type === "text") {
-                problems.push(...self.mentionProblems(textValue(value)).map((problem) => `${label}: ${problem}`));
+                problems.push(...self.mentionProblems(textValue(value)).map((problem) => unitText`${label}: ${problem}`));
               }
               break;
           }
@@ -2416,7 +2430,7 @@ export function workflowModuleModel(workflow: Workflow) {
         return problems;
       }
 
-      function contentProblems(kind: string, content: ItemContent, name: string): string[] {
+      function contentProblems(kind: string, content: ItemContent, name: string | NamedUnit | UnitText): UnitText[] {
         return shapeProblems(workflow.kind(kind).fields, content, name, `a ${workflow.kind(kind).label.toLowerCase()}`);
       }
 
@@ -2438,17 +2452,17 @@ export function workflowModuleModel(workflow: Workflow) {
         dependencies: readonly string[],
         before: ReadonlySet<string>,
         itemId: string | null,
-        name: string,
-      ): string[] {
-        const problems: string[] = [];
+        name: string | NamedUnit | UnitText,
+      ): UnitText[] {
+        const problems: UnitText[] = [];
         const definition = workflow.kind(kind);
         const stageKind = workflow.stageKind(kind);
         for (const placed of placedFields(definition.fields, content)) {
           const { field } = placed;
           if (field.type !== "items") continue;
-          const label = `${name}${placeLabel(placed.path)}: ${field.label}`;
+          const label = unitText`${name}${placeLabel(placed.path)}: ${field.label}`;
           const chosen = chosenItems(placed.value);
-          if (new Set(chosen).size !== chosen.length) problems.push(`${label} chooses an item twice.`);
+          if (new Set(chosen).size !== chosen.length) problems.push(unitText`${label} chooses an item twice.`);
           const choosable = new Set(self.choosableItems(register, field));
           const chosenKind = workflow.kind(field.of).label.toLowerCase();
           const ownRule = `a ${chosenKind} of its own scope that is not removed`;
@@ -2458,27 +2472,27 @@ export function workflowModuleModel(workflow: Workflow) {
             // A choice the item held before stays while it is of the field's kind, or once its item is gone.
             const linked = self.findLinked(reference);
             if (before.has(reference) && (linked == null || linked.kind === field.of)) continue;
-            problems.push(`${label} names ${self.linkName(reference)}, which it cannot choose: it chooses ${rule}.`);
+            problems.push(unitText`${label} names ${self.namedLink(reference)}, which it cannot choose: it chooses ${rule}.`);
           }
         }
-        if (new Set(references).size !== references.length) problems.push(`${name} references an item twice.`);
+        if (new Set(references).size !== references.length) problems.push(unitText`${name} references an item twice.`);
         const referenceRefusal = self.referenceRefusal(kind);
         for (const reference of references) {
           const refusal = referenceRefusal(reference, before.has(reference));
-          if (refusal != null) problems.push(`${name} lists ${self.linkName(reference)} in its references; ${refusal}.`);
+          if (refusal != null) problems.push(unitText`${name} lists ${self.namedLink(reference)} in its references; ${refusal}.`);
         }
         for (const mentioned of workflow.mentionedItems(kind, content)) {
           if (before.has(mentioned) || self.mayMentionInItemText(register, itemId, mentioned)) continue;
           problems.push(
             self.itemNameOf(mentioned) == null
-              ? `${name}'s text mentions ${self.linkName(mentioned)}, which is not an item of this project.`
-              : `${name}'s text mentions ${self.linkName(mentioned)}, which it may not: item text mentions only items of kinds whose definition lets it, other than the item itself, that the item may depend on.`,
+              ? unitText`${name}'s text mentions ${self.namedLink(mentioned)}, which is not an item of this project.`
+              : unitText`${name}'s text mentions ${self.namedLink(mentioned)}, which it may not: item text mentions only items of kinds whose definition lets it, other than the item itself, that the item may depend on.`,
           );
         }
         const dependencyRefusal = self.dependencyRefusal(kind, register, content, itemId);
         for (const dependency of dependencies) {
           const refusal = dependencyRefusal(dependency);
-          if (refusal != null) problems.push(`${name} lists ${self.linkName(dependency)} in its dependencies; ${refusal}.`);
+          if (refusal != null) problems.push(unitText`${name} lists ${self.namedLink(dependency)} in its dependencies; ${refusal}.`);
         }
         const referencedKinds = new Set(
           self.referencesOfVersion(kind, { content, references }).flatMap((id) => {
@@ -2498,7 +2512,7 @@ export function workflowModuleModel(workflow: Workflow) {
           const named = labels.length === 1 ? labels[0] : `${labels.slice(0, -1).join(", ")} or ${labels.at(-1)}`;
           const condition = referenceRuleCondition(rule, definition.fields);
           const because = condition == null ? "" : `, since its ${condition}`;
-          problems.push(`${name} references no ${named} of this module; reference at least one${because}.`);
+          problems.push(unitText`${name} references no ${named} of this module; reference at least one${because}.`);
         }
         return problems;
       }
@@ -2517,22 +2531,22 @@ export function workflowModuleModel(workflow: Workflow) {
        * are set once every item the write adds exists. Gives the item, or why
        * it was not added.
        */
-      function createAdded(change: Extract<ItemChange, { type: "add" }>, outcome: ChangeOutcome, label: string, single: boolean, closed: string | null): Item | string[] {
-        if (!workflow.isRegister(change.register)) return [`${label}: there is no register ${change.register}.`];
+      function createAdded(change: Extract<ItemChange, { type: "add" }>, outcome: ChangeOutcome, label: string, single: boolean, closed: string | UnitText | null): Item | UnitText[] {
+        if (!workflow.isRegister(change.register)) return [unitText`${label}: there is no register ${change.register}.`];
         const register = workflow.register(change.register);
         if (!register.kinds.some(({ kind }) => kind === change.kind)) {
-          return [`${label}: ${register.label} holds ${register.kinds.map(({ kind }) => kind).join(", ")}, not ${change.kind}.`];
+          return [unitText`${label}: ${register.label} holds ${register.kinds.map(({ kind }) => kind).join(", ")}, not ${change.kind}.`];
         }
         const definition = workflow.kind(change.kind);
         const name = addedName(change, label, single);
         const shapeProblems = contentProblems(change.kind, change.content, name);
         if (shapeProblems.length > 0) return shapeProblems;
-        const problems: string[] = [];
+        const problems: UnitText[] = [];
         if (definition.single && self.activeItems(change.register).some(({ kind }) => kind === change.kind)) {
-          problems.push(`${name}: ${register.label} already has its ${definition.label.toLowerCase()}; change it instead.`);
+          problems.push(unitText`${name}: ${register.label} already has its ${definition.label.toLowerCase()}; change it instead.`);
         }
-        if (closed != null) problems.push(`${name}: ${closed}`);
-        if (self.findLinked(change.id) != null) problems.push(`${name}: another item already has the id ${change.id}.`);
+        if (closed != null) problems.push(unitText`${name}: ${closed}`);
+        if (self.findLinked(change.id) != null) problems.push(unitText`${name}: another item already has the id ${change.id}.`);
         if (problems.length > 0) return problems;
         const item = ItemModel.create({ id: change.id, kind: change.kind, content: normalizedContent(change.kind, change.content), references: [], dependencies: [] });
         const afresh = self.activeItems(change.register).length === 0;
@@ -2543,20 +2557,20 @@ export function workflowModuleModel(workflow: Workflow) {
       }
 
       /** Set the links of the item an add change added, `item`, or give why they cannot be set. */
-      function linkAdded(change: Extract<ItemChange, { type: "add" }>, item: Item, label: string, single: boolean): string[] {
+      function linkAdded(change: Extract<ItemChange, { type: "add" }>, item: Item, label: string, single: boolean): UnitText[] {
         const problems = linkProblems(change.register, change.kind, item.content, change.references, change.dependencies, new Set(), item.id, addedName(change, label, single));
         if (problems.length > 0) return problems;
         setLinks(item, change.references, change.dependencies);
         return [];
       }
 
-      function applyChange(change: Exclude<ItemChange, { type: "add" }>, outcome: ChangeOutcome, label: string, single: boolean, heldBefore: (id: string) => ReadonlySet<string>, closed: string | null): string[] {
+      function applyChange(change: Exclude<ItemChange, { type: "add" }>, outcome: ChangeOutcome, label: string, single: boolean, heldBefore: (id: string) => ReadonlySet<string>, closed: string | UnitText | null): UnitText[] {
         const located = self.locate(change.item);
-        if (located == null) return [`${label}: there is no item ${change.item}.`];
+        if (located == null) return [unitText`${label}: there is no item ${change.item}.`];
         const { item, register } = located;
-        const name = self.codeOf(item.id)!;
-        if (closed != null) return [`${name}: ${closed}`];
-        if (item.removed) return [`${name} is removed.`];
+        const name = self.namedLink(item.id);
+        if (closed != null) return [unitText`${name}: ${closed}`];
+        if (item.removed) return [unitText`${name} is removed.`];
         if (change.type === "remove") {
           item.removed = true;
           takeIn(register, false);
@@ -2591,7 +2605,7 @@ export function workflowModuleModel(workflow: Workflow) {
        * the write leaves it. A write for a thread, `forThread`, is closed as
        * the thread's own work is.
        */
-      function applyAll(changes: readonly ItemChange[], forThread: string | null): { outcome: ChangeOutcome; problems: string[] } {
+      function applyAll(changes: readonly ItemChange[], forThread: string | null): { outcome: ChangeOutcome; problems: UnitText[] } {
         const outcome: ChangeOutcome = { added: [], changed: [], removed: [], unchanged: [] };
         // The links each changed item held before the write, which its change and its kind's offers let it keep; an item the write adds held none.
         const held = new Map(
@@ -2612,8 +2626,7 @@ export function workflowModuleModel(workflow: Workflow) {
               : located == null
                 ? null
                 : self.writeClosed(located.register, located.item.id, forThread);
-          // A write's problems are read as plain text, by agents and the page alike.
-          return why == null ? null : String(why);
+          return why;
         });
         const single = changes.length === 1;
         // Every item the write adds exists before any links are set, so that the write's changes can name each other; each add links only the item it added itself.
@@ -2762,10 +2775,10 @@ export function workflowModuleModel(workflow: Workflow) {
             const { item } = self.locate(id)!;
             item.basis = self.currentBasisOf(item);
           }
-          const problems = moved.flatMap(({ id, kind, content, dependencies }) => linkProblems(register, kind, content, [], dependencies, new Set(), id, self.codeOf(id)!));
+          const problems = moved.flatMap(({ id, kind, content, dependencies }) => linkProblems(register, kind, content, [], dependencies, new Set(), id, self.namedLink(id)));
           problems.push(...self.dependencyProblems(ids));
           if (problems.length === 0) problems.push(...self.kindProblems(ids, () => new Set()));
-          if (problems.length > 0) throw new UserFacingError(problems.join("\n"));
+          if (problems.length > 0) throw new UserFacingError(joinedUnitText(problems, "\n"));
         },
         /**
          * Write, change and remove items, all or none. Items are named by
@@ -2803,7 +2816,7 @@ export function workflowModuleModel(workflow: Workflow) {
           // The write is made on this scope itself and taken back whole when it meets a problem, so a copy of the scope is never built to try it first.
           const outcome = self.takenBackOnFailure(() => {
             const applied = applyAll(changes, forThread);
-            if (applied.problems.length > 0) throw new UserFacingError(applied.problems.join("\n"));
+            if (applied.problems.length > 0) throw new UserFacingError(joinedUnitText(applied.problems, "\n"));
             // Each answer passed above, so one that fails now is in a stage this write closes.
             const closed = answering.find((answer) => self.answerProblem([answer]) != null);
             if (closed != null) {
@@ -3075,12 +3088,12 @@ export function workflowModuleModel(workflow: Workflow) {
           }
         },
         /** The problems of items as they stand, by the rules a write checks apart from the stage rule: their content, links, dependencies and kinds' rules; empty when they have none. */
-        itemProblems(ids: readonly string[]): string[] {
+        itemProblems(ids: readonly string[]): UnitText[] {
           const problems = ids.flatMap((id) => {
             const located = self.locate(id);
             if (located == null || located.item.removed) return [];
             const { item, register } = located;
-            const name = self.codeOf(id)!;
+            const name = self.namedLink(id);
             const shape = contentProblems(item.kind, item.content, name);
             return shape.length > 0 ? shape : linkProblems(register, item.kind, item.content, item.references, item.dependencies, new Set(), id, name);
           });

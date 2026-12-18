@@ -16,7 +16,7 @@ import { howLongAgo } from "lib/elapsed";
 import { requestPlace, shownFocus } from "lib/placeRequests";
 import type { Store } from "store";
 import { inListOrder, type Thread, threadPlace } from "workflow";
-import { THREAD_BUTTON, ThreadRow, ThreadView, useWorkflowSlots, useWorkflowView, type WorkflowSlots, workflowSlotsContext } from "workflow/ui";
+import { THREAD_BUTTON, ThreadRow, ThreadView, useWorkflowSlots, useWorkflowView, type WorkflowSlots, workflowSlotsContext, WrittenText } from "workflow/ui";
 
 import { frozenText, heldUnitText } from "../cascade";
 import type { ThreadPlace } from "../record";
@@ -216,13 +216,13 @@ const HeldThreadRow = observer(function HeldThreadRow({ holder, store, thread }:
 function NoteText({ note }: { note: NoteView }) {
   switch (note.body.kind) {
     case "choice":
-      return <Typography variant="body2">{note.body.choice}</Typography>;
+      return <WrittenText text={note.body.choice} />;
     case "pointer":
       return <Typography variant="body2">{note.body.text}</Typography>;
     case "finding":
       return (
         <>
-          <Typography variant="body2">{note.body.how}</Typography>
+          <WrittenText text={note.body.how} />
           <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.5 }}>
             Rule: {note.body.rule}
           </Typography>
@@ -559,7 +559,7 @@ export default function CascadesWorkflowSlots({ children }: { children: ReactNod
       threadClosed: (threadId) => {
         if (parked.has(threadId)) return PARKED;
         const holder = cascades.view.frozen[threadId];
-        return holder != null ? frozenText(holder.label) : (outer.threadClosed?.(threadId) ?? null);
+        return holder != null ? String(frozenText(holder.label)) : (outer.threadClosed?.(threadId) ?? null);
       },
       resolvedThreads: (unitId) => [
         ...(outer.resolvedThreads?.(unitId) ?? []),
@@ -567,7 +567,7 @@ export default function CascadesWorkflowSlots({ children }: { children: ReactNod
       ],
       unitClosed: (unitId) => {
         const holder = cascades.view.holds[unitId];
-        return holder != null ? heldUnitText(holder.label) : (outer.unitClosed?.(unitId) ?? null);
+        return holder != null ? String(heldUnitText(holder.label)) : (outer.unitClosed?.(unitId) ?? null);
       },
     };
   }, [cascades, outer, goingThroughPlace, goingThrough, parkPrompt, shownAlone, groups, group]);

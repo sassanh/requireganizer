@@ -1,6 +1,6 @@
 import type { AgentId } from "agents/record";
 import { type CascadesHost, notedUnitId, parseThreadKey, type ThreadPlace, threadKey } from "cascades";
-import { UserFacingError } from "lib/errors";
+import { unitText, type UnitTextPart, UserFacingError } from "lib/errors";
 import { PRODUCT_LEVEL_ID, type ProjectStore, scopeDisplayName } from "modules";
 import { newId } from "utilities";
 import { parseUnitId, revisionOf, type Scope, type Thread } from "workflow";
@@ -27,6 +27,8 @@ export interface ReviewPart {
 export interface ConfirmationNote {
   key: string;
   text: string;
+  /** The text with the units it names, which the page shows as their chips; left out for a note naming none. */
+  parts?: readonly UnitTextPart[];
 }
 
 /**
@@ -403,7 +405,7 @@ export class Desk {
   joinWorkers(place: ThreadPlace, agentId: AgentId): void {
     const elsewhere = this.worksElsewhere(agentId, place);
     if (elsewhere != null) {
-      throw new UserFacingError(`That agent works on “${this.cascades.desk.threadLabel(elsewhere)}” (thread ${elsewhere.threadId}), and an agent works on one thread at a time. The spec owner can take it off that thread's workers first.`);
+      throw new UserFacingError(unitText`That agent works on “${this.cascades.desk.namedThreadLabel(elsewhere)}” (thread ${elsewhere.threadId}), and an agent works on one thread at a time. The spec owner can take it off that thread's workers first.`);
     }
     const workers = this.workersOf(place);
     if (workers.includes(agentId)) return;
@@ -536,7 +538,7 @@ export class Desk {
         const open = this.cascades.openNotesText({ scopeId: action.scopeId, threadId: action.threadId });
         return {
           threads: held.filter((waiting) => waiting.scopeId === action.scopeId && waiting.thread.id === action.threadId),
-          notes: open == null ? [] : [{ key: OPEN_WORK, text: open }],
+          notes: open == null ? [] : [{ key: OPEN_WORK, text: String(open), parts: open.parts }],
         };
       }
       case "send message":

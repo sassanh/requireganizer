@@ -342,13 +342,13 @@ function cascadeView(reading: ThreadReading, fingerprints: FingerprintIndex, thr
     switch (body.kind) {
       case "finding": {
         const key = JSON.stringify([body.rule, body.how]);
-        const group = findings.get(key) ?? { rule: body.rule, how: body.how, units: [] };
+        const group = findings.get(key) ?? { rule: body.rule, how: fingerprints.readText(body.how), units: [] };
         group.units.push({ id, by, ...notedView(cascades, fingerprints, body) });
         findings.set(key, group);
         break;
       }
       case "choice":
-        choices.push({ id, by, ...notedView(cascades, fingerprints, body), choice: body.choice });
+        choices.push({ id, by, ...notedView(cascades, fingerprints, body), choice: fingerprints.readText(body.choice) });
         break;
       case "pointer":
         pointers.push({ id, by, text: body.text, units: body.places.map(({ unitId }) => unitView(fingerprints, unitId)) });
@@ -595,7 +595,7 @@ function parseWriteReply(fingerprints: FingerprintIndex, value: unknown, names: 
   if (value == null) return null;
   if (!isRecord(value) || typeof value.text !== "string") throw new UserFacingError("reply must be an object with the text the spec owner reads, and what it answers, finds, names and withdraws.");
   const label = "The reply";
-  return { text: names.text(value.text, label), ...parseNotes(fingerprints, value, label, revisionNow) };
+  return { text: names.text(value.text, label), ...parseNotes(fingerprints, names, value, label, revisionNow) };
 }
 
 /** A noted unit an agent names: an item by its fingerprint, or its coverage or impact with the stage that holds it; with the module or the product level holding it. Throws what is wrong. */
@@ -621,7 +621,7 @@ function parseNotedUnit(fingerprints: FingerprintIndex, entry: Record<string, un
  * notes it withdraws. Throws every problem at once, so the call changes
  * nothing.
  */
-function parseNotes(fingerprints: FingerprintIndex, value: { answer?: unknown; findings?: unknown; choices?: unknown; withdraw?: unknown }, label: string, revisionNow: RevisionNow): SentNotes {
+function parseNotes(fingerprints: FingerprintIndex, names: CallNames, value: { answer?: unknown; findings?: unknown; choices?: unknown; withdraw?: unknown }, label: string, revisionNow: RevisionNow): SentNotes {
   const problems: string[] = [];
   const each = <Entry,>(list: unknown, name: string, shape: string, parse: (entry: Record<string, unknown>, named: string) => Entry): Entry[] => {
     if (list == null) return [];
@@ -648,6 +648,8 @@ function parseNotes(fingerprints: FingerprintIndex, value: { answer?: unknown; f
     const rule = typeof entry.rule === "string" ? entry.rule.trim() : "";
     const how = typeof entry.how === "string" ? entry.how.trim() : "";
     if (how.length === 0) throw new UserFacingError(`${named}: say how its units break the rule.`);
+    // Its marked mentions are tied to the items they name, as a reply's are.
+    const kept = names.text(how, `${named}, how`);
     return entry.units.map((unitEntry, index): Finding => {
       const unitNamed = `${named}, unit ${index + 1}`;
       if (!isRecord(unitEntry)) throw new UserFacingError(`${unitNamed} must be an object, { item, unit, stage }.`);
@@ -658,14 +660,14 @@ function parseNotes(fingerprints: FingerprintIndex, value: { answer?: unknown; f
         const whose = kind != null ? workflow.kind(kind).plural.toLowerCase() : `the items of ${workflow.register(register).label}`;
         throw new UserFacingError(`${unitNamed}: ${rule.length === 0 ? "the finding names no rule" : `“${rule}” is not a published rule of ${whose}`}. Give the rule exactly as get_register_rules publishes it, among the kind's rules or the shared rules.`);
       }
-      return { ...noted, revision: revisionNow(noted)!, rule, how };
+      return { ...noted, revision: revisionNow(noted)!, rule, how: kept };
     });
   }).flat();
   const choices = each(value.choices, "choices", "{ item, unit, stage, choice }", (entry, named): Choice => {
     const { noted } = parseNotedUnit(fingerprints, entry, named);
     const choice = typeof entry.choice === "string" ? entry.choice.trim() : "";
     if (choice.length === 0) throw new UserFacingError(`${named}: say what the choice is.`);
-    return { ...noted, revision: revisionNow(noted)!, choice };
+    return { ...noted, revision: revisionNow(noted)!, choice: names.text(choice, `${named}, choice`) };
   });
   const withdraw = value.withdraw == null ? [] : Array.isArray(value.withdraw) && value.withdraw.every((id) => typeof id === "string") ? [...new Set(value.withdraw as string[])] : null;
   if (withdraw == null) problems.push(`${label}: withdraw must be a list of the ids get_thread gives open findings, choices and pointers.`);
@@ -828,6 +830,9 @@ const NOTED_UNIT_PROPERTIES = {
   stage: { type: "string", description: "For a coverage or an impact: the stage that holds it." },
 };
 
+/** How a finding's or a choice's text names items, as a reply's text does. */
+const NOTE_MENTIONS = "Mark each item it names as a reply's text marks it: [CODE](item:FINGERPRINT), or [](change:N) for an item the write adds; the spec owner sees each as the item, with a preview and a way to open it. A wrong mark refuses the whole call and changes nothing.";
+
 const FINDINGS_PROPERTY = {
   type: "array",
   description:
@@ -837,7 +842,7 @@ const FINDINGS_PROPERTY = {
     properties: {
       units: { type: "array", minItems: 1, items: { type: "object", properties: NOTED_UNIT_PROPERTIES, required: ["item"], additionalProperties: false }, description: "Every unit that breaks the rule this way." },
       rule: { type: "string", minLength: 1, description: "The rule they break, exactly as get_register_rules publishes it among a kind's rules or the shared rules." },
-      how: { type: "string", minLength: 1, description: "How they break the rule." },
+      how: { type: "string", minLength: 1, description: `How they break the rule. ${NOTE_MENTIONS}` },
     },
     required: ["units", "rule", "how"],
     additionalProperties: false,
@@ -849,7 +854,7 @@ const CHOICES_PROPERTY = {
   description: `Only in a Review answer: for each proposable unit (a unit this review is of, as asks in get_thread says, that your changes for the thread do not touch and that can be signed in a set, as things are or once the other such units are signed) that makes a choice the items it rests on leave open to more than one reasonable answer, that choice, which leaves the unit out of the proposal. The spec owner sees it on the unit while the unit is unchanged. ${PROPOSAL_RULE}`,
   items: {
     type: "object",
-    properties: { ...NOTED_UNIT_PROPERTIES, choice: { type: "string", minLength: 1, description: "The choice the unit makes, which is the spec owner's to decide." } },
+    properties: { ...NOTED_UNIT_PROPERTIES, choice: { type: "string", minLength: 1, description: `The choice the unit makes, which is the spec owner's to decide. ${NOTE_MENTIONS}` } },
     required: ["item", "choice"],
     additionalProperties: false,
   },
@@ -1496,7 +1501,7 @@ const replyTool: AgentTool = {
     const names = new CallNames(fingerprints, [], "a reply sends no changes. Name an item that exists by its fingerprint, or add the item with write_items and give this reply with it.");
     const [text, notes, pointer] = parsedAll<[string, SentNotes, SentPointer | null]>(names, [
       () => names.text(stringArgument(args, "text"), "The reply"),
-      () => parseNotes(fingerprints, args, "The reply", work.cascades.desk.revisionNow),
+      () => parseNotes(fingerprints, names, args, "The reply", work.cascades.desk.revisionNow),
       () => parsePointer(fingerprints, args.pointTo, names),
     ]);
     const thread = threadOfScope(scope, threadId);

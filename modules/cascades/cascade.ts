@@ -1,3 +1,4 @@
+import { unitText, type UnitText } from "lib/errors";
 import { isRecord } from "lib/json";
 import { type ItemHistory, type ItemVersion, type KeptVersion, revisionOf, type SignatureMark, type Thread } from "workflow";
 
@@ -173,11 +174,11 @@ export function changedSince(now: (noted: Pick<NotedUnit, "itemId" | "unit">) =>
 }
 
 /** Why a frozen thread takes no message and is assigned to no agent, naming the thread whose cascade holds what it is on. */
-export function frozenText(holder: string): string {
-  return `The thread is frozen while “${holder}” holds what it is on: it takes no message and is assigned to no agent until that cascade no longer holds it.`;
+export function frozenText(holder: string | UnitText): UnitText {
+  return unitText`The thread is frozen while “${holder}” holds what it is on: it takes no message and is assigned to no agent until that cascade no longer holds it.`;
 }
 
 /** Why no thread opens on a unit a cascade holds, naming the thread whose cascade holds it. */
-export function heldUnitText(holder: string): string {
-  return `No thread opens on what a cascade holds: “${holder}” holds it, so send your message in that thread.`;
+export function heldUnitText(holder: string | UnitText): UnitText {
+  return unitText`No thread opens on what a cascade holds: “${holder}” holds it, so send your message in that thread.`;
 }

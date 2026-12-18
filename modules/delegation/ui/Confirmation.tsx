@@ -4,7 +4,9 @@ import { Button, Dialog, DialogActions, DialogContent, DialogContentText, Dialog
 
 import { labelOfId } from "agents";
 import { useAgents } from "agents/ui";
+import NoticeText from "components/NoticeText";
 import { howLongAgo, howLongSince } from "lib/elapsed";
+import { UnitText } from "lib/errors";
 import { capitalized } from "utilities";
 
 import type { ConfirmationNote, WaitingThreadState } from "../desk";
@@ -54,7 +56,7 @@ export default function Confirmation({
       {(held.length > 0 || notes.length > 0) && (
         <DialogContent>
           {notes.map((note) => (
-            <DialogContentText key={note.key}>{note.text}</DialogContentText>
+            <DialogContentText key={note.key} component="div">{note.parts == null ? note.text : <NoticeText text={new UnitText(note.parts)} />}</DialogContentText>
           ))}
           {held.length > 0 && (
             <List dense>

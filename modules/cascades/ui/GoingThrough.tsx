@@ -187,7 +187,7 @@ const OnUnit = observer(function OnUnit({ work, unitId, changes, through, openRe
             {note.body.kind === "finding" ? "Finding" : note.body.kind === "choice" ? "Yours to decide" : "Pointed to"} by “{labelOfId(agents, note.agentId)}”{note.ownWork ? ", on its own work" : ""}
             {note.recheck ? " · changed since: recheck" : ""}
           </Typography>
-          <Typography variant="body2">{note.body.kind === "finding" ? note.body.how : note.body.kind === "choice" ? note.body.choice : note.body.text}</Typography>
+          {note.body.kind === "pointer" ? <Typography variant="body2">{note.body.text}</Typography> : <WrittenText text={note.body.kind === "finding" ? note.body.how : note.body.choice} />}
           {note.body.kind === "finding" && (
             <Typography variant="caption" color="text.secondary">
               Rule: {note.body.rule}

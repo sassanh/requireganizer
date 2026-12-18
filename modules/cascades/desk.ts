@@ -140,13 +140,23 @@ export class CascadesDesk {
 
   /** A thread of the open project, as the spec owner and agents read it named: what it is on, after its module's name, such as "Requirements: thread on REQ-04". */
   threadLabel(place: ThreadPlace): string {
+    return String(this.namedThreadLabel(place));
+  }
+
+  /** A thread named as `threadLabel` names it, with the unit it is on as the page shows it, as its chip. */
+  namedThreadLabel(place: ThreadPlace): UnitText {
     const project = this.project();
     const store = project == null ? null : this.live().storeWithId(place.scopeId);
     const thread = store?.threads.find(({ id }) => id === place.threadId);
-    if (project == null || store == null || thread == null) return "a thread no longer there";
+    if (project == null || store == null || thread == null) return unitText`a thread no longer there`;
     const scope = scopeDisplayName(project, place.scopeId);
-    const on = thread.unitId == null ? store.registerLabel(thread.register) : thread.removedUnit != null ? `${thread.removedUnit.name} (removed)` : store.unitLabel(thread.unitId);
-    return `${scope == null ? "" : `${scope}: `}thread on ${on}`;
+    const on =
+      thread.unitId == null
+        ? store.registerLabel(thread.register)
+        : thread.removedUnit != null
+          ? `${thread.removedUnit.name} (removed)`
+          : { ...store.namedUnit(thread.unitId), scopeId: place.scopeId };
+    return unitText`${scope == null ? "" : `${scope}: `}thread on ${on}`;
   }
 
   // What a cascade's writes and replies record.

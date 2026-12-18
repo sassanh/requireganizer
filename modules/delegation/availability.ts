@@ -1,6 +1,7 @@
 import type { AgentId } from "agents/record";
 import type { AgentView } from "agents/view";
 import { type NamedThread, type ThreadPlace, threadKey } from "cascades";
+import type { UnitText } from "lib/errors";
 
 /** Whether an agent can be assigned any thread: it has a name and is not archived, a coding agent whether or not it is connected. */
 export const availableForEveryThread = (agent: AgentView): boolean => agent.name != null && !agent.archived;
@@ -10,7 +11,7 @@ export interface TakeContext {
   /** The thread, or null for one the assignment opens. */
   thread: ThreadPlace | null;
   /** Why the thread's register is closed to its work now; null while it is open. */
-  closed: string | null;
+  closed: string | UnitText | null;
   /** The thread each internal agent was started in. */
   startedIn: Readonly<Record<AgentId, ThreadPlace>>;
   /** Whether the assignment is for work, any ask but a Review request, which puts the agent on the thread's list of workers. */
@@ -27,7 +28,7 @@ export interface TakeContext {
  * one thread at a time; and a thread can be assigned only while its
  * register is open to its work.
  */
-export function whyCannotTake(agent: AgentView, context: TakeContext): string | null {
+export function whyCannotTake(agent: AgentView, context: TakeContext): string | UnitText | null {
   if (agent.archived) return "It is archived.";
   if (agent.name == null) {
     if (agent.kind === "coding") return "It has no name yet.";
