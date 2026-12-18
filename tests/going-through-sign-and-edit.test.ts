@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { before, describe, it } from "node:test";
+import { after, before, describe, it } from "node:test";
 
 import { memorySessions, type TemplatesSource } from "../modules/agents";
 import type { Group } from "../modules/cascades/ui/GoingThrough";
@@ -24,6 +24,7 @@ async function pageParts() {
 
 describe("going through a cascade", () => {
   before(registerDomGlobals);
+  after(() => document.body.replaceChildren());
 
   it("lets the spec owner sign and edit what the cascade holds, an edit joining it, and nothing outside it", async () => {
     const { lockFor, itemEditAllowed, threadAllowed, signedAsItIs } = await pageParts();
@@ -120,5 +121,89 @@ describe("going through a cascade", () => {
     assert.equal(sameGroup(kept, group("held", ["a", "c"])), false);
     assert.equal(sameGroup(kept, group("changed", ["a", "b", "c"])), false);
     assert.equal(sameGroup(null, null), true);
+  });
+
+  it("keeps the Signable group to the units the spec owner can sign now: a signed unit leaves it, and a unit that becomes signable joins it", async () => {
+    const React = await import("react");
+    const { act } = await import("react");
+    const { createRoot } = await import("react-dom/client");
+    const { observer } = await import("mobx-react-lite");
+    const { cascadesContext } = await import("../modules/cascades/ui/context");
+    const { useCascadeGroups, withKept, SIGNABLE_GROUP } = await import("../modules/cascades/ui/GoingThrough");
+    const session = new ProjectSession(new MemoryPersistenceAdapter());
+    session.start();
+    const host = new ProjectHost(session, noTemplates(), memorySessions());
+    const page = new ProjectClient(() => linkInProcess(host));
+    page.open();
+    await settle();
+    await page.selectProject((await page.createProject("P")).id, "P");
+    const agent = new HostClient(() => linkInProcess(host, { store: false }));
+    agent.open();
+    agent.agents.actAsCodingAgent({ session: null, sessionId: null, details: { tool: "test", toolVersion: null, host: null, sessionless: true, reachable: false } }, true);
+    await settle();
+    const bob = /id is (\w+)/.exec(await agent.agents.callAgentTool("name_yourself", { name: "Bob" }))?.[1] ?? assert.fail("Bob got no id.");
+    await page.agents.answerLetIn(bob, true);
+    await settle();
+    const { scopes } = JSON.parse(await agent.agents.callAgentTool("get_workflow_state", { agentId: bob })) as { scopes: { id: string }[] };
+    const scope = scopes[0]!.id;
+    const shown = () => page.getSnapshot().store.openableScope(scope)!;
+
+    // An agent's thread adds a book and a loan depending on it: the loan can be signed only once the book is.
+    const opened = await agent.agents.callAgentTool("open_thread", { agentId: bob, scope, register: "domain-model", text: "Write the domain." });
+    const work = /Opened thread (\S+)/.exec(opened)?.[1] ?? assert.fail(opened);
+    const written = await agent.agents.callAgentTool("write_items", {
+      agentId: bob,
+      scope,
+      thread: work,
+      changes: [
+        { action: "add", register: "domain-model", kind: "thing", fields: { name: "Book", lowercaseName: "book", plural: "Books", lowercasePlural: "books", description: "A book." } },
+        { action: "add", register: "domain-model", kind: "thing", fields: { name: "Loan", lowercaseName: "loan", plural: "Loans", lowercasePlural: "loans", description: "A loan." }, dependencies: ["change:1"] },
+      ],
+    });
+    await settle();
+    const units = shown().registerUnits("domain-model").map(({ unitId }) => unitId);
+    const book = units.find((unitId) => shown().codeOf(unitId) === "THG-01") ?? assert.fail(written);
+    const loan = units.find((unitId) => shown().codeOf(unitId) === "THG-02") ?? assert.fail(written);
+
+    // The page as it goes through the thread's cascade with the Signable group chosen, as the page keeps it, reading the cascades again as they change.
+    let groups: ReturnType<typeof useCascadeGroups> = [];
+    let kept: ReturnType<typeof useCascadeGroups>[number] | null = null;
+    const Probe = () => {
+      groups = useCascadeGroups({ scopeId: scope, threadId: work }, kept);
+      return null;
+    };
+    const Page = observer(function Page() {
+      const value = { client: page.cascades, view: page.cascades.getView(), scopes: [{ id: scope, name: null }], scopeStore: page.moduleStore, askToUnpark: null, sendInThread: null };
+      return React.createElement(cascadesContext.Provider, { value }, React.createElement(Probe));
+    });
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    await act(async () => root.render(React.createElement(Page)));
+    const signable = () => groups.find(({ id }) => id === SIGNABLE_GROUP)?.unitIds;
+    assert.deepEqual(signable(), [book]);
+    kept = groups.find(({ id }) => id === SIGNABLE_GROUP)!;
+
+    // The book signed: it leaves the group, and the loan, now signable, joins it.
+    await act(async () => {
+      await Promise.resolve(shown().sign(book, shown().signingCovers(book)!));
+      await settle();
+    });
+    assert.deepEqual(signable(), [loan]);
+
+    // The loan signed too: the group, still chosen, stays with nothing in it.
+    kept = groups.find(({ id }) => id === SIGNABLE_GROUP)!;
+    await act(async () => {
+      await Promise.resolve(shown().sign(loan, shown().signingCovers(loan)!));
+      await settle();
+    });
+    assert.deepEqual(signable(), []);
+    await act(async () => root.unmount());
+
+    // Kept in place, the Signable group holds only what is signable now: nothing of what it showed stays.
+    const group = (id: string, unitIds: string[]) => ({ id, label: id, section: "units" as const, unitIds });
+    const rank = new Map(["a", "b", "c"].map((unitId, at) => [unitId, at]));
+    assert.deepEqual(withKept([group(SIGNABLE_GROUP, ["c"]), group("all", ["a", "c"])], group(SIGNABLE_GROUP, ["b"]), rank)[0]?.unitIds, ["c"]);
+    assert.deepEqual(withKept([group("all", ["a"])], group(SIGNABLE_GROUP, ["b"]), rank), [group(SIGNABLE_GROUP, []), group("all", ["a"])]);
   });
 });

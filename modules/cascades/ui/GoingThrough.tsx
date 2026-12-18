@@ -2,6 +2,7 @@
 
 import { Forum } from "@mui/icons-material";
 import { Alert, Box, Button, Chip, IconButton, Paper, Stack, Tooltip, Typography, useTheme } from "@mui/material";
+import { reaction } from "mobx";
 import { observer } from "mobx-react-lite";
 import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -69,14 +70,18 @@ export function pointerGroupId(noteId: string): string {
   return `pointer:${noteId}`;
 }
 
-/** The groups of a cascade: the items changed for its thread, every unit it holds, the units with an open finding, those with an open choice, each open pointer with its text, the units it proposes, those it leaves out only because they rest on units with a finding or a choice, and all of them; none for a group that holds nothing. */
-function groupsOf(work: CascadeView, held: readonly string[], rank: ReadonlyMap<string, number>): Group[] {
+/** The id of the group of the units of a cascade the spec owner can sign now. */
+export const SIGNABLE_GROUP = "signable";
+
+/** The groups of a cascade: the items changed for its thread, every unit it holds, those of them the spec owner can sign now, `signable`, the units with an open finding, those with an open choice, each open pointer with its text, the units it proposes, those it leaves out only because they rest on units with a finding or a choice, and all of them; none for a group that holds nothing. */
+function groupsOf(work: CascadeView, held: readonly string[], signable: readonly string[], rank: ReadonlyMap<string, number>): Group[] {
   const ordered = (unitIds: Iterable<string>) => [...new Set(unitIds)].sort((left, right) => (rank.get(left) ?? Infinity) - (rank.get(right) ?? Infinity));
   const noted = (kind: "finding" | "choice") => work.notes.flatMap(({ body }) => (body.kind === kind ? [body.unitId] : []));
   const pointers = work.notes.filter((note): note is NoteView & { body: { kind: "pointer" } } => note.body.kind === "pointer");
   const groups: Group[] = [
     { id: "changed", label: "Changed", section: "units", unitIds: ordered(work.changed) },
     { id: "held", label: "Held", section: "units", unitIds: ordered(held) },
+    { id: SIGNABLE_GROUP, label: "Signable", section: "units", unitIds: ordered(signable) },
     { id: "proposed", label: "Proposed", section: "units", unitIds: ordered(work.proposed.map(({ unitId }) => unitId)) },
     { id: "waiting", label: "Waiting", section: "units", unitIds: ordered(work.waiting.map(({ unitId }) => unitId)) },
     { id: "findings", label: "Findings", section: "open", unitIds: ordered(noted("finding")) },
@@ -94,12 +99,15 @@ function groupsOf(work: CascadeView, held: readonly string[], rank: ReadonlyMap<
  * it was among the others, in the order the spec shows them, and so does
  * the group once it would count none. Each unit that joins it meanwhile
  * takes its place in that order. Every other group is as the cascade gives
- * it; no kept group, null, leaves them all so.
+ * it; no kept group, null, leaves them all so. The Signable group keeps
+ * none of its units in place: a unit leaves it once it is no longer
+ * signable, such as once signed, and the group stays, holding only what is
+ * signable now.
  */
 export function withKept(groups: readonly Group[], kept: Group | null, rank: ReadonlyMap<string, number>): Group[] {
   if (kept == null) return [...groups];
   const now = groups.find(({ id }) => id === kept.id);
-  const unitIds = [...new Set([...kept.unitIds, ...(now?.unitIds ?? [])])].sort((left, right) => (rank.get(left) ?? Infinity) - (rank.get(right) ?? Infinity));
+  const unitIds = kept.id === SIGNABLE_GROUP ? [...(now?.unitIds ?? [])] : [...new Set([...kept.unitIds, ...(now?.unitIds ?? [])])].sort((left, right) => (rank.get(left) ?? Infinity) - (rank.get(right) ?? Infinity));
   const shown: Group = { ...(now ?? kept), unitIds };
   if (now != null) return groups.map((each) => (each === now ? shown : each));
   // A group that would count none stays among the others: before the All group, or last.
@@ -114,6 +122,25 @@ export function sameGroup(left: Group | null, right: Group | null): boolean {
   return left.id === right.id && left.unitIds.length === right.unitIds.length && left.unitIds.every((unitId, at) => unitId === right.unitIds[at]);
 }
 
+/** Of the units of `heldKey`, one id a line, those signable now, each in its module or product level. */
+function signableOf(cascades: CascadesPageValue, heldKey: string): string[] {
+  return (heldKey === "" ? [] : heldKey.split("\n")).filter((unitId) => whereIs(cascades, unitId)?.store.signable(unitId) === true);
+}
+
+/**
+ * Of the units a cascade holds, those the spec owner can sign now, as the
+ * sign action offers it while going through the cascade: each signable in
+ * its module or product level. The page reads it again each time any of
+ * them becomes signable or stops being so, such as once signed or once
+ * what it rests on is signed.
+ */
+export function useSignableNow(cascades: CascadesPageValue, held: readonly string[]): string[] {
+  const heldKey = held.join("\n");
+  const [, readAgain] = useState(0);
+  useEffect(() => reaction(() => signableOf(cascades, heldKey).join("\n"), () => readAgain((count) => count + 1)), [cascades, heldKey]);
+  return signableOf(cascades, heldKey);
+}
+
 /** The groups of the cascade of a thread, as `groupsOf` gives them, with the group gone through, `kept`, kept in place as `withKept` keeps it; none for no thread. */
 export function useCascadeGroups(place: ThreadPlace | null, kept: Group | null = null): Group[] {
   const cascades = useCascades();
@@ -122,11 +149,12 @@ export function useCascadeGroups(place: ThreadPlace | null, kept: Group | null =
   const rank = useMemo(() => rankOfUnits(scopeKey.split("\n"), scopeStore), [scopeKey, scopeStore]);
   const work = place == null ? null : (view.cascades.find(({ scopeId, threadId }) => scopeId === place.scopeId && threadId === place.threadId) ?? null);
   const { holds } = view;
+  const held = useMemo(() => (work == null ? [] : Object.entries(holds).flatMap(([unitId, holder]) => (holder.scopeId === work.scopeId && holder.threadId === work.threadId ? [unitId] : []))), [work, holds]);
+  const signableKey = useSignableNow(cascades, held).join("\n");
   return useMemo(() => {
     if (work == null) return [];
-    const held = Object.entries(holds).flatMap(([unitId, holder]) => (holder.scopeId === work.scopeId && holder.threadId === work.threadId ? [unitId] : []));
-    return withKept(groupsOf(work, held, rank), kept, rank);
-  }, [work, holds, rank, kept]);
+    return withKept(groupsOf(work, held, signableKey === "" ? [] : signableKey.split("\n"), rank), kept, rank);
+  }, [work, held, signableKey, rank, kept]);
 }
 
 /** The modules and the product level holding any of these units, by id. */
@@ -251,7 +279,8 @@ const OnUnit = observer(function OnUnit({ work, unitId, changes, through, openRe
  * with; each unit of the chosen group in turn, in the order the spec shows
  * them, shown in its register with the focus on it, with why it is in the
  * cascade, and marked signed once it is signed as it is, staying in place
- * until another group is chosen; and, in a column of its own, its thread as
+ * until another group is chosen, but in the Signable group, which it
+ * leaves once signed; and, in a column of its own, its thread as
  * a thread shows, open to the spec owner's messages.
  */
 export const GoingThroughPanel = observer(function GoingThroughPanel({ place, groups, group }: { place: ThreadPlace; groups: readonly Group[]; group: Group | null }) {
