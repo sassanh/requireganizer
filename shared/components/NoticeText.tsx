@@ -37,19 +37,14 @@ const NoticeUnit = observer(function NoticeUnit({ unit, scopeStore, namedFrom }:
     if (parked == null || !store.workflow.isKind(parked.change.kind)) return <>{unit.label}</>;
     return (
       <InModule store={store} scopeId={unit.scopeId} {...(namedFrom == null ? {} : { namedFrom })}>
-        <ItemPreviewProvider>
-          <ParkedItemChip unit={unit} thread={parked.thread} text={store.shownText(parked.change.kind, parked.change.after.content)} />
-        </ItemPreviewProvider>
+        <ParkedItemChip unit={unit} thread={parked.thread} text={store.shownText(parked.change.kind, parked.change.after.content)} />
       </InModule>
     );
   }
   if (address.kind !== "item" && register == null) return <>{unit.label}</>;
   return (
     <InModule store={store} scopeId={unit.scopeId} {...(namedFrom == null ? {} : { namedFrom })}>
-      {/* The preview shows inside the chip's module, as the chips and mentions in it read the module they show in. */}
-      <ItemPreviewProvider>
-        <ItemChip itemId={address.itemId} as={address.kind === "item" ? null : { kind: address.kind, unitId: unit.unitId, register: register! }} />
-      </ItemPreviewProvider>
+      <ItemChip itemId={address.itemId} as={address.kind === "item" ? null : { kind: address.kind, unitId: unit.unitId, register: register! }} />
     </InModule>
   );
 });
@@ -60,11 +55,11 @@ const NoticeText = observer(function NoticeText({ text }: { text: UnitText }) {
   if (project?.status !== "ready") return <>{String(text)}</>;
   const namedFrom = project.moduleStore(project.shownId);
   return (
-    <>
+    <ItemPreviewProvider>
       {text.parts.map((part, index) =>
         typeof part === "string" ? <Fragment key={index}>{part}</Fragment> : <NoticeUnit key={index} unit={part} scopeStore={project.moduleStore} namedFrom={namedFrom} />,
       )}
-    </>
+    </ItemPreviewProvider>
   );
 });
 

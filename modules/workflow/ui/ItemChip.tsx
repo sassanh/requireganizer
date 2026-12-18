@@ -7,7 +7,7 @@ import { createContext, type FocusEvent, type KeyboardEvent as ReactKeyboardEven
 import { type NamedItem, type OutOfDateCause } from "../module";
 import { mentionedName } from "../nameForms";
 import { LINK_REASON_LABELS, type LinkReason, REMOVED_ITEM } from "../units";
-import { type MessagePlace, placeOf, useNamingModule, useOpenUnit, useWorkflowView } from "./context";
+import { type MessagePlace, placeOf, unitOpenerContext, useNamingModule, useOpenUnit, useWorkflowView, workflowViewContext } from "./context";
 import { SIGNATURE_STATE_CHIP_VARIANT, SIGNATURE_STATE_PALETTE, signatureStateOf } from "./signatureState";
 import VersionDiff from "./VersionDiff";
 import WrittenText from "./WrittenText";
@@ -158,10 +158,21 @@ export function ItemPreviewProvider({ children }: { children: ReactNode }) {
   );
 }
 
-/** Hovering or focusing the element naming an item previews `content`; returns the element's handlers. The preview goes should the element go. */
+/**
+ * Hovering or focusing the element naming an item previews `content`; returns the element's handlers. The preview goes should the element go.
+ * The preview shows where its provider is, which may be in another module than the element, or in none, such as a list of every module's
+ * threads; it reads items in the element's own module and opens them from there, as the element does, wherever its provider is.
+ */
 function usePreview(content: () => ReactNode) {
   const previews = useContext(itemPreviewContext);
   if (previews == null) throw new Error("An item chip or mention must be inside an item preview provider.");
+  const view = useContext(workflowViewContext);
+  const openUnit = useContext(unitOpenerContext);
+  const inOwnModule = (node: ReactNode) => (
+    <workflowViewContext.Provider value={view}>
+      <unitOpenerContext.Provider value={openUnit}>{node}</unitOpenerContext.Provider>
+    </workflowViewContext.Provider>
+  );
   const anchor = useRef<HTMLElement | null>(null);
   useEffect(
     () => () => {
@@ -171,7 +182,7 @@ function usePreview(content: () => ReactNode) {
   );
   const show = (element: HTMLElement, at: "pointer" | "focus") => {
     anchor.current = element;
-    previews.show(element, content(), at);
+    previews.show(element, inOwnModule(content()), at);
   };
   return {
     onMouseEnter: (event: MouseEvent<HTMLElement>) => show(event.currentTarget, "pointer"),
