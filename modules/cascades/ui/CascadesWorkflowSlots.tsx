@@ -280,32 +280,31 @@ function ParkRequestNote({ place, request, locked }: { place: ThreadPlace; reque
   const agents = useAgents().view.agents;
   const decide = (how: "approved" | "declined") => attempt(() => client.decideParkRequest(place.scopeId, place.threadId, request.id, how), "The request could not be decided.");
   return (
-    <Alert
-      severity={request.decided == null ? "warning" : "info"}
-      variant="outlined"
-      action={
-        request.decided == null &&
-        !locked && (
-          <Stack direction="row" sx={{ gap: 0.5 }}>
-            <Button size="small" color="inherit" onClick={() => decide("declined")}>
-              Decline
-            </Button>
-            <Button size="small" color="inherit" variant="outlined" onClick={() => decide("approved")}>
-              Park {request.threads.length === 1 ? "it" : "them"}
-            </Button>
-          </Stack>
-        )
-      }
-    >
-      <AlertTitle>
-        “{labelOfId(agents, request.agentId)}” asks to park {request.threads.length === 1 ? "a thread" : `${request.threads.length} threads`} · {howLongAgo(request.at)}
-        {request.decided == null ? "" : ` · ${request.decided.how === "approved" ? "you parked" : "you declined"} ${howLongAgo(request.decided.at)}`}
+    <Alert severity={request.decided == null ? "warning" : "info"} variant="outlined" sx={{ "& .MuiAlert-message": { flexGrow: 1, minWidth: 0 } }}>
+      <AlertTitle sx={{ mb: 0 }}>
+        “{labelOfId(agents, request.agentId)}” asks to park {request.threads.length === 1 ? "a thread" : `${request.threads.length} threads`}
       </AlertTitle>
-      {request.threads.map((thread) => (
-        <Typography key={`${thread.scopeId} ${thread.threadId}`} variant="body2">
-          · {thread.label}
-        </Typography>
-      ))}
+      <Typography variant="caption" sx={{ display: "block", opacity: 0.8 }}>
+        {howLongAgo(request.at)}
+        {request.decided == null ? "" : ` · ${request.decided.how === "approved" ? "you parked" : "you declined"} ${howLongAgo(request.decided.at)}`}
+      </Typography>
+      <Box component="ul" sx={{ m: 0, mt: 1, pl: 2.5 }}>
+        {request.threads.map((thread) => (
+          <Typography key={`${thread.scopeId} ${thread.threadId}`} component="li" variant="body2">
+            {thread.label}
+          </Typography>
+        ))}
+      </Box>
+      {request.decided == null && !locked && (
+        <Stack direction="row" sx={{ gap: 1, mt: 1.5, justifyContent: "flex-end", flexWrap: "wrap" }}>
+          <Button size="small" color="inherit" onClick={() => decide("declined")}>
+            Decline
+          </Button>
+          <Button size="small" color="inherit" variant="outlined" onClick={() => decide("approved")}>
+            Park {request.threads.length === 1 ? "it" : "them"}
+          </Button>
+        </Stack>
+      )}
     </Alert>
   );
 }
