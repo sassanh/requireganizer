@@ -382,25 +382,35 @@ export class CascadesDesk {
    * The cascades the changes of the spec owner's action, made since
    * `before`, join: each change to an item a cascade held before it, or
    * holds once it is made, such as an item added on a held item, joins that
-   * cascade. Says too whether it changed any item.
+   * cascade; and each change that puts out of date an item a cascade held
+   * before it, or holds once it is made, joins that cascade too. A change
+   * joining two cascades makes their Holds overlap, which refuses it. Says
+   * too whether it changed any item.
    */
   specOwnerJoins(before: ProjectItems): { byThread: Map<string, { place: ThreadPlace; changes: MadeChange[] }>; changedAny: boolean } {
     const live = this.live();
     const now = itemsOf(live.project);
     const byThread = new Map<string, { place: ThreadPlace; changes: MadeChange[] }>();
     let changedAny = false;
+    const holderOf = (itemId: string) => before.holders.get(itemId) ?? live.holdOfUnit(itemId)?.cascade.place ?? null;
     for (const itemId of new Set([...before.items.keys(), ...now.keys()])) {
       const was = before.items.get(itemId) ?? null;
       const is = now.get(itemId) ?? null;
       if (sameVersion(was?.version ?? null, is?.version ?? null)) continue;
       changedAny = true;
-      const place = before.holders.get(itemId) ?? live.holdOfUnit(itemId)?.cascade.place ?? null;
-      if (place == null) continue;
+      const places = new Map<string, ThreadPlace>();
+      for (const heldId of [itemId, ...live.outOfDateThrough(itemId)]) {
+        const place = holderOf(heldId);
+        if (place != null) places.set(threadKey(place), place);
+      }
+      if (places.size === 0) continue;
       // An item gone with its change, such as one never signed that was removed, is removed as of the version it had.
       const after = is?.version ?? versionIn(was!.version.scope, { ...was!.version, removed: true });
-      const entry = byThread.get(threadKey(place)) ?? { place, changes: [] };
-      entry.changes.push({ itemId, kind: (is ?? was)!.kind, before: was?.version ?? null, after });
-      byThread.set(threadKey(place), entry);
+      for (const [key, place] of places) {
+        const entry = byThread.get(key) ?? { place, changes: [] };
+        entry.changes.push({ itemId, kind: (is ?? was)!.kind, before: was?.version ?? null, after });
+        byThread.set(key, entry);
+      }
     }
     return { byThread, changedAny };
   }

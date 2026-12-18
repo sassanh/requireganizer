@@ -261,6 +261,11 @@ export class ProjectCascades implements ThreadWorkRules {
     return this.storeOfItem(itemId)?.outOfDateThrough(itemId, changed) === true;
   }
 
+  /** The items a change of an item put out of date, as the project is now: each linking to it whose signature is out of date through it. */
+  outOfDateThrough(itemId: string): string[] {
+    return this.linkersOf()(itemId).filter((linker) => this.putOutOfDateBy(linker, itemId));
+  }
+
   /** The overlaps of the open cascades' Holds as the project is now, which only a change made outside Requireganizer leaves. */
   overlapsNow(): ReadonlyMap<string, Overlap> {
     return this.overlapsAsIs();

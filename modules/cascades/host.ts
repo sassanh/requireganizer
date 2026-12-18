@@ -441,7 +441,7 @@ export class CascadesHost {
     return this.newlyOverlapping(before.overlaps, this.live().overlaps(changing, new Set(), before.open), null);
   }
 
-  /** A store action of the spec owner's was carried out: each item it changed joins the cascade whose Hold it touched. */
+  /** A store action of the spec owner's was carried out: each change joins the cascade whose Hold it changes, builds on or puts out of date. */
   storeActionDone(before: ProjectItems): void {
     this.desk.joinSpecOwnerChanges(before);
   }
