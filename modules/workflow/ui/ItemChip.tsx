@@ -194,13 +194,19 @@ function usePreview(content: () => ReactNode) {
  */
 function useItemNaming(
   itemId: string,
-  { change = null, opens = true, as = null, thread = null }: { change?: OutOfDateCause["change"]; opens?: boolean; as?: ItemChipTarget | null; thread?: MessagePlace | null },
+  {
+    change = null,
+    opens = true,
+    as = null,
+    thread = null,
+    text = null,
+  }: { change?: OutOfDateCause["change"]; opens?: boolean; as?: ItemChipTarget | null; thread?: MessagePlace | null; text?: string | null },
 ) {
   const { module } = useWorkflowView();
   const naming = useNamingModule();
   const openUnit = useOpenUnit();
   const named = module.namedItem(itemId);
-  const removedText = named == null ? module.removedItemText(itemId) : null;
+  const removedText = named == null ? (text ?? module.removedItemText(itemId)) : null;
   // The preview names the item as the page around it does; opening it goes by the module it is read in.
   const shown = naming.namedItem(itemId) ?? named;
   const preview = usePreview(() => (shown == null ? <WrittenText text={removedText ?? ""} /> : <ItemPreview item={shown} change={change} />));
@@ -245,6 +251,7 @@ const ItemChip = observer(function ItemChip({
   opens = true,
   as = null,
   thread = null,
+  parked = null,
   onOpen,
   onDelete,
 }: {
@@ -260,11 +267,13 @@ const ItemChip = observer(function ItemChip({
   /** What clicking it does in place of opening it, such as opening a thread right where the chip is. */
   onOpen?: (chip: HTMLElement) => void;
   onDelete?: (event: unknown) => void;
+  /** An item the project does not hold, which a parked cascade would bring back: its label, and its text, which the preview shows as a removed item's. */
+  parked?: { label: string; text: string } | null;
 }) {
   const label = useItemLabel();
-  const { named, preview, open } = useItemNaming(itemId, { change, opens, as, thread });
+  const { named, preview, open } = useItemNaming(itemId, { change, opens, as, thread, text: parked?.text ?? null });
   const state = signatureStateOf(named?.approved === true, named?.signable === true);
-  const shownLabel = `${as == null ? "" : as.kind === "coverage" ? "Coverage of " : "Impact of "}${label(itemId, { detail, reasons })}`;
+  const shownLabel = `${as == null ? "" : as.kind === "coverage" ? "Coverage of " : "Impact of "}${named == null && parked != null ? parked.label : label(itemId, { detail, reasons })}`;
   return (
     <Chip
       size="small"

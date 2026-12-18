@@ -94,6 +94,46 @@ describe("texts naming units", () => {
       await act(async () => root.unmount());
     });
 
+    it("show an item a parked thread added as a chip that previews its text and opens the thread", async () => {
+      const React = await import("react");
+      const { act } = await import("react");
+      const { createThemedRoot } = await import("./support/themedRoot");
+      const { projectContext } = await import("../shared/projectContext");
+      const { subscribePlaceRequests } = await import("../shared/lib/placeRequests");
+      const { parkedAnnotation } = await import("../modules/cascades/cascade");
+      const { default: NoticeText } = await import("../shared/components/NoticeText");
+      const project = createProjectStore(blankProjectState(), []);
+      project.enableModules("Lending");
+      const content = project.listedModules[0]!.content;
+      const scopeId = project.idOf(content);
+      const thread = content.openRegisterThread("domain-model", "Write the domain.");
+      // The thread added Loan, and parking it took Loan out of the project.
+      const loan = newId();
+      const after = { scope: null, content: { name: "Loan", lowercaseName: "loan", plural: "Loans", lowercasePlural: "loans", description: "Money lent." }, references: [], dependencies: [], removed: false };
+      const { key, value: annotation } = parkedAnnotation([{ itemId: loan, kind: "thing", before: null, after }]);
+      content.annotateThread(thread, key, annotation);
+      const value = { status: "ready", shownId: scopeId, moduleStore: (id: string) => (id === scopeId ? project.scopeWithId(id) : null) };
+      const container = document.createElement("div");
+      document.body.append(container);
+      const root = await createThemedRoot(container);
+      await act(async () => {
+        root.render(React.createElement(projectContext.Provider, { value: value as never }, React.createElement(NoticeText, { text: unitText`${{ scopeId, unitId: loan, label: "THG-01" }}: Kind of names a removed item.` })));
+      });
+      const chip = container.querySelector(".MuiChip-root") ?? assert.fail("No chip showed.");
+      assert.equal(chip.textContent, "THG-01");
+      await act(async () => {
+        chip.dispatchEvent(new MouseEvent("mouseover", { bubbles: true, relatedTarget: document.body }));
+        await new Promise((resolve) => setTimeout(resolve, 300));
+      });
+      assert.match((document.querySelector("[role=tooltip]") ?? assert.fail("No preview showed.")).textContent ?? "", /Money lent\./);
+      const requests: { place: { register: string }; message: { threadId: string } | null }[] = [];
+      const stop = subscribePlaceRequests((request) => requests.push(request as never));
+      await act(async () => (chip as HTMLElement).click());
+      stop();
+      assert.deepEqual(requests.map(({ place, message }) => [place.register, message?.threadId]), [["domain-model", thread]]);
+      await act(async () => root.unmount());
+    });
+
     it("preview the item a chip names, with the chips and mentions its text holds", async () => {
       const React = await import("react");
       const { act } = await import("react");

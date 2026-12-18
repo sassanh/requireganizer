@@ -51,6 +51,16 @@ export function parkedChangesOf(thread: Pick<Thread, "annotations">): ParkedChan
   return own.parked.flatMap((change) => parkedChangeOf(change) ?? []);
 }
 
+/** The change an open thread's parked cascade keeps that would bring an item back into its scope, with that thread; null for none. */
+export function parkedReturnOf<T extends Pick<Thread, "annotations" | "resolution">>(threads: readonly T[], itemId: string): { thread: T; change: ParkedChange } | null {
+  for (const thread of threads) {
+    if (!isParked(thread)) continue;
+    const change = parkedChangesOf(thread)?.find((parked) => parked.itemId === itemId && !parked.after.removed);
+    if (change != null) return { thread, change };
+  }
+  return null;
+}
+
 /** The annotation a thread is parked with, its parked changes kept in it; null, for no annotation, unparks it. */
 export function parkedAnnotation(changes: readonly ParkedChange[] | null): { key: string; value: unknown } {
   return { key: OWN, value: changes == null ? null : { parked: changes } };
