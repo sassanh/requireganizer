@@ -19,7 +19,10 @@ const NoticeUnit = observer(function NoticeUnit({ unit, scopeStore, namedFrom }:
   if (store == null || store.namedItem(address.itemId) == null || (address.kind !== "item" && register == null)) return <>{unit.label}</>;
   return (
     <InModule store={store} scopeId={unit.scopeId} {...(namedFrom == null ? {} : { namedFrom })}>
-      <ItemChip itemId={address.itemId} as={address.kind === "item" ? null : { kind: address.kind, unitId: unit.unitId, register: register! }} />
+      {/* The preview shows inside the chip's module, as the chips and mentions in it read the module they show in. */}
+      <ItemPreviewProvider>
+        <ItemChip itemId={address.itemId} as={address.kind === "item" ? null : { kind: address.kind, unitId: unit.unitId, register: register! }} />
+      </ItemPreviewProvider>
     </InModule>
   );
 });
@@ -30,11 +33,11 @@ const NoticeText = observer(function NoticeText({ text }: { text: UnitText }) {
   if (project?.status !== "ready") return <>{String(text)}</>;
   const namedFrom = project.moduleStore(project.shownId);
   return (
-    <ItemPreviewProvider>
+    <>
       {text.parts.map((part, index) =>
         typeof part === "string" ? <Fragment key={index}>{part}</Fragment> : <NoticeUnit key={index} unit={part} scopeStore={project.moduleStore} namedFrom={namedFrom} />,
       )}
-    </ItemPreviewProvider>
+    </>
   );
 });
 

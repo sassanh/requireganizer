@@ -93,5 +93,37 @@ describe("texts naming units", () => {
       assert.match(container.textContent ?? "", /^Held: .+ and REQ-99\.$/);
       await act(async () => root.unmount());
     });
+
+    it("preview the item a chip names, with the chips and mentions its text holds", async () => {
+      const React = await import("react");
+      const { act } = await import("react");
+      const { createThemedRoot } = await import("./support/themedRoot");
+      const { projectContext } = await import("../shared/projectContext");
+      const { default: NoticeText } = await import("../shared/components/NoticeText");
+      const project = createProjectStore(blankProjectState(), []);
+      project.enableModules("Lending");
+      const content = project.listedModules[0]!.content;
+      const scopeId = project.idOf(content);
+      const borrower = newId();
+      const loan = newId();
+      const thing = (id: string, name: string, description: string) => ({ type: "add" as const, id, register: "domain-model", kind: "thing", content: { name, lowercaseName: name.toLowerCase(), plural: `${name}s`, lowercasePlural: `${name.toLowerCase()}s`, description }, references: [], dependencies: [] });
+      content.writeItems([thing(borrower, "Borrower", "A person.")]);
+      content.writeItems([thing(loan, "Loan", `What a [](item:${borrower}#lowercase-singular) owes.`)]);
+      const value = { status: "ready", shownId: scopeId, moduleStore: (id: string) => (id === scopeId ? project.scopeWithId(id) : null) };
+      const container = document.createElement("div");
+      document.body.append(container);
+      const root = await createThemedRoot(container);
+      await act(async () => {
+        root.render(React.createElement(projectContext.Provider, { value: value as never }, React.createElement(NoticeText, { text: unitText`Held: ${content.namedUnit(loan)}.` })));
+      });
+      const chip = container.querySelector(".MuiChip-root") ?? assert.fail("No chip showed.");
+      await act(async () => {
+        chip.dispatchEvent(new MouseEvent("mouseover", { bubbles: true, relatedTarget: document.body }));
+        await new Promise((resolve) => setTimeout(resolve, 300));
+      });
+      const preview = document.querySelector("[role=tooltip]") ?? assert.fail("No preview showed.");
+      assert.match(preview.textContent ?? "", /What a borrower owes\./);
+      await act(async () => root.unmount());
+    });
   });
 });
