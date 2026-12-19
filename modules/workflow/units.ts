@@ -58,10 +58,14 @@ export function unitInPlaceOf(unitId: string, shownBefore: readonly string[], ex
   );
 }
 
-/** The items a unit rests on: an item's references and dependencies; a coverage's item and the items referencing it; an impact's item. */
+/**
+ * The items a unit rests on: an item's references and dependencies, and none
+ * for a removed item, since signing its removal only takes it out; a
+ * coverage's item and the items referencing it; an impact's item.
+ */
 export function unitRestsOn<Item>(
   scope: {
-    unitState(unitId: string): { kind: "item"; itemId: string } | { kind: "coverage"; itemId: string; referencing: readonly string[] } | { kind: "impact"; itemId: string } | null;
+    unitState(unitId: string): { kind: "item"; itemId: string; removed: boolean } | { kind: "coverage"; itemId: string; referencing: readonly string[] } | { kind: "impact"; itemId: string } | null;
     locate(id: string): { item: Item } | null;
     heldLinks(item: Item): ReadonlySet<string>;
   },
@@ -70,6 +74,7 @@ export function unitRestsOn<Item>(
   const state = scope.unitState(unitId);
   switch (state?.kind) {
     case "item": {
+      if (state.removed) return [];
       const located = scope.locate(state.itemId);
       return located == null ? [] : [...scope.heldLinks(located.item)];
     }

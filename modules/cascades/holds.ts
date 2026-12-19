@@ -433,8 +433,9 @@ export class ProjectCascades implements ThreadWorkRules {
 
   /**
    * A unit a cascade holds can be signed as soon as every item it rests on
-   * is signed, whatever else is unsigned; the items of `signedFirst` count
-   * as signed, as an act that signs them first leaves them.
+   * is signed, whatever else is unsigned, and a removal at once, since it
+   * rests on nothing; the items of `signedFirst` count as signed, as an act
+   * that signs them first leaves them.
    */
   closedToSigning(unitId: string, signedFirst: ReadonlySet<string> = NONE): string | UnitText | null {
     const hold = this.holdOfUnit(unitId);
