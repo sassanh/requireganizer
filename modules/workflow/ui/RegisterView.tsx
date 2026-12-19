@@ -46,6 +46,7 @@ import { FrameSchedule, FrameScheduleProvider } from "./frameSchedule";
 import ItemChip, { ItemOption, useItemLabel } from "./ItemChip";
 import ItemEditor, { type EditorTarget } from "./ItemEditor";
 import { ItemHistoryDialog } from "./ItemHistory";
+import { landOnCard } from "./landOnCard";
 import { SIGNATURE_STATE_PALETTE, registerSignatureState } from "./signatureState";
 import { itemEditAllowed, Slot, useCanSign, useWaitsForSpecOwner, useWorkflowSlots } from "./slots";
 import ThreadCard, { THREAD_GRID, ThreadMarkNote } from "./ThreadCard";
@@ -687,30 +688,43 @@ const RegisterView = observer(function RegisterView({ register }: { register: st
     return () => frames.stop();
   }, [frames]);
 
+  /** The way to stop the landing on the card revealed last, while it is on its way or keeps that card in place. */
+  const landing = useRef<(() => void) | null>(null);
+  useEffect(() => () => landing.current?.(), [frames]);
+
   /**
    * Focus a unit's card and scroll it into view inside the items' area, with a margin on either side.
    * With `actionsAt`, the card's actions are put at that height instead, so they land where the
-   * pointer already is, unless that would put the top of the card above the area.
+   * pointer already is, unless that would put the top of the card above the area. The card stays
+   * there while the cards around it show their content, until the person scrolls or acts.
    */
   const reveal = (card: HTMLElement | undefined, actionsAt?: number) => {
     const container = containerRef.current;
     if (card == null || container == null) return;
     card.focus({ preventScroll: true });
-    const place = () => {
+    landing.current?.();
+    landing.current = null;
+    /** How far the items' area is to scroll for the card to be where it should be. */
+    const wanted = () => {
       const margin = 16;
       const top = container.getBoundingClientRect().top + margin;
       const bottom = container.getBoundingClientRect().bottom - margin;
       const { top: cardTop, bottom: cardBottom } = card.getBoundingClientRect();
       const actions = card.querySelector("[data-unit-actions]");
-      const behavior = autoScrollBehavior();
-      if (actionsAt != null && actions != null) {
-        container.scrollBy({ top: Math.min(actions.getBoundingClientRect().top - actionsAt, cardTop - top), behavior });
-      } else if (cardTop < top) container.scrollBy({ top: cardTop - top, behavior });
-      else if (cardBottom > bottom) container.scrollBy({ top: Math.min(cardBottom - bottom, cardTop - top), behavior });
+      if (actionsAt != null && actions != null) return Math.min(actions.getBoundingClientRect().top - actionsAt, cardTop - top);
+      if (cardTop < top) return cardTop - top;
+      if (cardBottom > bottom) return Math.min(cardBottom - bottom, cardTop - top);
+      return 0;
     };
-    place();
-    // A card that is still a placeholder shows its content now, and is placed again by the height it then has.
-    if (frames.show(card)) requestAnimationFrame(place);
+    const land = () => {
+      landing.current?.();
+      landing.current = card.isConnected ? landOnCard(container, card, wanted, autoScrollBehavior() === "smooth") : null;
+    };
+    // A card that is still a placeholder shows its content now, and the move starts once it has its height.
+    if (frames.show(card)) {
+      const waiting = requestAnimationFrame(land);
+      landing.current = () => cancelAnimationFrame(waiting);
+    } else land();
   };
 
   /** Where a unit's actions are on screen now, if its card is shown. */
