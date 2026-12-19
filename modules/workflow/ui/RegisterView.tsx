@@ -1,6 +1,6 @@
 "use client";
 
-import { Add, AddComment, ArrowBack, Delete, Edit, History, KeyboardArrowDown, KeyboardArrowUp, MenuBook, Restore } from "@mui/icons-material";
+import { Add, AddComment, ArrowBack, Delete, Edit, KeyboardArrowDown, KeyboardArrowUp, MenuBook, Restore, Schedule } from "@mui/icons-material";
 import {
   Alert,
   Autocomplete,
@@ -173,6 +173,8 @@ const ItemCard = observer(function ItemCard({ state, controls }: { state: ItemSt
   return (
     <UnitFrame
       times={{ addedAt: module.locate(state.itemId)?.item.addedAt ?? null, signature: state.signature, counts: state.signatureCounts }}
+      // The history is read from the project now, so a preview of an earlier state offers none.
+      onOpenHistory={preview == null ? () => setHistoryOpen(true) : undefined}
       unitId={state.unitId}
       title={
         <Stack direction="row" sx={{ alignItems: "baseline", gap: 1 }}>
@@ -210,7 +212,7 @@ const ItemCard = observer(function ItemCard({ state, controls }: { state: ItemSt
         // The history is read from the project now, so a preview of an earlier state offers none.
         preview == null && (
           <MenuItem key="history" onClick={() => { close(); setHistoryOpen(true); }}>
-            <ListItemIcon><History fontSize="small" /></ListItemIcon>
+            <ListItemIcon><Schedule fontSize="small" /></ListItemIcon>
             <ListItemText>History</ListItemText>
           </MenuItem>
         ),

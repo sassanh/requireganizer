@@ -29,8 +29,9 @@ export interface UnitTimes {
 /**
  * A quiet clock at the end of a unit's top row, showing on hover or focus
  * when it was added and who signed it when; nothing when neither is known.
+ * Where the unit has a history, clicking the clock opens it.
  */
-function TimesClock({ times }: { times: UnitTimes }) {
+function TimesClock({ times, onOpenHistory }: { times: UnitTimes; onOpenHistory?: () => void }) {
   const agentLabel = useAgentLabel();
   const { addedAt, signature, counts } = times;
   if (addedAt == null && signature == null) return null;
@@ -43,9 +44,21 @@ function TimesClock({ times }: { times: UnitTimes }) {
   ].filter((line) => line != null);
   return (
     <Tooltip title={<Box sx={{ whiteSpace: "pre-line" }}>{lines.join("\n")}</Box>} describeChild>
-      <Box component="span" tabIndex={0} aria-label="Times" sx={{ display: "inline-flex", color: "text.disabled", outline: "none", "&:hover, &:focus-visible": { color: "text.secondary" } }}>
-        <Schedule fontSize="small" />
-      </Box>
+      {onOpenHistory == null ? (
+        <Box component="span" tabIndex={0} aria-label="Times" sx={{ display: "inline-flex", color: "text.disabled", outline: "none", "&:hover, &:focus-visible": { color: "text.secondary" } }}>
+          <Schedule fontSize="small" />
+        </Box>
+      ) : (
+        <Box
+          component="button"
+          type="button"
+          aria-label="Times, opens the history"
+          onClick={onOpenHistory}
+          sx={{ display: "inline-flex", p: 0, border: 0, background: "none", font: "inherit", cursor: "pointer", color: "text.disabled", outline: "none", "&:hover, &:focus-visible": { color: "text.secondary" } }}
+        >
+          <Schedule fontSize="small" />
+        </Box>
+      )}
     </Tooltip>
   );
 }
@@ -104,6 +117,7 @@ const UnitFrame = observer(function UnitFrame({
   actions,
   menu,
   times,
+  onOpenHistory,
   children,
 }: {
   unitId: string;
@@ -124,6 +138,8 @@ const UnitFrame = observer(function UnitFrame({
   menu?: (close: () => void) => ReactNode[];
   /** When it was added and signed, behind the clock at the end of its top row. */
   times?: UnitTimes;
+  /** Opens the unit's history; given, clicking the clock calls it. */
+  onOpenHistory?: () => void;
   children: ReactNode;
 }) {
   const { module, preview } = useWorkflowView();
@@ -189,7 +205,7 @@ const UnitFrame = observer(function UnitFrame({
             return reasonNotes[reason] == null ? chip : <Tooltip key={reason} title={reasonNotes[reason]} describeChild>{chip}</Tooltip>;
           })
         )}
-        {times != null && <TimesClock times={times} />}
+        {times != null && <TimesClock times={times} onOpenHistory={onOpenHistory} />}
       </Stack>
       <Box sx={{ mt: 1 }}>{children}</Box>
       <Slot name="unitNotes" props={{ unitId, preview: preview != null }} />
