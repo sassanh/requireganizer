@@ -8,7 +8,7 @@ import { useCascades } from "cascades/ui";
 import { ItemPreviewProvider, LeaveProvider, useLeaving, useWaitsForSpecOwner } from "workflow/ui";
 
 import { threadCountPlaces } from "../threadCounts";
-import { openedFromContext, useDelegation } from "./context";
+import { useDelegation } from "./context";
 import { Listed, type ListedThread, useScopeOpenThreads } from "./ThreadList";
 
 /** The counts a thread badge shows in full: how many wait for the spec owner and how many are open, each only where it shows. */
@@ -75,14 +75,12 @@ export function ThreadCounts({ waiting, open }: { waiting: number; open: number 
 }
 
 /**
- * The badge of some open threads of `scopeId`, a module or the product
- * level: `ThreadCounts` for them, which opens a list of them right there,
- * those waiting for the spec owner first, each marked in the attention
- * colour by its own edge, each row as the lists of threads show it. A
- * thread opened from the list counts as opened from `scopeId`. Nothing
- * shows while none is open.
+ * The badge of some open threads: `ThreadCounts` for them, which opens a
+ * list of them right there, those waiting for the spec owner first, each
+ * marked in the attention colour by its own edge, each row as the lists of threads show it.
+ * Nothing shows while none is open.
  */
-export const ThreadCountBadge = observer(function ThreadCountBadge({ scopeId, listed }: { scopeId: string; listed: readonly ListedThread[] }) {
+export const ThreadCountBadge = observer(function ThreadCountBadge({ listed }: { listed: readonly ListedThread[] }) {
   const waitsForSpecOwner = useWaitsForSpecOwner();
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const leave = useLeaving(() => setAnchor(null));
@@ -115,20 +113,18 @@ export const ThreadCountBadge = observer(function ThreadCountBadge({ scopeId, li
         slotProps={{ paper: { "aria-label": counts === "" ? "Open threads" : counts, sx: { width: "min(640px, calc(100vw - 32px))", maxHeight: "min(60vh, 520px)", overflowY: "auto", p: 2 } } }}
       >
         <LeaveProvider value={leave}>
-          <openedFromContext.Provider value={scopeId}>
-            <ItemPreviewProvider>
-              {listed.length === 0 ? (
-                <Typography variant="body2" color="text.secondary">
-                  No thread is open here.
-                </Typography>
-              ) : (
-                <Stack spacing={0.75}>
-                  {waiting.map(row)}
-                  {rest.map(row)}
-                </Stack>
-              )}
-            </ItemPreviewProvider>
-          </openedFromContext.Provider>
+          <ItemPreviewProvider>
+            {listed.length === 0 ? (
+              <Typography variant="body2" color="text.secondary">
+                No thread is open here.
+              </Typography>
+            ) : (
+              <Stack spacing={0.75}>
+                {waiting.map(row)}
+                {rest.map(row)}
+              </Stack>
+            )}
+          </ItemPreviewProvider>
         </LeaveProvider>
       </Popover>
     </>
@@ -137,7 +133,7 @@ export const ThreadCountBadge = observer(function ThreadCountBadge({ scopeId, li
 
 /** The badge of the open threads of a module or the product level, as `useScopeOpenThreads` lists them, as its card in the list of modules shows it. */
 export const ScopeOpenThreads = observer(function ScopeOpenThreads({ scopeId }: { scopeId: string }) {
-  return <ThreadCountBadge scopeId={scopeId} listed={useScopeOpenThreads(scopeId)} />;
+  return <ThreadCountBadge listed={useScopeOpenThreads(scopeId)} />;
 });
 
 /**
@@ -160,11 +156,10 @@ export function useOpenThreadsCountedOn(scopeId: string, place: string | null): 
 
 /** The badge of the open threads of a module or the product level whose work there is in two of its registers or more, beside its name in the top bar. */
 export const ScopeNameThreads = observer(function ScopeNameThreads({ scopeId }: { scopeId: string }) {
-  return <ThreadCountBadge scopeId={scopeId} listed={useOpenThreadsCountedOn(scopeId, null)} />;
+  return <ThreadCountBadge listed={useOpenThreadsCountedOn(scopeId, null)} />;
 });
 
 /** The badge of the open threads of the shown module or product level whose work there is in `register` alone, on the register's button. */
 export const RegisterOpenThreads = observer(function RegisterOpenThreads({ register }: { register: string }) {
-  const { shownScopeId } = useDelegation();
-  return <ThreadCountBadge scopeId={shownScopeId} listed={useOpenThreadsCountedOn(shownScopeId, register)} />;
+  return <ThreadCountBadge listed={useOpenThreadsCountedOn(useDelegation().shownScopeId, register)} />;
 });

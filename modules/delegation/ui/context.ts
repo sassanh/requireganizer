@@ -28,13 +28,3 @@ export function useDelegation(): DelegationPageValue {
   if (value == null) throw new Error("useDelegation must be used inside the page's providers.");
   return value;
 }
-
-/** The module or the product level a thread was opened from, by its id, such as the one whose card's badge listed it; null where nothing names one, so the shown one counts. */
-export const openedFromContext = createContext<string | null>(null);
-
-/** The module or the product level the open thread was opened from: the one `openedFromContext` names, or else the one the page shows. */
-export function useOpenedFrom(): string {
-  const openedFrom = useContext(openedFromContext);
-  const { shownScopeId } = useDelegation();
-  return openedFrom ?? shownScopeId;
-}

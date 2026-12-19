@@ -13,7 +13,7 @@ import { attempt } from "components/notices";
 import { ownWorkText } from "../desk";
 import type { AssignTarget, ReviewPartView, ThreadReviewView } from "../host";
 import { choicesFor, firstAgent } from "./choices";
-import { useDelegation, useOpenedFrom } from "./context";
+import { useDelegation } from "./context";
 
 /** What a Review request asks for: everything the thread or the register is on, or what changed since the thread's latest Review answer. */
 export type ReviewOf = "everything" | "what changed";
@@ -46,9 +46,21 @@ const carried = (part: ReviewPartView, of: ReviewOf) => (of === "what changed" ?
 const carriesAny = (part: ReviewPartView | undefined, of: ReviewOf): part is ReviewPartView => part != null && carried(part, of) > 0;
 
 /**
+ * The module or the product level a Review request in a thread covers at
+ * first: the one the page shows, `shownScopeId`, while the thread's changes
+ * hold something to review there, as `of` asks; else the first that the
+ * panel's list of modules shows, in its order, with something to review;
+ * else the first it shows.
+ */
+export function firstCoveredScope(review: ThreadReviewView, of: ReviewOf, shownScopeId: string): string | null {
+  const withWork = review.parts.filter((part) => carriesAny(part, of));
+  return (withWork.find((part) => part.scopeId === shownScopeId) ?? withWork[0] ?? review.parts[0])?.scopeId ?? null;
+}
+
+/**
  * What a Review request in a thread whose changes hold a unit covers, chosen
  * in the panel: one module or the product level among those the changes
- * hold a unit in, at first the one the page shows, and of it the registers
+ * hold a unit in, at first as `firstCoveredScope` chooses, and of it the registers
  * that are not stages and the earliest stage, each holding such a unit,
  * all chosen at first, each with how many units the request carries from
  * it, as `of` asks; a part that carries none is left out, not chosen, saying
@@ -165,14 +177,13 @@ const ReviewPanel = observer(function ReviewPanel({
   assigning?: string | null;
 }) {
   const delegation = useDelegation();
-  const openedFrom = useOpenedFrom();
   const agents = useAgents().view;
   const store = delegation.scopeStore(scopeId);
   const place = { scopeId, register, threadId };
   const choices = store == null ? null : choicesFor(agents, delegation.view, store, place, "review");
   const preselected = firstAgent(delegation.view, place, "review");
   const review = threadId == null ? null : (delegation.view.threadReviews[threadKey({ scopeId, threadId })] ?? null);
-  const firstScope = review == null ? scopeId : (review.parts.find((part) => part.scopeId === openedFrom) ?? review.parts[0])?.scopeId ?? scopeId;
+  const firstScope = review == null ? scopeId : firstCoveredScope(review, of, delegation.shownScopeId) ?? scopeId;
   const [chosenScope, setChosenScope] = useState(firstScope);
   const partsOf = (chosen: string) => (review?.parts ?? []).filter((part) => part.scopeId === chosen).map((part) => part.register);
   const [chosenRegisters, setChosenRegisters] = useState<string[]>(() => partsOf(firstScope));
