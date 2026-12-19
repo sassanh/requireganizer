@@ -822,10 +822,10 @@ export class DelegationHost {
 
   /**
    * The agents an open thread is sent to first. For a message: the agent
-   * that last replied in it other than with a Review answer, or that last
-   * changed the item it is on or an item of its register, whichever was
-   * later. For a Review request: the agent its latest Review request was
-   * assigned to.
+   * that last replied in it other than with a Review answer, or else, when
+   * no agent did, the agent that last changed the item it is on or an item
+   * of its register. For a Review request: the agent its latest Review
+   * request was assigned to.
    */
   private defaultsOf(store: Store, place: ThreadPlace, thread: Thread): ThreadDefaults {
     const reviewAnswers = this.desk.reviewAnswersOf(place);
@@ -839,8 +839,7 @@ export class DelegationHost {
         if (touches) change = { agentId: by.agentId, at };
       }
     }
-    const replied = reply?.author.kind === "agent" ? { agentId: reply.author.agentId, at: reply.at ?? "" } : null;
-    const send = replied == null ? (change?.agentId ?? null) : change == null || replied.at >= change.at ? replied.agentId : change.agentId;
+    const send = reply?.author.kind === "agent" ? reply.author.agentId : (change?.agentId ?? null);
     const asked = thread.messages.findLast((message) => message.author.kind === "person" && messageAsks(message)?.kind === "review");
     const review = asked == null ? null : (this.desk.assignments().find((assignment) => assignment.scopeId === place.scopeId && assignment.threadId === place.threadId && assignment.since >= (asked.at ?? ""))?.agentId ?? null);
     return { send, review };
