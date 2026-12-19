@@ -118,3 +118,56 @@ describe("a change of the spec owner's that puts a held item out of date", () =>
     assert.ok(overlaps[0]!.units.includes(y));
   });
 });
+
+/**
+ * A module that has signed feature B and signed user stories D1 and D2,
+ * each referencing B. The thread's cascade changed D1 and did not sign it,
+ * so it holds D1 and the coverage of B that D1 and D2 rest on; no cascade
+ * holds D2.
+ */
+function heldCoverage() {
+  const holder: { project: ProjectStore | null } = { project: null };
+  const desk = new CascadesDesk(() => holder.project, () => {});
+  const project = createProjectStore(blankProjectState(), [LEGACY_MODULE_ID], { threadRules: desk.cascadesOf });
+  holder.project = project;
+  const content = project.allScopes.find((scope) => scope.workflow.isRegister("needs"))!;
+  content.writeItems([{ type: "add", id: newId(), register: "module-overview", kind: "purpose", content: { text: "Owners get a trusted spec." }, references: [], dependencies: [] }]);
+  signAll(content, "module-overview");
+  const a = newId();
+  content.writeItems([{ type: "add", id: a, register: "capabilities", kind: "capability", content: { name: "Staging", description: "Staged workflow." }, references: [], dependencies: [] }]);
+  signAll(content, "capabilities");
+  const [b, user] = [newId(), newId()];
+  content.writeItems([
+    { type: "add", id: b, register: "features-and-target-users", kind: "feature", content: { name: "Order", description: "Stages in order.", capability: [a] }, references: [], dependencies: [] },
+    { type: "add", id: user, register: "features-and-target-users", kind: "target-user", content: { name: "spec owner", description: "Decides." }, references: [], dependencies: [] },
+  ]);
+  signAll(content, "features-and-target-users");
+  const [d1, d2] = [newId(), newId()];
+  const story = (id: string, outcome: string) => ({ type: "add" as const, id, register: "needs", kind: "user-story", content: { targetUsers: [user], outcome, reason: "work rests on settled work" }, references: [b], dependencies: [] });
+  content.writeItems([story(d1, "to sign stages in order"), story(d2, "to see the order of stages")]);
+  signAll(content, "needs");
+  const place = { scopeId: project.idOf(content), threadId: content.openRegisterThread("requirements", "Reword D1.") };
+  const before = content.versionOf(d1)!;
+  content.writeItems([{ type: "change", item: d1, content: { ...content.storedIndex.get(d1)!.item.content, outcome: "to sign every stage in order" } }]);
+  desk.noteWork(place, { kind: "spec owner" }, null, [{ itemId: d1, kind: "user-story", before, after: content.versionOf(d1)! }]);
+  const coverage = content.coverageUnits("needs").find(({ itemId }) => itemId === b)!.unitId;
+  /** Change user story D2 as the spec owner does outside any thread. */
+  const changeD2 = () => content.writeItems([{ type: "change", item: d2, content: { ...content.storedIndex.get(d2)!.item.content, outcome: "to see the order of every stage" } }]);
+  return { desk, d2, place, coverage, changeD2 };
+}
+
+describe("a change of the spec owner's to an item a held coverage rests on", () => {
+  it("joins the cascade that holds the coverage, though no cascade holds the changed item", () => {
+    const { desk, d2, place, coverage, changeD2 } = heldCoverage();
+    assert.equal(desk.live().holdOfUnit(coverage)?.cascade.place.threadId, place.threadId);
+    assert.equal(desk.live().holdOfUnit(d2), null);
+    const before = desk.snapshot();
+    changeD2();
+    assert.deepEqual(keys(desk.specOwnerJoins(before)), [[place.threadId, [d2]]]);
+    desk.joinSpecOwnerChanges(before);
+    // D2 is now one of the cascade's changes, so its hold holds D2 with the coverage.
+    const hold = desk.live().holdOf(place.threadId)!;
+    assert.ok(hold.items.has(d2));
+    assert.ok(hold.units.has(coverage));
+  });
+});

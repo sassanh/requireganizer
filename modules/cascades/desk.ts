@@ -31,10 +31,25 @@ import {
 export interface ProjectItems {
   items: Map<string, { kind: string; version: ItemVersion }>;
   holders: Map<string, ThreadPlace>;
+  /** The threads whose cascades hold a coverage that rests on an item, by the item's id. */
+  coverageHolders: Map<string, ThreadPlace[]>;
   /** The open cascades whose Holds, each worked out on its own, overlap, as only a change made outside Requireganizer leaves them. */
   overlaps: ReadonlyMap<string, Overlap>;
   /** The open cascades, with what each had changed. */
   open: readonly OpenCascade[];
+}
+
+/** The threads whose cascades hold a coverage, as the project is now, by the id of each item it rests on: the item it covers and each referencing it. */
+function coverageHoldersOf(live: ProjectCascades): Map<string, ThreadPlace[]> {
+  const holders = new Map<string, ThreadPlace[]>();
+  for (const hold of live.holds()) {
+    for (const [unitId, store] of hold.units) {
+      const state = store.unitState(unitId);
+      if (state?.kind !== "coverage") continue;
+      for (const itemId of [state.itemId, ...state.referencing]) holders.set(itemId, [...(holders.get(itemId) ?? []), hold.cascade.place]);
+    }
+  }
+  return holders;
 }
 
 /** Every item a project stores, by id, with its kind and version now. */
@@ -375,15 +390,19 @@ export class CascadesDesk {
     const live = this.live();
     const holders = new Map<string, ThreadPlace>();
     for (const hold of live.holds()) for (const itemId of hold.items) holders.set(itemId, hold.cascade.place);
-    return { items: itemsOf(live.project), holders, overlaps: live.overlapsNow(), open: live.allOpen() };
+    return { items: itemsOf(live.project), holders, coverageHolders: coverageHoldersOf(live), overlaps: live.overlapsNow(), open: live.allOpen() };
   }
 
   /**
    * The cascades the changes of the spec owner's action, made since
    * `before`, join: each change to an item a cascade held before it, or
    * holds once it is made, such as an item added on a held item, joins that
-   * cascade; and each change that puts out of date an item a cascade held
-   * before it, or holds once it is made, joins that cascade too. A change
+   * cascade; each change that puts out of date an item a cascade held
+   * before it, or holds once it is made, joins that cascade too; and so
+   * does each change to an item a coverage that cascade held before it, or
+   * holds once it is made, rests on: the item it covers or one referencing
+   * it, such as a requirement referencing a need whose coverage the cascade
+   * holds. A change
    * joining two cascades makes their Holds overlap, which refuses it. Says
    * too whether it changed any item.
    */
@@ -393,6 +412,7 @@ export class CascadesDesk {
     const byThread = new Map<string, { place: ThreadPlace; changes: MadeChange[] }>();
     let changedAny = false;
     const holderOf = (itemId: string) => before.holders.get(itemId) ?? live.holdOfUnit(itemId)?.cascade.place ?? null;
+    const coverageHoldersNow = coverageHoldersOf(live);
     for (const itemId of new Set([...before.items.keys(), ...now.keys()])) {
       const was = before.items.get(itemId) ?? null;
       const is = now.get(itemId) ?? null;
@@ -403,6 +423,8 @@ export class CascadesDesk {
         const place = holderOf(heldId);
         if (place != null) places.set(threadKey(place), place);
       }
+      // A held coverage resting on the item changes with it, as it was before the change and as it is now.
+      for (const place of [...(before.coverageHolders.get(itemId) ?? []), ...(coverageHoldersNow.get(itemId) ?? [])]) places.set(threadKey(place), place);
       if (places.size === 0) continue;
       // An item gone with its change, such as one never signed that was removed, is removed as of the version it had.
       const after = is?.version ?? versionIn(was!.version.scope, { ...was!.version, removed: true });
