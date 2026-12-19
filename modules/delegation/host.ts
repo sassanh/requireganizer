@@ -8,7 +8,7 @@ import { createProjectStore, type ProjectStore } from "modules";
 import type { ProjectSession } from "project-session";
 import type { ProjectState } from "storage";
 import type { Store } from "store";
-import { parseUnitId, type Thread } from "workflow";
+import type { Thread } from "workflow";
 
 import { type Ask, asksAnnotation, messageAsks, type ReviewCovers } from "./annotations";
 import { type TakeContext, whyCannotTake } from "./availability";
@@ -16,6 +16,7 @@ import { ConfirmationNeededError, Desk, type SpecOwnerAction, type WaitingThread
 import { FINGERPRINT_RULE } from "./interface/fingerprintIndex";
 import { replyRulesText } from "./interface/replyRules";
 import { type AgentInterfaceAddition, agentToolChange, agentToolDescriptions, callAgentTool, type AgentWork, type ToolSet } from "./interface/tools";
+import { type AgentChange, type LastChanges, lastChanger } from "./lastChanges";
 import type { Failure } from "./record";
 import {
   askMessage,
@@ -118,6 +119,8 @@ export interface DelegationView {
   startedIn: Record<AgentId, ThreadPlace>;
   /** The agents each open thread is sent to first, by thread key; the agent of its module comes after them. */
   defaults: Record<string, ThreadDefaults>;
+  /** The latest change agents made to each item and to an item of each register, which a thread opened on it goes to first. */
+  lastChanges: LastChanges;
   /** What a Review request in each open thread may cover, for a thread with anything to review, by thread key. */
   threadReviews: Record<string, ThreadReviewView>;
   /** The agents a Review request from each register, in a thread it opens, would ask to review their own work, by `scopeId/register`. */
@@ -140,6 +143,7 @@ export const EMPTY_DELEGATION_VIEW: DelegationView = {
   threadAgents: {},
   startedIn: {},
   defaults: {},
+  lastChanges: { items: {}, registers: {} },
   threadReviews: {},
   registerOwnWork: {},
   workers: {},
@@ -768,6 +772,7 @@ export class DelegationHost {
     const threadAgents: Record<string, AgentId[]> = {};
     for (const assignment of record.assignments) (threadAgents[threadKey(assignment)] ??= []).push(assignment.agentId);
     const defaults: Record<string, ThreadDefaults> = {};
+    const lastChanges = this.lastChanges(scopes);
     const threadReviews: Record<string, ThreadReviewView> = {};
     const openReviewRequests: Record<string, string> = {};
     const reviewRequestOwnWork: Record<string, AgentId[]> = {};
@@ -777,7 +782,7 @@ export class DelegationHost {
       for (const thread of scope.store.threads) {
         if (thread.resolution != null) continue;
         const place = { scopeId: scope.id, threadId: thread.id };
-        defaults[threadKey(place)] = this.defaultsOf(scope.store, place, thread);
+        defaults[threadKey(place)] = this.defaultsOf(lastChanges, place, thread);
         const request = desk.openReviewRequest(place);
         if (request != null) {
           openReviewRequests[threadKey(place)] = request;
@@ -813,11 +818,37 @@ export class DelegationHost {
       threadAgents,
       startedIn: record.startedIn,
       defaults,
+      lastChanges,
       threadReviews,
       registerOwnWork,
       workers: Object.fromEntries(Object.entries(record.workers).filter(([key]) => this.desk.threadAt(parseThreadKey(key))?.resolution == null)),
       workingOn: this.workingOn(),
     };
+  }
+
+  /**
+   * The latest change agents made for open cascades to each item, and to an
+   * item of each register, the spec owner's changes not counting.
+   */
+  private lastChanges(scopes: readonly { id: string; store: Store }[]): LastChanges {
+    const items: Record<string, AgentChange> = {};
+    const registers: Record<string, AgentChange> = {};
+    const later = (record: Record<string, AgentChange>, key: string, change: AgentChange) => {
+      const was = record[key];
+      if (was == null || was.at < change.at) record[key] = change;
+    };
+    for (const [, cascade] of this.cascades.desk.entries()) {
+      for (const { by, at, changes } of cascade.writes) {
+        if (by.kind !== "agent") continue;
+        const change = { agentId: by.agentId, at };
+        for (const { itemId, kind, after } of changes) {
+          later(items, itemId, change);
+          const store = scopes.find(({ id }) => id === after.scope)?.store;
+          if (after.scope != null && store != null && store.workflow.isKind(kind)) later(registers, `${after.scope}/${store.workflow.registerOfKind(kind)}`, change);
+        }
+      }
+    }
+    return { items, registers };
   }
 
   /**
@@ -827,19 +858,11 @@ export class DelegationHost {
    * of its register. For a Review request: the agent its latest Review
    * request was assigned to.
    */
-  private defaultsOf(store: Store, place: ThreadPlace, thread: Thread): ThreadDefaults {
+  private defaultsOf(lastChanges: LastChanges, place: ThreadPlace, thread: Thread): ThreadDefaults {
     const reviewAnswers = this.desk.reviewAnswersOf(place);
     const reply = thread.messages.findLast((message) => message.author.kind === "agent" && !reviewAnswers.has(message.id));
-    const onItem = thread.unitId == null ? null : parseUnitId(thread.unitId).itemId;
-    let change: { agentId: AgentId; at: string } | null = null;
-    for (const [, cascade] of this.cascades.desk.entries()) {
-      for (const { by, at, changes } of cascade.writes) {
-        if (by.kind !== "agent" || (change != null && change.at >= at)) continue;
-        const touches = changes.some(({ itemId, kind, after }) => itemId === onItem || (after.scope === place.scopeId && store.workflow.isKind(kind) && store.workflow.registerOfKind(kind) === thread.register));
-        if (touches) change = { agentId: by.agentId, at };
-      }
-    }
-    const send = reply?.author.kind === "agent" ? reply.author.agentId : (change?.agentId ?? null);
+    const change = lastChanger(lastChanges, place.scopeId, thread.register, thread.unitId);
+    const send = reply?.author.kind === "agent" ? reply.author.agentId : change;
     const asked = thread.messages.findLast((message) => message.author.kind === "person" && messageAsks(message)?.kind === "review");
     const review = asked == null ? null : (this.desk.assignments().find((assignment) => assignment.scopeId === place.scopeId && assignment.threadId === place.threadId && assignment.since >= (asked.at ?? ""))?.agentId ?? null);
     return { send, review };

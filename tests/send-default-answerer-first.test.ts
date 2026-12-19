@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 
 import { memorySessions, type TemplatesSource } from "../modules/agents";
 import { threadKey } from "../modules/cascades";
+import { firstAgent } from "../modules/delegation/ui/choices";
 import { MemoryPersistenceAdapter } from "../modules/storage/persistence";
 import { linkInProcess } from "../shared/connection";
 import { HostClient, ProjectClient } from "../shared/project-client";
@@ -72,5 +73,28 @@ describe("the agent a thread's message goes to first", () => {
     const opened = Object.keys(page.delegation.getView().defaults).filter((key) => !before.has(key));
     assert.equal(opened.length, 1);
     assert.equal(page.delegation.getView().defaults[opened[0]!]?.send, carol.agentId);
+  });
+});
+
+describe("the agent a message opening a thread goes to first", () => {
+  it("is the agent that last changed an item of the register the thread is to be on", async () => {
+    const { page, bob, carol, scopeId, openAndAdd } = await twoAgents();
+    await openAndAdd(bob, "Loan");
+    await openAndAdd(carol, "Fee");
+    const view = page.delegation.getView();
+    assert.equal(firstAgent(view, { scopeId, register: "domain-model", threadId: null }, "send"), carol.agentId);
+    // A Review request opening a thread has no latest Review request to follow.
+    assert.equal(firstAgent(view, { scopeId, register: "domain-model", threadId: null }, "review"), null);
+  });
+
+  it("is the agent that last changed the unit the thread is to be on, when no item of its register changed later", async () => {
+    const { page, bob, carol, scopeId, openAndAdd } = await twoAgents();
+    await openAndAdd(bob, "Loan");
+    const [loan] = Object.keys(page.delegation.getView().lastChanges.items);
+    await openAndAdd(carol, "Fee");
+    const view = page.delegation.getView();
+    // A coverage of Loan in the Needs stage: Loan is Bob's, while nothing in Needs changed.
+    assert.equal(firstAgent(view, { scopeId, register: "needs", threadId: null, unitId: `coverage:needs:${loan ?? assert.fail("Loan was not changed.")}` }, "send"), bob.agentId);
+    assert.equal(firstAgent(view, { scopeId, register: "needs", threadId: null, unitId: null }, "send"), null);
   });
 });

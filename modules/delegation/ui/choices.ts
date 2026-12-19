@@ -4,6 +4,7 @@ import type { Store } from "store";
 
 import { availableForEveryThread, type TakeContext, whyCannotTake } from "../availability";
 import type { DelegationView } from "../host";
+import { lastChanger } from "../lastChanges";
 
 /** An agent the spec owner may assign a thread to, with why it cannot take the thread, if it cannot. */
 export interface AgentChoice {
@@ -30,19 +31,30 @@ export interface Choices {
   templates: TemplateChoice[];
 }
 
-/** Where a thread is, or is to be: its module and register, and the thread once it is open. */
+/** Where a thread is, or is to be: its module and register, the unit it is to be on, if any, and the thread once it is open. */
 export interface ChoicePlace {
   scopeId: string;
   register: string;
   threadId: string | null;
+  unitId?: string | null;
 }
 
 /** Which agent a thread goes to first: for a message, or for a Review request. */
 export type Track = "send" | "review";
 
-/** The agent a thread at a place goes to first on a track, falling back to the agent of its module; null for none. */
+/**
+ * The agent a thread at a place goes to first on a track, falling back to
+ * the agent of its module; null for none. A message opening a thread goes
+ * first to the agent that last changed the unit it is to be on or an item of
+ * its register.
+ */
 export function firstAgent(view: DelegationView, place: ChoicePlace, track: Track): AgentId | null {
-  const given = place.threadId == null ? null : view.defaults[threadKey({ scopeId: place.scopeId, threadId: place.threadId })]?.[track];
+  const given =
+    place.threadId != null
+      ? view.defaults[threadKey({ scopeId: place.scopeId, threadId: place.threadId })]?.[track]
+      : track === "send"
+        ? lastChanger(view.lastChanges, place.scopeId, place.register, place.unitId ?? null)
+        : null;
   return given ?? view.scopeAgents[place.scopeId] ?? null;
 }
 

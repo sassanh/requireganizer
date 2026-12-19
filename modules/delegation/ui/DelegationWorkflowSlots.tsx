@@ -219,7 +219,7 @@ const ThreadSend = observer(function ThreadSend({ label, disabled, ...props }: T
       label={label}
       place={sendPlace(props)}
       disabled={disabled || !allowed(props.threadId)}
-      choices={choicesFor(agents, delegation.view, store, { scopeId, register: props.register, threadId: props.threadId })}
+      choices={choicesFor(agents, delegation.view, store, { scopeId, register: props.register, threadId: props.threadId, unitId: props.unitId })}
       onSend={(to) => attempt(() => delegation.withAssignment(to, props.send), "The message could not be sent.")}
     />
   );
