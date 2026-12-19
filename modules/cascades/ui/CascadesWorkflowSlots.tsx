@@ -1,7 +1,7 @@
 "use client";
 
 import { FactCheck, PauseCircleOutlined, PlaylistPlay } from "@mui/icons-material";
-import { Alert, AlertTitle, Box, Button, ButtonBase, Chip, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Stack, Typography } from "@mui/material";
+import { Alert, Box, Button, ButtonBase, Chip, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Stack, Typography } from "@mui/material";
 import { observer } from "mobx-react-lite";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 
@@ -21,6 +21,7 @@ import { THREAD_BUTTON, ThreadRow, ThreadView, useLeave, useWorkflowSlots, useWo
 import { frozenText, heldUnitText } from "../cascade";
 import type { ThreadPlace } from "../record";
 import type { CascadesView, NamedThread, NoteView, ParkRequestView, ReachedThread } from "../view";
+import { AgentNote, CascadeNote } from "./AgentNote";
 import { type CascadesPageValue, useCascade, useCascades } from "./context";
 import { GoingThroughPanel, goingThroughContext, type GoingThroughValue, type Group, pointerGroupId, sameGroup, scopesHolding, SIGNABLE_GROUP, signableHeld, useCascadeGroups, useGoingThrough } from "./GoingThrough";
 import { signProposed } from "./signing";
@@ -206,25 +207,6 @@ const HeldThreadRow = observer(function HeldThreadRow({ holder, store, thread }:
   );
 });
 
-/** What a note says: a finding's how and rule, the choice a unit makes, or a pointer's text. */
-function NoteText({ note }: { note: NoteView }) {
-  switch (note.body.kind) {
-    case "choice":
-      return <WrittenText text={note.body.choice} />;
-    case "pointer":
-      return <Typography variant="body2">{note.body.text}</Typography>;
-    case "finding":
-      return (
-        <>
-          <WrittenText text={note.body.how} />
-          <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.5 }}>
-            Rule: {note.body.rule}
-          </Typography>
-        </>
-      );
-  }
-}
-
 /**
  * Under a unit's content: each finding and choice open in a thread on it,
  * with the agent that gave it, when, whether it is on that agent's own work,
@@ -233,36 +215,27 @@ function NoteText({ note }: { note: NoteView }) {
  */
 const UnitNotes = observer(function UnitNotes({ unitId, locked }: { unitId: string; locked: boolean }) {
   const cascades = useCascades();
-  const agents = useAgents().view.agents;
   const notes = cascades.view.cascades.flatMap(({ notes: open }) => open.filter((note) => note.body.kind !== "pointer" && note.body.unitId === unitId));
   return (
     <>
       {notes.map((note) => (
-        <Alert
-          key={note.id}
-          severity={note.body.kind === "finding" ? "warning" : "info"}
-          variant="outlined"
-          sx={{ mt: 1 }}
-          action={
-            <Stack direction="row" sx={{ gap: 0.5 }}>
-              <Button size="small" color="inherit" onClick={() => openThread(cascades, note)}>
-                Open the reply
-              </Button>
-              {!locked && (
-                <Button size="small" color="inherit" onClick={() => attempt(() => cascades.client.dismissNote(note.scopeId, note.threadId, note.id), "It could not be dismissed.")}>
-                  Dismiss
+        <Box key={note.id} sx={{ mt: 1 }}>
+          <CascadeNote
+            note={note}
+            actions={
+              <>
+                <Button size="small" color="inherit" onClick={() => openThread(cascades, note)}>
+                  Open the reply
                 </Button>
-              )}
-            </Stack>
-          }
-        >
-          <AlertTitle>
-            {note.body.kind === "finding" ? "Finding by" : "Yours to decide, named by"} “{labelOfId(agents, note.agentId)}”
-            {note.ownWork ? ", on its own work" : ""} · {howLongAgo(note.at)}
-            {note.recheck ? " · changed since: recheck" : ""}
-          </AlertTitle>
-          <NoteText note={note} />
-        </Alert>
+                {!locked && (
+                  <Button size="small" color="inherit" onClick={() => attempt(() => cascades.client.dismissNote(note.scopeId, note.threadId, note.id), "It could not be dismissed.")}>
+                    Dismiss
+                  </Button>
+                )}
+              </>
+            }
+          />
+        </Box>
       ))}
     </>
   );
@@ -274,32 +247,32 @@ function ParkRequestNote({ place, request, locked }: { place: ThreadPlace; reque
   const agents = useAgents().view.agents;
   const decide = (how: "approved" | "declined") => attempt(() => client.decideParkRequest(place.scopeId, place.threadId, request.id, how), "The request could not be decided.");
   return (
-    <Alert severity={request.decided == null ? "warning" : "info"} variant="outlined" sx={{ "& .MuiAlert-message": { flexGrow: 1, minWidth: 0 } }}>
-      <AlertTitle sx={{ mb: 0 }}>
-        “{labelOfId(agents, request.agentId)}” asks to park {request.threads.length === 1 ? "a thread" : `${request.threads.length} threads`}
-      </AlertTitle>
-      <Typography variant="caption" sx={{ display: "block", opacity: 0.8 }}>
-        {howLongAgo(request.at)}
-        {request.decided == null ? "" : ` · ${request.decided.how === "approved" ? "you parked" : "you declined"} ${howLongAgo(request.decided.at)}`}
-      </Typography>
-      <Box component="ul" sx={{ m: 0, mt: 1, pl: 2.5 }}>
+    <AgentNote
+      severity={request.decided == null ? "warning" : "info"}
+      title={`“${labelOfId(agents, request.agentId)}” asks to park ${request.threads.length === 1 ? "a thread" : `${request.threads.length} threads`}`}
+      when={`${howLongAgo(request.at)}${request.decided == null ? "" : ` · ${request.decided.how === "approved" ? "you parked" : "you declined"} ${howLongAgo(request.decided.at)}`}`}
+      actions={
+        request.decided == null &&
+        !locked && (
+          <>
+            <Button size="small" color="inherit" onClick={() => decide("declined")}>
+              Decline
+            </Button>
+            <Button size="small" color="inherit" variant="outlined" onClick={() => decide("approved")}>
+              Park {request.threads.length === 1 ? "it" : "them"}
+            </Button>
+          </>
+        )
+      }
+    >
+      <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
         {request.threads.map((thread) => (
           <Typography key={`${thread.scopeId} ${thread.threadId}`} component="li" variant="body2">
             {thread.label}
           </Typography>
         ))}
       </Box>
-      {request.decided == null && !locked && (
-        <Stack direction="row" sx={{ gap: 1, mt: 1.5, justifyContent: "flex-end", flexWrap: "wrap" }}>
-          <Button size="small" color="inherit" onClick={() => decide("declined")}>
-            Decline
-          </Button>
-          <Button size="small" color="inherit" variant="outlined" onClick={() => decide("approved")}>
-            Park {request.threads.length === 1 ? "it" : "them"}
-          </Button>
-        </Stack>
-      )}
-    </Alert>
+    </AgentNote>
   );
 }
 

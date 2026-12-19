@@ -20,6 +20,7 @@ import { ItemPreviewProvider, messageElement, ThreadView, useThreadDock, Written
 
 import type { ThreadPlace } from "../record";
 import type { CascadeReasons, CascadeView, ItemChangesView, NoteView } from "../view";
+import { CascadeNote } from "./AgentNote";
 import { type CascadesPageValue, useCascades } from "./context";
 
 /** The thread whose cascade the spec owner goes through, if any, the group of it gone through, and the ways to start and end going through it and to choose a group. */
@@ -240,7 +241,6 @@ export function signedAsItIs(state: Pick<UnitState, "signatureCounts" | "reasons
  */
 const OnUnit = observer(function OnUnit({ work, unitId, changes, through, openReply }: { work: CascadeView; unitId: string; changes: readonly ItemChangesView[]; through: readonly string[]; openReply: (messageId: string) => void }) {
   const cascades = useCascades();
-  const agents = useAgents().view.agents;
   const where = whereIs(cascades, unitId);
   const changed = changes.find(({ itemId }) => itemId === unitId);
   const nameOf = (itemId: string) => (where == null ? REMOVED_ITEM : (where.store.itemNameOf(itemId) ?? REMOVED_ITEM));
@@ -258,18 +258,7 @@ const OnUnit = observer(function OnUnit({ work, unitId, changes, through, openRe
       {changed != null && where != null && <ChangesOn store={where.store} item={changed} openReply={openReply} />}
       {changed == null && through.length > 0 && <Typography variant="body2">Held, as it rests on what the thread changed: {through.map(nameOf).join(", ")}.</Typography>}
       {notes.map((note) => (
-        <Alert key={note.id} severity={note.body.kind === "finding" ? "warning" : "info"} variant="outlined">
-          <Typography variant="caption" sx={{ display: "block" }}>
-            {note.body.kind === "finding" ? "Finding" : note.body.kind === "choice" ? "Yours to decide" : "Pointed to"} by “{labelOfId(agents, note.agentId)}”{note.ownWork ? ", on its own work" : ""}
-            {note.recheck ? " · changed since: recheck" : ""}
-          </Typography>
-          {note.body.kind === "pointer" ? <Typography variant="body2">{note.body.text}</Typography> : <WrittenText text={note.body.kind === "finding" ? note.body.how : note.body.choice} />}
-          {note.body.kind === "finding" && (
-            <Typography variant="caption" color="text.secondary">
-              Rule: {note.body.rule}
-            </Typography>
-          )}
-        </Alert>
+        <CascadeNote key={note.id} note={note} />
       ))}
       {proposed != null && <Typography variant="body2">Proposed to be signed in one act{proposed.ownWork ? ", on its agent's own work" : ""}.</Typography>}
       {waiting != null && <Typography variant="body2">Not proposed: it waits on {waiting.on.map(labelOfUnit).join(", ")}, which {waiting.on.length === 1 ? "has" : "have"} a finding or a choice open.</Typography>}
