@@ -62,6 +62,7 @@ import {
   impactUnitId,
   LinkReason,
   NotApprovedReason,
+  dependencyCycles,
   oneActGroups,
   parseUnitId,
   REMOVED_ITEM,
@@ -253,10 +254,12 @@ export interface Scope {
   applyChanges(changes: readonly ItemChange[], forThread?: string | null): { outcome: ChangeOutcome; problems: UnitText[] };
   answerProblem(answers: readonly ThreadAnswer[]): string | null;
   recordCompletions(registers: readonly string[]): void;
-  /** Return items of it to versions kept elsewhere, with no stage rule; it touches no other scope. */
+  /** Return items of it to versions kept elsewhere, with no stage rule; it touches no other scope. Throws when an item would close a dependency cycle, leaving the caller to take back what it set. */
   returnItems(returns: readonly ItemReturn[]): void;
   /** The problems of items of it as they stand, by the rules a write checks apart from the stage rule. */
   itemProblems(ids: readonly string[]): UnitText[];
+  /** Each dependency cycle among `ids` and what they depend on, naming its items in order; read without reading any item's state. */
+  dependencyCycleProblems(ids: readonly string[]): UnitText[];
 }
 
 /** An item of a project as a scope finds it, in its register or kept after it left it, with the scope that holds it. */
@@ -2190,24 +2193,43 @@ export function workflowModuleModel(workflow: Workflow) {
         }
         return null;
       },
+      /**
+       * Each cycle the dependencies of items close, among the items `ids`
+       * name and those they depend on, one line each, naming its items in
+       * order: an item's state rests on what it depends on, so no item may
+       * rest on itself through them. Dependencies may cross modules, so a
+       * cycle is followed through every module of the project. Reads no
+       * item's state, so it finds a cycle before anything reads one.
+       */
+      dependencyCycleProblems(ids: readonly string[]): UnitText[] {
+        const known = new Map<string, readonly string[]>();
+        const dependenciesOf = (id: string): readonly string[] => {
+          const held = known.get(id);
+          if (held != null) return held;
+          const holder = self.holderOf(id);
+          const found = holder == null ? [] : holder.scope.dependenciesOf(holder.located.item);
+          known.set(id, found);
+          return found;
+        };
+        return dependencyCycles(ids, dependenciesOf).map((cycle) => {
+          const named = cycle.map((id) => self.namedLink(id));
+          if (named.length === 1) return unitText`${named[0]!} depends on itself.`;
+          const steps = named.map((name, at) => unitText`${name} depends on ${named[(at + 1) % named.length]!}`);
+          return unitText`${joinedUnitText(steps.slice(0, -1), ", ")}, and ${steps.at(-1)!}: dependencies may not form a cycle.`;
+        });
+      },
+    }))
+    .views((self) => ({
       /** Why the changes cannot be made, one line per problem; empty when they can. */
       dependencyProblems(ids: readonly string[]): UnitText[] {
         const problems: UnitText[] = [];
-        // Dependencies may cross modules, so a cycle is followed through every module of the project.
-        const dependenciesOf = (id: string): readonly string[] => {
-          const holder = self.holderOf(id);
-          if (holder == null) return [];
-          return holder.scope.dependenciesOf(holder.located.item);
-        };
         for (const id of ids) {
           const located = self.locate(id);
           if (located == null) continue;
           const name = self.namedLink(id);
           for (const dependency of located.item.dependencies) {
-            if (dependency === id) {
-              problems.push(unitText`${name} depends on itself.`);
-              continue;
-            }
+            // An item depending on itself is a cycle of one, named with the cycles below.
+            if (dependency === id) continue;
             const holder = self.holderOf(dependency);
             if (holder == null) {
               problems.push(unitText`${name} depends on ${self.namedLink(dependency)}, which is not in its register.`);
@@ -2225,19 +2247,9 @@ export function workflowModuleModel(workflow: Workflow) {
               problems.push(unitText`${name}'s text mentions ${self.namedLink(mentioned)}, which it may not depend on: ${workflow.dependencyLimit(located.register)}.`);
             }
           }
-          // Only dependencies can form a cycle; references always point to earlier stages.
-          const seen = new Set<string>();
-          const reaches = (from: string): boolean => {
-            for (const next of dependenciesOf(from)) {
-              if (next === id) return true;
-              if (seen.has(next)) continue;
-              seen.add(next);
-              if (reaches(next)) return true;
-            }
-            return false;
-          };
-          if (reaches(id)) problems.push(unitText`${name}'s dependencies form a cycle.`);
         }
+        // Only dependencies can form a cycle; references always point to earlier stages.
+        problems.push(...self.dependencyCycleProblems(ids.filter((id) => self.locate(id) != null)));
         return problems;
       },
       /**
@@ -3020,6 +3032,9 @@ export function workflowModuleModel(workflow: Workflow) {
           item.content = signed.content;
           setLinks(item, signed.references, signed.dependencies);
           item.basis = state.signature.basis;
+          // Refused before anything reads the state of an item resting on itself; the action is taken back whole.
+          const cycles = self.dependencyCycleProblems([itemId]);
+          if (cycles.length > 0) throw new UserFacingError(joinedUnitText(cycles, "\n"));
           letGo();
         },
         forget,
@@ -3087,7 +3102,9 @@ export function workflowModuleModel(workflow: Workflow) {
          * version it returns to, else on the current versions of what it
          * links to. Its signature stays as it is. It touches this scope
          * alone, so a trial copy can try it: a removed item it leaves unnamed
-         * is let go of by the next change that lets go.
+         * is let go of by the next change that lets go. Throws, naming each
+         * cycle, when a returned item would close a dependency cycle, having
+         * set what it set: the caller takes it back.
          */
         returnItems(returns: readonly ItemReturn[]) {
           const returned: Item[] = [];
@@ -3116,6 +3133,9 @@ export function workflowModuleModel(workflow: Workflow) {
             const signed = item.signature != null && item.signature.covers === self.revisionOf(item.id);
             item.basis = signed ? item.signature!.basis : self.currentBasisOf(item);
           }
+          // Refused before anything reads the state of an item resting on itself; the caller takes back what it set.
+          const cycles = self.dependencyCycleProblems(returned.map(({ id }) => id));
+          if (cycles.length > 0) throw new UserFacingError(joinedUnitText(cycles, "\n"));
         },
         /** The problems of items as they stand, by the rules a write checks apart from the stage rule: their content, links, dependencies and kinds' rules; empty when they have none. */
         itemProblems(ids: readonly string[]): UnitText[] {

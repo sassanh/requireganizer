@@ -236,3 +236,28 @@ export const REGISTER_PROGRESS_LABELS: Record<RegisterProgress, string> = {
   "in-progress": "In progress",
   complete: "Complete",
 };
+
+/**
+ * The cycles `follow` closes among the items reachable from `starts`, each
+ * as its items in order, every item resting on the next and the last on the
+ * first, from the item the walk met first; an item resting on itself is a
+ * cycle of one. Each item is walked once, so a cycle is found once, and two
+ * cycles sharing items may both be found.
+ */
+export function dependencyCycles(starts: readonly string[], follow: (id: string) => readonly string[]): string[][] {
+  const walking: string[] = [];
+  const walked = new Set<string>();
+  const cycles: string[][] = [];
+  const walk = (id: string): void => {
+    walked.add(id);
+    walking.push(id);
+    for (const next of new Set(follow(id))) {
+      const at = walking.indexOf(next);
+      if (at >= 0) cycles.push(walking.slice(at));
+      else if (!walked.has(next)) walk(next);
+    }
+    walking.pop();
+  };
+  for (const id of starts) if (!walked.has(id)) walk(id);
+  return cycles;
+}

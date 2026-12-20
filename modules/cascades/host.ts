@@ -184,9 +184,14 @@ export class CascadesHost {
    * changes stay, and so do the items they put out of date: a thread with
    * no unsigned change sets nothing aside, and only stops holding. Every
    * pair is worked out before any item goes back, so the cascades, which
-   * never overlap, go back together.
+   * never overlap, go back together. Refused, changing nothing, when an
+   * item going back would close a dependency cycle.
    */
   park(places: readonly ThreadPlace[]): void {
+    this.takenBackOnFailure(() => this.parkAll(places));
+  }
+
+  private parkAll(places: readonly ThreadPlace[]): void {
     const live = this.live();
     const plans = places.map((place) => {
       const open = live.open(place.threadId);
