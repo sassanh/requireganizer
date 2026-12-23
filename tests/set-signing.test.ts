@@ -81,6 +81,7 @@ function chainInCascade({ needsOpen = false, changedFirstOnly = false, desk = nu
       notes: [],
       reviewAnswers: [],
       parkRequests: [],
+      doneMarks: [],
     },
   };
   record.set(kept);

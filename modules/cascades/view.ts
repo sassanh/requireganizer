@@ -42,6 +42,15 @@ export interface ParkRequestView {
   decided: ParkDecision | null;
 }
 
+/** A register at a cascade's front, as the page shows it: where it is, the units the cascade holds there that are unsettled and rest only on what is signed, where its work stands, and whether a done mark of the cascade counts there. */
+export interface FrontView {
+  scopeId: string;
+  register: string;
+  units: string[];
+  state: "to write" | "to review" | "to sign";
+  done: boolean;
+}
+
 /** A thread's cascade as the page shows it. */
 export interface CascadeView {
   scopeId: string;
@@ -64,6 +73,8 @@ export interface CascadeView {
   /** Its thread was resolved while it was parked, which dropped its parked changes. */
   resolvedWhileParked: boolean;
   parkRequests: ParkRequestView[];
+  /** Its front, while its thread is open: for each module or the product level, the earliest stage and each other register holding a unit of it that is unsettled while everything it rests on is signed. */
+  front: FrontView[];
 }
 
 /** What the page shows of Cascades, and the tables the page's project follows in place of parts of the stage rule. */

@@ -56,7 +56,7 @@ function heldFeature() {
     const before = content.versionOf(a)!;
     content.writeItems([{ type: "change", item: a, content: { name: "Stages", description: "Staged workflow." } }]);
     const made: MadeChange = { itemId: a, kind: "capability", before, after: content.versionOf(a)! };
-    runInAction(() => record.set({ [threadKey({ scopeId, threadId: cascade })]: { writes: [{ by: { kind: "spec owner" }, at: AT, messageId: null, changes: [made] }], notes: [], reviewAnswers: [], parkRequests: [] } }));
+    runInAction(() => record.set({ [threadKey({ scopeId, threadId: cascade })]: { writes: [{ by: { kind: "spec owner" }, at: AT, messageId: null, changes: [made] }], notes: [], reviewAnswers: [], parkRequests: [], doneMarks: [] } }));
   };
   return { content, a, b, cascade, onB, cascades, changeA };
 }

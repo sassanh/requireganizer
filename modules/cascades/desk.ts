@@ -7,7 +7,8 @@ import type { Store } from "store";
 import { newId } from "utilities";
 import { type ItemVersion, parseUnitId, revisionOf, signableInOneAct, type Thread, unitRestsOn, versionIn } from "workflow";
 
-import { type ChangedItem, changedItems, changedSince, isParked, openNotes, type ParkedChange, parkedChangesOf, type Proposed, proposalCandidates, sameVersion, standingReviewAnswers } from "./cascade";
+import { type ChangedItem, changedItems, changedSince, isParked, openNotes, type ParkedChange, parkedChangesOf, type Proposed, proposalCandidates, sameVersion, standingReviewAnswers, stands } from "./cascade";
+import { cascadeFront, type FrontRegister, unsettled } from "./front";
 import { type Hold, type Overlap, ProjectCascades, unitSigned } from "./holds";
 import { notedUnitId, type NotedUnit } from "./notes";
 import {
@@ -17,6 +18,8 @@ import {
   type CascadesRecord,
   type ChangeAuthor,
   type CheckedUnit,
+  type DoneMark,
+  doneMarkKey,
   EMPTY_RECORD,
   type MadeChange,
   type NoteBody,
@@ -58,12 +61,32 @@ function itemsOf(project: ProjectStore): Map<string, { kind: string; version: It
   return items;
 }
 
-/** What an agent's reply gives a cascade besides its text: its findings, choices and pointer, the ids of the open notes it withdraws, and, for a Review answer, every unit it checked. */
+/** A register of a module or of the product level, by the module's or the product level's id. */
+export interface RegisterAt {
+  scopeId: string;
+  register: string;
+}
+
+/** What an agent's reply gives a cascade besides its text: its findings, choices and pointer, the ids of the open notes it withdraws, for a Review answer every unit it checked, and the registers it marks done. */
 export interface GivenReply {
   notes: readonly NoteBody[];
   withdrawn: readonly string[];
   reviewAnswer: { checked: CheckedUnit[] } | null;
+  done?: readonly RegisterAt[];
 }
+
+/**
+ * Where the work of a cascade stands in a register at its front: to write,
+ * while no done mark of the cascade counts there or a finding or a choice is
+ * open in its thread on a unit there; to review, once a done mark counts and
+ * nothing is open there, while some unsettled unit there is not checked, as
+ * it is now, by the latest Review answer of the thread that checked it; to
+ * sign, once every one is.
+ */
+export type FrontState = "to write" | "to review" | "to sign";
+
+/** A register at a cascade's front, with the units of the cascade there that are unsettled and rest only on what is signed, where its work stands there, and whether a done mark of the cascade counts there. */
+export type FrontWork = Omit<FrontRegister, "unsettled"> & { state: FrontState; done: boolean };
 
 /** A parked change as an unpark reads it: the pair, the item's version now, null for none, and whether that is no longer its version before the change. */
 export type ParkedChangeNow = ParkedChange & { now: ItemVersion | null; conflicting: boolean };
@@ -182,7 +205,8 @@ export class CascadesDesk {
    */
   noteWork(place: ThreadPlace, by: ChangeAuthor, messageId: string | null, changes: readonly MadeChange[], reply: GivenReply | null = null): void {
     const given = by.kind === "agent" ? reply : null;
-    if (changes.length === 0 && (given == null || (given.notes.length === 0 && given.withdrawn.length === 0 && given.reviewAnswer == null))) return;
+    const done = given?.done ?? [];
+    if (changes.length === 0 && done.length === 0 && (given == null || (given.notes.length === 0 && given.withdrawn.length === 0 && given.reviewAnswer == null))) return;
     const at = new Date().toISOString();
     const cascade = this.cascade(place);
     const agentId = by.kind === "agent" ? by.agentId : null;
@@ -198,6 +222,100 @@ export class CascadesDesk {
             ],
       reviewAnswers:
         given?.reviewAnswer == null || agentId == null || messageId == null ? cascade.reviewAnswers : [...cascade.reviewAnswers, { messageId, agentId, at, ...given.reviewAnswer }],
+    });
+    // Marked once the changes count, so that each mark records the units its register holds with them.
+    if (done.length > 0) this.saveMarks(place, done.map((at) => this.markOf(place, at, by, messageId)));
+  }
+
+  // Done marks.
+
+  /** Every unit a thread's cascade holds in a register now, with what a signature on it would cover. */
+  private heldIn(place: ThreadPlace, at: RegisterAt): { unitId: string; covers: string }[] {
+    const live = this.live();
+    const hold = live.holdOf(place.threadId);
+    if (hold == null) return [];
+    return [...hold.units].flatMap(([unitId, store]) => {
+      if (live.project.idOf(store) !== at.scopeId || store.unitState(unitId)?.register !== at.register) return [];
+      const covers = store.signingCovers(unitId);
+      return covers == null ? [] : [{ unitId, covers }];
+    });
+  }
+
+  /** A done mark of a thread's cascade for a register, as it holds it now. */
+  private markOf(place: ThreadPlace, at: RegisterAt, by: ChangeAuthor, messageId: string | null): DoneMark {
+    return { scopeId: at.scopeId, register: at.register, by, at: new Date().toISOString(), messageId, units: this.heldIn(place, at) };
+  }
+
+  /** Keep done marks in a thread's cascade, each in place of the one for its register. */
+  private saveMarks(place: ThreadPlace, marks: readonly DoneMark[]): void {
+    const cascade = this.cascade(place);
+    const replaced = new Set(marks.map(doneMarkKey));
+    this.saveCascade(place, { ...cascade, doneMarks: [...cascade.doneMarks.filter((mark) => !replaced.has(doneMarkKey(mark))), ...marks] });
+  }
+
+  /** The spec owner marked the work of a thread's cascade in a register done, or cleared its mark; refused for a register where the open cascade holds nothing unsettled. */
+  markDone(place: ThreadPlace, at: RegisterAt, done: boolean): void {
+    if (!done) {
+      const cascade = this.cascade(place);
+      this.saveCascade(place, { ...cascade, doneMarks: cascade.doneMarks.filter((mark) => doneMarkKey(mark) !== doneMarkKey(at)) });
+      return;
+    }
+    if (!this.unsettledIn(place).has(doneMarkKey(at))) throw new UserFacingError("The thread's cascade holds nothing there to mark done.");
+    this.saveMarks(place, [this.markOf(place, at, { kind: "spec owner" }, null)]);
+  }
+
+  /** The registers, by `doneMarkKey`, where a thread's open cascade holds an unsettled unit. */
+  private unsettledIn(place: ThreadPlace): Set<string> {
+    const live = this.live();
+    const keys = new Set<string>();
+    for (const [unitId, store] of live.holdOf(place.threadId)?.units ?? []) {
+      const register = store.unitState(unitId)?.register;
+      if (register != null && unsettled(store, unitId)) keys.add(doneMarkKey({ scopeId: live.project.idOf(store), register }));
+    }
+    return keys;
+  }
+
+  /** The front of a thread's open cascade, as `cascadeFront` reads it from what it holds; none for a cascade that holds nothing, such as a parked one. */
+  front(place: ThreadPlace): FrontRegister[] {
+    const live = this.live();
+    const hold = live.holdOf(place.threadId);
+    if (hold == null) return [];
+    const held = [...hold.units].flatMap(([unitId, store]) => {
+      const register = store.unitState(unitId)?.register;
+      return register == null ? [] : [{ unitId, scopeId: live.project.idOf(store), store, register }];
+    });
+    return cascadeFront(held, (itemId) => live.storeOfItem(itemId), live.project.allScopes.map((store) => live.project.idOf(store)));
+  }
+
+  /** Whether a done mark counts: it still stands, as an undo can take back the reply that gave it, and each unit the cascade holds in its register is one it records, as it recorded it. */
+  private markCounts(thread: Thread, mark: DoneMark, held: readonly { unitId: string; covers: string }[]): boolean {
+    if (!stands(thread, mark.messageId)) return false;
+    const recorded = new Map(mark.units.map(({ unitId, covers }) => [unitId, covers]));
+    return held.every(({ unitId, covers }) => recorded.get(unitId) === covers);
+  }
+
+  /** Each register at the front of a thread's open cascade, with where its work stands there. */
+  frontWork(place: ThreadPlace): FrontWork[] {
+    const thread = this.threadAt(place);
+    if (thread == null || thread.resolution != null) return [];
+    const live = this.live();
+    const cascade = this.cascade(place);
+    const answers = standingReviewAnswers(thread, cascade);
+    const checked = new Map<string, string>();
+    for (const answer of answers) for (const { unitId, covers } of answer.checked) checked.set(unitId, covers);
+    const placeOf = (unitId: string): string | null => {
+      const store = live.storeOfItem(parseUnitId(unitId).itemId);
+      const register = store?.unitState(unitId)?.register;
+      return store == null || register == null ? null : doneMarkKey({ scopeId: live.project.idOf(store), register });
+    };
+    const noted = new Set(openNotes(thread, cascade).flatMap(({ body }) => (body.kind === "pointer" ? [] : [placeOf(notedUnitId(body))])));
+    return this.front(place).map((front) => {
+      const key = doneMarkKey(front);
+      const mark = cascade.doneMarks.find((each) => doneMarkKey(each) === key);
+      const done = mark != null && this.markCounts(thread, mark, this.heldIn(place, front));
+      const reviewed = front.unsettled.every((unitId) => checked.get(unitId) === this.coversNow(unitId));
+      const state: FrontState = !done || noted.has(key) ? "to write" : reviewed ? "to sign" : "to review";
+      return { scopeId: front.scopeId, register: front.register, units: front.units, state, done };
     });
   }
 

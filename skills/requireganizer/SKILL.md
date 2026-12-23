@@ -85,6 +85,14 @@ tool signs.
   once such a unit is signed.
 - A reply that asks the person something, or answers a plain message, gives
   no `answer`: the thread then still asks for its review.
+- When your work for a thread assigned to you for work is done in a
+  register at its cascade's front, as `get_thread` gives it under `front`,
+  mark it with `done` in your reply, whether you changed all, some or none
+  of what is out of date or not covered there: it tells the person the
+  register is ready for review. Mark none where work is left, or in a reply
+  that asks the person something; a thread asking for a review marks none.
+  The mark belongs to that thread's cascade alone and stops counting once
+  anything the cascade holds there, or what it rests on, changes.
 - `get_thread` gives the thread's cascade: the items changed for it, its
   open findings, choices and pointers, each with an `id`, the units it
   proposes, whether it is parked, and the requests to park made in it. Give

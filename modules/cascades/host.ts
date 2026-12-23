@@ -30,6 +30,8 @@ export interface CascadesHostApi {
   dismissNote(scopeId: string, threadId: string, noteId: string): void;
   /** Why each unit is in a thread's cascade: each item it changed, with every change made to it for the thread, and the changed items through which it holds every other unit. */
   readCascadeReasons(scopeId: string, threadId: string): CascadeReasons;
+  /** Mark the work of a thread's cascade in a register of a module or of the product level done, or clear its mark. */
+  markRegisterDone(scopeId: string, threadId: string, at: { scopeId: string; register: string }, done: boolean): void;
 }
 
 /**
@@ -132,6 +134,7 @@ export class CascadesHost {
       },
       dismissNote: (scopeId, threadId, noteId) => this.desk.dismiss({ scopeId, threadId }, noteId),
       readCascadeReasons: (scopeId, threadId) => ({ changes: this.cascadeChanges({ scopeId, threadId }), heldThrough: Object.fromEntries(this.live().heldThrough(threadId)) }),
+      markRegisterDone: (scopeId, threadId, at, done) => this.desk.markDone({ scopeId, threadId }, at, done),
     };
   }
 
@@ -599,8 +602,9 @@ export class CascadesHost {
       parked: parked == null ? null : { changes: parked.length, unparksDirectly: parked.every(({ itemId, before }) => sameVersion(live.versionOf(itemId), before)) },
       resolvedWhileParked: resolvedWhileParked(thread),
       parkRequests: cascade.parkRequests.map((request) => ({ ...request, threads: request.threads.map((asked) => ({ ...asked, label: this.desk.threadLabel(asked) })) })),
+      front: this.desk.frontWork(place),
     };
-    const shows = changed.length > 0 || notes.length > 0 || proposed.length > 0 || reviewAnswers.length > 0 || parked != null || view.resolvedWhileParked || view.parkRequests.length > 0;
+    const shows = changed.length > 0 || notes.length > 0 || proposed.length > 0 || reviewAnswers.length > 0 || parked != null || view.resolvedWhileParked || view.parkRequests.length > 0 || view.front.length > 0;
     return shows ? view : null;
   }
 

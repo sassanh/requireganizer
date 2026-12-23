@@ -55,7 +55,7 @@ function chain() {
     change();
     const made: MadeChange = { itemId, kind: content.storedIndex.get(itemId)!.item.kind, before, after: content.versionOf(itemId)! };
     const key = threadKey({ scopeId, threadId });
-    const kept = record[key] ?? { writes: [], notes: [], reviewAnswers: [], parkRequests: [] };
+    const kept = record[key] ?? { writes: [], notes: [], reviewAnswers: [], parkRequests: [], doneMarks: [] };
     record = { ...record, [key]: { ...kept, writes: [...kept.writes, { by: { kind: "spec owner" }, at: AT, messageId: null, changes: [made] }] } };
   };
   return { content, a, b, c, first, second, scopeId, cascades, changeFor, key: (threadId: string) => threadKey({ scopeId, threadId }) };

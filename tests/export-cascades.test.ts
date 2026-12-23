@@ -7,9 +7,9 @@ import { blankProjectState, createProjectStore } from "../modules/modules";
 import { buildExport, DEFAULT_EXPORT_OPTIONS, NOTHING_EXPORTED_BESIDE, readExport, serializeProject, threadsOf } from "../modules/storage";
 
 /** A cascade that keeps one write of the spec owner's, with no item changes, made at `at`. */
-const cascadeAt = (at: string) => ({ writes: [{ by: { kind: "spec owner" }, at, messageId: null, changes: [] }], notes: [], reviewAnswers: [], parkRequests: [] });
+const cascadeAt = (at: string) => ({ writes: [{ by: { kind: "spec owner" }, at, messageId: null, changes: [] }], notes: [], reviewAnswers: [], parkRequests: [], doneMarks: [] });
 
-const EMPTY = { writes: [], notes: [], reviewAnswers: [], parkRequests: [] };
+const EMPTY = { writes: [], notes: [], reviewAnswers: [], parkRequests: [], doneMarks: [] };
 
 /** A project with modules and two threads on Lending's Module Overview, the second resolved, and the record keeping a cascade for each, one for a thread it no longer holds, and an empty one. */
 function projectWithThreads() {

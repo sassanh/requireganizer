@@ -64,4 +64,6 @@ export class CascadesClient {
   dismissNote = (scopeId: string, threadId: string, noteId: string): Promise<void> => this.request("dismissNote", scopeId, threadId, noteId);
 
   readCascadeReasons = (scopeId: string, threadId: string): Promise<CascadeReasons> => this.request("readCascadeReasons", scopeId, threadId);
+
+  markRegisterDone = (scopeId: string, threadId: string, at: { scopeId: string; register: string }, done: boolean): Promise<void> => this.request("markRegisterDone", scopeId, threadId, at, done);
 }
