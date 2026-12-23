@@ -45,10 +45,16 @@ export interface AgentsHostApi {
   readContext(agentId: AgentId): ContextPart[];
 }
 
-/** What the Agents module needs of the project's session: which project is open, and a place beside it to keep the project's agents. */
+/** What the Agents module needs of the project's session: which project is open, a way to open it, and a place beside it to keep the project's agents. */
 export interface AgentsSession {
   /** The open project's id; null while none is open. */
   openProjectId(): string | null;
+  /**
+   * Open the only project a single-project storage holds, so that its agents
+   * are known; settles once it is open or failed to load, or at once when
+   * none can open this way.
+   */
+  openOnlyProject(): Promise<void>;
   /** What the module kept beside the open project; null for nothing. */
   keptBeside(key: "agents"): unknown;
   /** Keep the module's record beside the open project, apart from its history. */
@@ -229,9 +235,13 @@ export class AgentsHost {
 
   /**
    * Run a tool for an agent: naming itself for a coding agent, else the
-   * project's work, once the agent calling is known and may call it.
+   * project's work, once the agent calling is known and may call it. The
+   * project opens first, as a single-project storage opens its project for an
+   * agent, so that the agents it keeps are known before the caller is: a host
+   * that has just started knows none of them until then.
    */
   async callTool(name: string, args: Record<string, unknown>, caller: AgentCaller): Promise<string> {
+    await this.session.openOnlyProject();
     if (name === NAME_TOOL) {
       if (!("connection" in caller)) throw new UserFacingError("Only a coding agent names itself.");
       if (typeof args.name !== "string") throw new UserFacingError("name must be a string.");

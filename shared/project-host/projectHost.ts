@@ -142,6 +142,7 @@ export class ProjectHost implements HostEndpoint {
         const snapshot = session.getSnapshot();
         return snapshot.status === "ready" ? snapshot.activeProject.id : null;
       },
+      openOnlyProject: () => session.openOnlyProject(),
       keptBeside: (key: "agents") => session.keptBeside(key),
       keepBeside: (key: "agents", value: unknown) => session.keepBeside(key, value),
     };
