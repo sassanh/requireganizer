@@ -33,9 +33,16 @@ export function unsettled(store: Store, unitId: string): boolean {
  * of the cascade that is unsettled, to sign or to write, while every item it
  * rests on is signed; each register in the order its workflow lists them,
  * with those units, and every unsettled unit the cascade holds there. A
- * module where the cascade has no such unit is left out.
+ * stage `openToWrites` says is closed to the cascade's writes is left out:
+ * the cascade holds something unsigned in a stage it builds on, so the work
+ * there cannot be done yet. So is a module where nothing is left.
  */
-export function cascadeFront(held: Iterable<HeldUnitPlace>, storeOfItem: (itemId: string) => Store | null, scopeOrder: readonly string[]): FrontRegister[] {
+export function cascadeFront(
+  held: Iterable<HeldUnitPlace>,
+  storeOfItem: (itemId: string) => Store | null,
+  openToWrites: (scopeId: string, register: string) => boolean,
+  scopeOrder: readonly string[],
+): FrontRegister[] {
   const unsettledIn = new Map<string, Map<string, string[]>>();
   const ready = new Map<string, Map<string, string[]>>();
   const stores = new Map<string, Store>();
@@ -59,7 +66,7 @@ export function cascadeFront(held: Iterable<HeldUnitPlace>, storeOfItem: (itemId
     const readyHere = ready.get(scopeId);
     if (store == null || readyHere == null) return [];
     const { workflow } = store;
-    const stage = workflow.registerIds.find((register) => workflow.isStage(register) && readyHere.has(register));
+    const stage = workflow.registerIds.find((register) => workflow.isStage(register) && readyHere.has(register) && openToWrites(scopeId, register));
     return workflow.registerIds.flatMap((register) =>
       readyHere.has(register) && (register === stage || !workflow.isStage(register)) ? [{ scopeId, register, units: readyHere.get(register)!, unsettled: unsettledIn.get(scopeId)!.get(register)! }] : [],
     );

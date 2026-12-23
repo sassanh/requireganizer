@@ -284,7 +284,7 @@ export class CascadesDesk {
       const register = store.unitState(unitId)?.register;
       return register == null ? [] : [{ unitId, scopeId: live.project.idOf(store), store, register }];
     });
-    return cascadeFront(held, (itemId) => live.storeOfItem(itemId), live.project.allScopes.map((store) => live.project.idOf(store)));
+    return cascadeFront(held, (itemId) => live.storeOfItem(itemId), (scopeId, register) => live.closedToWrites(scopeId, place.threadId, register) == null, live.project.allScopes.map((store) => live.project.idOf(store)));
   }
 
   /** Whether a done mark counts: it still stands, as an undo can take back the reply that gave it, and each unit the cascade holds in its register is one it records, as it recorded it. */
