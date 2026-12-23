@@ -620,7 +620,11 @@ export class DelegationHost {
     let units: string[] | null = null;
     if (place != null) {
       const { held, parts } = this.desk.reviewParts(place);
-      if (parts.length === 0) throw new UserFacingError("The thread's changes hold nothing, and it is not on a register, so it has nothing to review.");
+      if (parts.length === 0) {
+        throw new UserFacingError(
+          held ? "Nothing the thread's cascade holds is at its front: it all waits on what is not signed yet, so there is nothing to review now." : "The thread's changes hold nothing, and it is not on a register, so it has nothing to review.",
+        );
+      }
       if (held !== (request.covers != null)) throw new UserFacingError("What the thread's changes hold changed meanwhile; choose what to review again.");
       const chosen = request.covers == null ? parts : parts.filter((part) => part.scopeId === request.covers!.scopeId && request.covers!.registers.includes(part.register));
       if (chosen.length === 0 || (request.covers != null && chosen.length !== request.covers.registers.length)) throw new UserFacingError("The thread's changes hold nothing in what you chose; choose what to review again.");

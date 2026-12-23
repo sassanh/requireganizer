@@ -264,9 +264,10 @@ export class Desk {
 
   /**
    * What a Review request in a thread may cover, part by part. For a thread
-   * whose changes hold a unit (held): for each module and the product level
-   * holding one, in the order the project shows them, the units they hold in
-   * each register that is not a stage and in the earliest stage holding one.
+   * whose changes hold a unit (held): for each module and the product level,
+   * in the order the project shows them, each register at the front of the
+   * thread's cascade, as Cascades works it out, with every unit the cascade
+   * holds there.
    * For any other thread on a register itself: every unit of the register.
    * For any other thread: nothing. Each part names what changed in it since
    * the thread's latest Review answer, as a review of only what changed
@@ -293,15 +294,14 @@ export class Desk {
       const { store } = this.scope(place.scopeId);
       return { held: false, parts: [part(place.scopeId, thread.register, store.registerUnits(thread.register).map(({ unitId }) => unitId))] };
     }
+    const front = new Set(desk.front(place).map(({ scopeId, register }) => `${scopeId}/${register}`));
     const parts = this.scopes().flatMap(({ id, store }) => {
       const byRegister = new Map<string, string[]>();
       for (const [unitId, holder] of held) {
         const register = holder === store ? store.unitState(unitId)?.register : undefined;
         if (register != null) byRegister.set(register, [...(byRegister.get(register) ?? []), unitId]);
       }
-      const registers = store.workflow.registerIds.filter((register) => byRegister.has(register));
-      const earliestStage = registers.find((register) => store.workflow.isStage(register));
-      return registers.filter((register) => !store.workflow.isStage(register) || register === earliestStage).map((register) => part(id, register, byRegister.get(register)!));
+      return store.workflow.registerIds.filter((register) => byRegister.has(register) && front.has(`${id}/${register}`)).map((register) => part(id, register, byRegister.get(register)!));
     });
     return { held: true, parts };
   }

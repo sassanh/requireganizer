@@ -60,11 +60,11 @@ export function firstCoveredScope(review: ThreadReviewView, of: ReviewOf, shownS
 /**
  * What a Review request in a thread whose changes hold a unit covers, chosen
  * in the panel: one module or the product level among those the changes
- * hold a unit in, at first as `firstCoveredScope` chooses, and of it the registers
- * that are not stages and the earliest stage, each holding such a unit,
- * all chosen at first, each with how many units the request carries from
- * it, as `of` asks; a part that carries none is left out, not chosen, saying
- * why, and a choice left with one option is fixed, saying why.
+ * hold a unit in, at first as `firstCoveredScope` chooses, and of it the
+ * registers at the front of the thread's cascade, all chosen at first, each
+ * with how many units the request carries from it, as `of` asks; a part
+ * that carries none is left out, not chosen, saying why, and a choice left
+ * with one option is fixed, saying why.
  */
 export function CoverChoice({
   review,
@@ -92,14 +92,14 @@ export function CoverChoice({
     ...(store == null ? [] : store.workflow.registerIds.filter((register) => !store.workflow.isStage(register))).map((register) => {
       const part = parts.find((each) => each.register === register);
       const label = store!.workflow.register(register).label;
-      return { key: register, label, part, nothing: part == null ? `Nothing to review: this thread's changes hold nothing in ${label}.` : unchanged(label) };
+      return { key: register, label, part, nothing: part == null ? `Nothing to review: ${label} is not at this thread's cascade front.` : unchanged(label) };
     }),
     {
       key: "stage",
       label: stagePart == null || store == null ? "Current stage" : `Current stage: ${store.workflow.register(stagePart.register).label}`,
-      means: "The earliest stage where this thread has unsigned work.",
+      means: "The stage at this thread's cascade front: the earliest where its work can be done now.",
       part: stagePart,
-      nothing: stagePart == null || store == null ? "Nothing to review: this thread's changes hold nothing in any stage." : unchanged(store.workflow.register(stagePart.register).label),
+      nothing: stagePart == null || store == null ? "Nothing to review: no stage is at this thread's cascade front." : unchanged(store.workflow.register(stagePart.register).label),
     },
   ];
   const available = slots.filter(({ part }) => carriesAny(part, of));
