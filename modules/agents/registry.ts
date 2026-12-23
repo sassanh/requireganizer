@@ -111,6 +111,13 @@ export class AgentRegistry {
    * stays not connected and not archived.
    */
   private readonly nameRequests = new Map<AgentId, NameRequest>();
+  /**
+   * By the id a sessionless coding agent was given, the agent the spec owner
+   * let it go on as, until it calls by that agent's id: its next call by the
+   * id it was given is refused with the id to pass instead, since a message
+   * sent into its session may never reach it.
+   */
+  private readonly wentOnAs = new Map<AgentId, AgentId>();
   private readonly listeners = new Set<() => void>();
   private readonly archivedListeners = new Set<(agentId: AgentId) => void>();
   private readonly letInListeners = new Set<(agentId: AgentId) => void>();
@@ -382,6 +389,9 @@ export class AgentRegistry {
    */
   private sessionlessAgent(live: LiveConnection, agentId: unknown): CodingAgent | AgentId | null {
     if (typeof agentId === "string") {
+      const wentOnAs = this.wentOnAs.get(agentId);
+      if (wentOnAs != null) throw new UserFacingError(`${this.goneOnAsText(wentOnAs)} Call again with it.`);
+      for (const [given, holder] of this.wentOnAs) if (holder === agentId) this.wentOnAs.delete(given);
       const agent = this.stored.find((candidate) => candidate.id === agentId);
       if (agent == null && live.sessionless.has(agentId)) return agentId;
       if (agent?.kind === "coding" && agent.session == null) return isArchived(agent.timeline) ? null : agent;
@@ -617,19 +627,22 @@ export class AgentRegistry {
    */
   goOnAs(holderId: AgentId): void {
     const { asker } = this.requestFor(holderId);
-    const name = this.stored.find(({ id }) => id === holderId)!.name!;
     const connection = this.connectionsOf(asker).at(-1)!;
     this.nameRequests.delete(holderId);
     if (connection.session != null) this.unnamedSessions.delete(connection.session);
     for (const live of this.connections.values()) if (live.sessionless.delete(asker)) live.sessionless.add(holderId);
+    if (connection.session == null) this.wentOnAs.set(asker, holderId);
     this.asking.delete(holderId);
     this.update(holderId, (agent) => (agent.kind === "coding" ? { ...agent, session: connection.session, details: connection.details } : agent), this.letInWith(holderId));
-    const id = connection.session == null ? ` Your id is now ${holderId}: pass it as agentId with every call.` : "";
-    this.tell(holderId, {
-      content: `The spec owner let you go on as “${name}”: its threads and its work are yours, but not its earlier conversation, so read what it was doing before you carry on.${id}`,
-      meta: { letIn: "true" },
-    });
+    this.tell(holderId, { content: this.goneOnAsText(holderId), meta: { letIn: "true" } });
     for (const listener of this.letInListeners) listener(holderId);
+  }
+
+  /** What a coding agent the spec owner let go on as another is told, with the id to pass from now on when it is sessionless. */
+  private goneOnAsText(holderId: AgentId): string {
+    const holder = this.stored.find(({ id }) => id === holderId)!;
+    const id = holder.kind === "coding" && holder.session == null ? ` Your id is now ${holderId}: pass it as agentId with every call.` : "";
+    return `The spec owner let you go on as “${holder.name}”: its threads and its work are yours, but not its earlier conversation, so read what it was doing before you carry on.${id}`;
   }
 
   /**
@@ -717,6 +730,7 @@ export class AgentRegistry {
     if (agent.archived) return;
     this.letIn.delete(agentId);
     this.asking.delete(agentId);
+    for (const [given, holder] of this.wentOnAs) if (holder === agentId) this.wentOnAs.delete(given);
     for (const connection of this.connections.values()) connection.sessionless.delete(agentId);
     this.update(agentId, (kept) => ({ ...kept, timeline: [...kept.timeline, { kind: AgentEventKind.Archived, at: now() }] }));
     // A session still connected is a new coding agent with no name from now on.
