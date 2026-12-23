@@ -4,7 +4,7 @@ import type { Store } from "store";
 import { mentionMarkup, SignableCategory } from "workflow";
 
 import type { ThreadPlace } from "../record";
-import { type FrontView, registerKey } from "../view";
+import { type FrontView, type NoteView, registerKey } from "../view";
 import type { CascadesPageValue } from "./context";
 
 /** A register at the front of a cascade, by the id of its module or of the product level, with the unsettled units of the cascade there. */
@@ -81,33 +81,101 @@ function toWrite(cascades: CascadesPageValue, line: FrontLine): { outOfDate: str
   return { outOfDate, uncovered };
 }
 
+/** A request written into a thread's message box: its text, and whether it holds a choice for the spec owner to fill in before it is sent. */
+export interface ThreadRequest {
+  text: string;
+  decide: boolean;
+}
+
+/** How a request asks for each choice it names to be followed. */
+const FOLLOW_CHOICES = "Follow my choice under each choice:";
+
+/** The line under a choice that the spec owner fills in before sending. */
+export const MY_CHOICE = "My choice:";
+
+/** A finding or a choice open in a thread, on its unit. */
+type OpenNote = Extract<NoteView["body"], { kind: "finding" | "choice" }> & { place: { scopeId: string; register: string } | null };
+
+/** The findings and choices open in the thread at `place`, each with the module or the product level and the register holding its unit; those `keeps` takes. */
+function openNotesIn(cascades: CascadesPageValue, place: ThreadPlace, keeps: (note: NoteView) => boolean = () => true): OpenNote[] {
+  const notes = cascades.view.cascades.find(({ scopeId, threadId }) => scopeId === place.scopeId && threadId === place.threadId)?.notes ?? [];
+  return notes.flatMap((note) => {
+    const { body } = note;
+    if (body.kind === "pointer" || !keeps(note)) return [];
+    const at = unitPlace(cascades, body.unitId);
+    return [{ ...body, place: at == null ? null : { scopeId: at.scopeId, register: at.register } }];
+  });
+}
+
+/** An item as a marked mention, by its code now. */
+function mentionOf(cascades: CascadesPageValue, itemId: string): string {
+  const store = unitPlace(cascades, itemId)?.store;
+  return mentionMarkup(store?.codeOf(itemId) ?? itemId, itemId);
+}
+
+/** The lines under a register's row naming each choice of `notes`, in its own words, with a line under it for the spec owner's choice. */
+function choiceLines(cascades: CascadesPageValue, notes: readonly OpenNote[]): string[] {
+  return notes.flatMap((note) => (note.kind === "choice" ? [`  Choice on ${mentionOf(cascades, note.itemId)}: ${note.choice.replace(/\s*\n\s*/g, " ")}`, `  ${MY_CHOICE} `] : []));
+}
+
 /**
  * The message that asks an agent to write the registers of `lines`, as the
  * spec owner's own words to send: for each, by its module and label, the
  * items out of date there, those nothing there covers yet, and those a
- * finding or a choice is open on in the thread at `place`, each as a marked
- * mention; to update them or say why they can stay as they are; and
- * to mark each register done once nothing more needs changing there.
+ * finding is open on in the thread at `place`, each as a marked mention,
+ * and under it each choice open there, in its own words, with a line for
+ * the spec owner's choice; to update them or say why they can stay as they
+ * are, to follow each choice made; and to mark each register done once
+ * nothing more needs changing there. It holds a choice to fill in while a
+ * choice is open there.
  */
-export function writeRequest(cascades: CascadesPageValue, place: ThreadPlace, lines: readonly FrontLine[]): string {
-  const notes = cascades.view.cascades.find(({ scopeId, threadId }) => scopeId === place.scopeId && threadId === place.threadId)?.notes ?? [];
-  const mention = (itemId: string) => {
-    const store = unitPlace(cascades, itemId)?.store;
-    return mentionMarkup(store?.codeOf(itemId) ?? itemId, itemId);
-  };
-  const rows = lines.map((line) => {
+export function writeRequest(cascades: CascadesPageValue, place: ThreadPlace, lines: readonly FrontLine[]): ThreadRequest {
+  const notes = openNotesIn(cascades, place);
+  let decide = false;
+  const rows = lines.flatMap((line) => {
     const { outOfDate, uncovered } = toWrite(cascades, line);
-    const noted = notes.flatMap(({ body }) => {
-      if (body.kind === "pointer") return [];
-      const at = unitPlace(cascades, body.unitId);
-      return at?.scopeId === line.scopeId && at.register === line.register ? [{ kind: body.kind, itemId: body.itemId }] : [];
-    });
-    const openOn = (kind: "finding" | "choice") => [...new Set(noted.flatMap((note) => (note.kind === kind ? [note.itemId] : [])))];
-    const listed = (what: string, itemIds: readonly string[]) => (itemIds.length === 0 ? [] : [`${what}: ${itemIds.map(mention).join(", ")}`]);
-    const parts = [...listed("out of date", outOfDate), ...listed("not covered yet", uncovered), ...listed("open findings on", openOn("finding")), ...listed("open choices on", openOn("choice"))];
-    return `- ${frontLabel(cascades, line)}: ${parts.length === 0 ? "finish the work there" : parts.join("; ")}`;
+    const noted = notes.filter((note) => note.place?.scopeId === line.scopeId && note.place.register === line.register);
+    const findings = [...new Set(noted.flatMap((note) => (note.kind === "finding" ? [note.itemId] : [])))];
+    const listed = (what: string, itemIds: readonly string[]) => (itemIds.length === 0 ? [] : [`${what}: ${itemIds.map((itemId) => mentionOf(cascades, itemId)).join(", ")}`]);
+    const parts = [...listed("out of date", outOfDate), ...listed("not covered yet", uncovered), ...listed("open findings on", findings)];
+    const choices = choiceLines(cascades, noted);
+    if (choices.length > 0) decide = true;
+    const said = parts.length > 0 ? ` ${parts.join("; ")}` : choices.length > 0 ? "" : " finish the work there";
+    return [`- ${frontLabel(cascades, line)}:${said}`, ...choices];
   });
-  return ["Please update these, or say why they can stay as they are, and mark each register done once nothing more needs changing there:", ...rows].join("\n");
+  const ask = `Please update these, or say why they can stay as they are, and mark each register done once nothing more needs changing there${decide ? `. ${FOLLOW_CHOICES}` : ":"}`;
+  return { text: [ask, ...rows].join("\n"), decide };
+}
+
+/**
+ * The message that asks an agent to address what a Review answer of the
+ * thread at `place` found, as the spec owner's own words to send: for each
+ * register holding a unit one of its findings or choices still open is on,
+ * by its module and label, the items its findings are on, each as a marked
+ * mention, and under it each of its choices, in its own words, with a line
+ * for the spec owner's choice; to update them or say why they can stay as
+ * they are, to follow each choice made, and to mark each register done
+ * once nothing more needs changing there. Null once nothing it gave is
+ * open.
+ */
+export function addressRequest(cascades: CascadesPageValue, place: ThreadPlace, answerId: string): ThreadRequest | null {
+  const notes = openNotesIn(cascades, place, (note) => note.messageId === answerId);
+  if (notes.length === 0) return null;
+  const registers = new Map<string, { at: { scopeId: string; register: string } | null; notes: OpenNote[] }>();
+  for (const note of notes) {
+    const key = note.place == null ? "" : registerKey(note.place.scopeId, note.place.register);
+    const entry = registers.get(key) ?? { at: note.place, notes: [] };
+    entry.notes.push(note);
+    registers.set(key, entry);
+  }
+  const decide = notes.some(({ kind }) => kind === "choice");
+  const rows = [...registers.values()].flatMap(({ at, notes: here }) => {
+    const findings = [...new Set(here.flatMap((note) => (note.kind === "finding" ? [note.itemId] : [])))];
+    const said = findings.length === 0 ? "" : ` findings on ${findings.map((itemId) => mentionOf(cascades, itemId)).join(", ")}`;
+    return [`- ${at == null ? "A removed unit" : frontLabel(cascades, at)}:${said}`, ...choiceLines(cascades, here)];
+  });
+  const ask = `Please address what the Review answer found that is still open, updating what it is on or saying why it can stay as it is, and mark each register done once nothing more needs changing there${decide ? `. ${FOLLOW_CHOICES}` : ":"}`;
+  return { text: [ask, ...rows].join("\n"), decide };
 }
 
 /** "1 impact", "7 impacts". */

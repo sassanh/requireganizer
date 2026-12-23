@@ -187,14 +187,14 @@ const ThreadPanel = observer(function ThreadPanel({
   // Text another module writes into the box goes below what is typed, and the choice of whom to send it to opens once the box shows it.
   const [sendAsked, setSendAsked] = useState(false);
   const openId = open?.id ?? null;
-  const writeBelow = useRef<(text: string) => void>(() => {});
-  writeBelow.current = (text) => {
+  const writeBelow = useRef<(text: string, openPicker: boolean) => void>(() => {});
+  writeBelow.current = (text, openPicker) => {
     const typed = drafts.get(draftKey) ?? null;
     const kept = messageText(typed, nameOf).trim().length === 0 ? [] : [...(typed?.content ?? []), { type: "paragraph" }];
     setDraft({ type: "doc", content: [...kept, ...(draftOf(text).content ?? [])] });
-    setSendAsked(true);
+    if (openPicker) setSendAsked(true);
   };
-  useEffect(() => (openId == null || !writes ? undefined : provideThreadWriter(openId, (text) => writeBelow.current(text))), [openId, writes]);
+  useEffect(() => (openId == null || !writes ? undefined : provideThreadWriter(openId, (text, openPicker) => writeBelow.current(text, openPicker))), [openId, writes]);
   const askSend = useRef(() => {});
   askSend.current = () => {
     if (openId != null && slots.send != null) void slots.send.submit({ register, unitId, threadId: openId, send });

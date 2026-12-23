@@ -23,7 +23,7 @@ import type { ThreadPlace } from "../record";
 import { type CascadesView, type FrontView, type NamedThread, type NoteView, type ParkRequestView, type ReachedThread, registerKey } from "../view";
 import { AgentNote, CascadeNote } from "./AgentNote";
 import { type CascadesPageValue, useCascade, useCascades } from "./context";
-import { frontLabel, frontSummary, openFront, threadFront, writeRequest } from "./front";
+import { addressRequest, frontLabel, frontSummary, openFront, threadFront, writeRequest } from "./front";
 import { GoingThroughPanel, goingThroughContext, type GoingThroughValue, type Group, pointerGroupId, type RegisterPlace, sameGroup, scopesHolding, SIGNABLE_GROUP, signableHeld, useCascadeGroups, useGoingThrough } from "./GoingThrough";
 import { signProposed } from "./signing";
 
@@ -479,7 +479,9 @@ function FrontButton({ title, label, disabled, onClick }: { title: string; label
  * going through what can be signed there opens from it, or moves there
  * while that cascade is gone through. A To write line asks an agent to write
  * it, in the thread's message box and with its own choice of agent, and
- * "Write all" asks for every one; a To review line opens the thread's own
+ * "Write all" asks for every one; with a choice open there, the choice of
+ * agent stays closed until the spec owner has filled in their choice and
+ * sends it. A To review line opens the thread's own
  * Review panel on it. The spec owner marks a register's work done, or not.
  * The asks are off whenever the thread's own Send or Review are, and
  * marking is off while a cascade is gone through.
@@ -495,7 +497,11 @@ export const CascadeFront = observer(function CascadeFront({ threadId, locked, g
   if (lines.length === 0) return null;
   const writes = canWriteInThread(threadId);
   const reviews = cascades.askToReview?.can(place) === true;
-  const write = (asked: readonly FrontView[]) => writeInThread(threadId, writeRequest(cascades, place, asked));
+  // A request with a choice to fill in stays in the box, the choice of agent closed, until the spec owner has made it.
+  const write = (asked: readonly FrontView[]) => {
+    const { text, decide } = writeRequest(cascades, place, asked);
+    writeInThread(threadId, text, !decide);
+  };
   const mark = (line: FrontView, done: boolean) =>
     attempt(() => cascades.client.markRegisterDone(scopeId, threadId, { scopeId: line.scopeId, register: line.register }, done), done ? "It could not be marked done." : "Its done mark could not be cleared.");
   const toWrite = lines.filter(({ state }) => state === "to write");
@@ -582,11 +588,33 @@ const StageTurnDot = observer(function StageTurnDot({ register }: { register: st
   );
 });
 
-/** Under a thread message that is a Review answer, that it is. */
-const MessageNote = observer(function MessageNote({ threadId, messageId }: { threadId: string; messageId: string }) {
-  const { view } = useCascades();
-  if (!view.cascades.some((cascade) => cascade.threadId === threadId && cascade.reviewAnswers.includes(messageId))) return null;
-  return <Chip size="small" color="success" variant="outlined" icon={<FactCheck />} label="Review answer" sx={{ alignSelf: "flex-start" }} />;
+/**
+ * Under a thread message that is a Review answer, that it is; and, while a
+ * finding or a choice it gave is still open, "Address", which writes in the
+ * thread's message box the request to address them, below anything typed,
+ * then opens the choice of agent; with a choice in it, the choice of agent
+ * stays closed until the spec owner has filled in their choice and sends it.
+ * Off whenever the thread's message box takes no message.
+ */
+export const MessageNote = observer(function MessageNote({ threadId, messageId }: { threadId: string; messageId: string }) {
+  const cascades = useCascades();
+  const cascade = cascades.view.cascades.find((each) => each.threadId === threadId && each.reviewAnswers.includes(messageId));
+  if (cascade == null) return null;
+  const request = addressRequest(cascades, { scopeId: cascade.scopeId, threadId }, messageId);
+  return (
+    <Stack direction="row" sx={{ alignItems: "center", gap: 1, flexWrap: "wrap", alignSelf: "flex-start" }}>
+      <Chip size="small" color="success" variant="outlined" icon={<FactCheck />} label="Review answer" />
+      {request != null && (
+        <Tooltip title={request.decide ? "Write the request to address what this answer found in the message box, with a line for each of your choices to fill in" : "Ask an agent to address what this answer found, in the thread's message box"}>
+          <Box component="span" sx={{ display: "inline-flex" }}>
+            <Button size="small" variant="outlined" disabled={!canWriteInThread(threadId)} onClick={() => writeInThread(threadId, request.text, !request.decide)}>
+              Address
+            </Button>
+          </Box>
+        </Tooltip>
+      )}
+    </Stack>
+  );
 });
 
 /**

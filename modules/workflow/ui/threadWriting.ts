@@ -1,10 +1,10 @@
 import { observable, runInAction } from "mobx";
 
 /** How text is written into an open thread's message box, by the thread's id, while the box is shown and takes messages. */
-const writers = observable.map<string, (text: string) => void>({}, { deep: false });
+const writers = observable.map<string, (text: string, openPicker: boolean) => void>({}, { deep: false });
 
-/** Let text be written into an open thread's message box while it is shown; returns how to stop. */
-export function provideThreadWriter(threadId: string, write: (text: string) => void): () => void {
+/** Let text be written into an open thread's message box while it is shown, opening the choice of whom to send it to when asked; returns how to stop. */
+export function provideThreadWriter(threadId: string, write: (text: string, openPicker: boolean) => void): () => void {
   runInAction(() => writers.set(threadId, write));
   return () => {
     if (writers.get(threadId) === write) runInAction(() => writers.delete(threadId));
@@ -18,12 +18,13 @@ export function canWriteInThread(threadId: string): boolean {
 
 /**
  * Write text into an open thread's message box, below anything already
- * typed there, then open the choice of whom to send it to, as the send key
- * does; nothing is sent until the spec owner sends it. False when the box
- * is not shown or takes no message.
+ * typed there, then, unless `openPicker` is false, such as for text the
+ * spec owner is still to fill in, open the choice of whom to send it to, as
+ * the send key does; nothing is sent until the spec owner sends it. False
+ * when the box is not shown or takes no message.
  */
-export function writeInThread(threadId: string, text: string): boolean {
+export function writeInThread(threadId: string, text: string, openPicker = true): boolean {
   const write = writers.get(threadId);
-  write?.(text);
+  write?.(text, openPicker);
   return write != null;
 }

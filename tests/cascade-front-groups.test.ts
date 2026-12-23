@@ -85,13 +85,13 @@ describe("the request to write a register at the cascade's front", () => {
     assert.equal(line?.register, "needs");
     assert.equal(line?.state, "to write");
     assert.ok(line!.units.includes(coverageUnitId("needs", f)));
-    assert.equal(
-      writeRequest(cascades(), place, [line!]),
-      [
+    assert.deepEqual(writeRequest(cascades(), place, [line!]), {
+      decide: false,
+      text: [
         "Please update these, or say why they can stay as they are, and mark each register done once nothing more needs changing there:",
         `- Needs: out of date: ${mentionMarkup(content.codeOf(d)!, d)}; not covered yet: ${mentionMarkup(content.codeOf(f)!, f)}`,
       ].join("\n"),
-    );
+    });
     // An item with a finding or a choice open on it in the thread is named too, on its own register's line only.
     const page = cascades();
     page.view.cascades[0]!.notes = [
@@ -100,8 +100,13 @@ describe("the request to write a register at the cascade's front", () => {
       { body: { kind: "finding", unitId: b, itemId: b, rule: "rule", how: "how" } },
     ] as never;
     const named = mentionMarkup(content.codeOf(d)!, d);
-    const row = writeRequest(page, place, [line!]).split("\n")[1]!;
-    assert.ok(row.endsWith(`; open findings on: ${named}; open choices on: ${named}`));
+    // A choice open there is named in its own words, with a line for the spec owner's choice, which the request waits on.
+    const { text, decide } = writeRequest(page, place, [line!]);
+    assert.equal(decide, true);
+    const [ask, row, ...choice] = text.split("\n");
+    assert.match(ask!, /there\. Follow my choice under each choice:$/);
+    assert.ok(row!.endsWith(`; open findings on: ${named}`));
+    assert.deepEqual(choice, [`  Choice on ${named}: choice`, "  My choice: "]);
   });
 });
 
@@ -117,7 +122,7 @@ describe("the cascade's front in a thread's details", () => {
     const { CascadeFront } = await import("../modules/cascades/ui/CascadesWorkflowSlots");
     const { provideThreadWriter } = await import("../modules/workflow/ui/threadWriting");
     const { writeRequest } = await import("../modules/cascades/ui/front");
-    const { desk, scopeId, place, cascades, marked, reviewed } = frontAtNeeds();
+    const { desk, scopeId, place, d, cascades, marked, reviewed } = frontAtNeeds();
     const container = document.createElement("div");
     document.body.append(container);
     const root = await createThemedRoot(container);
@@ -134,13 +139,23 @@ describe("the cascade's front in a thread's details", () => {
     assert.equal(button("Write all")?.disabled, true);
 
     // With the thread's message box shown, Write puts the request in it; Write all asks for every register to write.
-    const written: string[] = [];
-    const stop = provideThreadWriter(place.threadId, (text) => written.push(text));
+    const written: [string, boolean][] = [];
+    const stop = provideThreadWriter(place.threadId, (text, openPicker) => written.push([text, openPicker]));
     await render();
     await click("Write");
     await click("Write all");
     const line = desk.frontWork(place)[0]!;
-    assert.deepEqual(written, [writeRequest(cascades(), place, [line]), writeRequest(cascades(), place, [line])]);
+    const asked = writeRequest(cascades(), place, [line]).text;
+    assert.deepEqual(written, [
+      [asked, true],
+      [asked, true],
+    ]);
+    // With a choice open there, Write leaves the choice of agent closed for the spec owner to make the choice first.
+    const withChoice = cascades();
+    Object.assign(withChoice.view.cascades[0]!, { notes: [{ messageId: "a1", body: { kind: "choice", unitId: d, itemId: d, choice: "the order" } }] });
+    await act(async () => root.render(React.createElement(cascadesContext.Provider, { value: withChoice }, React.createElement(CascadeFront, { threadId: place.threadId, locked: false, goneThrough: false }))));
+    await click("Write");
+    assert.deepEqual(written.at(-1), [writeRequest(withChoice, place, [line]).text, false]);
     stop();
 
     // Marked done, Needs is to review: its Review opens the thread's own Review panel on it, and Not done clears the mark.
@@ -205,7 +220,98 @@ describe("text written into an open thread's message box", () => {
     assert.match(container.textContent ?? "", /Please update these\./);
     await act(async () => void writeInThread("t2", "And these."));
     assert.match(container.textContent ?? "", /Please update these\.[\s\S]*And these\./);
+    // Text with a choice still to fill in leaves the choice of agent closed.
+    await act(async () => void writeInThread("t2", "My choice:", false));
+    assert.deepEqual(sent, ["opened", "opened"]);
+    assert.match(container.textContent ?? "", /And these\.[\s\S]*My choice:/);
     await act(async () => root.unmount());
     assert.equal(canWriteInThread("t2"), false);
+  });
+});
+
+describe("Address on a Review answer", () => {
+  before(registerDomGlobals);
+  after(() => document.body.replaceChildren());
+
+  /** The page's reading of Cascades with `notes` open in the thread and messages a1 and a2 its Review answers. */
+  const withNotes = (fixture: ReturnType<typeof frontAtNeeds>, notes: unknown[]) => {
+    const page = fixture.cascades();
+    Object.assign(page.view.cascades[0]!, { notes, reviewAnswers: ["a1", "a2"] });
+    return page;
+  };
+
+  it("asks to address only that answer's open findings and choices, waiting on the spec owner's choice when it has one", async () => {
+    const { addressRequest } = await import("../modules/cascades/ui/front");
+    const fixture = frontAtNeeds();
+    const { content, place, b, d } = fixture;
+    const finding = (messageId: string, itemId: string) => ({ messageId, body: { kind: "finding", unitId: itemId, itemId, rule: "rule", how: "how" } });
+    const choice = (messageId: string, itemId: string, words: string) => ({ messageId, body: { kind: "choice", unitId: itemId, itemId, choice: words } });
+    const named = (itemId: string) => mentionMarkup(content.codeOf(itemId)!, itemId);
+
+    // Only findings: the request names what they are on, and the agent can be chosen at once.
+    const onlyFindings = withNotes(fixture, [finding("a1", d), finding("a2", b)]);
+    assert.deepEqual(addressRequest(onlyFindings, place, "a1"), {
+      decide: false,
+      text: [
+        "Please address what the Review answer found that is still open, updating what it is on or saying why it can stay as it is, and mark each register done once nothing more needs changing there:",
+        `- Needs: findings on ${named(d)}`,
+      ].join("\n"),
+    });
+
+    // With a choice, each is named in its own words with a line for the spec owner's choice; another answer's notes stay out.
+    const withChoice = withNotes(fixture, [finding("a1", d), choice("a1", d, "the order of the stories"), choice("a2", b, "the name")]);
+    assert.deepEqual(addressRequest(withChoice, place, "a1"), {
+      decide: true,
+      text: [
+        "Please address what the Review answer found that is still open, updating what it is on or saying why it can stay as it is, and mark each register done once nothing more needs changing there. Follow my choice under each choice:",
+        `- Needs: findings on ${named(d)}`,
+        `  Choice on ${named(d)}: the order of the stories`,
+        "  My choice: ",
+      ].join("\n"),
+    });
+
+    // Once nothing it gave is open, there is nothing to address.
+    assert.equal(addressRequest(withNotes(fixture, [finding("a2", b)]), place, "a1"), null);
+  });
+
+  it("writes the request in the message box, leaves the choice of agent closed with a choice, and goes once nothing is open", async () => {
+    const React = await import("react");
+    const { act } = await import("react");
+    const { createThemedRoot } = await import("./support/themedRoot");
+    const { cascadesContext } = await import("../modules/cascades/ui/context");
+    const { MessageNote } = await import("../modules/cascades/ui/CascadesWorkflowSlots");
+    const { provideThreadWriter } = await import("../modules/workflow/ui/threadWriting");
+    const { addressRequest } = await import("../modules/cascades/ui/front");
+    const fixture = frontAtNeeds();
+    const { place, d } = fixture;
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = await createThemedRoot(container);
+    const render = async (page: CascadesPageValue) => act(async () => root.render(React.createElement(cascadesContext.Provider, { value: page }, React.createElement(MessageNote, { threadId: place.threadId, messageId: "a1" }))));
+    const address = () => [...container.querySelectorAll("button")].find((each) => each.textContent === "Address") ?? null;
+    const written: [string, boolean][] = [];
+    const stop = provideThreadWriter(place.threadId, (text, openPicker) => written.push([text, openPicker]));
+
+    const findingsOnly = withNotes(fixture, [{ messageId: "a1", body: { kind: "finding", unitId: d, itemId: d, rule: "rule", how: "how" } }]);
+    await render(findingsOnly);
+    await act(async () => address()!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+    const withChoice = withNotes(fixture, [{ messageId: "a1", body: { kind: "choice", unitId: d, itemId: d, choice: "the order" } }]);
+    await render(withChoice);
+    await act(async () => address()!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+    assert.deepEqual(written, [
+      [addressRequest(findingsOnly, place, "a1")!.text, true],
+      [addressRequest(withChoice, place, "a1")!.text, false],
+    ]);
+
+    // With no message box taking text, it is off.
+    stop();
+    await render(withChoice);
+    assert.equal(address()?.disabled, true);
+
+    // Once all it gave is withdrawn or dismissed, only the chip stays.
+    await render(withNotes(fixture, []));
+    assert.equal(address(), null);
+    assert.match(container.textContent ?? "", /Review answer/);
+    await act(async () => root.unmount());
   });
 });
