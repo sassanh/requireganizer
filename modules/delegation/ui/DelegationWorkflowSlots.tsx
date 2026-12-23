@@ -94,7 +94,7 @@ const ThreadReviewBeside = observer(function ThreadReviewBeside({ threadId }: { 
 });
 
 /**
- * Under an open thread's state: while it waits for an agent, since when,
+ * In an open thread's expanded details: while it waits for an agent, since when,
  * which agent has it and since when, or that no agent has it, with the ways
  * to act on it; its list of workers, each of whom the spec owner can take
  * off it; its Review request; a way to see the context of each internal

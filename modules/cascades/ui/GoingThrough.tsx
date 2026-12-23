@@ -28,13 +28,21 @@ export interface GoingThroughValue {
   place: ThreadPlace | null;
   /** The group gone through, by its id; null for the first one. */
   groupId: string | null;
-  /** Starts going through the cascade of the thread at `place`, at the group `groupId`, or the first one for none. */
-  start(place: ThreadPlace, groupId?: string): void;
+  /** Starts going through the cascade of the thread at `place`, at the group `groupId`, or the first one for none, on its first unit in the register `at` names, or its first unit for none. */
+  start(place: ThreadPlace, groupId?: string, at?: RegisterPlace): void;
   chooseGroup(groupId: string): void;
+  /** While going through, choose the group `groupId` and go to its first unit in the register `at` names. */
+  goTo(groupId: string, at: RegisterPlace): void;
   end(): void;
 }
 
-export const goingThroughContext = createContext<GoingThroughValue>({ place: null, groupId: null, start: () => {}, chooseGroup: () => {}, end: () => {} });
+/** A register of a module or of the product level, by the module's or the product level's id. */
+export interface RegisterPlace {
+  scopeId: string;
+  register: string;
+}
+
+export const goingThroughContext = createContext<GoingThroughValue>({ place: null, groupId: null, start: () => {}, chooseGroup: () => {}, goTo: () => {}, end: () => {} });
 
 export const useGoingThrough = (): GoingThroughValue => useContext(goingThroughContext);
 
@@ -278,7 +286,7 @@ const OnUnit = observer(function OnUnit({ work, unitId, changes, through, openRe
  * leaves once signed; and, in a column of its own, its thread as
  * a thread shows, open to the spec owner's messages.
  */
-export const GoingThroughPanel = observer(function GoingThroughPanel({ place, groups, group }: { place: ThreadPlace; groups: readonly Group[]; group: Group | null }) {
+export const GoingThroughPanel = observer(function GoingThroughPanel({ place, groups, group, startAt = null }: { place: ThreadPlace; groups: readonly Group[]; group: Group | null; startAt?: RegisterPlace | null }) {
   const cascades = useCascades();
   const theme = useTheme();
   const { end, chooseGroup } = useGoingThrough();
@@ -294,6 +302,18 @@ export const GoingThroughPanel = observer(function GoingThroughPanel({ place, gr
   useEffect(() => () => {
     if (resting.current != null) clearTimeout(resting.current);
   }, []);
+  // Started at, or sent to, a register: the first unit of the group there, once the group shows one; each request is followed once.
+  const followed = useRef<RegisterPlace | null>(null);
+  useEffect(() => {
+    if (startAt == null || startAt === followed.current || group == null) return;
+    const at = group.unitIds.findIndex((each) => {
+      const where = whereIs(cascades, each);
+      return where?.scopeId === startAt.scopeId && where.register === startAt.register;
+    });
+    if (at < 0) return;
+    followed.current = startAt;
+    setIndex(at);
+  }, [group, startAt, cascades]);
   const unitId = group?.unitIds[Math.min(index, group.unitIds.length - 1)] ?? null;
   const changeCount = work?.changed.length ?? 0;
   const heldCount = groups.find(({ id }) => id === "held")?.unitIds.length ?? 0;

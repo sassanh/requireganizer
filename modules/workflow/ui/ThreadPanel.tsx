@@ -229,14 +229,6 @@ const ThreadPanel = observer(function ThreadPanel({
         else void send();
       }}
     >
-      {open != null && (
-        // What other modules show of the thread, each part on a line of its own or sharing one.
-        <Box sx={{ flexShrink: 0, pb: 1.25, display: "flex", flexWrap: "wrap", alignItems: "center", gap: 1, borderBottom: 1, borderColor: "divider" }}>
-          <Box sx={{ display: "contents" }}>
-            <Slot name="thread" props={{ threadId: open.id, preview: preview != null }} />
-          </Box>
-        </Box>
-      )}
       <Stack ref={history} spacing={1.5} sx={{ minHeight: 0, flexShrink: 1, overflowY: "auto" }}>
         {resolved.length > 0 && (
           <Button size="small" sx={{ alignSelf: "flex-start" }} onClick={() => setShowResolved(!resolvedShown)}>

@@ -40,8 +40,10 @@ export interface WorkflowSlots {
   unitNotes?: (props: { unitId: string; preview: boolean }) => ReactNode;
   /** In an open thread's title bar, before its own buttons, such as icon buttons acting on the thread. */
   threadActions?: (props: { threadId: string; preview: boolean }) => ReactNode;
-  /** Under an open thread's state. */
+  /** What an open thread shows of itself once its title row is expanded, lying over its messages, such as its workers and its counts; rendered only while expanded. */
   thread?: (props: { threadId: string; preview: boolean }) => ReactNode;
+  /** Whether an open thread holds units for the spec owner to sign, such as its cascade's unsigned changes: its title row's chip then says Sign. */
+  threadSigns?: (threadId: string) => boolean;
   /** What another module does with a key pressed in an open thread outside a field, such as a shortcut of its own, given the way to leave the thread and the overlays around it; true once it took the key. */
   threadKey?: (threadId: string, event: KeyboardEvent, leave: () => void) => boolean;
   /** Under a thread message, on lines of their own. */

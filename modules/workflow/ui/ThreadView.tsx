@@ -1,16 +1,16 @@
 "use client";
 
-import { Close, OpenInNew, ViewSidebar } from "@mui/icons-material";
-import { Chip, ClickAwayListener, Dialog, IconButton, Paper, Popper, Stack, Tooltip, Typography } from "@mui/material";
+import { ChevronRight, Close, ExpandMore, OpenInNew, ViewSidebar } from "@mui/icons-material";
+import { Box, Chip, ClickAwayListener, Dialog, IconButton, Paper, Popper, Slide, Stack, Tooltip, Typography, useMediaQuery } from "@mui/material";
 import { observer } from "mobx-react-lite";
-import { useState, type ReactNode } from "react";
+import { type KeyboardEvent, type MouseEvent, type ReactNode, useRef, useState } from "react";
 
 import type { WorkflowModule } from "../module";
 import type { Thread } from "../threads";
 import { threadPlace } from "../units";
 import { type MessagePlace, useNamingModule, useWorkflowView } from "./context";
 import { LeaveProvider, useLeaving } from "./leaving";
-import { useWaitsForSpecOwner, useWorkflowSlots } from "./slots";
+import { Slot, useThreadWait, useWorkflowSlots } from "./slots";
 import ThreadPanel from "./ThreadPanel";
 
 /** How an opened thread shows: over the register beside its card, docked at the right edge, or over the whole screen. */
@@ -38,6 +38,9 @@ export function useThreadForm(): [Exclude<ThreadForm, "full">, (form: Exclude<Th
   return [form, choose];
 }
 
+/** How long the thread's details take to slide down or back up, in milliseconds. */
+const DETAILS_SLIDE_MS = 180;
+
 /** Space kept between the overlay and the window's edge, and the least height worth opening below the card. */
 const OVERLAY_MARGIN = 16;
 const OVERLAY_MIN_HEIGHT = 360;
@@ -58,11 +61,61 @@ function placeLabel(module: WorkflowModule, naming: WorkflowModule, place: strin
   return first.removedUnit == null ? module.unitShownLabel(first.unitId) : `${first.removedUnit.name}, removed`;
 }
 
+/** What an open thread's chip says waits on the spec owner: their answer, drafts to sign, or both; null while nothing does, which shows no chip. */
+export function waitsOnYouLabel(answer: boolean, sign: boolean): string | null {
+  return answer && sign ? "Answer · Sign" : answer ? "Answer" : sign ? "Sign" : null;
+}
+
+/** What each word of an open thread's chip means, one line for each word shown: what the thread waits for from the spec owner, as `answer` says it, and the changes it holds for them to sign. */
+export function waitsOnYouLines(answer: string | null, sign: boolean): string[] {
+  return [...(answer == null ? [] : [`Answer: ${answer}`]), ...(sign ? ["Sign: the thread has changes waiting for your signature."] : [])];
+}
+
+/** What an open thread waits for from the spec owner, in the chip's explanation, from whom it waits for in a few words. */
+function answerLine(who: string): string {
+  return who === "Waits for you to assign it" ? "the thread waits for you to give it to an agent." : "the thread waits for your reply.";
+}
+
+/** Whether a click on the title row was on one of its own controls, such as an action button, which acts by itself and does not expand or collapse the row. */
+function onControl(event: { target: EventTarget; currentTarget: Element }): boolean {
+  const control = event.target instanceof Element ? event.target.closest("button, a, input, [role='button']") : null;
+  return control != null && control !== event.currentTarget && event.currentTarget.contains(control);
+}
+
+/** A thread's title on one line, cut short with an ellipsis where it runs longer, then shown whole in a tooltip while hovered. */
+function OneLineTitle({ text }: { text: string }) {
+  const element = useRef<HTMLElement>(null);
+  const [open, setOpen] = useState(false);
+  return (
+    <Tooltip
+      title={text}
+      open={open}
+      onOpen={() => {
+        const shown = element.current;
+        setOpen(shown != null && shown.scrollWidth > shown.clientWidth);
+      }}
+      onClose={() => setOpen(false)}
+      placement="bottom-start"
+    >
+      <Typography ref={element} variant="subtitle1" noWrap sx={{ fontWeight: 700, py: 0.25 }}>
+        {text}
+      </Typography>
+    </Tooltip>
+  );
+}
+
 /**
  * The threads at one place, opened from its card, or with no place the box
  * that opens a thread on the register: their messages, the reply or message
  * request box, and controls to dock the overlay and to close. The docked
- * form is the page's side panel.
+ * form is the page's side panel. An open thread's title row shows one line:
+ * a chevron at its left, pointing right while collapsed and down while
+ * expanded, its title cut short with an ellipsis, and, at the top right, a
+ * chip saying what waits on the spec owner, if anything, and its buttons. A
+ * click or tap anywhere on it but on its buttons expands it: a panel slides
+ * down from under it over the messages, which stay in place, showing the
+ * title whole and what other modules show of the thread; another click
+ * slides it back up.
  */
 const ThreadView = observer(function ThreadView({
   register,
@@ -104,61 +157,147 @@ const ThreadView = observer(function ThreadView({
   const { module, preview } = useWorkflowView();
   const naming = useNamingModule();
   const slots = useWorkflowSlots();
-  const waitsForSpecOwner = useWaitsForSpecOwner();
+  const waitOf = useThreadWait();
   // Leaving from the thread closes it, unless it is docked, which stays beside the page.
   const leave = useLeaving(form === "docked" ? () => {} : onClose);
   const threads = place == null ? [] : threadsAt(module, register, place);
   const open = threads.find(({ resolution }) => resolution == null) ?? null;
   const onUnit = place != null && module.unitState(place) != null;
+  // Collapsed by default: what other modules show of the thread is rendered only once the spec owner expands the row.
+  const [expanded, setExpanded] = useState(false);
+  const [detailsArea, setDetailsArea] = useState<HTMLElement | null>(null);
+  const stillMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   if (place != null && !onUnit && threads.length === 0) return null;
+  const expands = open != null;
+  const shownExpanded = expands && expanded;
+  const wait = open == null ? null : waitOf(open);
+  const signs = open != null && slots.threadSigns?.(open.id) === true;
+  const waitsOnYou = waitsOnYouLabel(wait?.forSpecOwner === true, signs);
+  const waitsOnYouMeans = waitsOnYouLines(wait?.forSpecOwner === true ? answerLine(wait.who) : null, signs);
+  const toggle = () => setExpanded(!expanded);
+  const titleText = title ?? (place == null ? "New thread on the register" : `Thread on ${placeLabel(module, naming, place, threads)}`);
   const body = (
     <LeaveProvider value={leave}>
       <Stack spacing={1} sx={{ p: 1.5, minHeight: 0, height: form === "overlay" ? undefined : "100%", maxHeight: "inherit" }}>
-        <Stack direction="row" sx={{ alignItems: "center", gap: 0.5 }}>
-          <Stack direction="row" sx={{ alignItems: "center", gap: 1, flexGrow: 1, minWidth: 0 }}>
-            <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
-              {title ?? (place == null ? "New thread on the register" : `Thread on ${placeLabel(module, naming, place, threads)}`)}
-            </Typography>
-            {open != null && waitsForSpecOwner(open) && <Chip size="small" color="warning" label="Waits for you" />}
-          </Stack>
-          {open != null && slots.threadActions?.({ threadId: open.id, preview: preview != null })}
-          {onGoTo != null ? (
-            <Tooltip title="Go to the thread">
-              <IconButton
-                size="small"
-                onClick={() => {
-                  leave();
-                  onGoTo();
-                }}
-              >
-                <OpenInNew fontSize="small" />
-              </IconButton>
-            </Tooltip>
-          ) : (
-            form === "overlay" &&
-            onDock != null && (
-              <Tooltip title="Dock at the right">
-                <IconButton size="small" onClick={onDock}><ViewSidebar fontSize="small" /></IconButton>
+        <Stack
+          direction="row"
+          {...(expands
+            ? {
+                role: "button",
+                tabIndex: 0,
+                "aria-expanded": shownExpanded,
+                onClick: (event: MouseEvent<HTMLElement>) => {
+                  if (!onControl(event)) toggle();
+                },
+                onKeyDown: (event: KeyboardEvent<HTMLElement>) => {
+                  if (event.target !== event.currentTarget || (event.key !== "Enter" && event.key !== " ")) return;
+                  event.preventDefault();
+                  toggle();
+                },
+              }
+            : {})}
+          // The buttons stay at the top of the row while an expanded title takes more than one line.
+          sx={{ alignItems: "flex-start", gap: 1, flexShrink: 0, ...(expands ? { cursor: "pointer", borderRadius: 1, "&:focus-visible": { outline: 2, outlineColor: "primary.main" } } : {}) }}
+        >
+          {expands && (shownExpanded ? <ExpandMore color="action" sx={{ flexShrink: 0, mt: 0.5 }} /> : <ChevronRight color="action" sx={{ flexShrink: 0, mt: 0.5 }} />)}
+          {/* The chip and the buttons float at the top right; a title with no details to expand wraps on under them, across the row's whole width. */}
+          <Box sx={{ flexGrow: 1, minWidth: 0 }}>
+            <Stack direction="row" sx={{ float: "right", alignItems: "center", gap: 0.5, ml: 1 }}>
+              {waitsOnYou != null && (
+                <Tooltip
+                  title={
+                    <>
+                      {waitsOnYouMeans.map((line) => (
+                        <Box key={line}>{line}</Box>
+                      ))}
+                    </>
+                  }
+                >
+                  <Chip size="small" color="warning" label={waitsOnYou} sx={{ flexShrink: 0, mr: 0.5 }} />
+                </Tooltip>
+              )}
+              {open != null && slots.threadActions?.({ threadId: open.id, preview: preview != null })}
+              {onGoTo != null ? (
+                <Tooltip title="Go to the thread">
+                  <IconButton
+                    size="small"
+                    onClick={() => {
+                      leave();
+                      onGoTo();
+                    }}
+                  >
+                    <OpenInNew fontSize="small" />
+                  </IconButton>
+                </Tooltip>
+              ) : (
+                form === "overlay" &&
+                onDock != null && (
+                  <Tooltip title="Dock at the right">
+                    <IconButton size="small" onClick={onDock}><ViewSidebar fontSize="small" /></IconButton>
+                  </Tooltip>
+                )
+              )}
+              <Tooltip title="Close (Esc)">
+                <IconButton size="small" onClick={onClose}><Close fontSize="small" /></IconButton>
               </Tooltip>
-            )
-          )}
-          <Tooltip title="Close (Esc)">
-            <IconButton size="small" onClick={onClose}><Close fontSize="small" /></IconButton>
-          </Tooltip>
+            </Stack>
+            {/* One line in both states, so the messages never move; the details show the title whole, and so does a tooltip while it is cut short. */}
+            {expands ? (
+              <OneLineTitle text={titleText} />
+            ) : (
+              <Typography variant="subtitle1" sx={{ fontWeight: 700, py: 0.25 }}>
+                {titleText}
+              </Typography>
+            )}
+          </Box>
         </Stack>
-        <ThreadPanel
-          key={place}
-          register={register}
-          unitId={onUnit ? place : null}
-          opensOnRegister={place == null}
-          threads={threads}
-          editable={editable}
-          autoFocus={autoFocus}
-          focusMessage={focusMessage}
-          onMessageFocused={onMessageFocused}
-          onThreadStarted={(threadId) => onShow(threadPlace({ id: threadId, unitId: null }))}
-          onClose={onClose}
-        />
+        <Box sx={{ position: "relative", display: "flex", flexDirection: "column", minHeight: 0, flexGrow: 1 }}>
+          {open != null && (
+            // The details slide down from under the title row as a panel lying over the messages, and back up; rendered only while shown. The area they slide in hides them above its top edge and lets every click through to the messages.
+            <Box ref={setDetailsArea} sx={{ position: "absolute", inset: 0, overflow: "hidden", pointerEvents: "none", zIndex: 2 }}>
+              <Slide in={shownExpanded} direction="down" container={detailsArea} timeout={stillMotion ? 0 : DETAILS_SLIDE_MS} mountOnEnter unmountOnExit>
+                <Paper
+                  elevation={3}
+                  sx={{
+                    position: "absolute",
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    pointerEvents: "auto",
+                    maxHeight: "100%",
+                    overflowY: "auto",
+                    p: 1.25,
+                    display: "flex",
+                    flexWrap: "wrap",
+                    alignItems: "center",
+                    gap: 1,
+                    border: 1,
+                    borderColor: "divider",
+                    borderRadius: 1.5,
+                  }}
+                >
+                  <Typography variant="body2" sx={{ fontWeight: 600, width: "100%" }}>
+                    {titleText}
+                  </Typography>
+                  <Slot name="thread" props={{ threadId: open.id, preview: preview != null }} />
+                </Paper>
+              </Slide>
+            </Box>
+          )}
+          <ThreadPanel
+            key={place}
+            register={register}
+            unitId={onUnit ? place : null}
+            opensOnRegister={place == null}
+            threads={threads}
+            editable={editable}
+            autoFocus={autoFocus}
+            focusMessage={focusMessage}
+            onMessageFocused={onMessageFocused}
+            onThreadStarted={(threadId) => onShow(threadPlace({ id: threadId, unitId: null }))}
+            onClose={onClose}
+          />
+        </Box>
       </Stack>
     </LeaveProvider>
   );
