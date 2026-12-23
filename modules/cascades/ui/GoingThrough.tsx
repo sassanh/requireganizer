@@ -264,7 +264,7 @@ const OnUnit = observer(function OnUnit({ work, unitId, changes, through, openRe
         {state != null && signedAsItIs(state) && <Chip size="small" color="success" variant="outlined" label="Signed" />}
       </Stack>
       {changed != null && where != null && <ChangesOn store={where.store} item={changed} openReply={openReply} />}
-      {changed == null && through.length > 0 && <Typography variant="body2">Held, as it rests on what the thread changed: {through.map(nameOf).join(", ")}.</Typography>}
+      {changed == null && through.length > 0 && <Typography variant="body2">Held because of what the thread changed: {through.map(nameOf).join(", ")}.</Typography>}
       {notes.map((note) => (
         <CascadeNote key={note.id} note={note} />
       ))}

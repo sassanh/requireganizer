@@ -51,8 +51,11 @@ tool signs.
 - The changes made for a thread are its cascade. While a change is not
   signed, the cascade holds the item it adds, changes or removes, every item
   resting on it, and the coverages and impacts on them; signing the change
-  releases them. A write that would change, put out of date or build
-  on what another thread's cascade holds is refused and changes nothing,
+  releases them, but for each item it put out of date and each coverage and
+  impact it left without a signature that counts, which the cascade holds
+  until that one is signed itself. A write that would change, put out of
+  date or build on what another thread's cascade holds is refused and
+  changes nothing,
   naming those threads. Ask the person in your thread, or ask for those
   threads to be parked with `request_parking`; while the thread is still
   assigned to you, you are told once the person decides, and once they are

@@ -228,6 +228,14 @@ export interface Scope {
   /** Where a stage's impacts are, read without their standing, as `coverageUnits` is. */
   impactUnits(register: string): ImpactUnit[];
   /**
+   * The coverages and impacts of a stage whose signature does not count, by
+   * id, each with the items that keep it from counting: of the items the
+   * unit covers now and those its signature recorded, each the signature
+   * does not record as it is now, all of them while it has none. It reads no
+   * unit's standing, as `coverageUnits` reads none.
+   */
+  leftUnsignedThrough(register: string): ReadonlyMap<string, readonly string[]>;
+  /**
    * Whether an item of it is out of date through `linkId`: its signature
    * covers its version now, and rests on another version of that item than
    * the one there is, or the item is removed or gone. It reads no unit's
@@ -1319,6 +1327,24 @@ export function workflowModuleModel(workflow: Workflow) {
           .map(({ id, before, after }) => ({ unitId: impactUnitId(register, id), itemId: id, before, after }));
       }, comparer.structural);
 
+      /** The coverages and impacts of a stage whose signature does not count, by id, each with the items through which it does not: those the unit covers now, or its signature recorded, that the signature does not record as they are now. */
+      const leftUnsignedThrough = views.keyedView((register: string): ReadonlyMap<string, readonly string[]> => {
+        const left = new Map<string, readonly string[]>();
+        const stage = stageNode(register);
+        if (stage == null) return left;
+        for (const { unitId, itemId, referencing } of coverageUnits(register)) {
+          const now = new Map([itemId, ...referencing].map((id) => [id, revisionById(id)]));
+          const signature = stage.coverages.get(itemId);
+          const recorded = new Map((signature == null ? [] : [signature.item, ...signature.referencing]).map(({ id, version }) => [id, revisionOf(version)]));
+          const through = [...new Set([...now.keys(), ...recorded.keys()])].filter((id) => now.get(id) !== recorded.get(id));
+          if (through.length > 0) left.set(unitId, through);
+        }
+        for (const { unitId, itemId, after } of impactUnits(register)) {
+          if (stage.impacts.get(itemId)?.covers !== revisionOf(after)) left.set(unitId, [itemId]);
+        }
+        return left;
+      }, comparer.structural);
+
       /** A stage's impacts, derived together, each where `impactUnits` places it, with its signature and standing. */
       const derivedImpacts = views.keyedView((register: string): ImpactState[] => {
         const stage = stageNode(register);
@@ -1690,6 +1716,7 @@ export function workflowModuleModel(workflow: Workflow) {
         impactStates,
         coverageUnits,
         impactUnits,
+        leftUnsignedThrough,
         outOfDateThrough,
         registerUnits,
         /** Whether a register holds an item. */

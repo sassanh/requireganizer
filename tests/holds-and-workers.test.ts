@@ -87,7 +87,7 @@ describe("holds", () => {
   it("keep holding a changed item that a change being tried sets to another version", () => {
     const { content, a, first, second, cascades, changeFor, key } = chain();
     changeFor(first, a, () => content.writeItems([{ type: "change", item: a, content: { name: "Stages", description: "Staged workflow." } }]));
-    const before = cascades.allOpen();
+    const before = cascades.holds();
     content.writeItems([{ type: "change", item: a, content: { name: "Steps", description: "Staged workflow." } }]);
     // Set to another version, the item no longer counts as the first cascade's change; the cascades as they were still hold it.
     assert.equal(cascades.overlaps(new Map([[key(second), [a]]]), new Set([key(second)])).size, 0);

@@ -30,7 +30,7 @@ export interface ProposedView {
 /** A thread as a cascade names it: where it is, and what it is on. */
 export type NamedThread = ThreadPlace & { label: string };
 
-/** A thread whose cascade's Hold an action would reach into, named, with whether it can be parked: a cascade with only signed changes cannot, and holds until its thread is resolved. */
+/** A thread whose cascade's Hold an action would reach into, named, with whether it can be parked: a cascade that holds nothing now cannot. */
 export type ReachedThread = NamedThread & { parkable: boolean };
 
 /** An agent's request to park threads, as the page shows it in the thread it was made in. */
@@ -57,7 +57,7 @@ export interface CascadeView {
   reviewAnswers: string[];
   /** Whether the offer to sign the proposed units in one act stands: the thread is open, not parked, and a proposed unit can be signed as proposed. */
   offered: boolean;
-  /** Whether it can be parked: its thread is open, it is not parked, and it has unsigned changes. */
+  /** Whether it can be parked: its thread is open, it is not parked, and its cascade holds something. */
   parkable: boolean;
   /** While it is parked: how many changes it set aside, and whether every changed item is still as it was before its change, so that it unparks directly. */
   parked: { changes: number; unparksDirectly: boolean } | null;

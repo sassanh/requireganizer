@@ -115,7 +115,7 @@ describe("signing a set", () => {
     assert.equal(store.registerComplete("requirements"), true);
   });
 
-  it("leaves out a coverage that signing the chain releases into a stage still closed", () => {
+  it("signs in the same act a coverage the chain left unsigned, though its stage is closed, since the cascade holds it until it is signed", () => {
     const { store, ids, coverage } = chainInCascade({ needsOpen: true });
     const units = [coverage, ...ids].map((unitId) => ({ unitId }));
     const act = signableInOneAct(
@@ -125,11 +125,11 @@ describe("signing a set", () => {
     );
     assert.deepEqual(
       act.map(({ unitId }) => unitId),
-      ids,
+      [...ids, coverage],
     );
-    const outcome = store.signSet({ basis: { proposal: newId(), agentId: newId() }, units: [...ids, coverage].map((unitId) => ({ unitId, covers: store.signingCovers(unitId)! })) });
-    assert.deepEqual(outcome.signed, ids);
-    assert.deepEqual(outcome.unsigned, [{ unitId: coverage, reason: "not-signable" }]);
+    const outcome = store.signSet({ basis: { proposal: newId(), agentId: newId() }, units: [coverage, ...ids].map((unitId) => ({ unitId, covers: store.signingCovers(unitId)! })) });
+    assert.deepEqual(outcome.signed, [...ids, coverage]);
+    assert.deepEqual(outcome.unsigned, []);
   });
 
   it("leaves out an item that signing what it rests on releases into a stage still closed", () => {

@@ -113,7 +113,7 @@ describe("a change of the spec owner's that puts a held item out of date", () =>
     ].sort());
     // As the host checks a change of the spec owner's: each cascade it joins counted with it, their holds overlap on Y.
     const changing = new Map([...joined.byThread].map(([key, { changes }]) => [key, changes.map(({ itemId }) => itemId)]));
-    const overlaps = [...desk.live().overlaps(changing, new Set(), before.open).values()];
+    const overlaps = [...desk.live().overlaps(changing, new Set(), before.holds).values()];
     assert.equal(overlaps.length, 1);
     assert.ok(overlaps[0]!.units.includes(y));
   });

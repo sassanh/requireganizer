@@ -258,10 +258,10 @@ export class CascadesHost {
     const key = threadKey(place);
     const moving = items.filter(({ itemId, version }) => !sameVersion(live.versionOf(itemId), version)).map(({ itemId }) => itemId);
     const before = live.overlapsNow();
-    const open = live.allOpen();
+    const held = live.holds();
     const after = this.tried(
       () => this.returnAll(items),
-      () => live.overlaps(new Map([[key, moving]]), new Set([key]), open),
+      () => live.overlaps(new Map([[key, moving]]), new Set([key]), held),
     );
     return this.newlyOverlapping(before, after, key);
   }
@@ -443,7 +443,7 @@ export class CascadesHost {
     const joined = this.desk.specOwnerJoins(before);
     if (!joined.changedAny) return [];
     const changing = new Map([...joined.byThread].map(([key, { changes }]) => [key, changes.map(({ itemId }) => itemId)]));
-    return this.newlyOverlapping(before.overlaps, this.live().overlaps(changing, new Set(), before.open), null);
+    return this.newlyOverlapping(before.overlaps, this.live().overlaps(changing, new Set(), before.holds), null);
   }
 
   /** A store action of the spec owner's was carried out: each change joins the cascade whose Hold it changes, builds on or puts out of date. */

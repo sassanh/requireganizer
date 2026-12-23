@@ -25,7 +25,7 @@ import { AgentNote, CascadeNote } from "./AgentNote";
 import { type CascadesPageValue, useCascade, useCascades } from "./context";
 import { GoingThroughPanel, goingThroughContext, type GoingThroughValue, type Group, pointerGroupId, type RegisterPlace, sameGroup, scopesHolding, SIGNABLE_GROUP, signableHeld, useCascadeGroups, useGoingThrough } from "./GoingThrough";
 import { signProposed } from "./signing";
-import { frontStages, ownerTurns, signableHeldIn } from "./turns";
+import { frontStages, ownerTurns } from "./turns";
 
 /** What a parked thread says in place of a box for messages. */
 const PARKED = "The thread is parked: it takes nothing but a request to unpark it.";
@@ -290,8 +290,8 @@ function holderStore(cascades: CascadesPageValue, unitId: string): Store | null 
  * The ways to act on a thread's cascade from the thread, each null while it
  * is not open: going through it while it is not parked and holds a unit,
  * has an open finding, choice or pointer, or proposes a unit, once `leave`
- * closes the overlays the thread shows in; and parking it while it has
- * unsigned changes. The thread's buttons and its keys both act through these.
+ * closes the overlays the thread shows in; and parking it while it holds a
+ * unit. The thread's buttons and its keys both act through these.
  */
 function cascadeActions(
   cascades: CascadesPageValue,
@@ -351,7 +351,7 @@ const CascadeActions = observer(function CascadeActions({ threadId, parkPrompt }
  * counts; a way to go through
  * it while it is not parked and holds a unit, has an open finding, choice or
  * pointer, or proposes a unit; while the offer stands, a way to sign the
- * proposed units in one act; a way to park it while it has unsigned changes;
+ * proposed units in one act; a way to park it while it holds a unit;
  * while it is parked, that it is, and the one way to unpark it; and each
  * request to park made in it, open to the spec owner's decision until they
  * decide it. While a cascade is gone through, none of these changes
@@ -456,9 +456,8 @@ const CascadeSummary = observer(function CascadeSummary({ threadId, parkPrompt, 
  * stages where the cascade has work to sign or to write whose every item it
  * rests on is signed, named with its module. A click on one starts going
  * through the cascade's Signable group on that stage's first unit; while
- * the cascade is gone through, it moves there in the Signable group. A
- * stage with no unit in that group, and every stage while another cascade
- * is gone through, offers no click.
+ * the cascade is gone through, it moves there in the Signable group. While
+ * another cascade is gone through, none offers a click.
  */
 const CascadeFront = observer(function CascadeFront({ threadId, locked, goneThrough }: { threadId: string; locked: boolean; goneThrough: boolean }) {
   const cascades = useCascades();
@@ -481,7 +480,7 @@ const CascadeFront = observer(function CascadeFront({ threadId, locked, goneThro
           <Button
             key={registerKey(stage.scopeId, stage.register)}
             size="small"
-            disabled={(locked && !goneThrough) || !signableHeldIn(cascades, place, stage)}
+            disabled={locked && !goneThrough}
             aria-label={`Go through what you can sign in ${label}`}
             sx={{ textTransform: "none", justifyContent: "flex-start", textAlign: "left" }}
             onClick={() => {

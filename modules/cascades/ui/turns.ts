@@ -79,40 +79,10 @@ function workOutTurns(cascades: CascadesPageValue, keeps: (holder: NamedThread) 
         break;
     }
   }
-  // An impact on an item the cascade changed is its own too once that change is signed and its Hold no longer holds the impact.
-  const impactsTaken = new Set(impacts.map(({ unitId }) => unitId));
-  const changedBy = new Map<string, NamedThread>();
-  for (const { holder, changed } of openCascades(cascades, keeps).values()) for (const itemId of changed) if (!changedBy.has(itemId)) changedBy.set(itemId, holder);
-  if (changedBy.size > 0) {
-    for (const { id: scopeId } of cascades.scopes) {
-      const store = cascades.scopeStore(scopeId);
-      if (store == null) continue;
-      for (const register of store.workflow.registerIds) {
-        if (!store.workflow.isStage(register)) continue;
-        for (const state of store.impactStates(register)) {
-          const holder = changedBy.get(state.itemId);
-          if (holder == null || state.signatureCounts || impactsTaken.has(state.unitId)) continue;
-          impactsTaken.add(state.unitId);
-          impacts.push({ holder, scopeId, register, unitId: state.unitId, itemId: state.itemId });
-        }
-      }
-    }
-  }
   for (const { holder, scopeId, register, unitId, itemId } of impacts) {
     if (draftsRestOn.get(`${holder.threadId} ${registerKey(scopeId, register)}`)?.has(itemId) === true) turnOf(holder.threadId, scopeId, register).toSign.push(unitId);
   }
   return turns;
-}
-
-/** The open threads that are not parked whose cascades `keeps` takes, by thread id, with the items each cascade changed now. */
-function openCascades(cascades: CascadesPageValue, keeps: (holder: NamedThread) => boolean): Map<string, { holder: NamedThread; changed: readonly string[] }> {
-  const open = new Map<string, { holder: NamedThread; changed: readonly string[] }>();
-  for (const cascade of cascades.view.cascades) {
-    const holder = { scopeId: cascade.scopeId, threadId: cascade.threadId, label: "" };
-    const isOpen = cascades.scopeStore(cascade.scopeId)?.threads.some(({ id, resolution }) => id === cascade.threadId && resolution == null) === true;
-    if (isOpen && cascade.parked == null && keeps(holder)) open.set(cascade.threadId, { holder, changed: cascade.changed });
-  }
-  return open;
 }
 
 /** Whether a unit is unsettled: an item with something new to sign, a draft or one out of date, or a coverage or an impact whose signature does not count. */
@@ -127,9 +97,7 @@ function unsettled(store: Store, unitId: string): boolean {
  * front: each stage holding a unit of a cascade that is unsettled and
  * whose every item it rests on is signed, whatever else keeps the stage
  * closed, so that the work there, to sign or to write, can be done next.
- * A cascade's units are those its Hold holds, and the coverages and
- * impacts on the items it changed, which its Hold no longer holds once
- * their change is signed.
+ * A cascade's units are those its Hold holds.
  */
 function workOutFront(cascades: CascadesPageValue, keeps: (holder: NamedThread) => boolean): Set<string> {
   const front = new Set<string>();
@@ -146,16 +114,6 @@ function workOutFront(cascades: CascadesPageValue, keeps: (holder: NamedThread) 
     if (!keeps(holder)) continue;
     const where = unitPlace(cascades, unitId);
     if (where != null) consider(where.scopeId, where.store, where.register, unitId);
-  }
-  const changed = new Set([...openCascades(cascades, keeps).values()].flatMap(({ changed: items }) => items));
-  if (changed.size === 0) return front;
-  for (const { id: scopeId } of cascades.scopes) {
-    const store = cascades.scopeStore(scopeId);
-    if (store == null) continue;
-    for (const register of store.workflow.registerIds) {
-      if (!store.workflow.isStage(register)) continue;
-      for (const state of [...store.coverageStates(register), ...store.impactStates(register)]) if (changed.has(state.itemId)) consider(scopeId, store, register, state.unitId);
-    }
   }
   return front;
 }
@@ -206,13 +164,4 @@ export function ownerTurns(cascades: CascadesPageValue): OwnerTurns {
  */
 export function frontStages(cascades: CascadesPageValue, place: ThreadPlace): FrontStage[] {
   return earliestIn(cascades, workOutFront(cascades, (holder) => holder.scopeId === place.scopeId && holder.threadId === place.threadId));
-}
-
-/** Whether going through the cascade of the thread at `place` finds a unit of a stage in its Signable group: one its Hold holds there that the spec owner can sign now. */
-export function signableHeldIn(cascades: CascadesPageValue, place: ThreadPlace, stage: FrontStage): boolean {
-  return Object.entries(cascades.view.holds).some(([unitId, holder]) => {
-    if (holder.scopeId !== place.scopeId || holder.threadId !== place.threadId) return false;
-    const where = unitPlace(cascades, unitId);
-    return where?.scopeId === stage.scopeId && where.register === stage.register && where.store.signable(unitId);
-  });
 }

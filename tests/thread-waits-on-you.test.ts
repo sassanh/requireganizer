@@ -81,8 +81,8 @@ describe("the front of a thread's cascade", () => {
   const stagesOf = (stages: readonly { register: string }[]) => stages.map(({ register }) => register);
 
   it("is only the upstream stage while the change there is not signed, and the downstream stage whose items it put out of date once it is", async () => {
-    const { frontStages, ownerTurns, signableHeldIn } = await turnsModule();
-    const { content, b, place, change, cascades, features, needs } = cascadeOnD();
+    const { frontStages, ownerTurns } = await turnsModule();
+    const { content, b, d, place, change, cascades, features, needs } = cascadeOnD();
     // B drafted: D, and Needs' coverage of and impact on B, rest on B, not yet signed; only Features is the front.
     change(b, "feature", "name", "Ordering");
     assert.deepEqual(stagesOf(frontStages(cascades(), place)), ["features-and-target-users"]);
@@ -93,7 +93,8 @@ describe("the front of a thread's cascade", () => {
     signAll(content, "features-and-target-users");
     assert.deepEqual(stagesOf(frontStages(cascades(), place)), ["needs"]);
     assert.deepEqual([...ownerTurns(cascades()).front], [needs]);
-    assert.ok(signableHeldIn(cascades(), place, { scopeId: place.scopeId, register: "needs" }));
+    assert.equal(cascades().view.holds[d]?.threadId, place.threadId);
+    assert.ok(content.signable(d));
     // Needs' coverage of B, unsigned since B changed, is the spec owner's to sign, so the chip says Sign.
     assert.ok(ownerTurns(cascades()).threads.has(place.threadId));
 
@@ -104,28 +105,35 @@ describe("the front of a thread's cascade", () => {
     assert.equal(ownerTurns(cascades()).front.size, 0);
   });
 
-  it("is the downstream stage where a new item signed upstream has nothing covering it yet", async () => {
+  it("is the downstream stage where a new item signed upstream has nothing covering it yet, until that coverage is signed", async () => {
     const { frontStages } = await turnsModule();
     const { content, place, addFeature, cascades } = cascadeOnD();
     const f = addFeature("Undo");
     assert.deepEqual(stagesOf(frontStages(cascades(), place)), ["features-and-target-users"]);
     signAll(content, "features-and-target-users");
-    // Needs' coverage of F has no user story referencing F: the cascade's Hold no longer holds it, and it is the front.
-    assert.equal(content.unitState(coverageUnitId("needs", f))?.signatureCounts, false);
+    // Needs' coverage of F, which no user story references, stays in the cascade's Hold, signable now: the line goes through it.
+    const covered = coverageUnitId("needs", f);
+    assert.equal(content.unitState(covered)?.signatureCounts, false);
+    assert.equal(cascades().view.holds[covered]?.threadId, place.threadId);
+    assert.ok(content.signable(covered));
     assert.deepEqual(stagesOf(frontStages(cascades(), place)), ["needs"]);
+
+    // The coverage signed: the front moves on from Needs.
+    content.sign(covered, content.signingCovers(covered)!);
+    assert.ok(!stagesOf(frontStages(cascades(), place)).includes("needs"));
   });
 
   it("stays at the downstream stage while another thread's work keeps that stage closed", async () => {
-    const { frontStages, signableHeldIn } = await turnsModule();
+    const { frontStages } = await turnsModule();
     const { content, place, other, addFeature, cascades } = cascadeOnD();
     const f = addFeature("Undo");
     signAll(content, "features-and-target-users");
-    // Another thread drafts a feature: Features is not complete, so Needs is closed and Needs' coverage of F cannot be signed now.
+    // Another thread drafts a feature: Features is not complete, so Needs is closed to signing by the stage rule.
     addFeature("Trace", other);
-    assert.equal(content.signable(coverageUnitId("needs", f)), false);
+    assert.notEqual(content.stageClosed("needs", "signing"), null);
+    // Needs' coverage of F is in the cascade's Hold, which lets it be signed now, so Needs is the front, and going through finds it.
     assert.deepEqual(stagesOf(frontStages(cascades(), place)), ["needs"]);
-    // Going through the cascade finds nothing of Needs to sign now, so its line offers no click.
-    assert.ok(!signableHeldIn(cascades(), place, { scopeId: place.scopeId, register: "needs" }));
+    assert.ok(content.signable(coverageUnitId("needs", f)));
   });
 });
 
