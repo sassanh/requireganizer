@@ -156,7 +156,7 @@ export function CoverChoice({
  * same choice of agent, with its warning, gives that request to the agent
  * chosen, with no new message.
  */
-const ReviewPanel = observer(function ReviewPanel({
+export const ReviewPanel = observer(function ReviewPanel({
   scopeId,
   register,
   threadId,
@@ -165,6 +165,7 @@ const ReviewPanel = observer(function ReviewPanel({
   anchor,
   onClose,
   assigning = null,
+  chosenFirst = null,
 }: {
   scopeId: string;
   register: string;
@@ -175,6 +176,8 @@ const ReviewPanel = observer(function ReviewPanel({
   onClose: () => void;
   /** The open Review request of the thread, by its message, to give to an agent; null to send a new one. */
   assigning?: string | null;
+  /** In a thread whose changes hold a unit, the module and the register chosen at first, in place of the panel's own first choice; everything stays changeable. */
+  chosenFirst?: { scopeId: string; register: string } | null;
 }) {
   const delegation = useDelegation();
   const agents = useAgents().view;
@@ -183,10 +186,10 @@ const ReviewPanel = observer(function ReviewPanel({
   const choices = store == null ? null : choicesFor(agents, delegation.view, store, place, "review");
   const preselected = firstAgent(delegation.view, place, "review");
   const review = threadId == null ? null : (delegation.view.threadReviews[threadKey({ scopeId, threadId })] ?? null);
-  const firstScope = review == null ? scopeId : firstCoveredScope(review, of, delegation.shownScopeId) ?? scopeId;
+  const firstScope = review == null ? scopeId : (chosenFirst?.scopeId ?? firstCoveredScope(review, of, delegation.shownScopeId) ?? scopeId);
   const [chosenScope, setChosenScope] = useState(firstScope);
   const partsOf = (chosen: string) => (review?.parts ?? []).filter((part) => part.scopeId === chosen).map((part) => part.register);
-  const [chosenRegisters, setChosenRegisters] = useState<string[]>(() => partsOf(firstScope));
+  const [chosenRegisters, setChosenRegisters] = useState<string[]>(() => (chosenFirst == null ? partsOf(firstScope) : partsOf(firstScope).filter((each) => each === chosenFirst.register)));
   const [chosen, setChosen] = useState<string>(
     preselected != null && choices?.offered.some(({ id, problem }) => id === preselected && problem == null)
       ? `agent:${preselected}`

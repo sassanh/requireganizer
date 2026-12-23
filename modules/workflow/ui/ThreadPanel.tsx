@@ -17,8 +17,9 @@ import { threadPlace } from "../units";
 import { type MessagePlace, messageAttributes, messageElement, perform, useWorkflowView } from "./context";
 import { useMentionName } from "./ItemChip";
 import { useLeave } from "./leaving";
-import MentionField, { type MessageDraft, messageText } from "./MentionField";
+import MentionField, { draftOf, type MessageDraft, messageText } from "./MentionField";
 import { Slot, useAuthorLabel, useWorkflowSlots } from "./slots";
+import { provideThreadWriter } from "./threadWriting";
 import WrittenText from "./WrittenText";
 
 /** How many lines of a message show before the rest folds away behind "Show more". */
@@ -182,6 +183,28 @@ const ThreadPanel = observer(function ThreadPanel({
     setDraft(null);
     return threadId;
   };
+
+  // Text another module writes into the box goes below what is typed, and the choice of whom to send it to opens once the box shows it.
+  const [sendAsked, setSendAsked] = useState(false);
+  const openId = open?.id ?? null;
+  const writeBelow = useRef<(text: string) => void>(() => {});
+  writeBelow.current = (text) => {
+    const typed = drafts.get(draftKey) ?? null;
+    const kept = messageText(typed, nameOf).trim().length === 0 ? [] : [...(typed?.content ?? []), { type: "paragraph" }];
+    setDraft({ type: "doc", content: [...kept, ...(draftOf(text).content ?? [])] });
+    setSendAsked(true);
+  };
+  useEffect(() => (openId == null || !writes ? undefined : provideThreadWriter(openId, (text) => writeBelow.current(text))), [openId, writes]);
+  const askSend = useRef(() => {});
+  askSend.current = () => {
+    if (openId != null && slots.send != null) void slots.send.submit({ register, unitId, threadId: openId, send });
+  };
+  // Run after the send button took the new text, as a child's effects run first.
+  useEffect(() => {
+    if (!sendAsked) return;
+    setSendAsked(false);
+    askSend.current();
+  }, [sendAsked]);
 
   const resolve = async () => {
     if (open == null || !editable) return;

@@ -10,7 +10,7 @@ import type { Thread } from "../threads";
 import { threadPlace } from "../units";
 import { type MessagePlace, useNamingModule, useWorkflowView } from "./context";
 import { LeaveProvider, useLeaving } from "./leaving";
-import { Slot, useThreadWait, useWorkflowSlots } from "./slots";
+import { Slot, useWaitsForSpecOwner, useWorkflowSlots } from "./slots";
 import ThreadPanel from "./ThreadPanel";
 
 /** How an opened thread shows: over the register beside its card, docked at the right edge, or over the whole screen. */
@@ -61,21 +61,6 @@ function placeLabel(module: WorkflowModule, naming: WorkflowModule, place: strin
   return first.removedUnit == null ? module.unitShownLabel(first.unitId) : `${first.removedUnit.name}, removed`;
 }
 
-/** What an open thread's chip says waits on the spec owner: their answer, drafts to sign, or both; null while nothing does, which shows no chip. */
-export function waitsOnYouLabel(answer: boolean, sign: boolean): string | null {
-  return answer && sign ? "Answer · Sign" : answer ? "Answer" : sign ? "Sign" : null;
-}
-
-/** What each word of an open thread's chip means, one line for each word shown: what the thread waits for from the spec owner, as `answer` says it, and the changes it holds for them to sign. */
-export function waitsOnYouLines(answer: string | null, sign: boolean): string[] {
-  return [...(answer == null ? [] : [`Answer: ${answer}`]), ...(sign ? ["Sign: the thread has changes waiting for your signature."] : [])];
-}
-
-/** What an open thread waits for from the spec owner, in the chip's explanation, from whom it waits for in a few words. */
-function answerLine(who: string): string {
-  return who === "Waits for you to assign it" ? "the thread waits for you to give it to an agent." : "the thread waits for your reply.";
-}
-
 /** Whether a click on the title row was on one of its own controls, such as an action button, which acts by itself and does not expand or collapse the row. */
 function onControl(event: { target: EventTarget; currentTarget: Element }): boolean {
   const control = event.target instanceof Element ? event.target.closest("button, a, input, [role='button']") : null;
@@ -110,8 +95,8 @@ function OneLineTitle({ text }: { text: string }) {
  * request box, and controls to dock the overlay and to close. The docked
  * form is the page's side panel. An open thread's title row shows one line:
  * a chevron at its left, pointing right while collapsed and down while
- * expanded, its title cut short with an ellipsis, and, at the top right, a
- * chip saying what waits on the spec owner, if anything, and its buttons. A
+ * expanded, its title cut short with an ellipsis, and, at the top right,
+ * whether it waits for the spec owner, and its buttons. A
  * click or tap anywhere on it but on its buttons expands it: a panel slides
  * down from under it over the messages, which stay in place, showing the
  * title whole and what other modules show of the thread; another click
@@ -157,7 +142,7 @@ const ThreadView = observer(function ThreadView({
   const { module, preview } = useWorkflowView();
   const naming = useNamingModule();
   const slots = useWorkflowSlots();
-  const waitOf = useThreadWait();
+  const waitsForSpecOwner = useWaitsForSpecOwner();
   // Leaving from the thread closes it, unless it is docked, which stays beside the page.
   const leave = useLeaving(form === "docked" ? () => {} : onClose);
   const threads = place == null ? [] : threadsAt(module, register, place);
@@ -170,10 +155,6 @@ const ThreadView = observer(function ThreadView({
   if (place != null && !onUnit && threads.length === 0) return null;
   const expands = open != null;
   const shownExpanded = expands && expanded;
-  const wait = open == null ? null : waitOf(open);
-  const signs = open != null && slots.threadSigns?.(open.id) === true;
-  const waitsOnYou = waitsOnYouLabel(wait?.forSpecOwner === true, signs);
-  const waitsOnYouMeans = waitsOnYouLines(wait?.forSpecOwner === true ? answerLine(wait.who) : null, signs);
   const toggle = () => setExpanded(!expanded);
   const titleText = title ?? (place == null ? "New thread on the register" : `Thread on ${placeLabel(module, naming, place, threads)}`);
   const body = (
@@ -203,19 +184,7 @@ const ThreadView = observer(function ThreadView({
           {/* The chip and the buttons float at the top right; a title with no details to expand wraps on under them, across the row's whole width. */}
           <Box sx={{ flexGrow: 1, minWidth: 0 }}>
             <Stack direction="row" sx={{ float: "right", alignItems: "center", gap: 0.5, ml: 1 }}>
-              {waitsOnYou != null && (
-                <Tooltip
-                  title={
-                    <>
-                      {waitsOnYouMeans.map((line) => (
-                        <Box key={line}>{line}</Box>
-                      ))}
-                    </>
-                  }
-                >
-                  <Chip size="small" color="warning" label={waitsOnYou} sx={{ flexShrink: 0, mr: 0.5 }} />
-                </Tooltip>
-              )}
+              {open != null && waitsForSpecOwner(open) && <Chip size="small" color="warning" label="Waits for you" sx={{ flexShrink: 0, mr: 0.5 }} />}
               {open != null && slots.threadActions?.({ threadId: open.id, preview: preview != null })}
               {onGoTo != null ? (
                 <Tooltip title="Go to the thread">

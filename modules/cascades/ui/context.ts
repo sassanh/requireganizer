@@ -20,6 +20,8 @@ export interface CascadesPageValue {
   askToUnpark: ((place: ThreadPlace) => ReactNode) | null;
   /** The way to send `text` as a message in a thread, to the agent chosen, as another module gives it; null while none does. */
   sendInThread: ((props: { place: ThreadPlace; text: string; onSent: () => void }) => ReactNode) | null;
+  /** The way to open a thread's own Review panel with one register chosen, and whether it can be opened now, as another module gives it; null while none does. */
+  askToReview: { can: (place: ThreadPlace) => boolean; open: (place: ThreadPlace, at: { scopeId: string; register: string }) => void } | null;
 }
 
 export const cascadesContext = createContext<CascadesPageValue | null>(null);

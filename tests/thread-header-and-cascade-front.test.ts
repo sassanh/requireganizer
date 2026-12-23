@@ -64,15 +64,15 @@ function cascadeOnD() {
   const cascades = (): CascadesPageValue => {
     const holds: CascadesPageValue["view"]["holds"] = {};
     for (const hold of desk.live().holds()) for (const unitId of hold.units.keys()) holds[unitId] = { ...hold.cascade.place, label: "A thread" };
-    // The thread's cascade as the host sends it, with the items it changed now; the rest of it is not read here.
-    const cascade = { scopeId, threadId: place.threadId, register: "requirements", changed: desk.changedOf(place).map(({ itemId }) => itemId), parked: null } as unknown as CascadesPageValue["view"]["cascades"][number];
-    return { client: null as never, view: { ...EMPTY_CASCADES_VIEW, cascades: [cascade], holds }, scopes: [{ id: scopeId, name: null }], scopeStore: (id) => (id === scopeId ? content : null), askToUnpark: null, sendInThread: null };
+    // Each thread's cascade as the host sends it, with the items it changed now and its front; the rest of it is not read here.
+    const cascadeOf = (at: typeof place) => ({ scopeId, threadId: at.threadId, register: "requirements", changed: desk.changedOf(at).map(({ itemId }) => itemId), parked: null, front: desk.frontWork(at) }) as unknown as CascadesPageValue["view"]["cascades"][number];
+    return { client: null as never, view: { ...EMPTY_CASCADES_VIEW, cascades: [cascadeOf(place), cascadeOf(other)], holds }, scopes: [{ id: scopeId, name: null }], scopeStore: (id) => (id === scopeId ? content : null), askToUnpark: null, sendInThread: null, askToReview: null };
   };
   return { content, a, b, d, place, other, change, addFeature, cascades, needs: registerKey(scopeId, "needs"), features: registerKey(scopeId, "features-and-target-users"), requirements: registerKey(scopeId, "requirements") };
 }
 
-async function turnsModule() {
-  return await import("../modules/cascades/ui/turns");
+async function frontModule() {
+  return await import("../modules/cascades/ui/front");
 }
 
 describe("the front of a thread's cascade", () => {
@@ -81,50 +81,52 @@ describe("the front of a thread's cascade", () => {
   const stagesOf = (stages: readonly { register: string }[]) => stages.map(({ register }) => register);
 
   it("is only the upstream stage while the change there is not signed, and the downstream stage whose items it put out of date once it is", async () => {
-    const { frontStages, ownerTurns } = await turnsModule();
+    const { threadFront, frontSummary, openFront } = await frontModule();
     const { content, b, d, place, change, cascades, features, needs } = cascadeOnD();
     // B drafted: D, and Needs' coverage of and impact on B, rest on B, not yet signed; only Features is the front.
     change(b, "feature", "name", "Ordering");
-    assert.deepEqual(stagesOf(frontStages(cascades(), place)), ["features-and-target-users"]);
-    assert.deepEqual([...ownerTurns(cascades()).front], [features]);
-    assert.ok(ownerTurns(cascades()).threads.has(place.threadId));
+    assert.deepEqual(stagesOf(threadFront(cascades(), place)), ["features-and-target-users"]);
+    assert.deepEqual([...openFront(cascades())], [features]);
+    // Its line's tooltip says what is pending there.
+    assert.deepEqual(frontSummary(cascades(), threadFront(cascades(), place)[0]!), ["1 change to sign"]);
 
-    // B signed: D is out of date, to be written again or signed as it is; Needs is the front, and its line goes through D.
+    // B signed: D is out of date, to be written again or signed as it is; Needs is the front, and going through finds D there to sign.
     signAll(content, "features-and-target-users");
-    assert.deepEqual(stagesOf(frontStages(cascades(), place)), ["needs"]);
-    assert.deepEqual([...ownerTurns(cascades()).front], [needs]);
+    assert.deepEqual(stagesOf(threadFront(cascades(), place)), ["needs"]);
+    assert.deepEqual([...openFront(cascades())], [needs]);
+    // Needs' coverage of B rests on D, out of date, so it is not at the front yet.
+    assert.deepEqual(frontSummary(cascades(), threadFront(cascades(), place)[0]!), ["1 out of date", "1 impact to sign"]);
     assert.equal(cascades().view.holds[d]?.threadId, place.threadId);
     assert.ok(content.signable(d));
-    // Needs' coverage of B, unsigned since B changed, is the spec owner's to sign, so the chip says Sign.
-    assert.ok(ownerTurns(cascades()).threads.has(place.threadId));
 
     // Needs and Requirements signed: the cascade has no front.
     signAll(content, "needs");
     signAll(content, "requirements");
-    assert.deepEqual(frontStages(cascades(), place), []);
-    assert.equal(ownerTurns(cascades()).front.size, 0);
+    assert.deepEqual(threadFront(cascades(), place), []);
+    assert.equal(openFront(cascades()).size, 0);
   });
 
   it("is the downstream stage where a new item signed upstream has nothing covering it yet, until that coverage is signed", async () => {
-    const { frontStages } = await turnsModule();
+    const { threadFront, frontSummary } = await frontModule();
     const { content, place, addFeature, cascades } = cascadeOnD();
     const f = addFeature("Undo");
-    assert.deepEqual(stagesOf(frontStages(cascades(), place)), ["features-and-target-users"]);
+    assert.deepEqual(stagesOf(threadFront(cascades(), place)), ["features-and-target-users"]);
     signAll(content, "features-and-target-users");
     // Needs' coverage of F, which no user story references, stays in the cascade's Hold, signable now: the line goes through it.
     const covered = coverageUnitId("needs", f);
     assert.equal(content.unitState(covered)?.signatureCounts, false);
     assert.equal(cascades().view.holds[covered]?.threadId, place.threadId);
     assert.ok(content.signable(covered));
-    assert.deepEqual(stagesOf(frontStages(cascades(), place)), ["needs"]);
+    assert.deepEqual(stagesOf(threadFront(cascades(), place)), ["needs"]);
+    assert.deepEqual(frontSummary(cascades(), threadFront(cascades(), place)[0]!), ["1 feature nothing covers yet"]);
 
     // The coverage signed: the front moves on from Needs.
     content.sign(covered, content.signingCovers(covered)!);
-    assert.ok(!stagesOf(frontStages(cascades(), place)).includes("needs"));
+    assert.ok(!stagesOf(threadFront(cascades(), place)).includes("needs"));
   });
 
   it("stays at the downstream stage while another thread's work keeps that stage closed", async () => {
-    const { frontStages } = await turnsModule();
+    const { threadFront } = await frontModule();
     const { content, place, other, addFeature, cascades } = cascadeOnD();
     const f = addFeature("Undo");
     signAll(content, "features-and-target-users");
@@ -132,7 +134,7 @@ describe("the front of a thread's cascade", () => {
     addFeature("Trace", other);
     assert.notEqual(content.stageClosed("needs", "signing"), null);
     // Needs' coverage of F is in the cascade's Hold, which lets it be signed now, so Needs is the front, and going through finds it.
-    assert.deepEqual(stagesOf(frontStages(cascades(), place)), ["needs"]);
+    assert.deepEqual(stagesOf(threadFront(cascades(), place)), ["needs"]);
     assert.ok(content.signable(coverageUnitId("needs", f)));
   });
 });
@@ -140,18 +142,6 @@ describe("the front of a thread's cascade", () => {
 describe("an open thread's title row", () => {
   before(registerDomGlobals);
   after(() => document.body.replaceChildren());
-
-  it("says in one chip what waits on the spec owner, explained in its tooltip, and none while nothing does", async () => {
-    const { waitsOnYouLabel, waitsOnYouLines } = await import("../modules/workflow/ui/ThreadView");
-    assert.equal(waitsOnYouLabel(true, false), "Answer");
-    assert.equal(waitsOnYouLabel(false, true), "Sign");
-    assert.equal(waitsOnYouLabel(true, true), "Answer · Sign");
-    assert.equal(waitsOnYouLabel(false, false), null);
-    // Its tooltip explains each word shown, and only those.
-    assert.deepEqual(waitsOnYouLines("the thread waits for your reply.", true), ["Answer: the thread waits for your reply.", "Sign: the thread has changes waiting for your signature."]);
-    assert.deepEqual(waitsOnYouLines(null, true), ["Sign: the thread has changes waiting for your signature."]);
-    assert.deepEqual(waitsOnYouLines("the thread waits for your reply.", false), ["Answer: the thread waits for your reply."]);
-  });
 
   it("keeps its title on one line, and shows the thread's details over its messages only once expanded, and not on a click of its buttons", async () => {
     const React = await import("react");
@@ -174,7 +164,6 @@ describe("an open thread's title row", () => {
         rendered += 1;
         return React.createElement("span", { "data-testid": "details" }, "Workers");
       },
-      threadSigns: () => true,
       threadActions: () => React.createElement("button", { type: "button", "data-testid": "action" }, "Act"),
     };
     const container = document.createElement("div");
@@ -205,8 +194,8 @@ describe("an open thread's title row", () => {
       );
     });
     const row = container.querySelector("[aria-expanded]")!;
-    // The thread waits for the spec owner's answer, its last message being an agent's, and holds drafts to sign.
-    assert.equal(container.querySelector(".MuiChip-root")?.textContent, "Answer · Sign");
+    // The thread waits for the spec owner, its last message being an agent's.
+    assert.equal(container.querySelector(".MuiChip-root")?.textContent, "Waits for you");
     assert.equal(row.getAttribute("aria-expanded"), "false");
     assert.equal(container.querySelector("[data-testid=details]"), null);
     assert.equal(rendered, 0);

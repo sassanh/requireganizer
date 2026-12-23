@@ -16,16 +16,16 @@ import { howLongAgo } from "lib/elapsed";
 import { requestPlace, shownFocus } from "lib/placeRequests";
 import type { Store } from "store";
 import { inListOrder, type Thread, threadPlace } from "workflow";
-import { THREAD_BUTTON, ThreadRow, ThreadView, useLeave, useWorkflowSlots, useWorkflowView, type WorkflowSlots, workflowSlotsContext, WrittenText } from "workflow/ui";
+import { canWriteInThread, THREAD_BUTTON, ThreadRow, ThreadView, useLeave, useWorkflowSlots, useWorkflowView, type WorkflowSlots, workflowSlotsContext, writeInThread, WrittenText } from "workflow/ui";
 
 import { frozenText, heldUnitText } from "../cascade";
 import type { ThreadPlace } from "../record";
-import { type CascadesView, type NamedThread, type NoteView, type ParkRequestView, type ReachedThread, registerKey } from "../view";
+import { type CascadesView, type FrontView, type NamedThread, type NoteView, type ParkRequestView, type ReachedThread, registerKey } from "../view";
 import { AgentNote, CascadeNote } from "./AgentNote";
 import { type CascadesPageValue, useCascade, useCascades } from "./context";
+import { frontLabel, frontSummary, openFront, threadFront, writeRequest } from "./front";
 import { GoingThroughPanel, goingThroughContext, type GoingThroughValue, type Group, pointerGroupId, type RegisterPlace, sameGroup, scopesHolding, SIGNABLE_GROUP, signableHeld, useCascadeGroups, useGoingThrough } from "./GoingThrough";
 import { signProposed } from "./signing";
-import { frontStages, ownerTurns } from "./turns";
 
 /** What a parked thread says in place of a box for messages. */
 const PARKED = "The thread is parked: it takes nothing but a request to unpark it.";
@@ -450,63 +450,131 @@ const CascadeSummary = observer(function CascadeSummary({ threadId, parkPrompt, 
   );
 });
 
+/** The groups of the cascade's front, in order, each with what its lines offer. */
+const FRONT_GROUPS = [
+  { state: "to write", label: "To write" },
+  { state: "to review", label: "To review" },
+  { state: "to sign", label: "To sign" },
+] as const;
+
+/** A button of the cascade's front with a tooltip saying what it does; a disabled button shows no tooltip of its own, so the tooltip is on what holds it. */
+function FrontButton({ title, label, disabled, onClick }: { title: string; label: string; disabled: boolean; onClick: () => void }) {
+  return (
+    <Tooltip title={title}>
+      <Box component="span" sx={{ display: "inline-flex" }}>
+        <Button size="small" variant="text" disabled={disabled} sx={{ minWidth: 0, px: 0.75 }} onClick={onClick}>
+          {label}
+        </Button>
+      </Box>
+    </Tooltip>
+  );
+}
+
 /**
- * The front of a thread's cascade, shown once its title row is expanded,
- * and kept up to date while it shows: for each module, the earliest of its
- * stages where the cascade has work to sign or to write whose every item it
- * rests on is signed, named with its module. A click on one starts going
- * through the cascade's Signable group on that stage's first unit; while
- * the cascade is gone through, it moves there in the Signable group. While
- * another cascade is gone through, none offers a click.
+ * In an open thread's details: the front of its cascade, for each module or
+ * the product level its earliest stage and each other register where it has
+ * work, to sign or to write, on signed ground; grouped under To write, To
+ * review and To sign, as where the work stands there, each group shown while
+ * it has a line. Each line has a tooltip saying what is pending there, and
+ * going through what can be signed there opens from it, or moves there
+ * while that cascade is gone through. A To write line asks an agent to write
+ * it, in the thread's message box and with its own choice of agent, and
+ * "Write all" asks for every one; a To review line opens the thread's own
+ * Review panel on it. The spec owner marks a register's work done, or not.
+ * The asks are off whenever the thread's own Send or Review are, and
+ * marking is off while a cascade is gone through.
  */
-const CascadeFront = observer(function CascadeFront({ threadId, locked, goneThrough }: { threadId: string; locked: boolean; goneThrough: boolean }) {
+export const CascadeFront = observer(function CascadeFront({ threadId, locked, goneThrough }: { threadId: string; locked: boolean; goneThrough: boolean }) {
   const cascades = useCascades();
   const goingThrough = useGoingThrough();
   const leave = useLeave();
   const scopeId = cascades.scopes.find(({ id }) => cascades.scopeStore(id)?.threads.some((thread) => thread.id === threadId))?.id ?? null;
   if (scopeId == null) return null;
   const place = { scopeId, threadId };
-  const stages = frontStages(cascades, place);
-  if (stages.length === 0) return null;
+  const lines = threadFront(cascades, place);
+  if (lines.length === 0) return null;
+  const writes = canWriteInThread(threadId);
+  const reviews = cascades.askToReview?.can(place) === true;
+  const write = (asked: readonly FrontView[]) => writeInThread(threadId, writeRequest(cascades, place, asked));
+  const mark = (line: FrontView, done: boolean) =>
+    attempt(() => cascades.client.markRegisterDone(scopeId, threadId, { scopeId: line.scopeId, register: line.register }, done), done ? "It could not be marked done." : "Its done mark could not be cleared.");
+  const toWrite = lines.filter(({ state }) => state === "to write");
   return (
-    <Stack spacing={0.25} sx={{ width: "100%", alignItems: "flex-start" }}>
+    <Stack spacing={0.25} sx={{ width: "100%", alignItems: "stretch" }}>
       <Typography variant="overline" color="text.secondary" sx={{ lineHeight: 1.5 }}>
         Cascade front
       </Typography>
-      {stages.map((stage) => {
-        const name = cascades.scopes.find(({ id }) => id === stage.scopeId)?.name ?? null;
-        const label = [name, cascades.scopeStore(stage.scopeId)?.registerLabel(stage.register) ?? stage.register].filter((part) => part != null).join(" · ");
+      {FRONT_GROUPS.map(({ state, label: groupLabel }) => {
+        const inGroup = lines.filter((line) => line.state === state);
+        if (inGroup.length === 0) return null;
         return (
-          <Button
-            key={registerKey(stage.scopeId, stage.register)}
-            size="small"
-            disabled={locked && !goneThrough}
-            aria-label={`Go through what you can sign in ${label}`}
-            sx={{ textTransform: "none", justifyContent: "flex-start", textAlign: "left" }}
-            onClick={() => {
-              if (goneThrough) {
-                goingThrough.goTo(SIGNABLE_GROUP, stage);
-                return;
-              }
-              leave();
-              goingThrough.start(place, SIGNABLE_GROUP, stage);
-            }}
-          >
-            {label}
-          </Button>
+          <Stack key={state} spacing={0} role="group" aria-label={groupLabel}>
+            <Stack direction="row" sx={{ alignItems: "center", gap: 1, minHeight: 28 }}>
+              <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600 }}>
+                {groupLabel}
+              </Typography>
+              {state === "to write" && <FrontButton title="Ask an agent to write every register to write, in the thread's message box" label="Write all" disabled={!writes} onClick={() => write(toWrite)} />}
+            </Stack>
+            {inGroup.map((line) => {
+              const label = frontLabel(cascades, line);
+              const pending = frontSummary(cascades, line);
+              return (
+                <Stack key={registerKey(line.scopeId, line.register)} direction="row" sx={{ alignItems: "center", gap: 0.5, flexWrap: "wrap" }}>
+                  <Tooltip
+                    placement="right"
+                    title={
+                      <>
+                        {pending.map((each) => (
+                          <Box key={each}>{each}</Box>
+                        ))}
+                      </>
+                    }
+                  >
+                    <Box component="span" sx={{ display: "inline-flex", mr: "auto" }}>
+                      <Button
+                        size="small"
+                        disabled={locked && !goneThrough}
+                        aria-label={`Go through what you can sign in ${label}`}
+                        sx={{ textTransform: "none", justifyContent: "flex-start", textAlign: "left" }}
+                        onClick={() => {
+                          if (goneThrough) {
+                            goingThrough.goTo(SIGNABLE_GROUP, line);
+                            return;
+                          }
+                          leave();
+                          goingThrough.start(place, SIGNABLE_GROUP, line);
+                        }}
+                      >
+                        {label}
+                      </Button>
+                    </Box>
+                  </Tooltip>
+                  {state === "to write" && <FrontButton title={`Ask an agent to write ${label}, in the thread's message box`} label="Write" disabled={!writes} onClick={() => write([line])} />}
+                  {state === "to review" && (
+                    <FrontButton title={`Ask an agent to review ${label}`} label="Review" disabled={!reviews} onClick={() => cascades.askToReview?.open(place, { scopeId: line.scopeId, register: line.register })} />
+                  )}
+                  {line.done ? (
+                    <FrontButton title={`The work in ${label} is not done: clear its done mark`} label="Not done" disabled={locked} onClick={() => mark(line, false)} />
+                  ) : (
+                    <FrontButton title={`The work in ${label} is done: mark it, so it is ready for review`} label="Mark as done" disabled={locked} onClick={() => mark(line, true)} />
+                  )}
+                </Stack>
+              );
+            })}
+          </Stack>
         );
       })}
     </Stack>
   );
 });
 
-/** On a stage's button in the register panel: a dot while it is the front of the open cascades in the module, the earliest stage where they have work to sign or to write whose every item it rests on is signed. */
+/** On a register's button in the register panel: a dot while it is at the front of the open cascades in the module, the earliest stage or another register where they have work to sign or to write whose every item it rests on is signed. */
 const StageTurnDot = observer(function StageTurnDot({ register }: { register: string }) {
   const cascades = useCascades();
   const { module, workflow } = useWorkflowView();
   // The register panel lists the registers of the module the page shows.
   const scopeId = cascades.scopes.find(({ id }) => Object.is(cascades.scopeStore(id), module))?.id;
-  if (scopeId == null || !workflow.isStage(register) || !ownerTurns(cascades).front.has(registerKey(scopeId, register))) return null;
+  if (scopeId == null || !openFront(cascades).has(registerKey(scopeId, register))) return null;
   return (
     <Tooltip title="Cascade front: work here to sign or to write next">
       <Box component="span" aria-label="Cascade front: work here to sign or to write next" sx={{ width: 8, height: 8, borderRadius: "50%", bgcolor: "warning.main", flexShrink: 0 }} />
@@ -625,7 +693,6 @@ export default function CascadesWorkflowSlots({ children }: { children: ReactNod
           {!props.preview && <CascadeFront threadId={props.threadId} locked={goingThroughPlace != null} goneThrough={goingThroughPlace?.threadId === props.threadId} />}
         </>
       ),
-      threadSigns: (threadId) => outer.threadSigns?.(threadId) === true || ownerTurns(cascades).threads.has(threadId),
       registerBadge: (props) => (
         <>
           {outer.registerBadge?.(props)}

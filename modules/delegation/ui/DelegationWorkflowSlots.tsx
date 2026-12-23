@@ -2,11 +2,11 @@
 
 import { Box, Button, Chip, Stack, Typography } from "@mui/material";
 import { observer } from "mobx-react-lite";
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 
 import { labelOfId } from "agents";
 import { ContextDialog, NameField, useAgents } from "agents/ui";
-import { type ThreadPlace, threadKey } from "cascades";
+import { parseThreadKey, type ThreadPlace, threadKey } from "cascades";
 import { useCascade, useCascades } from "cascades/ui";
 import { attempt } from "components/notices";
 import { howLongAgo } from "lib/elapsed";
@@ -16,7 +16,8 @@ import { choicesFor } from "./choices";
 import { messageAsks } from "../annotations";
 import AskCard from "./AskCard";
 import { type DelegationPageValue, useDelegation } from "./context";
-import { ReviewAssignButton, ReviewMenuButton, ReviewRequestButton } from "./ReviewRequest";
+import { provideThreadReview, type ReviewedRegister } from "./reviewOpeners";
+import { ReviewAssignButton, ReviewMenuButton, type ReviewOf, ReviewPanel, ReviewRequestButton } from "./ReviewRequest";
 import SendChoice, { openSendChoice } from "./SendChoice";
 import { RegisterOpenThreads } from "./ThreadCount";
 import { WaitRow } from "./ThreadList";
@@ -64,17 +65,46 @@ const RegisterAsks = observer(function RegisterAsks({ register }: { register: st
 /**
  * The Review request of an open thread that is neither parked nor frozen and has anything
  * to review: "Ask to review" before its first Review answer; once it has
- * one, "Review what changed" and "Review everything".
+ * one, "Review what changed" and "Review everything". While it shows, its
+ * panel can be opened from elsewhere with one register chosen, such as from
+ * the cascade's front: a review of what changed while units there changed
+ * since the latest Review answer, else of everything.
  */
 const ThreadReview = observer(function ThreadReview({ place, register }: { place: ThreadPlace; register: string }) {
   const { view } = useDelegation();
   const cascades = useCascades();
   const cascade = useCascade(place);
   const review = view.threadReviews[threadKey(place)];
-  if (cascade?.parked != null || cascades.view.frozen[place.threadId] != null || review == null) return null;
-  if (!review.answered) return <ReviewRequestButton scopeId={place.scopeId} register={register} threadId={place.threadId} of="everything" label="Ask to review" />;
+  const shown = cascade?.parked == null && cascades.view.frozen[place.threadId] == null && review != null;
+  const anchor = useRef<HTMLSpanElement>(null);
+  const [asked, setAsked] = useState<ReviewedRegister | null>(null);
+  const key = threadKey(place);
+  useEffect(() => (shown ? provideThreadReview(parseThreadKey(key), setAsked) : undefined), [shown, key]);
+  if (!shown) return null;
+  const changedThere = review.parts.find((part) => part.scopeId === asked?.scopeId && part.register === asked.register)?.changed ?? 0;
+  const of: ReviewOf = review.answered && changedThere > 0 ? "what changed" : "everything";
   const changed = review.parts.reduce((sum, part) => sum + part.changed, 0);
-  return <ReviewMenuButton scopeId={place.scopeId} register={register} threadId={place.threadId} changed={changed} />;
+  return (
+    <span ref={anchor} style={{ display: "inline-flex" }}>
+      {review.answered ? (
+        <ReviewMenuButton scopeId={place.scopeId} register={register} threadId={place.threadId} changed={changed} />
+      ) : (
+        <ReviewRequestButton scopeId={place.scopeId} register={register} threadId={place.threadId} of="everything" label="Ask to review" />
+      )}
+      {asked != null && anchor.current != null && (
+        <ReviewPanel
+          scopeId={place.scopeId}
+          register={register}
+          threadId={place.threadId}
+          of={of}
+          label={!review.answered ? "Ask to review" : of === "what changed" ? "Review what changed" : "Review everything"}
+          anchor={anchor.current}
+          chosenFirst={asked}
+          onClose={() => setAsked(null)}
+        />
+      )}
+    </span>
+  );
 });
 
 /** The module or the product level holding a thread: the one the page shows when it holds it, as a thread opened away from its register can be another's. */

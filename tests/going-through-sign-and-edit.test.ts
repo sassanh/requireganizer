@@ -176,7 +176,7 @@ describe("going through a cascade", () => {
       return null;
     };
     const Page = observer(function Page() {
-      const value = { client: page.cascades, view: page.cascades.getView(), scopes: [{ id: scope, name: null }], scopeStore: page.moduleStore, askToUnpark: null, sendInThread: null };
+      const value = { client: page.cascades, view: page.cascades.getView(), scopes: [{ id: scope, name: null }], scopeStore: page.moduleStore, askToUnpark: null, sendInThread: null, askToReview: null };
       return React.createElement(cascadesContext.Provider, { value }, React.createElement(Probe));
     });
     const container = document.createElement("div");

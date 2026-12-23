@@ -224,6 +224,10 @@ describe("an agent's done mark", () => {
     const { page, scopeId, threadId, front, call, thread } = await agentWork();
     assert.deepEqual(front(), [{ register: "domain-model", state: "to write", done: false }]);
     assert.deepEqual((await thread()).cascade?.front, [{ scope: scopeId, register: "domain-model", state: "to write" }]);
+    // The register panel's dot follows the front, the domain model, which is no stage, included.
+    const { openFront } = await import("../modules/cascades/ui/front");
+    const cascades = { view: page.cascades.getView(), scopes: [{ id: scopeId, name: null }], scopeStore: page.moduleStore } as unknown as Parameters<typeof openFront>[0];
+    assert.deepEqual([...openFront(cascades)], [`${scopeId}/domain-model`]);
     await assert.rejects(call("reply_to_thread", { threadId, text: "Done.", done: [{ register: "needs" }] }), /not at the front/);
     await call("reply_to_thread", { threadId, text: "The domain is written.", done: [{ register: "domain-model" }] });
     await settle();
