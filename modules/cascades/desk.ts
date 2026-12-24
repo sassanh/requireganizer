@@ -8,7 +8,7 @@ import { newId } from "utilities";
 import { type ItemVersion, parseUnitId, revisionOf, signableInOneAct, type Thread, unitRestsOn, versionIn } from "workflow";
 
 import { type ChangedItem, changedItems, changedSince, isParked, latestChecks, openNotes, type ParkedChange, parkedChangesOf, type Proposed, proposalCandidates, sameVersion, standingReviewAnswers, stands } from "./cascade";
-import { cascadeFront, type FrontRegister, isOutOfDate, isUncovered } from "./front";
+import { type BlockedRegister, blockedOutside, cascadeFront, type FrontRegister, type HeldUnitPlace, isOutOfDate, isUncovered } from "./front";
 import { type Hold, type Overlap, ProjectCascades, unitSigned } from "./holds";
 import { notedUnitId, type NotedUnit } from "./notes";
 import {
@@ -137,12 +137,14 @@ export interface RegisterToSign extends RegisterAt {
  * thread can write there, and each other such register. A stage after the
  * front's cannot be written in yet, so what is found there waits for the
  * front to reach it. Beside both, every register with something reviewed to
- * sign, whatever else is left there.
+ * sign, whatever else is left there; and every register where something the
+ * cascade holds waits only for signatures on items outside it.
  */
 export interface CascadeWork {
   front: FrontWork[];
   offFront: RegisterWork[];
   toSign: RegisterToSign[];
+  blocked: BlockedRegister[];
 }
 
 /** A parked change as an unpark reads it: the pair, the item's version now, null for none, and whether that is no longer its version before the change. */
@@ -332,14 +334,17 @@ export class CascadesDesk {
 
   /** The front of a thread's open cascade, as `cascadeFront` reads it from what it holds; none for a cascade that holds nothing, such as a parked one. */
   front(place: ThreadPlace): FrontRegister[] {
+    return cascadeFront(...this.heldPlaces(place));
+  }
+
+  /** What a thread's cascade holds, each unit with its place, and what reading its front from it takes: the store of an item, whether the thread can write in a register, and the order of the modules and the product level. */
+  private heldPlaces(place: ThreadPlace): [held: HeldUnitPlace[], storeOfItem: (itemId: string) => Store | null, openToWrites: (scopeId: string, register: string) => boolean, scopeOrder: string[]] {
     const live = this.live();
-    const hold = live.holdOf(place.threadId);
-    if (hold == null) return [];
-    const held = [...hold.units].flatMap(([unitId, store]) => {
+    const held = [...(live.holdOf(place.threadId)?.units ?? [])].flatMap(([unitId, store]) => {
       const register = store.unitState(unitId)?.register;
       return register == null ? [] : [{ unitId, scopeId: live.project.idOf(store), store, register }];
     });
-    return cascadeFront(held, (itemId) => live.storeOfItem(itemId), (scopeId, register) => live.closedToWrites(scopeId, place.threadId, register) == null, live.project.allScopes.map((store) => live.project.idOf(store)));
+    return [held, (itemId) => live.storeOfItem(itemId), (scopeId, register) => live.closedToWrites(scopeId, place.threadId, register) == null, live.project.allScopes.map((store) => live.project.idOf(store))];
   }
 
   /** The register holding a unit now; null for a unit gone. */
@@ -444,7 +449,7 @@ export class CascadesDesk {
   /** The work of a thread's cascade, worked out from what is there now, never kept; none for a thread that is resolved or parked. */
   work(place: ThreadPlace): CascadeWork {
     const thread = this.threadAt(place);
-    if (thread == null || thread.resolution != null || isParked(thread)) return { front: [], offFront: [], toSign: [] };
+    if (thread == null || thread.resolution != null || isParked(thread)) return { front: [], offFront: [], toSign: [], blocked: [] };
     const live = this.live();
     const cascade = this.cascade(place);
     const marks = cascade.doneMarks.filter(({ messageId }) => stands(thread, messageId));
@@ -481,7 +486,7 @@ export class CascadesDesk {
         .filter((register) => (workflow.isStage(register) ? register === stage && live.closedToWrites(scopeId, place.threadId, register) == null : true))
         .map((register) => ({ scopeId, register, outOfDate: [], uncovered: [], notes: due.filter(({ own }) => own.register === register).map(noteOf) }));
     });
-    return { front, offFront, toSign: this.toSign(place, thread, cascade) };
+    return { front, offFront, toSign: this.toSign(place, thread, cascade), blocked: blockedOutside(...this.heldPlaces(place)) };
   }
 
   /** The registers with something reviewed to sign in an open thread, in the order the project shows them. */

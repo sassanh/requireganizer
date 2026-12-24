@@ -2,6 +2,7 @@ import type { AgentId } from "agents/record";
 import type { ItemVersion, ThreadWorkRules } from "workflow";
 
 import type { FrontWork, RegisterToSign, RegisterWork } from "./desk";
+import type { BlockedRegister } from "./front";
 import type { PointedPlace } from "./notes";
 import type { ChangeAuthor, ParkDecision, ThreadPlace } from "./record";
 
@@ -73,6 +74,8 @@ export interface CascadeView {
   offFront: RegisterWork[];
   /** Every register with something reviewed to sign now, whatever else is left there. */
   toSign: RegisterToSign[];
+  /** Every register where something it holds waits only for signatures on items outside it, with those items. */
+  blocked: BlockedRegister[];
 }
 
 /** What the page shows of Cascades, and the tables the page's project follows in place of parts of the stage rule. */

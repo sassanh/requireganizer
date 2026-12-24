@@ -93,6 +93,15 @@ export function unitSigned(store: Pick<Scope, "unitState">, unitId: string): boo
   return state.kind === "item" ? state.signsAs == null : state.signatureCounts;
 }
 
+/** The items a unit rests on that are not signed, those of `signedFirst` counted as signed. */
+export function unsignedUnder(store: Store, unitId: string, storeOfItem: (itemId: string) => Store | null, signedFirst: ReadonlySet<string> = NONE): string[] {
+  return unitRestsOn(store, unitId).filter((itemId) => {
+    if (signedFirst.has(itemId)) return false;
+    const holder = storeOfItem(itemId);
+    return holder != null && !unitSigned(holder, itemId);
+  });
+}
+
 /**
  * The cascades of one project store, as the record of `record` keeps them
  * beside it: each open thread's changes, what each open cascade that is not
@@ -452,11 +461,7 @@ export class ProjectCascades implements ThreadWorkRules {
     if (hold == null || store == null || state == null) return null;
     // A unit the act releases from the Hold follows the stage rule from then on.
     if (signedFirst.size > 0 && !this.heldOnceSigned(hold, store, unitId, signedFirst)) return store.stageClosed(state.register, "signing");
-    const unsigned = unitRestsOn(store, unitId).filter((itemId) => {
-      if (signedFirst.has(itemId)) return false;
-      const holder = this.storeOfItem(itemId);
-      return holder != null && !unitSigned(holder, itemId);
-    });
+    const unsigned = unsignedUnder(store, unitId, (itemId) => this.storeOfItem(itemId), signedFirst);
     if (unsigned.length === 0) return null;
     return unitText`${store.namedUnit(unitId)} can be signed once what it rests on is signed: ${namedUnits(unsigned.map((itemId) => store.namedLink(itemId)))}.`;
   }

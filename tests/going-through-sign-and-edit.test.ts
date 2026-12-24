@@ -63,10 +63,10 @@ describe("going through a cascade", () => {
     assert.equal(holds()[loan]?.threadId, work);
 
     // Nothing gone through, nothing is locked.
-    assert.equal(lockFor(null, holds), null);
+    assert.equal(lockFor(null, holds, []), null);
 
     // Going through the cascade: its loan can be signed and edited, the book cannot, and messages go only to its thread.
-    const lock = lockFor({ scopeId: scope, threadId: work }, holds)!;
+    const lock = lockFor({ scopeId: scope, threadId: work }, holds, [])!;
     assert.equal(lock.signable(loan), true);
     assert.equal(itemEditAllowed(lock, loan), true);
     assert.equal(lock.signable(book), false);

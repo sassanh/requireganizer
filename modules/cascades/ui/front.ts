@@ -4,12 +4,13 @@ import type { Store } from "store";
 import { mentionMarkup } from "workflow";
 
 import type { FrontWork, RegisterToSign, RegisterWork } from "../desk";
+import type { BlockedRegister } from "../front";
 import type { ThreadPlace } from "../record";
 import { type CascadeView, type NoteView, registerKey } from "../view";
 import type { CascadesPageValue } from "./context";
 
 /** The module or the product level holding a unit, and its register; null for a unit none holds. */
-function unitPlace(cascades: CascadesPageValue, unitId: string): { scopeId: string; store: Store; register: string } | null {
+export function unitPlace(cascades: CascadesPageValue, unitId: string): { scopeId: string; store: Store; register: string } | null {
   for (const { id } of cascades.scopes) {
     const store = cascades.scopeStore(id);
     const register = store?.unitState(unitId)?.register;
@@ -42,6 +43,27 @@ export function offFront(cascades: CascadesPageValue, place: ThreadPlace): Regis
 /** The registers with something reviewed to sign in the thread at `place`, whatever else is left there. */
 export function toSign(cascades: CascadesPageValue, place: ThreadPlace): RegisterToSign[] {
   return cascadeAt(cascades, place)?.toSign ?? [];
+}
+
+/** The registers where the cascade of the thread at `place` waits only for signatures on items outside it, but those its front lists already: at it or off it, or with something reviewed to sign. */
+export function blocked(cascades: CascadesPageValue, place: ThreadPlace): BlockedRegister[] {
+  const cascade = cascadeAt(cascades, place);
+  if (cascade == null) return [];
+  const listed = new Set([...cascade.front, ...cascade.offFront, ...cascade.toSign].map(({ scopeId, register }) => registerKey(scopeId, register)));
+  return cascade.blocked.filter(({ scopeId, register }) => !listed.has(registerKey(scopeId, register)));
+}
+
+/** What a blocked register waits for: "5 unsigned acceptance criteria outside this thread", or "items" where they are of more than one kind. */
+export function waitsFor(cascades: CascadesPageValue, { by }: BlockedRegister): string {
+  const kinds = new Set(
+    by.flatMap((itemId) => {
+      const store = unitPlace(cascades, itemId)?.store;
+      const state = store?.unitState(itemId);
+      return store == null || state?.kind !== "item" ? [] : [store.workflow.kind(state.itemKind)];
+    }),
+  );
+  const { label, plural } = kinds.size === 1 ? [...kinds][0]! : { label: "item", plural: "items" };
+  return `${counted(by.length, `unsigned ${label.toLowerCase()}`, `unsigned ${plural.toLowerCase()}`)} outside this thread`;
 }
 
 /** Each register at the front of any open cascade, by `registerKey`, for each module or the product level: the earliest of the stages and every other register. */

@@ -22,17 +22,18 @@ import type { ThreadPlace } from "../record";
 import type { CascadeReasons, CascadeView, ItemChangesView, NoteView } from "../view";
 import { CascadeNote } from "./AgentNote";
 import { type CascadesPageValue, useCascades } from "./context";
+import { frontLabel, unitPlace } from "./front";
 
 /** The thread whose cascade the spec owner goes through, if any, the group of it gone through, and the ways to start and end going through it and to choose a group. */
 export interface GoingThroughValue {
   place: ThreadPlace | null;
   /** The group gone through, by its id; null for the first one. */
   groupId: string | null;
-  /** Starts going through the cascade of the thread at `place`, at the group `groupId`, or the first one for none, on its first unit in the register `at` names, or its first unit for none. */
-  start(place: ThreadPlace, groupId?: string, at?: RegisterPlace): void;
+  /** Starts going through the cascade of the thread at `place`, at the group `groupId`, or the first one for none, on its first unit `at` names, or its first unit for none. */
+  start(place: ThreadPlace, groupId?: string, at?: StartPlace): void;
   chooseGroup(groupId: string): void;
-  /** While going through, choose the group `groupId` and go to its first unit in the register `at` names. */
-  goTo(groupId: string, at: RegisterPlace): void;
+  /** While going through, choose the group `groupId` and go to its first unit `at` names. */
+  goTo(groupId: string, at: StartPlace): void;
   end(): void;
 }
 
@@ -41,6 +42,9 @@ export interface RegisterPlace {
   scopeId: string;
   register: string;
 }
+
+/** Where in a group going through it starts: at its first unit in a register, or at the first of some units of it. */
+export type StartPlace = RegisterPlace | { unitIds: readonly string[] };
 
 export const goingThroughContext = createContext<GoingThroughValue>({ place: null, groupId: null, start: () => {}, chooseGroup: () => {}, goTo: () => {}, end: () => {} });
 
@@ -85,7 +89,10 @@ export const SIGNABLE_GROUP = "signable";
 /** The id of the group of a cascade's units that were reviewed and that the spec owner can sign now. */
 export const TO_SIGN_GROUP = "to-sign";
 
-/** The groups of a cascade: the items changed for its thread, every unit it holds, those of them the spec owner can sign now, `signable`, those of these that were reviewed, the units with an open finding, those with an open choice, each open pointer with its text, the units it proposes, those it leaves out only because they rest on units with a finding or a choice, and all of them; none for a group that holds nothing. */
+/** The id of the group of the items outside a cascade whose signatures it waits for. */
+export const BLOCKING_GROUP = "blocking";
+
+/** The groups of a cascade: the items changed for its thread, every unit it holds, those of them the spec owner can sign now, `signable`, those of these that were reviewed, the units with an open finding, those with an open choice, each open pointer with its text, the units it proposes, those it leaves out only because they rest on units with a finding or a choice, all of them, and, apart from these, the items outside it whose signatures it waits for; none for a group that holds nothing. */
 function groupsOf(work: CascadeView, held: readonly string[], signable: readonly string[], rank: ReadonlyMap<string, number>): Group[] {
   const ordered = (unitIds: Iterable<string>) => [...new Set(unitIds)].sort((left, right) => (rank.get(left) ?? Infinity) - (rank.get(right) ?? Infinity));
   const noted = (kind: "finding" | "choice") => work.notes.flatMap(({ body }) => (body.kind === kind ? [body.unitId] : []));
@@ -102,7 +109,8 @@ function groupsOf(work: CascadeView, held: readonly string[], signable: readonly
     ...pointers.map((note): Group => ({ id: pointerGroupId(note.id), label: note.body.text, section: "pointers", unitIds: ordered(note.body.places.map(({ unitId }) => unitId)) })),
   ];
   const all: Group = { id: "all", label: "All", section: "units", unitIds: ordered(groups.flatMap(({ unitIds }) => unitIds)) };
-  return [...groups, all].filter(({ unitIds }) => unitIds.length > 0);
+  const blocking: Group = { id: BLOCKING_GROUP, label: "Blocking", section: "units", unitIds: ordered(work.blocked.flatMap(({ by }) => by)) };
+  return [...groups, all, blocking].filter(({ unitIds }) => unitIds.length > 0);
 }
 
 /**
@@ -137,7 +145,7 @@ export function sameGroup(left: Group | null, right: Group | null): boolean {
 
 /** Of the units of `heldKey`, one id a line, those signable now, each in its module or product level. */
 function signableOf(cascades: CascadesPageValue, heldKey: string): string[] {
-  return (heldKey === "" ? [] : heldKey.split("\n")).filter((unitId) => whereIs(cascades, unitId)?.store.signable(unitId) === true);
+  return (heldKey === "" ? [] : heldKey.split("\n")).filter((unitId) => unitPlace(cascades, unitId)?.store.signable(unitId) === true);
 }
 
 /** The units the cascade of the thread at `place` holds that the spec owner can sign now, each signable in its module or product level. */
@@ -197,16 +205,6 @@ function revealIn(root: HTMLElement, thread: { id: string; messages: readonly { 
 /** How long the pointer rests on a pointer's chip before the thread shows the message it came with. */
 const REST_MS = 2000;
 
-/** The module or the product level holding a unit, and its register there; null for a unit no longer there. */
-function whereIs(cascades: CascadesPageValue, unitId: string): { scopeId: string; register: string; store: Store } | null {
-  for (const { id } of cascades.scopes) {
-    const store = cascades.scopeStore(id);
-    const register = store?.unitState(unitId)?.register;
-    if (store != null && register != null) return { scopeId: id, register, store };
-  }
-  return null;
-}
-
 /** An item changed for the thread: what it was before the cascade's change, what it is now, and each change, by an agent or the spec owner, when, and a way to open its reply. */
 function ChangesOn({ store, item, openReply }: { store: Store; item: ItemChangesView; openReply: (messageId: string) => void }) {
   const agents = useAgents().view.agents;
@@ -248,18 +246,20 @@ export function signedAsItIs(state: Pick<UnitState, "signatureCounts" | "reasons
  * Why a unit is in a cascade, and whether it is signed as it is: its changes; for a unit the cascade holds
  * without changing it, the items it changed through which it holds the
  * unit; each open finding and choice on it; each open pointer naming it;
- * whether it is proposed; and, when it is left out only because it rests on
- * units with a finding or a choice, those units.
+ * whether it is proposed; when it is left out only because it rests on
+ * units with a finding or a choice, those units; and, for an item outside
+ * the cascade, the registers where the cascade waits for its signature.
  */
 const OnUnit = observer(function OnUnit({ work, unitId, changes, through, openReply }: { work: CascadeView; unitId: string; changes: readonly ItemChangesView[]; through: readonly string[]; openReply: (messageId: string) => void }) {
   const cascades = useCascades();
-  const where = whereIs(cascades, unitId);
+  const where = unitPlace(cascades, unitId);
   const changed = changes.find(({ itemId }) => itemId === unitId);
   const nameOf = (itemId: string) => (where == null ? REMOVED_ITEM : (where.store.itemNameOf(itemId) ?? REMOVED_ITEM));
   const notes = work.notes.filter(({ body }) => (body.kind === "pointer" ? body.places.some((place) => place.unitId === unitId) : body.unitId === unitId));
   const proposed = work.proposed.find((unit) => unit.unitId === unitId);
   const waiting = work.waiting.find((unit) => unit.unitId === unitId);
-  const labelOfUnit = (id: string) => whereIs(cascades, id)?.store.unitLabel(id) ?? REMOVED_ITEM;
+  const blocks = work.blocked.filter(({ by }) => by.includes(unitId));
+  const labelOfUnit = (id: string) => unitPlace(cascades, id)?.store.unitLabel(id) ?? REMOVED_ITEM;
   const state = where?.store.unitState(unitId) ?? null;
   return (
     <Stack spacing={1}>
@@ -269,6 +269,7 @@ const OnUnit = observer(function OnUnit({ work, unitId, changes, through, openRe
       </Stack>
       {changed != null && where != null && <ChangesOn store={where.store} item={changed} openReply={openReply} />}
       {changed == null && through.length > 0 && <Typography variant="body2">Held because of what the thread changed: {through.map(nameOf).join(", ")}.</Typography>}
+      {blocks.length > 0 && <Typography variant="body2">Outside this thread. Its work in {blocks.map((line) => frontLabel(cascades, line)).join(", ")} waits for your signature here.</Typography>}
       {notes.map((note) => (
         <CascadeNote key={note.id} note={note} />
       ))}
@@ -280,7 +281,9 @@ const OnUnit = observer(function OnUnit({ work, unitId, changes, through, openRe
 
 /**
  * Going through a cascade while the project is read-only but for the units
- * the cascade holds, which the spec owner can sign and edit, beside the
+ * the cascade holds, which the spec owner can sign and edit, and, in the
+ * group of the items outside it whose signatures it waits for, those items,
+ * which they can sign, beside the
  * page and taking its own height from it: its groups in their rows, each
  * with how many units it holds, a pointer's leading to the message it came
  * with; each unit of the chosen group in turn, in the order the spec shows
@@ -290,7 +293,7 @@ const OnUnit = observer(function OnUnit({ work, unitId, changes, through, openRe
  * leaves once signed; and, in a column of its own, its thread as
  * a thread shows, open to the spec owner's messages.
  */
-export const GoingThroughPanel = observer(function GoingThroughPanel({ place, groups, group, startAt = null }: { place: ThreadPlace; groups: readonly Group[]; group: Group | null; startAt?: RegisterPlace | null }) {
+export const GoingThroughPanel = observer(function GoingThroughPanel({ place, groups, group, startAt = null }: { place: ThreadPlace; groups: readonly Group[]; group: Group | null; startAt?: StartPlace | null }) {
   const cascades = useCascades();
   const theme = useTheme();
   const { end, chooseGroup } = useGoingThrough();
@@ -306,12 +309,13 @@ export const GoingThroughPanel = observer(function GoingThroughPanel({ place, gr
   useEffect(() => () => {
     if (resting.current != null) clearTimeout(resting.current);
   }, []);
-  // Started at, or sent to, a register: the first unit of the group there, once the group shows one; each request is followed once.
-  const followed = useRef<RegisterPlace | null>(null);
+  // Started at, or sent to, a place in the group: its first unit there, once the group shows one; each request is followed once.
+  const followed = useRef<StartPlace | null>(null);
   useEffect(() => {
     if (startAt == null || startAt === followed.current || group == null) return;
     const at = group.unitIds.findIndex((each) => {
-      const where = whereIs(cascades, each);
+      if ("unitIds" in startAt) return startAt.unitIds.includes(each);
+      const where = unitPlace(cascades, each);
       return where?.scopeId === startAt.scopeId && where.register === startAt.register;
     });
     if (at < 0) return;
@@ -338,7 +342,7 @@ export const GoingThroughPanel = observer(function GoingThroughPanel({ place, gr
       current = false;
     };
   }, [cascades.client, place.scopeId, place.threadId, changeCount, heldCount, messageCount]);
-  const where = unitId == null ? null : whereIs(cascades, unitId);
+  const where = unitId == null ? null : unitPlace(cascades, unitId);
   const whereScopeId = where?.scopeId ?? null;
   const whereRegister = where?.register ?? null;
   useEffect(() => {
@@ -394,7 +398,7 @@ export const GoingThroughPanel = observer(function GoingThroughPanel({ place, gr
           <Stack spacing={1.5} sx={{ flexGrow: 1, minWidth: 0, overflowY: "auto", p: 2 }}>
             <Stack direction="row" sx={{ alignItems: "center", gap: 1, flexWrap: "wrap" }}>
               <Typography variant="subtitle1" sx={{ flexGrow: 1 }}>
-                Going through the cascade of the thread on {store.registerLabel(work.register)} · read-only but for what it holds and messages in its thread
+                Going through the cascade of the thread on {store.registerLabel(work.register)} · read-only but for {group?.id === BLOCKING_GROUP ? "signing what it waits for" : "what it holds"} and messages in its thread
               </Typography>
               <Button size="small" onClick={end}>
                 End

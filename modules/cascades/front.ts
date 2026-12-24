@@ -1,7 +1,7 @@
 import type { Store } from "store";
-import { LinkReason, unitRestsOn } from "workflow";
+import { LinkReason } from "workflow";
 
-import { unitSigned } from "./holds";
+import { unsignedUnder } from "./holds";
 
 /** A unit a cascade holds, with the module or the product level holding it, by its id, and its register there. */
 export interface HeldUnitPlace {
@@ -17,6 +17,13 @@ export interface FrontRegister {
   register: string;
   units: string[];
   unsettled: string[];
+}
+
+/** A register whose work waits for signatures outside the cascade: its module or the product level, by id, the register, and the items to sign first, by id. */
+export interface BlockedRegister {
+  scopeId: string;
+  register: string;
+  by: string[];
 }
 
 /** Whether a unit is unsettled: an item with something new to sign, a draft or one out of date, or a coverage or an impact whose signature does not count. */
@@ -64,11 +71,7 @@ export function cascadeFront(
     const registers = unsettledIn.get(scopeId) ?? new Map<string, string[]>();
     unsettledIn.set(scopeId, registers);
     registers.set(register, [...(registers.get(register) ?? []), unitId]);
-    const restsOnSigned = unitRestsOn(store, unitId).every((itemId) => {
-      const holder = storeOfItem(itemId);
-      return holder == null || unitSigned(holder, itemId);
-    });
-    if (!restsOnSigned) continue;
+    if (unsignedUnder(store, unitId, storeOfItem).length > 0) continue;
     const readyHere = ready.get(scopeId) ?? new Map<string, string[]>();
     ready.set(scopeId, readyHere);
     readyHere.set(register, [...(readyHere.get(register) ?? []), unitId]);
@@ -82,5 +85,35 @@ export function cascadeFront(
     return workflow.registerIds.flatMap((register) =>
       readyHere.has(register) && (register === stage || !workflow.isStage(register)) ? [{ scopeId, register, units: readyHere.get(register)!, unsettled: unsettledIn.get(scopeId)!.get(register)! }] : [],
     );
+  });
+}
+
+/**
+ * The registers where one cascade, by the units it holds, waits only for
+ * signatures outside it: each holding an unsettled unit of the cascade that
+ * rests on unsigned items, none of them the cascade's own, with those items;
+ * in the order `scopeOrder` and each workflow list them. A stage
+ * `openToWrites` says is closed to the cascade's writes is left out, since
+ * the cascade's own work in a stage it builds on comes first.
+ */
+export function blockedOutside(
+  held: readonly HeldUnitPlace[],
+  storeOfItem: (itemId: string) => Store | null,
+  openToWrites: (scopeId: string, register: string) => boolean,
+  scopeOrder: readonly string[],
+): BlockedRegister[] {
+  const own = new Set(held.map(({ unitId }) => unitId));
+  const waiting = held.flatMap((unit) => {
+    const under = unsettled(unit.store, unit.unitId) ? unsignedUnder(unit.store, unit.unitId, storeOfItem) : [];
+    return under.length === 0 || under.some((itemId) => own.has(itemId)) ? [] : [{ ...unit, under }];
+  });
+  return scopeOrder.flatMap((scopeId) => {
+    const here = waiting.filter((unit) => unit.scopeId === scopeId);
+    const workflow = here[0]?.store.workflow;
+    if (workflow == null) return [];
+    return workflow.registerIds.flatMap((register): BlockedRegister[] => {
+      const by = new Set(here.flatMap((unit) => (unit.register === register ? unit.under : [])));
+      return by.size === 0 || (workflow.isStage(register) && !openToWrites(scopeId, register)) ? [] : [{ scopeId, register, by: [...by] }];
+    });
   });
 }
