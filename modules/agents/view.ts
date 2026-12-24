@@ -1,5 +1,5 @@
-import { type AgentEvent, AgentEventKind, type AgentId, type ConnectionDetails } from "./record";
-import type { TemplateView } from "./templates";
+import { type AgentEvent, AgentEventKind, type AgentId, type ConnectionDetails, isArchived, type StoredAgent } from "./record";
+import type { Template, TemplateView } from "./templates";
 
 /** An agent as the page and other modules see it. */
 export interface AgentView {
@@ -42,10 +42,12 @@ export enum NameRequestAnswer {
 /** The agents and the spec owner's templates, as the page sees them. */
 export interface AgentsView {
   agents: AgentView[];
+  /** The agents kept for the project's other imports, each once, without those the project has now: only to name an agent where the project's history shows a state from there. */
+  ofOtherImports: AgentIdentity[];
   templates: TemplateView[];
 }
 
-export const EMPTY_AGENTS_VIEW: AgentsView = { agents: [], templates: [] };
+export const EMPTY_AGENTS_VIEW: AgentsView = { agents: [], ofOtherImports: [], templates: [] };
 
 /** The part of an agent's id that tells it apart from every other agent. */
 export const identifierOf = (id: AgentId): string => id.replace(/-/g, "").slice(0, 8);
@@ -60,6 +62,21 @@ export function eventTime(at: string): string {
 /** An event of an agent's timeline as the spec owner reads it, such as "archived 2026-12-06 14:02:03". */
 export const eventLabel = (event: AgentEvent): string => `${event.kind === AgentEventKind.Archived ? "archived" : "restored"} ${eventTime(event.at)}`;
 
+/** What tells the spec owner which agent one is. */
+export type AgentIdentity = Pick<AgentView, "id" | "name" | "identifier" | "archived" | "timeline" | "template">;
+
+/** What a kept agent tells of which it is, an internal one's template by the name it has in `templates`, or had when the agent was started once it is removed. */
+export function identityOf(agent: StoredAgent, templates: readonly Template[]): AgentIdentity {
+  return {
+    id: agent.id,
+    name: agent.name,
+    identifier: identifierOf(agent.id),
+    archived: isArchived(agent.timeline),
+    timeline: agent.timeline,
+    template: agent.kind === "internal" ? { id: agent.templateId, name: templates.find(({ id }) => id === agent.templateId)?.name ?? agent.templateName } : null,
+  };
+}
+
 /**
  * An agent as the spec owner reads it wherever it appears: by its name,
  * with when it was archived while it is; or, while it has no name, marked
@@ -67,7 +84,7 @@ export const eventLabel = (event: AgentEvent): string => `${event.kind === Agent
  * template's name. Agents in use never share a name, and archived agents
  * that share one were archived at different times.
  */
-export function agentLabel(agent: AgentView): string {
+export function agentLabel(agent: AgentIdentity): string {
   if (agent.name != null) return agent.archived ? `${agent.name} (${eventLabel(agent.timeline.at(-1)!)})` : agent.name;
   return `Unnamed agent ${agent.identifier}${agent.template == null ? "" : ` · ${agent.template.name}`}`;
 }
@@ -76,7 +93,10 @@ export function agentLabel(agent: AgentView): string {
 export const sameName = (left: string, right: string): boolean => left.toLocaleLowerCase() === right.toLocaleLowerCase();
 
 /** The agent with an id, labelled as the spec owner reads it; "An agent" for an id no agent of the open project has. */
-export function labelOfId(agents: readonly AgentView[], id: AgentId): string {
+export function labelOfId(agents: readonly AgentIdentity[], id: AgentId): string {
   const agent = agents.find((candidate) => candidate.id === id);
   return agent == null ? "An agent" : agentLabel(agent);
 }
+
+/** The same where the project's history shows the agent, as in the list of steps and in a preview: one the project has now, else one kept for another import in place of it. */
+export const labelInHistory = ({ agents, ofOtherImports }: AgentsView, id: AgentId): string => labelOfId([...agents, ...ofOtherImports], id);

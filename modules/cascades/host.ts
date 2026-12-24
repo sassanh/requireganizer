@@ -79,9 +79,8 @@ export class CascadesHost {
   private readonly decidedListeners = new Set<(place: ThreadPlace, request: ParkRequest) => void>();
   private sentView = "";
   private viewScheduled = false;
-  private openProjectId: string | null = null;
-  /** What the session kept beside the open project when Cascades last took its record from it. */
-  private loadedFrom: unknown = null;
+  /** The session's name for what it kept beside the project when Cascades last took its record from it. */
+  private loadedId: string | null = null;
 
   constructor(
     private readonly session: ProjectSession,
@@ -486,19 +485,12 @@ export class CascadesHost {
 
   // The view.
 
-  /**
-   * The session changed: a project that opens brings what Cascades kept
-   * beside it, and so does an import that brings cascades with its threads,
-   * which the session keeps in place of the record Cascades last kept.
-   */
+  /** The session changed: a project that opens, and an import made in place of it, taken back or redone, brings its cascades. */
   sessionChanged(): void {
-    const snapshot = this.session.getSnapshot();
-    const projectId = snapshot.status === "ready" ? snapshot.activeProject.id : null;
-    const kept = projectId == null ? null : this.session.keptBeside("cascades");
-    if (projectId !== this.openProjectId || (!this.desk.holds(kept) && kept !== this.loadedFrom)) {
-      this.openProjectId = projectId;
-      this.loadedFrom = kept;
-      this.desk.load(kept);
+    const keptId = this.session.keptBesideId();
+    if (keptId !== this.loadedId) {
+      this.loadedId = keptId;
+      this.desk.load(keptId == null ? null : this.session.keptBeside("cascades"));
     }
     this.scheduleView();
   }

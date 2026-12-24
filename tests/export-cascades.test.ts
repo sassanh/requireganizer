@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { exportedCascades, importedCascades, storedCascadesRecord, threadKey, withImportedCascades } from "../modules/cascades";
+import { exportedCascades, importedCascades, storedCascadesRecord, threadKey } from "../modules/cascades";
 import type { CascadesRecord } from "../modules/cascades/record";
 import { blankProjectState, createProjectStore } from "../modules/modules";
 import { buildExport, DEFAULT_EXPORT_OPTIONS, NOTHING_EXPORTED_BESIDE, readExport, serializeProject, threadsOf } from "../modules/storage";
@@ -71,22 +71,5 @@ describe("exports carry cascades", () => {
     const file = JSON.parse(buildExport(state, DEFAULT_EXPORT_OPTIONS, () => ({ ...NOTHING_EXPORTED_BESIDE, cascades: record })));
     const read = readExport(file);
     assert.deepEqual(Object.keys(importedCascades(read.beside.cascades, threadsOf(read.state))).sort(), [openKey, resolvedKey].sort());
-  });
-
-  it("merge an imported cascade with the same thread's, losing nothing kept since the export, and keep every other", () => {
-    const { record, openKey, resolvedKey, goneKey } = projectWithThreads();
-    const exported = record[openKey]!;
-    const note = { id: "n1", agentId: "a1", at: "2026-12-01T00:00:01.000Z", messageId: null, body: { kind: "choice", itemId: "i1", revision: "r1", choice: "Which?" }, closed: null };
-    const imported = { [openKey]: { ...exported, notes: [note] } };
-    const later = { by: { kind: "spec owner" }, at: "2026-12-05T00:00:00.000Z", messageId: null, changes: [] };
-    const closed = { ...note, closed: { how: "dismissed", at: "2026-12-05T00:00:00.000Z" } };
-    const kept = { [openKey]: { ...exported, writes: [...exported.writes, later], notes: [closed] }, [goneKey]: record[goneKey] };
-    const merged = withImportedCascades(storedCascadesRecord(kept as CascadesRecord), storedCascadesRecord(imported as CascadesRecord));
-    assert.deepEqual(merged[openKey]?.writes, [...exported.writes, later]);
-    assert.deepEqual(merged[openKey]?.notes, [closed]);
-    assert.deepEqual(merged[goneKey], record[goneKey]);
-    assert.equal(merged[resolvedKey], undefined);
-    const fresh = withImportedCascades({}, storedCascadesRecord(imported as CascadesRecord));
-    assert.deepEqual(fresh[openKey]?.notes, [note]);
   });
 });

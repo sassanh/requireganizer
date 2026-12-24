@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { memorySessions, type TemplatesSource } from "../modules/agents";
-import { FrontState, type MadeChange, parseThreadKey, storedCascadesRecord, type ThreadPlace, withImportedCascades } from "../modules/cascades";
+import { FrontState, type MadeChange, parseThreadKey, storedCascadesRecord, type ThreadPlace } from "../modules/cascades";
 import { CascadesHost } from "../modules/cascades/host";
-import { parseCascadesRecord } from "../modules/cascades/record";
+import { parseCascadesRecord, parseStoredCascades } from "../modules/cascades/record";
 import { blankProjectState, createProjectStore, LEGACY_MODULE_ID, type ProjectStore } from "../modules/modules";
 import { MemoryPersistenceAdapter } from "../modules/storage/persistence";
 import { coverageUnitId } from "../modules/workflow";
@@ -173,7 +173,7 @@ describe("the done mark of a cascade's work in a register", () => {
     assert.deepEqual(front(first), { "acceptance-criteria": FrontState.NeedsUpdate });
   });
 
-  it("is kept and read back through storage and an export, and merged with every other mark", () => {
+  it("is kept and read back through storage and an export", () => {
     const { host, r1, first, write, says, done } = spec();
     write(first, says(r1, "sign a stage once."));
     done(first, "requirements");
@@ -181,11 +181,8 @@ describe("the done mark of a cascade's work in a register", () => {
     const stored = storedCascadesRecord(kept);
     const [key] = Object.keys(kept);
     const mark = kept[key!]!.doneMarks[0]!;
-    assert.deepEqual(withImportedCascades(stored, {})[key!]?.doneMarks, [mark]);
+    assert.deepEqual(parseStoredCascades(stored)[key!]?.doneMarks, [mark]);
     assert.deepEqual(parseCascadesRecord(JSON.parse(JSON.stringify(kept)))[key!]?.doneMarks, [mark]);
-    const later = { ...mark, messageId: "later", at: "9999-01-01T00:00:00.000Z", units: [] };
-    const merged = withImportedCascades(stored, storedCascadesRecord({ [key!]: { ...kept[key!]!, doneMarks: [later] } }));
-    assert.deepEqual(merged[key!]?.doneMarks, [mark, later]);
     assert.deepEqual(parseThreadKey(key!), first);
   });
 });

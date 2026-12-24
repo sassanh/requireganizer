@@ -4,7 +4,7 @@ import { newId } from "utilities";
 import { AgentEventKind, type AgentId, type ConnectionDetails, type ContextPart, isArchived, parseLetIn, parseStoredAgents, type StoredAgent, storedAgentsRecord } from "./record";
 import type { SessionsSource } from "./sessions";
 import { type Template, type TemplatesSource, templateView } from "./templates";
-import { agentLabel, type AgentsView, type AgentView, identifierOf, labelOfId, sameName } from "./view";
+import { agentLabel, type AgentsView, type AgentView, identifierOf, identityOf, labelOfId, sameName } from "./view";
 
 /** A message sent into a coding agent's session: its text and what it is about. */
 export interface AgentNotice {
@@ -41,7 +41,7 @@ export interface CallingAgent {
 }
 
 /** Who calls the agent interface: a coding agent through a connection, or an internal agent the system runs. */
-export type AgentCaller = { connection: string } | { internalAgent: AgentId };
+export type AgentCaller = { connection: string } | { internalAgent: AgentId; stopped: AbortSignal };
 
 /** How a coding agent's naming of itself ended: named, or asking for the name of a coding agent not connected. */
 export interface Naming {
@@ -85,6 +85,12 @@ function keptLetIn(stored: readonly StoredAgent[], letIn: ReadonlySet<AgentId>):
   return stored.filter((agent) => agent.kind === "coding" && agent.session == null && !isArchived(agent.timeline) && letIn.has(agent.id)).map(({ id }) => id);
 }
 
+/** Whether a copy of an agent, kept for one import, went further than another import's: it got its name there, or was archived or restored more often. */
+function wentFurther(copy: StoredAgent, other: StoredAgent): boolean {
+  if ((copy.name == null) !== (other.name == null)) return copy.name != null;
+  return copy.timeline.length > other.timeline.length;
+}
+
 /**
  * The agents of the open project: the internal agents and the named coding
  * agents it keeps, each connection of a coding agent while it is open, the
@@ -93,6 +99,8 @@ function keptLetIn(stored: readonly StoredAgent[], letIn: ReadonlySet<AgentId>):
  */
 export class AgentRegistry {
   private stored: StoredAgent[] = [];
+  /** The agents kept for the project's other imports, by id: `view` tells who they are, and nothing else reads them, as they are not the project's now. */
+  private ofOtherImports: ReadonlyMap<AgentId, StoredAgent> = new Map();
   private readonly connections = new Map<string, LiveConnection>();
   /** The agent of each session whose coding agent has no name yet, while a connection of it is open. */
   private readonly unnamedSessions = new Map<string, AgentId>();
@@ -217,25 +225,35 @@ export class AgentRegistry {
     this.changed();
   }
 
-  /** The open project's agents, the unnamed coding agents connected now included. */
+  /** The agents the session keeps for the project's other imports, by their records there; one kept for several of them is told by the copy that went furthest. */
+  loadOtherImports(records: readonly unknown[]): void {
+    const others = new Map<AgentId, StoredAgent>();
+    for (const agent of records.flatMap(parseStoredAgents)) {
+      const known = others.get(agent.id);
+      if (known == null || wentFurther(agent, known)) others.set(agent.id, agent);
+    }
+    this.ofOtherImports = others;
+    this.changed();
+  }
+
+  /** The open project's agents, the unnamed coding agents connected now included, with who the agents of its other imports are. */
   view(): AgentsView {
-    return { agents: this.agentViews(), templates: this.templates.read().map(templateView) };
+    const templates = this.templates.read();
+    const agents = this.agentViews();
+    const now = new Set(agents.map(({ id }) => id));
+    const others = [...this.ofOtherImports.values()].filter(({ id }) => !now.has(id));
+    return { agents, ofOtherImports: others.map((agent) => identityOf(agent, templates)), templates: templates.map(templateView) };
   }
 
   private agentViews(): AgentView[] {
     const templates = this.templates.read();
     const kept = this.stored.map((agent): AgentView => {
-      const archived = isArchived(agent.timeline);
+      const identity = identityOf(agent, templates);
+      const { archived } = identity;
       if (agent.kind === "internal") {
-        const template = templates.find(({ id }) => id === agent.templateId);
         return {
-          id: agent.id,
+          ...identity,
           kind: "internal",
-          name: agent.name,
-          identifier: identifierOf(agent.id),
-          archived,
-          timeline: agent.timeline,
-          template: { id: agent.templateId, name: template?.name ?? agent.templateName },
           connected: false,
           letIn: true,
           askingToLetIn: false,
@@ -248,13 +266,8 @@ export class AgentRegistry {
       const live = archived ? [] : this.connectionsOf(agent.id);
       const asker = this.nameRequests.get(agent.id)?.asker;
       return {
-        id: agent.id,
+        ...identity,
         kind: "coding",
-        name: agent.name,
-        identifier: identifierOf(agent.id),
-        archived,
-        timeline: agent.timeline,
-        template: null,
         connected: live.length > 0,
         letIn: this.letIn.has(agent.id),
         askingToLetIn: this.asking.has(agent.id) || asker != null,
@@ -417,6 +430,8 @@ export class AgentRegistry {
    */
   caller(caller: AgentCaller, givenId: unknown): CallingAgent {
     if ("internalAgent" in caller) {
+      // The run was stopped while its call was on its way, such as for an import, which may bring the same agent.
+      if (caller.stopped.aborted) throw new UserFacingError("The spec owner stopped this run.");
       const agent = this.agent(caller.internalAgent);
       if (agent == null || agent.kind !== "internal" || agent.archived) throw new UserFacingError("This agent is archived.");
       return { id: agent.id, kind: "internal", label: agentLabel(agent) };

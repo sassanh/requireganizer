@@ -74,6 +74,8 @@ export type SpecOwnerAction =
   | { kind: "cancel review request"; place: ThreadPlace }
   /** Undo, redo, going to a step or another state shown in place of the project: its modules as the move would leave them. */
   | { kind: "move in history"; after: readonly OpenScope[] }
+  /** Importing a file in place of the project, or a move in its history that takes back or redoes such an import, which brings agents and threads of its own. */
+  | { kind: "move across an import" }
   /** Archiving an agent, with what the Agents module asks the spec owner to confirm of it. */
   | { kind: "archive"; agentId: AgentId; asks: readonly ConfirmationNote[] };
 
@@ -98,10 +100,10 @@ export function ownWorkText(agentLabel: string, inThread: boolean): string {
 /**
  * The open project's threads waiting for an agent and the agents that have
  * them, kept beside the project through `keep`, so that no undo, redo or
- * step gone to changes either; with the agent of each module, the item
- * versions agents wrote and the thread each internal agent was started in.
- * Every rule on what waits, who has it and what an action concerns lives
- * here.
+ * step gone to changes either but with an import in place of the project;
+ * with the agent of each module, the item versions agents wrote and the
+ * thread each internal agent was started in. Every rule on what waits, who
+ * has it and what an action concerns lives here.
  */
 export class Desk {
   private record: DelegationRecord = EMPTY_RECORD;
@@ -188,7 +190,7 @@ export class Desk {
     this.changed();
   }
 
-  /** A project opened, with what its record keeps. */
+  /** A project opened, or an import in place of it was made, taken back or redone, with what is kept beside it. */
   load(value: unknown): void {
     this.record = parseDelegationRecord(value);
     this.notified.clear();
@@ -607,6 +609,8 @@ export class Desk {
           }),
           notes: [],
         };
+      case "move across an import":
+        return { threads: held, notes: [] };
       case "archive":
         return { threads: held.filter((waiting) => waiting.holder.agentId === action.agentId), notes: [...action.asks] };
       case "remove worker":

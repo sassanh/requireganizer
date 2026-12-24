@@ -4,7 +4,7 @@ import { Box, Button, Chip, Stack, Typography } from "@mui/material";
 import { observer } from "mobx-react-lite";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 
-import { labelOfId } from "agents";
+import { labelInHistory, labelOfId } from "agents";
 import { ContextDialog, NameField, useAgents } from "agents/ui";
 import { parseThreadKey, type ThreadPlace, threadKey } from "cascades";
 import { useCascade, useCascades } from "cascades/ui";
@@ -309,9 +309,8 @@ export const SendInThread = observer(function SendInThread({ place, text, onSent
  */
 export default function DelegationWorkflowSlots({ children }: { children: ReactNode }) {
   const delegation = useDelegation();
-  const agents = useAgents().view.agents;
+  const agents = useAgents().view;
   const slots = useMemo<WorkflowSlots>(() => {
-    const labelOf = (agentId: string) => labelOfId(agents, agentId);
     // Whom each open thread waits for: the agent that has it; else the spec owner, whatever its last message.
     const threadWaits = new Map<string, { forSpecOwner: boolean; who: string }>();
     for (const { id } of delegation.scopes) {
@@ -320,7 +319,7 @@ export default function DelegationWorkflowSlots({ children }: { children: ReactN
       }
     }
     for (const { thread, holder } of delegation.view.waiting) {
-      threadWaits.set(thread.id, holder == null ? { forSpecOwner: true, who: "Waits for you to assign it" } : { forSpecOwner: false, who: `“${labelOf(holder.agentId)}” has it` });
+      threadWaits.set(thread.id, holder == null ? { forSpecOwner: true, who: "Waits for you to assign it" } : { forSpecOwner: false, who: `“${labelOfId(agents.agents, holder.agentId)}” has it` });
     }
     // The threads an agent is still to answer, assigned or not, and those still asking for a review, such as one whose reviewer asked something first.
     const unanswered = new Set([...delegation.view.waiting.map(({ thread }) => thread.id), ...Object.keys(delegation.view.openReviewRequests).map((key) => parseThreadKey(key).threadId)]);
@@ -339,7 +338,8 @@ export default function DelegationWorkflowSlots({ children }: { children: ReactN
       },
       threadWaits,
       threadUnfinished: (threadId) => unanswered.has(threadId),
-      agentLabel: labelOf,
+      // A preview names the agents of the state it shows, which may come from another import.
+      agentLabel: (agentId) => labelInHistory(agents, agentId),
       send: {
         render: (props) => <ThreadSend {...props} />,
         // The send key opens the choice of whom to send to, as the button does, the agent the thread goes to first leading.

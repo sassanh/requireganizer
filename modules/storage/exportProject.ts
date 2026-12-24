@@ -229,12 +229,14 @@ const BESIDE_KEYS = ["cascades", "agents", "delegation"] as const satisfies read
  * signatures the options leave in, and, beside it, what `besideOf` keeps of
  * it, through the one serializer, so two exports with the same options
  * differ only where the project did. It never holds the history or restore
- * points, which are not part of a state; the cascades it holds keep each
- * version their changes took an item through, which reading them needs.
+ * points, which are not part of a state, nor the import the state came from,
+ * which is the open project's own; the cascades it holds keep each version
+ * their changes took an item through, which reading them needs.
  */
 export function buildExport(state: ProjectState, options: ExportOptions, besideOf?: BesideOfExport): string {
+  const { importId: _importId, ...held } = state;
   const content: ProjectState = {
-    ...state,
+    ...held,
     productLevel: exportedContent(PRODUCT_LEVEL_ID, state.productLevel, options),
     modules: state.modules.map((module) => ({ ...module, archived: exportedArchived(module.archived, options), content: exportedContent(module.id, module.content, options) })),
   };
@@ -246,8 +248,8 @@ export function buildExport(state: ProjectState, options: ExportOptions, besideO
   const document = { ...projectDocument(exported.state), ...(unsigned ? { [SIGNATURES_LEFT_OUT]: "none" } : {}) };
   const wanted = { cascades: keepsCascades(options), agents: options.agents, delegation: options.agents };
   const beside = wanted.cascades || wanted.agents ? (besideOf?.(exported.state, keepsThreadTimes(options)) ?? NOTHING_EXPORTED_BESIDE) : NOTHING_EXPORTED_BESIDE;
-  const held = Object.fromEntries(BESIDE_KEYS.flatMap((key) => (wanted[key] && keepsSomething(beside[key]) ? [[key, beside[key]]] : [])));
-  return serializeCanonical({ ...document, ...held });
+  const heldBeside = Object.fromEntries(BESIDE_KEYS.flatMap((key) => (wanted[key] && keepsSomething(beside[key]) ? [[key, beside[key]]] : [])));
+  return serializeCanonical({ ...document, ...heldBeside });
 }
 
 /** Whether a value kept beside the project holds anything an export should carry. */
@@ -269,6 +271,7 @@ export interface ReadExport {
  */
 export function readExport(value: unknown): ReadExport {
   if (!isRecord(value) || !("schemaVersion" in value)) throw new InvalidJsonError("The file is not an export.");
+  if ("importId" in value) throw new InvalidJsonError('The project holds "importId", which no export holds.');
   const document: Record<string, unknown> = { ...value };
   let unsigned = false;
   if (SIGNATURES_LEFT_OUT in document) {

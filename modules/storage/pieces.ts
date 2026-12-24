@@ -77,6 +77,12 @@ export function childrenOf(level: PieceLevel, bytes: string): (readonly [Address
   }
 }
 
+/** The import in place of the project a state's own piece names, read from its bytes; undefined for one before any. */
+export function importIdOf(bytes: string): string | undefined {
+  const node = parseJson(bytes, "A stored piece");
+  return isRecord(node) && typeof node.importId === "string" ? node.importId : undefined;
+}
+
 /** Each address a piece names a version by, once, as its children. */
 function versionChildren(addresses: Iterable<unknown>): (readonly [Address, PieceLevel])[] {
   return [...new Set([...addresses].filter(isAddress))].map((address) => [address, "version"] as const);
@@ -253,7 +259,7 @@ export class PieceStore {
     const modules = state.modules.map((module) => this.moduleAddressOf(module));
     return this.hold(
       "project",
-      { schemaVersion: PROJECT_SCHEMA_VERSION, modulesEnabled: state.modulesEnabled, productLevel, modules },
+      { schemaVersion: PROJECT_SCHEMA_VERSION, ...(state.importId == null ? {} : { importId: state.importId }), modulesEnabled: state.modulesEnabled, productLevel, modules },
       [[productLevel, "product level"] as const, ...modules.map((address) => [address, "module"] as const)],
     );
   }
@@ -376,6 +382,21 @@ export class PieceStore {
   /** Whether the state at an address has its modules turned on. */
   modulesEnabledAt(address: Address): boolean {
     return this.read(address).modulesEnabled === true;
+  }
+
+  /** The import in place of the project the state at an address came from; undefined for one before any. */
+  importIdAt(address: Address): string | undefined {
+    return this.read(address).importId as string | undefined;
+  }
+
+  /** Whether the states at two addresses hold the same, whichever import each came from. */
+  sameButImport(first: Address, second: Address): boolean {
+    if (first === second) return true;
+    const held = (address: Address): string => {
+      const { importId: _importId, ...rest } = this.read(address);
+      return serializeCompact(rest);
+    };
+    return held(first) === held(second);
   }
 
   /** The address of a module's piece, holding its pieces. */

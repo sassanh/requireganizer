@@ -251,12 +251,17 @@ export function parseProject(value: unknown, known: KnownContents = {}): Project
       `This project uses schema ${JSON.stringify(value.schemaVersion)}. Requireganizer reads schema ${PROJECT_SCHEMA_VERSION} only.`,
     );
   }
-  const document = exactRecord(value, "The project", ["schemaVersion", "modulesEnabled", "productLevel", "modules"]);
+  const document = exactRecord(value, "The project", ["schemaVersion", "modulesEnabled", "productLevel", "modules"], ["importId"]);
   if (typeof document.modulesEnabled !== "boolean") throw new InvalidJsonError("The project must say whether modules are enabled.");
   const productLevel = known.productLevel ?? parseContent(workflowOf(PRODUCT_LEVEL_ID), document.productLevel, "The product level");
   if (!Array.isArray(document.modules) || document.modules.length === 0) throw new InvalidJsonError("The project must hold at least one module.");
   const modules: ModuleState[] = [];
   document.modules.forEach((entry, index) => modules.push(parseModule(entry, index, modules, known.modules?.[index] ?? null)));
   if (modules.every(({ archived }) => archived != null)) throw new InvalidJsonError("Every module of the project is archived.");
-  return { modulesEnabled: document.modulesEnabled, productLevel, modules };
+  return {
+    ...(document.importId === undefined ? {} : { importId: readText(document.importId, "The project's importId") }),
+    modulesEnabled: document.modulesEnabled,
+    productLevel,
+    modules,
+  };
 }

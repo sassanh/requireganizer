@@ -13,7 +13,8 @@ export interface RunRequest {
   instructions: string;
   prompt: string;
   tools: readonly AgentToolDescription[];
-  call(name: string, args: Record<string, unknown>): Promise<string>;
+  /** Carry out a call of the agent's, unless the run is stopped before it is, as `stopped` tells. */
+  call(name: string, args: Record<string, unknown>, stopped: AbortSignal): Promise<string>;
   /** How long a request to the AI provider may go without anything returned before the run fails. */
   requestTimeoutMs: number;
 }
@@ -24,7 +25,10 @@ export type RunOutcome = { kind: "ended" } | { kind: "failed"; why: string } | {
 interface Running {
   topic: string;
   agent: Agent | null;
-  aborted: boolean;
+  /** Aborted once the run is stopped: from then on nothing of it is kept and no call of its agent is carried out. */
+  stopped: AbortController;
+  /** Close the part of the agent's context the run added, with what it holds now. */
+  closeContext(): void;
 }
 
 /** An assistant message an aborted or failed request left, which a later request does not build on. */
@@ -98,36 +102,69 @@ export class InternalAgentRunner {
     return true;
   }
 
-  /** Abort an agent's run on a topic, and its runs on it still waiting. */
+  /** Abort an agent's run on a topic, closing what it added to the agent's context at once, and its runs on it still waiting. */
   abort(agentId: AgentId, topic: string): void {
     for (const entry of this.waiting.get(agentId) ?? []) if (entry.topic === topic) entry.cancelled = true;
     const running = this.running.get(agentId);
     if (running?.topic === topic) {
-      running.aborted = true;
-      running.agent?.abort();
+      // Stopped even when storage cannot keep its context.
+      try {
+        running.closeContext();
+      } finally {
+        this.stop(agentId, running);
+      }
     }
     this.changed();
   }
 
-  /** Abort every run. */
+  /** Abort every run, as `abort` does, and every run still waiting. */
+  abortAll(): void {
+    try {
+      for (const { closeContext } of this.running.values()) closeContext();
+    } finally {
+      this.dispose();
+    }
+  }
+
+  /** Abort every run and every run still waiting, keeping nothing more of them, once the agents they are of are no longer the open project's. */
   dispose(): void {
-    for (const [agentId, running] of this.running) this.abort(agentId, running.topic);
+    for (const entry of [...this.waiting.values()].flat()) entry.cancelled = true;
+    for (const [agentId, running] of [...this.running]) this.stop(agentId, running);
+    this.changed();
+  }
+
+  private stop(agentId: AgentId, running: Running): void {
+    this.running.delete(agentId);
+    running.stopped.abort();
+    running.agent?.abort();
   }
 
   private async runNow(agentId: AgentId, request: RunRequest): Promise<RunOutcome> {
-    const running: Running = { topic: request.topic.key, agent: null, aborted: false };
-    this.running.set(agentId, running);
-    this.changed();
     const before = this.registry.context(agentId);
     const index = before.length;
     const from = new Date().toISOString();
     const prior = before.flatMap(({ messages }) => messages).filter((message) => !unfinished(message)) as AgentMessage[];
-    // What the run added to the context so far, kept as it grows and closed once the run ends.
+    const stopped = new AbortController();
+    // What the run added to the context so far, kept as it grows and closed once the run ends or is stopped.
     let added: AgentMessage[] | null = null;
-    const keep = (messages: readonly AgentMessage[]) => {
+    const keep = (messages: readonly AgentMessage[], until: string | null = null) => {
+      if (stopped.signal.aborted) return;
       added = [...messages];
-      this.registry.keepContextPart(agentId, index, { topic: request.topic, from, until: null, messages: added });
+      this.registry.keepContextPart(agentId, index, { topic: request.topic, from, until, messages: added });
     };
+    const running: Running = {
+      topic: request.topic.key,
+      agent: null,
+      stopped,
+      closeContext: () => {
+        if (added == null) return;
+        // What the agent was saying as it was stopped is kept, as one an aborted request left.
+        const saying = running.agent?.state.streamingMessage;
+        keep(saying?.role === "assistant" ? [...added, { ...saying, stopReason: "aborted" }] : added, new Date().toISOString());
+      },
+    };
+    this.running.set(agentId, running);
+    this.changed();
     let timer: ReturnType<typeof setTimeout> | null = null;
     let timedOut = false;
     const clearTimer = () => {
@@ -151,7 +188,7 @@ export class InternalAgentRunner {
         label: description.name,
         description: description.description,
         parameters: description.inputSchema as unknown as AgentTool["parameters"],
-        execute: async (_toolCallId, params) => ({ content: [{ type: "text", text: await request.call(description.name, params as Record<string, unknown>) }], details: {} }),
+        execute: async (_toolCallId, params) => ({ content: [{ type: "text", text: await request.call(description.name, params as Record<string, unknown>, stopped.signal) }], details: {} }),
       }));
       const agent = new Agent({
         initialState: {
@@ -163,7 +200,7 @@ export class InternalAgentRunner {
         streamFn: timedStream,
       });
       running.agent = agent;
-      if (running.aborted) return { kind: "aborted" };
+      if (stopped.signal.aborted) return { kind: "aborted" };
       agent.subscribe((event: AgentEvent) => {
         if ((event.type === "message_start" || event.type === "message_update") && event.message.role === "assistant") clearTimer();
         if (event.type === "message_end") keep(agent.state.messages.slice(prior.length));
@@ -172,18 +209,17 @@ export class InternalAgentRunner {
       await agent.prompt(request.prompt);
       clearTimer();
       keep(agent.state.messages.slice(prior.length));
+      if (stopped.signal.aborted) return { kind: "aborted" };
       if (timedOut) return { kind: "failed", why: `The AI provider at ${template.endpoint} returned nothing within ${minutes(request.requestTimeoutMs)} of a request.` };
-      if (running.aborted) return { kind: "aborted" };
       const { errorMessage } = agent.state;
       return errorMessage == null ? { kind: "ended" } : { kind: "failed", why: `The AI provider at ${template.endpoint} failed: ${errorMessage}` };
     } catch (error) {
       clearTimer();
-      if (running.aborted) return { kind: "aborted" };
+      if (stopped.signal.aborted) return { kind: "aborted" };
       return { kind: "failed", why: error instanceof Error ? error.message : String(error) };
     } finally {
-      const kept = added as AgentMessage[] | null;
-      if (kept != null) this.registry.keepContextPart(agentId, index, { topic: request.topic, from, until: new Date().toISOString(), messages: kept });
-      this.running.delete(agentId);
+      running.closeContext();
+      if (this.running.get(agentId) === running) this.running.delete(agentId);
       this.changed();
     }
   }

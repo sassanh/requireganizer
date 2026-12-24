@@ -1,7 +1,7 @@
 import { getSnapshot, onSnapshot } from "mobx-state-tree";
 
 import { exportedAgents } from "agents/record";
-import { exportedCascades, type PointedPlace, storedCascadesRecord, withImportedCascades } from "cascades";
+import { exportedCascades, type PointedPlace } from "cascades";
 import { exportedDelegation } from "delegation/record";
 import {
   type ChangeKind,
@@ -43,13 +43,15 @@ import {
   type Address,
   addressOfBytes,
   type AuthorityClaim,
+  type BesideByImport,
   type BesideProject,
   type BesideProjectKey,
   type ProjectAuthority,
-  type BesideOfExport,
   buildExport,
   childrenOf,
   type ExportOptions,
+  importIdOf,
+  importKey,
   moduleContentOf,
   NOTHING_BESIDE,
   type Opening,
@@ -213,6 +215,12 @@ function arrangedState(state: ProjectState, arrangement: readonly string[]): Pro
   return { ...state, modules: [...listed, ...state.modules.filter((module) => !listed.includes(module))] };
 }
 
+/** The project an exported file holds, as an import in place of the open project shows it: its state the first of an import of its own, with what the file holds beside it. */
+function importedInPlace(text: string, fileName: string): ReadExport {
+  const { state, beside } = importedProject(text, fileName);
+  return { state: { importId: newId(), ...state }, beside };
+}
+
 function snapshotOf(
   state: SessionState,
   outsideChange: OutsideChange | null,
@@ -248,6 +256,7 @@ interface IssuedWrite {
   address: Address;
   history: ProjectHistory;
   beside: KeptBeside;
+  otherImports: BesideByImport;
   arrangement: readonly string[];
   name: string;
 }
@@ -256,10 +265,11 @@ function issuedWriteOf(
   address: Address,
   history: ProjectHistory,
   beside: KeptBeside,
+  otherImports: BesideByImport,
   arrangement: readonly string[],
   project: ProjectIdentity,
 ): IssuedWrite {
-  return { address, history, beside, arrangement, name: project.name };
+  return { address, history, beside, otherImports, arrangement, name: project.name };
 }
 
 function sameIssuedWrite(left: IssuedWrite | null, right: IssuedWrite): boolean {
@@ -268,6 +278,7 @@ function sameIssuedWrite(left: IssuedWrite | null, right: IssuedWrite): boolean 
     left.address !== right.address ||
     left.name !== right.name ||
     left.beside !== right.beside ||
+    left.otherImports !== right.otherImports ||
     left.arrangement !== right.arrangement
   )
     return false;
@@ -309,10 +320,11 @@ interface Pointed {
   places: PointedPlace[];
 }
 
-/** The pieces storage keeps for restore points, and the restore points' states they were found from. */
+/** The pieces storage keeps for restore points, the keys of the imports their states came from, and the states both were found from. */
 interface RestorePointPieces {
   states: ReadonlySet<Address>;
   pieces: ReadonlySet<Address>;
+  imports: ReadonlySet<string>;
 }
 
 /**
@@ -377,8 +389,10 @@ export class ProjectSession {
   private pointed: Pointed | null = null;
   /** What a change within the one running says it was, for a step its outer change does not describe. */
   private innerDescription: string | null = null;
-  /** What modules keep beside the open project, each under its own key; never undone. */
+  /** What modules keep beside the open project, each under its own key; undone and redone only with an import in place of the project. */
   private beside: KeptBeside = NOTHING_BESIDE;
+  /** What modules keep beside the open project for each import in place of it but the one its state came from. */
+  private otherImports: BesideByImport = {};
   /** What another module decides of the threads of every project store the session makes, in place of parts of the stage rule. */
   private threadRules: ThreadRulesOf | null = null;
 
@@ -604,22 +618,38 @@ export class ProjectSession {
   /** What a module keeps beside the open project, as it last kept it; null for nothing. */
   keptBeside = (key: KeptBesideKey): unknown => this.beside[key];
 
+  /** What modules keep beside the open project for each other import in place of it, by its key; the same object until that changes. */
+  keptForOtherImports = (): BesideByImport => this.otherImports;
+
+  /**
+   * Names what `keptBeside` gives now: another name once another project
+   * opens, and once the open one moves to a state of another import in place
+   * of it, which brings values of its own. A module takes what it kept from
+   * the session whenever the name changes. Null while no project is open.
+   */
+  keptBesideId = (): string | null => {
+    const state = this.readyState();
+    return state == null ? null : `${state.project.id}/${importKey(state.store.state)}`;
+  };
+
   /**
    * Keep what a module holds beside the open project and apart from its
-   * history, so that no undo, redo or step gone to changes it. The agents'
+   * history, so that no undo, redo or step gone to changes it, but one that
+   * takes back or redoes an import in place of the project. The agents'
    * names are written at once, before this returns, since a coding agent's
    * name is kept before name_yourself answers. Every other value is written
    * with the project's next write, as each change ends where storage writes
    * at once and after the debounce elsewhere: written on its own, it could
    * outlive the write of the project it goes with, and a process stopped
-   * between the two would hold a value ahead of its project. A storage that
-   * keeps no beside value on its own writes the agents' names with the
-   * project too.
+   * between the two would hold a value ahead of its project. The agents'
+   * names go with it too in a storage that keeps no beside value on its own,
+   * and while the project storage holds came from another import, whose
+   * agents are others.
    */
   keepBeside = (key: KeptBesideKey, value: unknown): void => {
     const state = this.readyState();
     if (state == null || value === this.beside[key]) return;
-    const writeBeside = key === "agents" ? this.persistence.record.writeBeside : null;
+    const writeBeside = key === "agents" && this.importStored(state) ? this.persistence.record.writeBeside : null;
     if (writeBeside == null) {
       this.beside = { ...this.beside, [key]: value };
       this.scheduleWrite();
@@ -639,6 +669,19 @@ export class ProjectSession {
     // for it alone.
     if (this.issued != null) this.issued = { ...this.issued, beside: this.beside };
   };
+
+  /** Whether the project storage last held for certain came from the import the one shown did. */
+  private importStored(state: ReadySessionState): boolean {
+    const { lastWritten } = this.written;
+    return lastWritten != null && this.pieces.has(lastWritten) && this.pieces.importIdAt(lastWritten) === state.store.state.importId;
+  }
+
+  /** What modules keep beside the open project for the import a state of it came from, the order of its modules with it: what they keep now for the import shown, and for one nothing is kept for, such as one made on another computer. */
+  private besideOf(state: ProjectState): BesideProject {
+    const { store } = this.state;
+    const now = { ...this.beside, modules: getSnapshot(store).arrangement };
+    return importKey(state) === importKey(store.state) ? now : (this.otherImports[importKey(state)] ?? now);
+  }
 
   /** Where the spec owner's focus is now, as their page reports it. */
   reportFocus = (place: FocusPlace | null): void => {
@@ -689,9 +732,9 @@ export class ProjectSession {
     const current = state.store.state;
     const address = this.pieces.addressOf(current);
     const history = this.keeper.history;
-    const beside = this.beside;
+    const { beside, otherImports } = this;
     const { arrangement } = getSnapshot(state.store);
-    const issued = issuedWriteOf(address, history, beside, arrangement, state.project);
+    const issued = issuedWriteOf(address, history, beside, otherImports, arrangement, state.project);
     if (sameIssuedWrite(this.issued, issued)) return;
     this.issued = issued;
     const pieces = [...this.pieces.reachable([address, ...this.keeper.roots()])]
@@ -721,8 +764,8 @@ export class ProjectSession {
         state: current,
         address,
         pieces,
-        writing: { lastWritten, writing: address, history, ...beside, modules: arrangement },
-        written: { lastWritten: address, writing: null, history, ...beside, modules: arrangement },
+        writing: { lastWritten, writing: address, history, ...beside, modules: arrangement, otherImports },
+        written: { lastWritten: address, writing: null, history, ...beside, modules: arrangement, otherImports },
         overOutsideChange: over != null,
       })
       .then(
@@ -865,41 +908,62 @@ export class ProjectSession {
   }
 
   /**
-   * The pieces storage keeps for restore points, read from storage without
-   * holding them. What the last clean-up found stands while each state it
-   * was found from still belongs to a restore point; only the states added
-   * since are walked.
+   * The pieces storage keeps for restore points and the imports their states
+   * came from, read from storage without holding them. What the last clean-up
+   * found stands while each state it was found from still belongs to a
+   * restore point; only the states added since are walked.
    */
-  private async storedRestorePointPieces(projectId: string, wanted: () => boolean): Promise<ReadonlySet<Address>> {
+  private async storedRestorePointPieces(projectId: string, wanted: () => boolean): Promise<RestorePointPieces> {
     const states = new Set(this.keeper.restorePointStates());
     const known = this.restorePointPieces;
     const found =
       known != null && [...known.states].every((state) => states.has(state))
         ? known
-        : { states: new Set<Address>(), pieces: new Set<Address>() };
+        : { states: new Set<Address>(), pieces: new Set<Address>(), imports: new Set<string>() };
     const added = [...states].filter((state) => !found.states.has(state));
-    if (added.length === 0) return found.pieces;
+    if (added.length === 0) return found;
     const { reached } = await this.walkPieces(projectId, added, { hold: false, wanted });
-    const pieces = new Set([...found.pieces, ...reached]);
-    if (wanted()) this.restorePointPieces = { states: new Set([...found.states, ...added]), pieces };
-    return pieces;
+    const imports = await Promise.all(
+      added.map(async (state) => {
+        const bytes = this.pieces.get(state)?.bytes ?? (await this.persistence.record.readPiece(projectId, state));
+        return bytes == null ? [] : [importKey({ importId: importIdOf(bytes) })];
+      }),
+    );
+    const now = { states: new Set([...found.states, ...added]), pieces: new Set([...found.pieces, ...reached]), imports: new Set([...found.imports, ...imports.flat()]) };
+    if (wanted()) this.restorePointPieces = now;
+    return now;
+  }
+
+  /** Let go of what modules keep for each import no kept step, restore point or stored project came from, `restorePoints` being those the stored restore points' states came from. */
+  private letGoOfOtherImports(restorePoints: ReadonlySet<string>): void {
+    const others = Object.entries(this.otherImports);
+    if (others.length === 0) return;
+    const states = [...this.heldStates(), ...this.keeper.restorePointStates()].filter((address) => this.pieces.has(address));
+    const reached = new Set([...restorePoints, ...states.map((address) => importKey({ importId: this.pieces.importIdAt(address) }))]);
+    const kept = others.filter(([key]) => reached.has(key));
+    if (kept.length === others.length) return;
+    this.otherImports = Object.fromEntries(kept);
+    this.scheduleWrite();
+    this.publish();
   }
 
   /**
    * Mark and sweep: keep the pieces of every held state, of every restore
-   * point and of the open project, and delete every other piece, in memory
-   * and in storage. Pieces only restore points keep are let go of in memory
-   * once storage has them. One session is the project's authority, so
-   * nothing else adds pieces meanwhile.
+   * point and of the open project, and what modules keep for the imports
+   * they came from, and delete every other, in memory and in storage.
+   * Pieces only restore points keep are let go of in memory once storage
+   * has them. One session is the project's authority, so nothing else adds
+   * pieces meanwhile.
    */
   private async cleanUp(projectId: string, generation: number): Promise<void> {
     this.cleanUpDue = false;
     const wanted = (): boolean => this.isOperationCurrent(generation);
     try {
       await this.walkPieces(projectId, this.heldStates(), { hold: true, wanted });
-      const stored = await this.storedRestorePointPieces(projectId, wanted);
+      const { pieces: stored, imports } = await this.storedRestorePointPieces(projectId, wanted);
       const state = this.readyState();
       if (!wanted() || state == null || state.project.id !== projectId) return;
+      this.letGoOfOtherImports(imports);
       const held = this.pieces.reachable([this.addressOf(state), ...this.heldStates()]);
       // Restore points made since the walk are held whole.
       const restorePoints = new Set([...stored, ...this.pieces.reachable(this.keeper.restorePointStates())]);
@@ -1029,27 +1093,39 @@ export class ProjectSession {
   }
 
   /**
-   * Show a state of a project and write it like any other change. Opening,
-   * importing, undo, redo and going to a step all show a state this way.
-   * The modules keep the arrangement they have, or take `arrangement` where
-   * one is given.
+   * Show another state of the open project and write it like any other
+   * change. Importing, undo, redo, going to a step, restoring a restore point
+   * and opening the project as it changed outside all show a state this way.
+   * What modules keep beside the project stays, unless the state came from
+   * another import in place of the project: then what they keep for that
+   * import, or what the import made now `brings`, takes its place, and what
+   * they kept until now waits for the project to come back. A state that
+   * cannot be shown changes nothing.
    */
-  private showState(project: ProjectIdentity, shown: ProjectState, arrangement?: readonly string[]): void {
-    const previous = this.readyState();
-    const same = previous?.project.id === project.id ? previous : null;
-    const arranged = arrangement ?? (same == null ? [] : getSnapshot(same.store).arrangement);
+  private showState({ store }: ReadySessionState, shown: ProjectState, brings?: BesideProject): void {
+    const { beside: besideBefore, otherImports: othersBefore } = this;
+    const [before, left] = [store.state, this.besideOf(store.state)];
+    const { modules, ...beside } = brings ?? this.besideOf(shown);
     this.beginOperation();
-    if (same == null) {
-      const showing = heldProject(shown, arranged, this.threadRules);
-      this.pieces.recogniseLive(showing.store.state, shown);
-      this.showStore(project, showing);
-      return;
+    try {
+      if (importKey(shown) !== importKey(before)) {
+        const { [importKey(shown)]: _taken, ...others } = othersBefore;
+        this.otherImports = { ...others, [importKey(before)]: left };
+        this.beside = beside;
+      }
+      // The project's store takes only what differs, and so sends the page only that.
+      takeState(store, shown, parseModuleArrangement(modules));
+      this.pieces.recogniseLive(store.state, shown);
+      this.scheduleWrite();
+      this.publish();
+    } catch (error) {
+      this.beside = besideBefore;
+      this.otherImports = othersBefore;
+      takeState(store, before, parseModuleArrangement(left.modules));
+      this.scheduleWrite();
+      this.publish();
+      throw error;
     }
-    // The project's store takes only what differs, and so sends the page only that.
-    takeState(same.store, shown, arranged);
-    this.pieces.recogniseLive(same.store.state, shown);
-    this.scheduleWrite();
-    this.publish();
   }
 
   /** A kept state, put together from its pieces; throws for the spec owner when storage lost one of them. */
@@ -1164,6 +1240,7 @@ export class ProjectSession {
     // Starting, the stored project becomes the one last written, with no steps.
     const kept = opening.kind === "start" || history == null ? EMPTY_HISTORY : history;
     this.beside = opening.kind === "start" || record == null ? NOTHING_BESIDE : { agents: record.agents, delegation: record.delegation, cascades: record.cascades };
+    this.otherImports = opening.kind === "start" || record == null ? {} : record.otherImports;
     const arrangement = opening.kind === "start" || record == null ? [] : parseModuleArrangement(record.modules);
     this.written = opening.kind === "start" || record == null ? NOTHING_WRITTEN : { lastWritten: record.lastWritten, writing: record.writing };
     this.outsideChange = opening.kind === "outside change" ? opening.change : null;
@@ -1174,10 +1251,13 @@ export class ProjectSession {
     // opening, unless opening changes its history.
     this.issued =
       opening.kind === "open stored" && this.written.writing == null && this.written.lastWritten != null
-        ? issuedWriteOf(this.written.lastWritten, kept, this.beside, arrangement, project)
+        ? issuedWriteOf(this.written.lastWritten, kept, this.beside, this.otherImports, arrangement, project)
         : null;
     this.focus = null;
-    this.showState(project, shown, arrangement);
+    this.beginOperation();
+    const showing = heldProject(shown, arrangement, this.threadRules);
+    this.pieces.recogniseLive(showing.store.state, shown);
+    this.showStore(project, showing);
   }
 
   /** Leave whatever is shown and load a project from storage. */
@@ -1363,13 +1443,13 @@ export class ProjectSession {
     }
     if (stored.kind !== "readable") {
       // It changed again meanwhile, into one that cannot be opened.
-      this.outsideChange = storedProjectChange(stored, { ...this.written, history: null, ...NOTHING_BESIDE });
+      this.outsideChange = storedProjectChange(stored, this.written);
       this.publish();
       throw new UserFacingError(stored.kind === "missing" ? `${this.persistence.traits.name} was removed.` : stored.problem);
     }
     this.outsideChange = null;
     this.writeHeldBack = false;
-    this.change("opening a changed project", () => this.showState(current.project, stored.state));
+    this.change("opening a changed project", () => this.showState(current, stored.state));
   };
 
   /** Write the project on screen over the stored one that changed or was removed outside the session. */
@@ -1412,6 +1492,7 @@ export class ProjectSession {
     this.keeper = new HistoryKeeper(this.pieces);
     this.written = NOTHING_WRITTEN;
     this.beside = NOTHING_BESIDE;
+    this.otherImports = {};
     this.storedPieces = new Set();
     this.restorePointPieces = null;
     this.closeProject({ write: false });
@@ -1443,7 +1524,7 @@ export class ProjectSession {
     // What waits for the debounce is the project as it was before the move, which the move's own write replaces.
     this.dropPendingWrite();
     this.keeper.prepareMove(move, this.liveStores());
-    this.showState(state.project, shown);
+    this.showState(state, shown);
     const focus = this.keeper.commitMove(move, this.liveStores(), this.scopeRank());
     this.focus = focus ?? this.focus;
     this.scheduleWrite();
@@ -1569,7 +1650,7 @@ export class ProjectSession {
     this.change("restore", () => {
       const current = this.changeableState();
       this.keeper.restorePoint(id);
-      this.showState(current.project, this.keptState(address));
+      this.showState(current, this.keptState(address));
     });
   };
 
@@ -1677,7 +1758,7 @@ export class ProjectSession {
         return found == null ? null : this.keptState(found.state);
       }
       case "import":
-        return importedProject(action.text, action.fileName).state;
+        return importedInPlace(action.text, action.fileName).state;
       case "restore": {
         const address = await this.heldRestorePoint(state.project.id, action.restorePointId, "restored");
         return address == null ? null : this.keptState(address);
@@ -1743,53 +1824,41 @@ export class ProjectSession {
    * Replace the open project with the one an exported file holds, its
    * modules arranged in the file's order. Run inside the gate as an import,
    * it is one step undo takes back. Throws what is wrong with the file,
-   * changing nothing. The open project keeps its own agents and what
-   * Delegation keeps, which work goes on with: only importing a file as a
-   * new project brings the agents it holds.
+   * changing nothing. The project has the agents, the cascades and what else
+   * the file holds beside its project, and nothing of its own, which waits
+   * with the states before the import and comes back with them.
    */
   importProjectFile = (text: string, fileName: string): void => {
     const state = this.changeableState();
-    const imported = importedProject(text, fileName);
-    // The cascades of the threads the file holds come with them, kept beside
-    // the project and taken by Cascades before the project shows. The record
-    // keeps every other cascade, so the threads shown until then keep theirs.
-    const previous = this.beside.cascades;
-    if (imported.beside.cascades != null) {
-      this.keepBeside("cascades", storedCascadesRecord(withImportedCascades(previous, imported.beside.cascades)));
-      this.publish();
-    }
-    try {
-      this.showState(state.project, imported.state, []);
-    } catch (error) {
-      // An import that shows nothing leaves the record as it was.
-      if (this.beside.cascades !== previous) {
-        this.beside = { ...this.beside, cascades: previous };
-        this.publish();
-      }
-      throw error;
-    }
+    const imported = importedInPlace(text, fileName);
+    this.showState(state, imported.state, { ...imported.beside, modules: null });
   };
 
-  /** What an export of a state holds beside it, as the modules keep it now: the cascades of the threads it holds, the agents, and what Delegation keeps of those threads, without its times where the export leaves out those of its threads. */
-  private readonly besideOfExport: BesideOfExport = (exported, withThreadTimes) => {
-    const threads = threadsOf(exported);
-    return {
-      cascades: exportedCascades(this.beside.cascades, threads),
-      agents: exportedAgents(this.beside.agents),
-      delegation: exportedDelegation(this.beside.delegation, threads, withThreadTimes),
-    };
-  };
-
-  /** The bytes of an export of the open project, or of one of its restore points, with the options given. */
+  /**
+   * The bytes of an export of the open project, or of one of its restore
+   * points, with the options given. Beside the project it holds what modules
+   * keep for the import its state came from: the cascades of the threads it
+   * holds, the agents, and what Delegation keeps of those threads, without
+   * its times where the export leaves out those of its threads.
+   */
   exportProject = async (options: ExportOptions, restorePointId?: string): Promise<string> => {
     const state = this.readyState();
     if (state == null) throw new UserFacingError("Export once the project has finished opening.");
-    if (restorePointId == null) return buildExport(arrangedState(state.store.state, getSnapshot(state.store).arrangement), options, this.besideOfExport);
-    const address = await this.heldRestorePoint(state.project.id, restorePointId, "exported");
-    if (address == null) throw new UserFacingError("The project was closed before the restore point was exported. Open it and export again.");
-    const ready = this.readyState();
-    const arrangement = ready == null ? [] : getSnapshot(ready.store).arrangement;
-    return buildExport(arrangedState(this.keptState(address), arrangement), options, this.besideOfExport);
+    let exported = state.store.state;
+    if (restorePointId != null) {
+      const address = await this.heldRestorePoint(state.project.id, restorePointId, "exported");
+      if (address == null) throw new UserFacingError("The project was closed before the restore point was exported. Open it and export again.");
+      exported = this.keptState(address);
+    }
+    const { modules, agents, cascades, delegation } = this.besideOf(exported);
+    return buildExport(arrangedState(exported, parseModuleArrangement(modules)), options, (held, withThreadTimes) => {
+      const threads = threadsOf(held);
+      return {
+        cascades: exportedCascades(cascades, threads),
+        agents: exportedAgents(agents),
+        delegation: exportedDelegation(delegation, threads, withThreadTimes),
+      };
+    });
   };
 
   /** Create an empty project, as the project list creates it. */

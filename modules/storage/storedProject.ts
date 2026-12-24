@@ -23,7 +23,7 @@ export type OutsideChange = { kind: "changed"; problem: string | null } | { kind
  * Requireganizer wrote it. Without a record there is nothing it could have
  * changed from.
  */
-export function storedProjectChange(stored: StoredProject, record: ProjectRecord | null): OutsideChange | null {
+export function storedProjectChange(stored: StoredProject, record: Pick<ProjectRecord, "lastWritten" | "writing"> | null): OutsideChange | null {
   if (record == null) return null;
   switch (stored.kind) {
     case "missing":

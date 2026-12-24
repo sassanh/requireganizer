@@ -726,7 +726,7 @@ export class StateComparer {
         onlyNow: earlier == null,
       };
     });
-    return { same: here === there, modulesEnabled: stored.modulesEnabled, modules, units, threads };
+    return { same: this.pieces.sameButImport(here, there), modulesEnabled: stored.modulesEnabled, modules, units, threads };
   }
 
   /** The units a register of the product level or of a module shows in the state at an address, in order, read once. */

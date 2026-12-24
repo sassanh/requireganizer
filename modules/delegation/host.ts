@@ -6,7 +6,7 @@ import { isParked, parseThreadKey, threadKey } from "cascades";
 import { joinedUnitText, unitText, UserFacingError } from "lib/errors";
 import { createProjectStore, type ProjectStore } from "modules";
 import type { ProjectSession } from "project-session";
-import type { ProjectState } from "storage";
+import { importKey, type ProjectState } from "storage";
 import type { Store } from "store";
 import type { Thread } from "workflow";
 
@@ -178,10 +178,6 @@ export type DelegationHostEvent = { type: "delegation"; view: DelegationView };
 /** An action by the spec owner that shows another state of the project, as the session tells what it would leave. */
 export type ReplacingAction = Parameters<ProjectSession["stateAfter"]>[0];
 
-
-/** The open project as the session gives it once it is ready. */
-type ReadySnapshot = Extract<ReturnType<ProjectSession["getSnapshot"]>, { status: "ready" }>;
-
 /** A target that names no agent yet: a new internal agent, which no thread has. */
 const NEW_AGENT = "a new internal agent";
 
@@ -246,7 +242,8 @@ export class DelegationHost {
   readonly api: DelegationHostApi;
   private sentView = "";
   private viewScheduled = false;
-  private openProjectId: string | null = null;
+  /** The session's name for what it kept beside the project when Delegation last took its record from it. */
+  private loadedId: string | null = null;
 
   constructor(
     private readonly session: ProjectSession,
@@ -274,7 +271,7 @@ export class DelegationHost {
     agents.provideWork({
       tools: () => agentToolDescriptions(this.toolSet()),
       call: async (name, args, agent) => {
-        await this.openProject();
+        this.requireOpenProject();
         const work = this.work(agent);
         const makes = agentToolChange(name, work);
         const run = () => callAgentTool(name, args, work, agent);
@@ -438,17 +435,22 @@ export class DelegationHost {
   /** Stop the agents working on these threads: their assignments end, and each is told. */
   private stop(threads: readonly HeldThread[]): void {
     for (const held of threads) {
-      const { agentId, assignmentId } = held.holder;
-      this.desk.endAssignment(assignmentId, "stopped");
-      const agent = this.agents.registry.agent(agentId);
-      if (agent?.kind === "internal") {
-        this.agents.runner.abort(agentId, threadKey({ scopeId: held.scopeId, threadId: held.thread.id }));
-      } else {
-        this.agents.registry.tell(agentId, {
-          content: `The spec owner stopped you working on a thread: ${this.desk.summary(held)}. Your answer to it no longer counts; leave it.`,
-          meta: this.noticeMeta(held, { stopped: "true" }),
-        });
-      }
+      this.desk.endAssignment(held.holder.assignmentId, "stopped");
+      this.stopWork(held);
+    }
+  }
+
+  /** Stop the agent that has a thread working on it, its assignment as it is: an internal agent's run ends, and a coding agent is told. */
+  private stopWork(held: HeldThread): void {
+    const { agentId } = held.holder;
+    const agent = this.agents.registry.agent(agentId);
+    if (agent?.kind === "internal") {
+      this.agents.runner.abort(agentId, threadKey({ scopeId: held.scopeId, threadId: held.thread.id }));
+    } else {
+      this.agents.registry.tell(agentId, {
+        content: `The spec owner stopped you working on a thread: ${this.desk.summary(held)}. Your answer to it no longer counts; leave it.`,
+        meta: this.noticeMeta(held, { stopped: "true" }),
+      });
     }
   }
 
@@ -523,7 +525,7 @@ export class DelegationHost {
         instructions: workInstructions(),
         prompt,
         tools: this.agents.internalTools(),
-        call: (name, args) => this.agents.callTool(name, args, { internalAgent: agent.id }),
+        call: (name, args, stopped) => this.agents.callTool(name, args, { internalAgent: agent.id, stopped }),
         requestTimeoutMs: INTERNAL_REQUEST_TIMEOUT_MS,
       })
       .then((outcome) => {
@@ -717,11 +719,21 @@ export class DelegationHost {
    * Refuse an action by the spec owner that shows another state of the
    * project, such as undo or an import, while it concerns threads agents
    * have that `confirmed` does not name; stop the agents it names. Whether
-   * each thread waits, and which agent has it, stays as it is.
+   * each thread waits, and which agent has it, stays as it is. An import in
+   * place of the project, made, taken back or redone, leaves behind every
+   * agent and thread the project has now, so it concerns each thread an
+   * agent has: all work of agents stops, and which agent has which thread
+   * stays with them for the way back.
    */
   async clearReplacing(action: ReplacingAction, confirmed: readonly string[] = []): Promise<void> {
     const after = await this.session.stateAfter(action);
     if (after == null) return;
+    if (importKey(after) !== importKey(this.session.getSnapshot().store.state)) {
+      const held = this.desk.check({ kind: "move across an import" }, confirmed, this.labelOf);
+      for (const each of held) this.stopWork(each);
+      this.agents.runner.abortAll();
+      return;
+    }
     const project = createProjectStore(after, [], { threadRules: this.cascades.desk.cascadesOf });
     try {
       // Undo, redo, going to a step and a restore point keep the Holds apart and each agent on one counting list of workers, as every other action does.
@@ -754,13 +766,12 @@ export class DelegationHost {
     if (problems.length > 0) throw new UserFacingError(unitText`This is refused and changes nothing: it would bring back threads that are not parked whose workers include the same agent, and an agent works on one thread at a time. ${joinedUnitText(problems, " ")} The spec owner can take it off one of those threads' workers first.`);
   }
 
-  /** The session changed: a project that opens brings what Delegation kept beside it. */
+  /** The session changed: a project that opens, and an import made in place of it, taken back or redone, brings what Delegation kept beside it. */
   sessionChanged(): void {
-    const snapshot = this.session.getSnapshot();
-    const projectId = snapshot.status === "ready" ? snapshot.activeProject.id : null;
-    if (projectId !== this.openProjectId) {
-      this.openProjectId = projectId;
-      this.desk.load(projectId == null ? null : this.session.keptBeside("delegation"));
+    const keptId = this.session.keptBesideId();
+    if (keptId !== this.loadedId) {
+      this.loadedId = keptId;
+      this.desk.load(keptId == null ? null : this.session.keptBeside("delegation"));
     }
     this.scheduleView();
   }
@@ -911,13 +922,12 @@ export class DelegationHost {
     };
   }
 
-  /** The open project, opening the only project a single-project storage holds. */
-  private async openProject(): Promise<ReadySnapshot> {
-    await this.session.openOnlyProject();
+  /** Refuse work while no project is open, telling the agent what opens one. */
+  private requireOpenProject(): void {
     const snapshot = this.session.getSnapshot();
     switch (snapshot.status) {
       case "ready":
-        return snapshot;
+        return;
       case "failed":
         throw new UserFacingError(snapshot.persistenceError);
       case "loading":

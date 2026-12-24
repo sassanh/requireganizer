@@ -81,6 +81,13 @@ export interface ModuleState {
  * identity.
  */
 export interface ProjectState {
+  /**
+   * The import in place of the project this state came from, by an id of
+   * its own; absent before any. What modules keep beside the project belongs
+   * to one import, so a state names whose it goes with. An export leaves it
+   * out, and two states that differ in it alone read as the same.
+   */
+  importId?: string;
   modulesEnabled: boolean;
   /** What the product level holds, apart from every module, following the product level's workflow. */
   productLevel: ModuleContent;
@@ -98,7 +105,13 @@ export function moduleContentOf(store: Store): ModuleContent {
 }
 
 export function projectDocument(state: ProjectState): ProjectDocument {
-  return { schemaVersion: PROJECT_SCHEMA_VERSION, modulesEnabled: state.modulesEnabled, productLevel: state.productLevel, modules: state.modules };
+  return {
+    schemaVersion: PROJECT_SCHEMA_VERSION,
+    ...(state.importId == null ? {} : { importId: state.importId }),
+    modulesEnabled: state.modulesEnabled,
+    productLevel: state.productLevel,
+    modules: state.modules,
+  };
 }
 
 /** The bytes of a project as storage and exports hold it. */

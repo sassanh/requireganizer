@@ -87,15 +87,17 @@ CREATE TABLE IF NOT EXISTS piece (
 const PIECES_PER_STATEMENT = 40;
 
 /**
- * The record's values: the history and what modules keep beside the
- * project. Each is kept in parts, a row per part, and a part longer than
- * a row may hold in rows of its own, so no value outgrows a row and a
- * write rewrites only the parts that changed. Values stored before that,
- * whole in `record_value`, are read from there until next written.
+ * The record's values: the history, what modules keep beside the project
+ * and what they keep for its other imports. Each is kept in parts, a row
+ * per part, and a part longer than a row may hold in rows of its own, so no
+ * value outgrows a row and a write rewrites only the parts that changed.
+ * Values stored before that, whole in `record_value`, are read from there
+ * until next written.
  */
 const RECORD_VALUES: readonly (keyof ProjectRecord)[] = [
   "history",
   ...(Object.keys(NOTHING_BESIDE) as (keyof BesideProject)[]),
+  "otherImports",
 ];
 
 /** The most characters one row of a part holds: well under the host's limit on a row, however many bytes a character takes. */
@@ -183,6 +185,7 @@ export class SqlPersistenceAdapter implements PersistenceAdapter {
       writing: addressOf(row.writing),
       history: values.get("history") ?? null,
       ...beside,
+      otherImports: values.get("otherImports") ?? null,
     });
   }
 

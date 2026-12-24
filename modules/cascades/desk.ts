@@ -153,7 +153,8 @@ export type ParkedChangeNow = ParkedChange & { now: ItemVersion | null; conflict
 /**
  * What Cascades keeps beside a project, and every rule on cascades that
  * reads it: the writes, notes, Review answers and requests to park of each
- * thread, kept through `keep` apart from the project's history; and, for a
+ * thread, kept through `keep` apart from the project's history, which
+ * changes it only with an import in place of the project; and, for a
  * project store, what each cascade has changed and holds, derived from the
  * project and the record together.
  */
@@ -170,14 +171,6 @@ export class CascadesDesk {
     private readonly keep: (stored: unknown) => void,
   ) {}
 
-  /** The record as this desk last kept it or loaded it, as storage holds it. */
-  private storedValue: unknown = null;
-
-  /** Whether a value kept beside the project is the record this desk last kept or loaded. */
-  holds(stored: unknown): boolean {
-    return stored === this.storedValue;
-  }
-
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
@@ -193,15 +186,13 @@ export class CascadesDesk {
 
   private save(record: CascadesRecord): void {
     runInAction(() => this.box.set(record));
-    this.storedValue = storedCascadesRecord(record);
-    this.keep(this.storedValue);
+    this.keep(storedCascadesRecord(record));
     this.changed();
   }
 
-  /** A project opened, with what its record keeps. */
+  /** A project opened, or an import in place of it was made, taken back or redone, with what is kept beside it. */
   load(value: unknown): void {
     runInAction(() => this.box.set(parseStoredCascades(value)));
-    this.storedValue = value;
     this.changed();
   }
 

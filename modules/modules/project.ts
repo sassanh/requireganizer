@@ -44,6 +44,8 @@ interface ProjectEnvironment {
  */
 const ProjectModel = types
   .model("Project", {
+    /** The import in place of the project its state came from; null before any. */
+    importId: types.maybeNull(types.string),
     modulesEnabled: types.boolean,
     productLevel: storeModelOf(PRODUCT_LEVEL_WORKFLOW),
     modules: types.array(ModuleModel),
@@ -101,8 +103,8 @@ const ProjectModel = types
       },
       /** The project's state: what is stored, exported, compared and brought back. */
       get state(): ProjectState {
-        const { arrangement: _arrangement, ...state } = getSnapshot(self);
-        return state as unknown as ProjectState;
+        const { arrangement: _arrangement, importId, ...state } = getSnapshot(self);
+        return { ...(importId == null ? {} : { importId }), ...state } as unknown as ProjectState;
       },
     };
   })
@@ -175,7 +177,7 @@ export type ProjectStore = Instance<typeof ProjectModel>;
  * another state in, it records no completion.
  */
 export function takeState(store: ProjectStore, state: ProjectState, arrangement: readonly string[]): void {
-  applySnapshot(store, { ...sharedWith(store.state, state), arrangement: sharedWith(getSnapshot(store).arrangement, [...arrangement]) });
+  applySnapshot(store, { importId: null, ...sharedWith(store.state, state), arrangement: sharedWith(getSnapshot(store).arrangement, [...arrangement]) });
 }
 
 /** What the product level or a module holds before anyone has worked on it. */

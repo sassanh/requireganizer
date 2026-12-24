@@ -138,12 +138,10 @@ export class ProjectHost implements HostEndpoint {
     this.projectLinks = options.projectLinks ?? null;
     this.sentHostInfo = hostInfo(session.persistence.traits, this.projectLinks);
     const agentsSession = {
-      openProjectId: () => {
-        const snapshot = session.getSnapshot();
-        return snapshot.status === "ready" ? snapshot.activeProject.id : null;
-      },
+      keptBesideId: () => session.keptBesideId(),
       openOnlyProject: () => session.openOnlyProject(),
       keptBeside: (key: "agents") => session.keptBeside(key),
+      keptForOtherImports: () => session.keptForOtherImports(),
       keepBeside: (key: "agents", value: unknown) => session.keepBeside(key, value),
     };
     this.agents = new AgentsHost(agentsSession, templates, sessions, (view) => {

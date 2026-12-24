@@ -47,8 +47,8 @@ export interface AgentsHostApi {
 
 /** What the Agents module needs of the project's session: which project is open, a way to open it, and a place beside it to keep the project's agents. */
 export interface AgentsSession {
-  /** The open project's id; null while none is open. */
-  openProjectId(): string | null;
+  /** Names what is kept beside the project now: another name once another project opens, and once an import in place of the open one is made, taken back or redone; null while none is open. */
+  keptBesideId(): string | null;
   /**
    * Open the only project a single-project storage holds, so that its agents
    * are known; settles once it is open or failed to load, or at once when
@@ -57,7 +57,9 @@ export interface AgentsSession {
   openOnlyProject(): Promise<void>;
   /** What the module kept beside the open project; null for nothing. */
   keptBeside(key: "agents"): unknown;
-  /** Keep the module's record beside the open project, apart from its history. */
+  /** What modules kept beside the open project for each other import in place of it; the same object until that changes. */
+  keptForOtherImports(): Readonly<Record<string, { readonly agents: unknown }>>;
+  /** Keep the module's record beside the open project, which its history changes only with an import in place of it. */
   keepBeside(key: "agents", value: unknown): void;
 }
 
@@ -111,7 +113,10 @@ export class AgentsHost {
   private readonly guards = new Set<ArchiveGuard>();
   private sentView = "";
   private viewScheduled = false;
-  private openProjectId: string | null = null;
+  /** The session's name for what it kept beside the project when the agents were last taken from it. */
+  private loadedId: string | null = null;
+  /** What the session kept for the project's other imports when their agents were last taken from it; null while no project is open. */
+  private loadedOthers: ReturnType<AgentsSession["keptForOtherImports"]> | null = null;
 
   constructor(
     private readonly session: AgentsSession,
@@ -189,7 +194,7 @@ export class AgentsHost {
   }
 
   private requireOpenProject(): void {
-    if (this.session.openProjectId() == null) throw new UserFacingError("Open a project first.");
+    if (this.session.keptBesideId() == null) throw new UserFacingError("Open a project first.");
   }
 
   private instructions(): string {
@@ -273,13 +278,18 @@ export class AgentsHost {
     this.registry.disconnect(connection);
   }
 
-  /** The session changed: a project that opens brings its agents. */
+  /** The session changed: a project that opens, and an import made in place of it, taken back or redone, brings its agents, and leaves others to its other imports. */
   sessionChanged(): void {
-    const projectId = this.session.openProjectId();
-    if (projectId === this.openProjectId) return;
-    this.openProjectId = projectId;
+    const keptId = this.session.keptBesideId();
+    const others = keptId == null ? null : this.session.keptForOtherImports();
+    if (others !== this.loadedOthers) {
+      this.loadedOthers = others;
+      this.registry.loadOtherImports(Object.values(others ?? {}).map(({ agents }) => agents));
+    }
+    if (keptId === this.loadedId) return;
+    this.loadedId = keptId;
     this.runner.dispose();
-    this.registry.load(projectId == null ? null : this.session.keptBeside("agents"));
+    this.registry.load(keptId == null ? null : this.session.keptBeside("agents"));
   }
 
   close(): void {
