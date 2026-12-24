@@ -1,4 +1,4 @@
-import { isRecord } from "lib/json";
+import { isRecord, isTime } from "lib/json";
 
 /** An agent, by the id the Agents module gives it, which it keeps until it is archived and after. */
 export type AgentId = string;
@@ -89,12 +89,12 @@ function detailsOf(value: unknown): ConnectionDetails | null {
 
 function partOf(value: unknown): ContextPart | null {
   if (!isRecord(value) || !isRecord(value.topic) || !text(value.topic.key) || !text(value.topic.label)) return null;
-  if (!text(value.from) || !textOrNull(value.until) || !Array.isArray(value.messages)) return null;
+  if (!isTime(value.from) || (value.until !== null && !isTime(value.until)) || !Array.isArray(value.messages)) return null;
   return { topic: { key: value.topic.key, label: value.topic.label }, from: value.from, until: value.until, messages: value.messages };
 }
 
 function eventOf(value: unknown): AgentEvent | null {
-  if (!isRecord(value) || !text(value.at)) return null;
+  if (!isRecord(value) || !isTime(value.at)) return null;
   if (value.kind === AgentEventKind.Archived) return { kind: AgentEventKind.Archived, at: value.at };
   if (value.kind === AgentEventKind.Restored) return { kind: AgentEventKind.Restored, at: value.at };
   return null;
@@ -110,7 +110,7 @@ function agentOf(value: unknown): StoredAgent | null {
   const timeline = isRecord(value) ? timelineOf(value.timeline) : null;
   if (!isRecord(value) || !text(value.id) || timeline == null) return null;
   if (value.kind === "internal") {
-    if (!textOrNull(value.name) || !text(value.templateId) || !text(value.templateName) || !text(value.startedAt) || !Array.isArray(value.context)) return null;
+    if (!textOrNull(value.name) || !text(value.templateId) || !text(value.templateName) || !isTime(value.startedAt) || !Array.isArray(value.context)) return null;
     return {
       id: value.id,
       kind: "internal",
@@ -123,16 +123,21 @@ function agentOf(value: unknown): StoredAgent | null {
     };
   }
   if (value.kind === "coding") {
-    if (!text(value.name) || !textOrNull(value.session) || !text(value.namedAt)) return null;
+    if (!text(value.name) || !textOrNull(value.session) || !isTime(value.namedAt)) return null;
     return { id: value.id, kind: "coding", name: value.name, session: value.session, namedAt: value.namedAt, timeline, details: detailsOf(value.details) };
   }
   return null;
 }
 
-/** The agents a project's record keeps; an entry that cannot be read is left out. */
+/** The agents a project's record keeps; an entry that cannot be read is left out, as is one with the id of an agent before it, since an id names one agent. */
 export function parseStoredAgents(value: unknown): StoredAgent[] {
   if (!isRecord(value) || !Array.isArray(value.agents)) return [];
-  return value.agents.flatMap((entry) => agentOf(entry) ?? []);
+  const agents = new Map<AgentId, StoredAgent>();
+  for (const entry of value.agents) {
+    const agent = agentOf(entry);
+    if (agent != null && !agents.has(agent.id)) agents.set(agent.id, agent);
+  }
+  return [...agents.values()];
 }
 
 /**

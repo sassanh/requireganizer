@@ -1,6 +1,7 @@
 import type { AgentId } from "agents/record";
 import { isFocusPlace } from "history";
-import { isRecord } from "lib/json";
+import { InvalidJsonError, isRecord, isTime } from "lib/json";
+import { parseItemVersion } from "storage";
 import { type ItemVersion, revisionOf } from "workflow";
 
 import type { Choice, Finding, NotedUnit, PointedPlace } from "./notes";
@@ -160,11 +161,18 @@ const text = (value: unknown): value is string => typeof value === "string";
 const textOrNull = (value: unknown): value is string | null => value === null || typeof value === "string";
 const textOf = (value: unknown): string | null => (text(value) ? value : null);
 
-/** An item version as a record or a thread keeps it; null for what is not one. */
-export function versionOf(value: unknown): ItemVersion | null {
-  if (!isRecord(value) || !textOrNull(value.scope) || !isRecord(value.content) || !Array.isArray(value.references) || !Array.isArray(value.dependencies) || typeof value.removed !== "boolean") return null;
-  return value as unknown as ItemVersion;
+/** What the project's own reader of a value, `parse`, makes of it; null for what that reader refuses. */
+export function readAs<Value>(parse: (value: unknown, label: string) => Value, value: unknown): Value | null {
+  try {
+    return parse(value, "What a cascade keeps");
+  } catch (error) {
+    if (error instanceof InvalidJsonError) return null;
+    throw error;
+  }
 }
+
+/** An item version as a record or a thread keeps it; null for what is not one. */
+export const versionOf = (value: unknown): ItemVersion | null => readAs(parseItemVersion, value);
 
 function placeOf(value: unknown): ThreadPlace | null {
   return isRecord(value) && text(value.scopeId) && text(value.threadId) ? { scopeId: value.scopeId, threadId: value.threadId } : null;
@@ -225,13 +233,13 @@ function bodyOf(value: unknown): NoteBody | null {
 }
 
 function closedOf(value: unknown): NoteClosed | null {
-  if (!isRecord(value) || !text(value.at)) return null;
+  if (!isRecord(value) || !isTime(value.at)) return null;
   if (value.how === "dismissed") return { how: "dismissed", at: value.at };
   return value.how === "withdrawn" && text(value.messageId) ? { how: "withdrawn", at: value.at, messageId: value.messageId } : null;
 }
 
 function noteOf(value: unknown): CascadeNote | null {
-  if (!isRecord(value) || !text(value.id) || !text(value.agentId) || !text(value.at) || !textOrNull(value.messageId)) return null;
+  if (!isRecord(value) || !text(value.id) || !text(value.agentId) || !isTime(value.at) || !textOrNull(value.messageId)) return null;
   const body = bodyOf(value.body);
   if (body == null) return null;
   const closed = value.closed === null ? null : closedOf(value.closed);
@@ -247,7 +255,7 @@ function checkedOf(value: unknown): CheckedUnit | null {
 const list = <Value>(entry: unknown, read: (item: unknown) => Value | null): Value[] => (Array.isArray(entry) ? entry.flatMap((item) => read(item) ?? []) : []);
 
 function reviewAnswerOf(value: unknown): ReviewAnswer | null {
-  if (!isRecord(value) || !text(value.messageId) || !text(value.agentId) || !text(value.at)) return null;
+  if (!isRecord(value) || !text(value.messageId) || !text(value.agentId) || !isTime(value.at)) return null;
   return { messageId: value.messageId, agentId: value.agentId, at: value.at, checked: list(value.checked, checkedOf), left: list(value.left, textOf) };
 }
 
@@ -260,21 +268,21 @@ function reviewAskedOf(value: unknown): ReviewAsked | null {
 }
 
 function doneMarkOf(value: unknown): DoneMark | null {
-  if (!isRecord(value) || !text(value.scopeId) || !text(value.register) || !text(value.at) || !text(value.messageId)) return null;
+  if (!isRecord(value) || !text(value.scopeId) || !text(value.register) || !isTime(value.at) || !text(value.messageId)) return null;
   const by = authorOf(value.by);
   return by?.kind !== "agent" ? null : { scopeId: value.scopeId, register: value.register, by, at: value.at, messageId: value.messageId, units: list(value.units, unitThenOf), answers: list(value.answers, textOf) };
 }
 
 function writeOf(value: unknown, versions: StoredVersions): CascadeWrite | null {
-  if (!isRecord(value) || !text(value.at) || !textOrNull(value.messageId)) return null;
+  if (!isRecord(value) || !isTime(value.at) || !textOrNull(value.messageId)) return null;
   const by = authorOf(value.by);
   return by == null ? null : { by, at: value.at, messageId: value.messageId, changes: list(value.changes, (change) => madeChangeOf(change, versions)) };
 }
 
 function parkRequestOf(value: unknown): ParkRequest | null {
-  if (!isRecord(value) || !text(value.id) || !text(value.agentId) || !text(value.at)) return null;
+  if (!isRecord(value) || !text(value.id) || !text(value.agentId) || !isTime(value.at)) return null;
   const decided = value.decided;
-  if (decided !== null && (!isRecord(decided) || (decided.how !== "approved" && decided.how !== "declined") || !text(decided.at))) return null;
+  if (decided !== null && (!isRecord(decided) || (decided.how !== "approved" && decided.how !== "declined") || !isTime(decided.at))) return null;
   return { id: value.id, agentId: value.agentId, at: value.at, threads: list(value.threads, placeOf), decided: decided == null ? null : { how: decided.how as ParkDecision["how"], at: decided.at as string } };
 }
 

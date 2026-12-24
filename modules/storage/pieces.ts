@@ -144,13 +144,13 @@ export interface ContentPieces {
 export interface ModulePieces extends ContentPieces {
   id: string;
   name: string;
-  archivedAt: string | null;
+  archived: { at: string | null } | null;
 }
 
 /** The contents of the product level and of modules a piece store keeps by address at most, for the states put together one after another. */
 const KEPT_SCOPE_CONTENTS = 64;
 
-/** The product level's content, or a module, as its piece holds it: a module's piece holds its id, name and archivedAt besides its content. */
+/** The product level's content, or a module, as its piece holds it: a module's piece holds its id, name and whether it is archived besides its content. */
 type ScopePiece = { level: "product level"; content: ModuleContent } | ({ level: "module" } & ModuleState);
 
 /** A piece's level and what it holds besides its content, as compact canonical JSON: what tells apart two pieces of one content. */
@@ -355,7 +355,7 @@ export class PieceStore {
       return {
         id: node.id as string,
         name: node.name as string,
-        archivedAt: (node.archivedAt as string | null) ?? null,
+        archived: node.archived as { at: string | null } | null,
         ...this.contentPiecesAt(moduleAddress, node),
       };
     });

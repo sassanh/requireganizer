@@ -37,6 +37,14 @@ export function readText(value: unknown, label: string): string {
   return value;
 }
 
+/** Whether a value is a time as Requireganizer writes every time, in UTC, such as "2026-12-24T09:30:00.000Z". */
+export function isTime(value: unknown): value is string {
+  if (typeof value !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/.test(value)) return false;
+  const time = Date.parse(value);
+  // A day its month does not have is read as one of the next month.
+  return !Number.isNaN(time) && new Date(time).toISOString().startsWith(value.slice(0, "2026-12-24T09:30:00".length));
+}
+
 /** The value, checked to be a list of texts. */
 export function readTexts(value: unknown, label: string): string[] {
   if (!Array.isArray(value) || !value.every((entry) => typeof entry === "string")) {

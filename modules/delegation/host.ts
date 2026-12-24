@@ -104,9 +104,9 @@ export interface ThreadDefaults {
 export interface DelegationView {
   waiting: WaitingView[];
   /** Each wait the spec owner withdrew, by the message that set it waiting. */
-  withdrawn: { scopeId: string; threadId: string; messageId: string; at: string }[];
+  withdrawn: { scopeId: string; threadId: string; messageId: string; at: string | null }[];
   /** Each Review request the spec owner cancelled, by its message. */
-  cancelledReviews: { scopeId: string; threadId: string; messageId: string; at: string }[];
+  cancelledReviews: { scopeId: string; threadId: string; messageId: string; at: string | null }[];
   /** The Review request each open thread asks for a review from, by thread key: the spec owner may cancel it. */
   openReviewRequests: Record<string, string>;
   /** The agents the open Review request of each thread asks to review their own work, should it go to them, by thread key. */
@@ -867,7 +867,7 @@ export class DelegationHost {
   private defaultsOf(lastChanges: LastChanges, place: ThreadPlace, thread: Thread): ThreadDefaults {
     const send = this.desk.lastAnswerer(place) ?? lastChanger(lastChanges, place.scopeId, thread.register, thread.unitId);
     const asked = thread.messages.findLast((message) => message.author.kind === "person" && messageAsks(message)?.kind === "review");
-    const review = asked == null ? null : (this.desk.assignments().find((assignment) => assignment.scopeId === place.scopeId && assignment.threadId === place.threadId && assignment.since >= (asked.at ?? ""))?.agentId ?? null);
+    const review = asked == null ? null : (this.desk.assignments().find((assignment) => assignment.scopeId === place.scopeId && assignment.threadId === place.threadId && assignment.since != null && assignment.since >= (asked.at ?? ""))?.agentId ?? null);
     return { send, review };
   }
 

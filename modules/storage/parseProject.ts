@@ -1,12 +1,12 @@
-import { exactRecord, InvalidJsonError, isRecord, readFlag, readText, readTexts } from "lib/json";
+import { exactRecord, InvalidJsonError, isRecord, isTime, readFlag, readText, readTexts } from "lib/json";
 import { assertModuleNameAvailable, normalizeModuleName, PRODUCT_LEVEL_ID, workflowOf } from "modules";
 import { storeModelOf } from "store";
-import { isFieldValue, type ItemVersion, type Workflow } from "workflow";
+import { isFieldValue, type ItemHistory, type ItemVersion, type Workflow } from "workflow";
 
 import { PROJECT_SCHEMA_VERSION, type ModuleContent, type ModuleState, type ProjectState } from "./projectState";
 
 function checkTime(value: unknown, label: string): void {
-  if (value !== null && typeof value !== "string") throw new InvalidJsonError(`${label} must be a time or null.`);
+  if (value !== null && !isTime(value)) throw new InvalidJsonError(`${label} must be a time or null.`);
 }
 
 function checkEntries(value: unknown, label: string, check: (entry: unknown, entryLabel: string) => void): void {
@@ -116,6 +116,14 @@ function checkKeptVersion(value: unknown, label: string): void {
   });
 }
 
+/** An item's history kept apart from its item, such as for an item taken out, read; throws what is wrong with it. */
+export function parseItemHistory(value: unknown, label: string): ItemHistory {
+  const history = exactRecord(value, label, ["addedAt", "versions"]);
+  checkTime(history.addedAt, `${label} added time`);
+  checkList(history.versions, `${label} kept version`, checkKeptVersion);
+  return history as unknown as ItemHistory;
+}
+
 function checkItem(workflow: Workflow, register: string, value: unknown, label: string, ids: Set<string>): void {
   const item = exactRecord(value, label, ["id", "kind", "content", "references", "dependencies", "basis", "signature", "removed", "addedAt", "history"]);
   if (typeof item.id !== "string" || item.id.length === 0) throw new InvalidJsonError(`${label} has no id.`);
@@ -207,7 +215,7 @@ function parseModule(
   known: ModuleContent | null,
 ): ModuleState {
   const label = `Module ${index + 1}`;
-  const stored = exactRecord(value, label, ["id", "name", "archivedAt", "content"]);
+  const stored = exactRecord(value, label, ["id", "name", "archived", "content"]);
   if (typeof stored.id !== "string" || stored.id.length === 0) throw new InvalidJsonError(`${label} has no id.`);
   if (modules.some(({ id }) => id === stored.id)) throw new InvalidJsonError(`${label} has the id ${stored.id}, which another module has.`);
   if (stored.id === PRODUCT_LEVEL_ID) throw new InvalidJsonError(`${label} has the id ${stored.id}, which names the product level.`);
@@ -215,9 +223,9 @@ function parseModule(
   if (name !== stored.name) throw new InvalidJsonError(`${label} name “${String(stored.name)}” has spaces Requireganizer would not store.`);
   // The one name-uniqueness rule, so imports and the interface refuse the same names.
   assertModuleNameAvailable(name, modules);
-  checkTime(stored.archivedAt, `Module “${name}” archive time`);
+  if (stored.archived !== null) checkTime(exactRecord(stored.archived, `Module “${name}” archived`, ["at"]).at, `Module “${name}” archive time`);
   const content = known ?? parseContent(workflowOf(stored.id), stored.content, `Module “${name}”`);
-  return { id: stored.id, name, archivedAt: stored.archivedAt as string | null, content };
+  return { id: stored.id, name, archived: stored.archived as ModuleState["archived"], content };
 }
 
 /** Contents this reader already read, taken as they are: the product level's, and each module's by its place. */
@@ -249,6 +257,6 @@ export function parseProject(value: unknown, known: KnownContents = {}): Project
   if (!Array.isArray(document.modules) || document.modules.length === 0) throw new InvalidJsonError("The project must hold at least one module.");
   const modules: ModuleState[] = [];
   document.modules.forEach((entry, index) => modules.push(parseModule(entry, index, modules, known.modules?.[index] ?? null)));
-  if (modules.every(({ archivedAt }) => archivedAt != null)) throw new InvalidJsonError("Every module of the project is archived.");
+  if (modules.every(({ archived }) => archived != null)) throw new InvalidJsonError("Every module of the project is archived.");
   return { modulesEnabled: document.modulesEnabled, productLevel, modules };
 }

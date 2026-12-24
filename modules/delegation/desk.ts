@@ -85,6 +85,9 @@ const OWN_WORK = "review of own work";
 
 const now = () => new Date().toISOString();
 
+/** A time to compare with others: one that is not known, as after an import without thread times, comes before every known one. */
+const comparable = (time: string | null | undefined): string => time ?? "";
+
 /** The warning that an agent would review its own work: of a thread, `inThread`, or of a register in a thread it opens. */
 export function ownWorkText(agentLabel: string, inThread: boolean): string {
   return inThread
@@ -150,16 +153,17 @@ export class Desk {
     const here = (each: ThreadPlace) => each.scopeId === place.scopeId && each.threadId === place.threadId;
     const taking = new Set(this.record.waits.flatMap((wait) => (here(wait) ? [wait.messageId] : [])));
     const [answers, cancelled] = [this.reviewAnswersOf(place), this.cancelledReviewsOf(place)];
-    const forWork = this.record.assignments.filter((assignment) => {
-      if (!here(assignment)) return false;
-      const messages = thread.messages.filter(({ at }) => (at ?? "") <= assignment.since);
-      return threadAsks({ ...thread, messages }, answers, cancelled).kind !== "review";
-    });
-    const { author } =
-      thread.messages.findLast(
-        ({ id, author: by, at }) =>
-          by.kind === "agent" && (taking.has(id) || (at != null && forWork.some(({ agentId, since, until }) => agentId === by.agentId && since <= at && (until == null || at <= until)))),
-      ) ?? {};
+    const assignments = this.record.assignments.filter(here);
+    // Whether an agent wrote the message at `index` while it had the thread for work, by what the messages before it asked when it was given the thread.
+    const forWork = (index: number, by: AgentId): boolean => {
+      const at = comparable(thread.messages[index]!.at);
+      return assignments.some(({ agentId, since, until, end }) => {
+        if (agentId !== by || comparable(since) > at || (end != null && comparable(until) < at)) return false;
+        const messages = thread.messages.slice(0, index).filter((message) => comparable(message.at) <= comparable(since));
+        return threadAsks({ ...thread, messages }, answers, cancelled).kind !== "review";
+      });
+    };
+    const { author } = thread.messages.findLast(({ id, author: by }, index) => by.kind === "agent" && (taking.has(id) || forWork(index, by.agentId))) ?? {};
     return author?.kind === "agent" ? author.agentId : null;
   }
 
@@ -388,7 +392,7 @@ export class Desk {
   /** End an assignment that goes on. */
   endAssignment(assignmentId: string, end: AssignmentEnd, failure: string | null = null): void {
     const assignment = this.record.assignments.find(({ id }) => id === assignmentId);
-    if (assignment == null || assignment.until != null) return;
+    if (assignment == null || assignment.end != null) return;
     const at = now();
     const failures = failure == null ? this.record.failures : { ...this.record.failures, [threadKey(assignment)]: { agentId: assignment.agentId, why: failure, at } };
     this.save({ ...this.record, assignments: this.record.assignments.map((kept) => (kept.id === assignmentId ? { ...kept, until: at, end } : kept)), failures });

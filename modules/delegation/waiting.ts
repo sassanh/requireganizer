@@ -24,10 +24,10 @@ export interface WaitingThread {
   register: string;
   /** Its thread, the unit the thread is on or null for its register itself, and the message that set it waiting. */
   thread: { id: string; unitId: string | null; messageId: string };
-  /** When the spec owner's message set it waiting. */
-  since: string;
-  /** The agent that has it, by its assignment, and since when; null while no agent has it. */
-  holder: { assignmentId: string; agentId: AgentId; since: string } | null;
+  /** When the spec owner's message set it waiting; null where that is not known. */
+  since: string | null;
+  /** The agent that has it, by its assignment, and since when, null where that is not known; null while no agent has it. */
+  holder: { assignmentId: string; agentId: AgentId; since: string | null } | null;
 }
 
 /** A waiting thread an agent has. */
@@ -108,7 +108,7 @@ export function waitingThreads(scopes: readonly OpenScope[], record: DelegationR
     const found = scopes.find(({ id }) => id === wait.scopeId);
     const thread = found?.store.threads.find(({ id }) => id === wait.threadId);
     if (found == null || thread == null) return [];
-    const assignment = record.assignments.find((candidate) => candidate.until == null && candidate.scopeId === wait.scopeId && candidate.threadId === wait.threadId);
+    const assignment = record.assignments.find((candidate) => candidate.end == null && candidate.scopeId === wait.scopeId && candidate.threadId === wait.threadId);
     return [
       {
         key: wait.id,

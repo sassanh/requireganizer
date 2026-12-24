@@ -1,6 +1,6 @@
 import type { AgentId } from "agents/record";
 import { type ThreadPlace, threadKey } from "cascades";
-import { isRecord } from "lib/json";
+import { isRecord, isTime } from "lib/json";
 
 /**
  * How a thread stopped waiting for an agent: answered by the agent that had
@@ -9,15 +9,15 @@ import { isRecord } from "lib/json";
  */
 export type WaitEnd = "answered" | "withdrawn" | "resolved" | "set waiting anew";
 
-/** One wait of a thread for an agent: from a message from the spec owner in it until it ends. */
+/** One wait of a thread for an agent: from a message from the spec owner in it until it ends. Its times are null where they are not known, as after an import without thread times. */
 export interface Wait {
   id: string;
   scopeId: string;
   threadId: string;
   /** The spec owner's message that set the thread waiting. */
   messageId: string;
-  since: string;
-  ended: { how: WaitEnd; at: string } | null;
+  since: string | null;
+  ended: { how: WaitEnd; at: string | null } | null;
 }
 
 /** How an agent's assignment to a thread ended. */
@@ -27,22 +27,25 @@ export type AssignmentEnd = "replied" | "failed" | "stopped" | "archived";
  * A thread handed to one agent, from when the spec owner assigned it until
  * the agent replies, fails, is stopped or is archived. It goes on through
  * every wait of the thread meanwhile. Its id is what the agent passes back.
+ * Its `end` alone says that it ended: its times are null where they are not
+ * known, as after an import without thread times. One that goes on has no
+ * `until`, and one that ended lacks it only where `since` is not known either.
  */
 export interface Assignment {
   id: string;
   scopeId: string;
   threadId: string;
   agentId: AgentId;
-  since: string;
+  since: string | null;
   until: string | null;
   end: AssignmentEnd | null;
 }
 
-/** Why an agent failed to answer a thread, shown until the thread is assigned again. */
+/** Why an agent failed to answer a thread, shown until the thread is assigned again, and when, null where that is not known. */
 export interface Failure {
   agentId: AgentId;
   why: string;
-  at: string;
+  at: string | null;
 }
 
 /** An item version an agent wrote, by the item and the version's revision. */
@@ -52,12 +55,12 @@ export interface Written {
   agentId: AgentId;
 }
 
-/** A Review request the spec owner cancelled before it was answered, by its message, and when. */
+/** A Review request the spec owner cancelled before it was answered, by its message, and when, null where that is not known. */
 export interface CancelledReview {
   scopeId: string;
   threadId: string;
   messageId: string;
-  at: string;
+  at: string | null;
 }
 
 /**
@@ -88,20 +91,21 @@ export interface DelegationRecord {
 export const EMPTY_RECORD: DelegationRecord = { waits: [], assignments: [], failures: {}, scopeAgents: {}, writers: [], startedIn: {}, workers: {}, cancelledReviews: [] };
 
 const text = (value: unknown): value is string => typeof value === "string";
-const textOrNull = (value: unknown): value is string | null => value === null || typeof value === "string";
+const timeOrNull = (value: unknown): value is string | null => value === null || isTime(value);
 const WAIT_ENDS: readonly WaitEnd[] = ["answered", "withdrawn", "resolved", "set waiting anew"];
 const ASSIGNMENT_ENDS: readonly AssignmentEnd[] = ["replied", "failed", "stopped", "archived"];
 
 function waitOf(value: unknown): Wait | null {
-  if (!isRecord(value) || !text(value.id) || !text(value.scopeId) || !text(value.threadId) || !text(value.messageId) || !text(value.since)) return null;
+  if (!isRecord(value) || !text(value.id) || !text(value.scopeId) || !text(value.threadId) || !text(value.messageId) || !timeOrNull(value.since)) return null;
   const ended = value.ended;
-  if (ended !== null && (!isRecord(ended) || !text(ended.at) || !WAIT_ENDS.includes(ended.how as WaitEnd))) return null;
-  return { id: value.id, scopeId: value.scopeId, threadId: value.threadId, messageId: value.messageId, since: value.since, ended: ended == null ? null : { how: ended.how as WaitEnd, at: ended.at as string } };
+  if (ended !== null && (!isRecord(ended) || !timeOrNull(ended.at) || !WAIT_ENDS.includes(ended.how as WaitEnd))) return null;
+  return { id: value.id, scopeId: value.scopeId, threadId: value.threadId, messageId: value.messageId, since: value.since, ended: ended == null ? null : { how: ended.how as WaitEnd, at: ended.at as string | null } };
 }
 
 function assignmentOf(value: unknown): Assignment | null {
-  if (!isRecord(value) || !text(value.id) || !text(value.scopeId) || !text(value.threadId) || !text(value.agentId) || !text(value.since) || !textOrNull(value.until)) return null;
+  if (!isRecord(value) || !text(value.id) || !text(value.scopeId) || !text(value.threadId) || !text(value.agentId) || !timeOrNull(value.since) || !timeOrNull(value.until)) return null;
   if (value.end !== null && !ASSIGNMENT_ENDS.includes(value.end as AssignmentEnd)) return null;
+  if (value.end === null ? value.until !== null : value.until === null && value.since !== null) return null;
   return { id: value.id, scopeId: value.scopeId, threadId: value.threadId, agentId: value.agentId, since: value.since, until: value.until, end: value.end as AssignmentEnd | null };
 }
 
@@ -120,14 +124,25 @@ export function parseDelegationRecord(value: unknown): DelegationRecord {
   return {
     waits: list(value.waits, waitOf),
     assignments: list(value.assignments, assignmentOf),
-    failures: entries(value.failures, (entry) => (isRecord(entry) && text(entry.agentId) && text(entry.why) && text(entry.at) ? { agentId: entry.agentId, why: entry.why, at: entry.at } : null)),
+    failures: entries(value.failures, (entry) => (isRecord(entry) && text(entry.agentId) && text(entry.why) && timeOrNull(entry.at) ? { agentId: entry.agentId, why: entry.why, at: entry.at } : null)),
     scopeAgents: entries(value.scopeAgents, (entry) => (text(entry) ? entry : null)),
     writers: list(value.writers, (entry) => (isRecord(entry) && text(entry.itemId) && text(entry.revision) && text(entry.agentId) ? { itemId: entry.itemId, revision: entry.revision, agentId: entry.agentId } : null)),
     startedIn: entries(value.startedIn, (entry) => (isRecord(entry) && text(entry.scopeId) && text(entry.threadId) ? { scopeId: entry.scopeId, threadId: entry.threadId } : null)),
     workers: entries(value.workers, (entry) => (Array.isArray(entry) && entry.every(text) && entry.length > 0 ? [...new Set(entry)] : null)),
     cancelledReviews: list(value.cancelledReviews, (entry) =>
-      isRecord(entry) && text(entry.scopeId) && text(entry.threadId) && text(entry.messageId) && text(entry.at) ? { scopeId: entry.scopeId, threadId: entry.threadId, messageId: entry.messageId, at: entry.at } : null,
+      isRecord(entry) && text(entry.scopeId) && text(entry.threadId) && text(entry.messageId) && timeOrNull(entry.at) ? { scopeId: entry.scopeId, threadId: entry.threadId, messageId: entry.messageId, at: entry.at } : null,
     ),
+  };
+}
+
+/** A record with none of its times. */
+function withoutTimes(record: DelegationRecord): DelegationRecord {
+  return {
+    ...record,
+    waits: record.waits.map((wait) => ({ ...wait, since: null, ended: wait.ended == null ? null : { ...wait.ended, at: null } })),
+    assignments: record.assignments.map((assignment) => ({ ...assignment, since: null, until: null })),
+    failures: Object.fromEntries(Object.entries(record.failures).map(([key, failure]) => [key, { ...failure, at: null }])),
+    cancelledReviews: record.cancelledReviews.map((cancelled) => ({ ...cancelled, at: null })),
   };
 }
 
@@ -136,10 +151,13 @@ export function parseDelegationRecord(value: unknown): DelegationRecord {
  * the export holds, their waits, assignments and failures and the agents
  * started in them, their workers and the Review requests cancelled in
  * them, with each module's agent and which
- * agent wrote which version; null when that is nothing.
+ * agent wrote which version; null when that is nothing. Without the times of
+ * its threads, it holds no time: each tells when a message was sent or a
+ * thread resolved.
  */
-export function exportedDelegation(value: unknown, threads: readonly ThreadPlace[]): DelegationRecord | null {
-  const record = parseDelegationRecord(value);
+export function exportedDelegation(value: unknown, threads: readonly ThreadPlace[], withThreadTimes = true): DelegationRecord | null {
+  const kept = parseDelegationRecord(value);
+  const record = withThreadTimes ? kept : withoutTimes(kept);
   const held = new Set(threads.map(threadKey));
   const exported: DelegationRecord = {
     waits: record.waits.filter((wait) => held.has(threadKey(wait))),

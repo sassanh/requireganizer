@@ -248,6 +248,17 @@ export function placedFields(fields: readonly FieldDefinition[], content: Record
   });
 }
 
+/** The name of each field a content holds, at any depth, that the fields given do not have there. */
+export function unknownFields(fields: readonly FieldDefinition[], content: RecordContent): string[] {
+  const known = new Map(fields.map((field) => [field.name, field] as const));
+  return Object.entries(content).flatMap(([name, value]) => {
+    const field = known.get(name);
+    if (field == null) return [name];
+    const record = recordValue(value);
+    return (record == null ? recordsValue(value) : [record]).flatMap((nested) => unknownFields(nestedFields(field), nested));
+  });
+}
+
 /** Every items field of a list of fields, at any depth. */
 export function itemsFields(fields: readonly FieldDefinition[]): ItemsFieldDefinition[] {
   return fields.flatMap((field) => {

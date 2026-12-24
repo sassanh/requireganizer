@@ -12,8 +12,8 @@ export const LEGACY_MODULE_ID = "main";
 interface ModuleEntry {
   id: string;
   name: string;
-  /** Set when archived: kept for round trips, hidden from the interface. */
-  archivedAt: string | null;
+  /** Set while it is archived, hidden from the interface, with when it was, null where that is not known, as after an import without times. */
+  archived: { at: string | null } | null;
 }
 
 /** The stored spelling of a name: whitespace collapsed to single spaces. */
@@ -67,7 +67,7 @@ export function assertModuleNameAvailable(
 export function visibleModules<State extends { modules: readonly ModuleEntry[] }>(
   state: State,
 ): State["modules"][number][] {
-  return state.modules.filter((module) => module.archivedAt == null);
+  return state.modules.filter((module) => module.archived == null);
 }
 
 /** What the project's record keeps of the arrangement; what cannot be read is left out. */
@@ -108,10 +108,10 @@ export function moduleSummaries(project: { modules: readonly ModuleEntry[]; arra
   return listedModules(project).map((module) => ({ id: module.id, name: module.name, active: module.id === shownId }));
 }
 
-/** The archived modules of a project, most recently archived first. */
+/** The archived modules of a project, most recently archived first, those archived at a time not known last. */
 export function archivedModuleSummaries(project: { modules: readonly ModuleEntry[] }): ModuleSummary[] {
   return project.modules
-    .filter((module) => module.archivedAt != null)
-    .sort((first, second) => second.archivedAt!.localeCompare(first.archivedAt!))
+    .filter((module) => module.archived != null)
+    .sort((first, second) => (second.archived!.at ?? "").localeCompare(first.archived!.at ?? ""))
     .map((module) => ({ id: module.id, name: module.name, active: false }));
 }

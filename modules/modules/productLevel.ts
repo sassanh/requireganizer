@@ -41,6 +41,6 @@ export function scopeDisplayName(project: { modulesEnabled: boolean; modules: re
 }
 
 /** Whether a project, stored or live, can show what an id names: a visible module, or the product level while the project has modules turned on. */
-export function isOpenable(project: { modulesEnabled: boolean; modules: readonly { id: string; name: string; archivedAt: string | null }[] }, id: string): boolean {
+export function isOpenable(project: { modulesEnabled: boolean; modules: readonly { id: string; name: string; archived: { at: string | null } | null }[] }, id: string): boolean {
   return id === PRODUCT_LEVEL_ID ? project.modulesEnabled : visibleModuleWithId(project, id) != null;
 }

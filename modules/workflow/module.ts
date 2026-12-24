@@ -2320,34 +2320,35 @@ export function workflowModuleModel(workflow: Workflow) {
       },
     }))
     .actions((self) => {
-      /** Give a signable unit the signature a signer gives it now, as what `set` rests on when it is given in a set. */
-      /** Sign a unit, given at `at`, now unless told otherwise. */
-      function signUnit(unitId: string, signer: Signer, set: SetBasis | null, at: string | null = new Date().toISOString()): void {
-        const state = self.unitState(unitId)!;
-        switch (state.kind) {
-          case "item": {
-            const item = self.locate(state.itemId)!.item;
-            item.signature = { ...signatureRecord(signer, state.revision, set, at), version: state.version, basis: state.currentBasis };
-            item.basis = state.currentBasis;
-            break;
-          }
-          case "coverage": {
-            self.stageNode(state.register)!.coverages.set(state.itemId, {
-              ...signatureRecord(signer, state.covers, set, at),
-              item: { id: state.itemId, version: self.versionOf(state.itemId)! },
-              referencing: state.referencing.map((id) => ({ id, version: self.versionOf(id)! })),
-            });
-            break;
-          }
-          case "impact": {
-            const stage = self.stageNode(state.register)!;
-            stage.impacts.set(state.itemId, { ...signatureRecord(signer, state.covers, set, at), before: state.before, after: state.after });
-            // The stage takes the item in as it is now, or forgets it once it takes it in no more.
-            if (takenIn(workflow.asStage(state.register)!).some(({ id }) => id === state.itemId)) stage.intake.set(state.itemId, state.after);
-            else stage.intake.delete(state.itemId);
-            break;
-          }
+      /** Give an item the signature a signer gives it, as what `set` rests on when it is given in a set, at `at`, now unless told otherwise. It reads no unit's standing. */
+      function signItem(item: Item, signer: Signer, set: SetBasis | null, at: string | null = new Date().toISOString()): void {
+        const basis = self.currentBasisOf(item);
+        item.signature = { ...signatureRecord(signer, self.revisionOf(item.id)!, set, at), version: self.versionOf(item.id)!, basis };
+        item.basis = basis;
+      }
+
+      /** Give a coverage or an impact the signature a signer gives it, as `signItem` gives an item its own. */
+      function signCoverageOrImpact(state: CoverageState | ImpactState, signer: Signer, set: SetBasis | null, at: string | null = new Date().toISOString()): void {
+        const stage = self.stageNode(state.register)!;
+        if (state.kind === "coverage") {
+          stage.coverages.set(state.itemId, {
+            ...signatureRecord(signer, state.covers, set, at),
+            item: { id: state.itemId, version: self.versionOf(state.itemId)! },
+            referencing: state.referencing.map((id) => ({ id, version: self.versionOf(id)! })),
+          });
+          return;
         }
+        stage.impacts.set(state.itemId, { ...signatureRecord(signer, state.covers, set, at), before: state.before, after: state.after });
+        // The stage takes the item in as it is now, or forgets it once it takes it in no more.
+        if (takenIn(workflow.asStage(state.register)!).some(({ id }) => id === state.itemId)) stage.intake.set(state.itemId, state.after);
+        else stage.intake.delete(state.itemId);
+      }
+
+      /** Give a unit the signature a signer gives it now. */
+      function signUnit(unitId: string, signer: Signer, set: SetBasis | null): void {
+        const state = self.unitState(unitId)!;
+        if (state.kind === "item") signItem(self.locate(state.itemId)!.item, signer, set);
+        else signCoverageOrImpact(state, signer, set);
       }
 
       function requireOpen(register: string, doing: string): void {
@@ -2969,31 +2970,19 @@ export function workflowModuleModel(workflow: Workflow) {
           letGo();
         },
         /**
-         * Sign a unit as importing a spec without signatures reads it: by the
-         * spec owner, at no known time, as if it had always been signed;
-         * nothing for a unit that is not signable now.
+         * Count every unit of this scope as signed, by the spec owner at no
+         * known time, as an import of a spec with no signatures reads it.
+         * Such a spec was agreed before it was exported, so no unit waits for
+         * its stage to open, as one signed now does: an open thread, or a link
+         * to a removed item, keeps a unit from being approved, not from being
+         * signed.
          */
-        /**
-         * Sign, by the spec owner at no known time, every unit of this scope
-         * that can be signed, register after register as each stage opens, as
-         * an import of a spec with no signatures reads it. Whether it signed
-         * any.
-         */
-        signImported(): boolean {
-          let signedAny = false;
-          for (let signed = true; signed; ) {
-            signed = false;
-            for (const register of workflow.registerIds) {
-              for (const { unitId } of self.registerUnits(register)) {
-                if (!self.signable(unitId)) continue;
-                signUnit(unitId, SPEC_OWNER, null, null);
-                signed = true;
-                signedAny = true;
-              }
-            }
+        signImported(): void {
+          for (const register of workflow.registerIds) {
+            for (const item of self.itemsOf(register)) signItem(item, SPEC_OWNER, null, null);
+            for (const state of [...self.coverageStates(register), ...self.impactStates(register)]) signCoverageOrImpact(state, SPEC_OWNER, null, null);
           }
-          if (signedAny) letGo();
-          return signedAny;
+          letGo();
         },
         /**
          * Sign in one act each unit of a set an agent proposes that can be

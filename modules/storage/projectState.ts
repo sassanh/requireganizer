@@ -25,8 +25,10 @@ import { serializeCanonical } from "./canonicalJson";
  * is removed; and each one-of field of an item holding its chosen
  * alternative alone. 13 adds to each item when it was added and each
  * version it had, with when it was made and the signatures given to it.
+ * 14 holds whether each module is archived apart from when it was, which
+ * may be null.
  */
-export const PROJECT_SCHEMA_VERSION = 13 as const;
+export const PROJECT_SCHEMA_VERSION = 14 as const;
 
 /** One item as a module stores it. */
 export interface StoredItem {
@@ -67,8 +69,8 @@ export interface ModuleContent {
 export interface ModuleState {
   id: string;
   name: string;
-  /** Set when archived: kept for round trips, hidden from the interface. */
-  archivedAt: string | null;
+  /** Set while it is archived, hidden from the interface, with when it was, null where that is not known, as after an import without times. */
+  archived: { at: string | null } | null;
   content: ModuleContent;
 }
 

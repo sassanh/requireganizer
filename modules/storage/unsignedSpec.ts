@@ -68,16 +68,11 @@ export function unsignedSpec(state: ProjectState, neverSigned: ReadonlySet<strin
 
 /**
  * A state an export without signatures holds, as its import reads it: every
- * item, coverage and impact that can be signed signed by the spec owner, at
- * no known time, register after register as each stage opens, so that the
- * spec it holds is the agreed spec.
+ * item, coverage and impact signed by the spec owner, at no known time, so
+ * that the spec it holds is the agreed spec.
  */
 export function signedThroughout(state: ProjectState): ProjectState {
   const store = createProjectStore(state, []);
-  // A scope's stage may wait on another scope's, so each goes again until none signs more.
-  for (let signed = true; signed; ) {
-    signed = false;
-    for (const scope of store.allScopes) signed = scope.signImported() || signed;
-  }
+  for (const scope of store.allScopes) scope.signImported();
   return store.state;
 }

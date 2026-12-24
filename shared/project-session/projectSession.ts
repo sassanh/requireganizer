@@ -1770,13 +1770,13 @@ export class ProjectSession {
     }
   };
 
-  /** What an export of a state holds beside it, as the modules keep it now: the cascades of the threads it holds, the agents, and what Delegation keeps of those threads. */
-  private readonly besideOfExport: BesideOfExport = (exported) => {
+  /** What an export of a state holds beside it, as the modules keep it now: the cascades of the threads it holds, the agents, and what Delegation keeps of those threads, without its times where the export leaves out those of its threads. */
+  private readonly besideOfExport: BesideOfExport = (exported, withThreadTimes) => {
     const threads = threadsOf(exported);
     return {
       cascades: exportedCascades(this.beside.cascades, threads),
       agents: exportedAgents(this.beside.agents),
-      delegation: exportedDelegation(this.beside.delegation, threads),
+      delegation: exportedDelegation(this.beside.delegation, threads, withThreadTimes),
     };
   };
 

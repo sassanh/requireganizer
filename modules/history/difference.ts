@@ -409,7 +409,7 @@ export class StateComparer {
       const project = { modulesEnabled: this.pieces.modulesEnabledAt(address), modules };
       return [
         { ...this.pieces.productLevelAt(address), id: PRODUCT_LEVEL_ID, name: scopeDisplayName(project, PRODUCT_LEVEL_ID) },
-        ...modules.filter(({ archivedAt }) => archivedAt == null).map((module) => ({ ...module, name: scopeDisplayName(project, module.id) })),
+        ...modules.filter(({ archived }) => archived == null).map((module) => ({ ...module, name: scopeDisplayName(project, module.id) })),
       ];
     });
   }
@@ -660,8 +660,8 @@ export class StateComparer {
       if (inNow == null) modules.push({ scopeId, change: "add" });
       else if (inThen == null) modules.push({ scopeId, change: "remove" });
       else {
-        if (inThen.archivedAt != null && inNow.archivedAt == null) modules.push({ scopeId, change: "archive" });
-        if (inThen.archivedAt == null && inNow.archivedAt != null) modules.push({ scopeId, change: "bring back" });
+        if (inThen.archived != null && inNow.archived == null) modules.push({ scopeId, change: "archive" });
+        if (inThen.archived == null && inNow.archived != null) modules.push({ scopeId, change: "bring back" });
         if (inThen.name !== inNow.name) modules.push({ scopeId, change: "rename" });
       }
     }

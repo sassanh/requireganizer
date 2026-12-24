@@ -14,8 +14,8 @@ import { assertModuleNameAvailable, LEGACY_MODULE_ID, listedModules, normalizeMo
 const ModuleModel = types.model("Module", {
   id: types.identifier,
   name: types.string,
-  /** Set when archived: kept for round trips, hidden from the interface. */
-  archivedAt: types.maybeNull(types.string),
+  /** Set while it is archived, hidden from the interface, with when it was, null where that is not known. */
+  archived: types.maybeNull(types.frozen<{ readonly at: string | null }>()),
   content: storeModelOf(WORKFLOW),
 });
 
@@ -121,7 +121,7 @@ const ProjectModel = types
       const trimmed = normalizeModuleName(name);
       assertModuleNameAvailable(trimmed, self.modules);
       const id = newId();
-      self.modules.push({ id, name: trimmed, archivedAt: null, content: {} });
+      self.modules.push({ id, name: trimmed, archived: null, content: {} });
       return id;
     },
     /** Rename a module; nothing while modules are off or for an id no module has. Throws when the name is refused. */
@@ -136,13 +136,13 @@ const ProjectModel = types
     archiveModule(id: string, at: string) {
       const archived = visibleModuleWithId(self, id);
       if (archived == null || visibleModules(self).length <= 1) return;
-      archived.archivedAt = at;
+      archived.archived = { at };
     },
     /** Bring an archived module back at the end of the list, as it was when it was archived. */
     bringBackModule(id: string) {
-      const brought = self.modules.find((candidate) => candidate.id === id && candidate.archivedAt != null);
+      const brought = self.modules.find((candidate) => candidate.id === id && candidate.archived != null);
       if (brought == null) return;
-      brought.archivedAt = null;
+      brought.archived = null;
       self.arrangement.replace(self.arrangement.filter((arranged) => arranged !== id));
     },
     /** Record in each item's history what a change made at `at` did to it, from the state before the change. */
@@ -186,7 +186,7 @@ export function blankProjectState(): ProjectState {
   return {
     modulesEnabled: false,
     productLevel: BLANK_CONTENT,
-    modules: [{ id: LEGACY_MODULE_ID, name: LEGACY_MODULE_ID, archivedAt: null, content: BLANK_CONTENT }],
+    modules: [{ id: LEGACY_MODULE_ID, name: LEGACY_MODULE_ID, archived: null, content: BLANK_CONTENT }],
   };
 }
 

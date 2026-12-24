@@ -695,14 +695,14 @@ function parseNotes(fingerprints: FingerprintIndex, names: CallNames, value: { a
 /**
  * The units an agent's changes for a thread touch: each item it added,
  * changed or removed for the thread since the thread was last assigned to
- * it, the changes this call makes included, and each coverage or impact a
- * signature on which would cover such an item, in the module or the
- * product level the thread is in.
+ * it, or at any time where that time is not known, the changes this call
+ * makes included, and each coverage or impact a signature on which would
+ * cover such an item, in the module or the product level the thread is in.
  */
-function touchedFor(store: Store, cascades: CascadesHost, place: ThreadPlace, agentId: AgentId, since: string, changes: readonly ItemChange[]): Set<string> {
+function touchedFor(store: Store, cascades: CascadesHost, place: ThreadPlace, agentId: AgentId, since: string | null, changes: readonly ItemChange[]): Set<string> {
   const earlier = cascades.desk
     .cascade(place)
-    .writes.filter(({ by, at }) => by.kind === "agent" && by.agentId === agentId && at >= since)
+    .writes.filter(({ by, at }) => by.kind === "agent" && by.agentId === agentId && (since == null || at >= since))
     .flatMap((write) => write.changes.map(({ itemId }) => itemId));
   const items = new Set([...earlier, ...changes.flatMap((change) => (change.type === "add" ? [change.id] : [change.item]))]);
   const touched = new Set(items);

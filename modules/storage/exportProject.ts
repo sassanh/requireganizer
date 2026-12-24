@@ -4,7 +4,7 @@ import { type ItemHistory, letGoOfUnnamed, type SignatureRecord, type Thread, ty
 
 import { serializeCanonical } from "./canonicalJson";
 import { parseProject } from "./parseProject";
-import { type ModuleContent, projectDocument, type ProjectState, type RegisterContent, type StageContent, type StoredItem } from "./projectState";
+import { type ModuleContent, type ModuleState, projectDocument, type ProjectState, type RegisterContent, type StageContent, type StoredItem } from "./projectState";
 import { signedThroughout, unsignedSpec } from "./unsignedSpec";
 
 /** What an export holds besides the product level, every module and their items. */
@@ -197,8 +197,18 @@ export interface ExportedBeside {
 /** An export that holds nothing beside the project. */
 export const NOTHING_EXPORTED_BESIDE: ExportedBeside = { cascades: null, agents: null, delegation: null };
 
-/** What modules keep beside a project, as an export holds it, for the threads the export holds. */
-export type BesideOfExport = (exported: ProjectState) => ExportedBeside;
+/** What modules keep beside a project, as an export holds it, for the threads the export holds, telling the times of those threads or none of them. */
+export type BesideOfExport = (exported: ProjectState, withThreadTimes: boolean) => ExportedBeside;
+
+/** Whether an export holds threads with their times. */
+const keepsThreadTimes = (options: ExportOptions): boolean => options.threads !== "none" && options.threads.withTimes;
+
+/** Whether an export holds the times of anything the options offer to hold with its times. */
+const keepsTimes = (options: ExportOptions): boolean => keepsThreadTimes(options) || options.signatures === "with times" || options.history === "with times";
+
+/** Whether a module is archived, as the export holds it: with when it was, unless the export holds no times. */
+const exportedArchived = (archived: ModuleState["archived"], options: ExportOptions): ModuleState["archived"] =>
+  archived == null || keepsTimes(options) ? archived : { at: null };
 
 /**
  * Whether an export holds the cascades of its threads. Each keeps the times
@@ -208,7 +218,7 @@ export type BesideOfExport = (exported: ProjectState) => ExportedBeside;
  * none either.
  */
 function keepsCascades(options: ExportOptions): boolean {
-  return options.threads !== "none" && options.threads.withTimes && options.signatures !== "none";
+  return keepsThreadTimes(options) && options.signatures !== "none";
 }
 
 /** The keys an export holds what it keeps beside the project under, beside the project's own keys. */
@@ -226,7 +236,7 @@ export function buildExport(state: ProjectState, options: ExportOptions, besideO
   const content: ProjectState = {
     ...state,
     productLevel: exportedContent(PRODUCT_LEVEL_ID, state.productLevel, options),
-    modules: state.modules.map((module) => ({ ...module, content: exportedContent(module.id, module.content, options) })),
+    modules: state.modules.map((module) => ({ ...module, archived: exportedArchived(module.archived, options), content: exportedContent(module.id, module.content, options) })),
   };
   const unsigned = options.signatures === "none";
   const neverSigned = unsigned && options.unsignedChanges === "last signed" ? new Set(allItems(state).flatMap((item) => (item.signature == null ? [item.id] : []))) : new Set<string>();
@@ -235,7 +245,7 @@ export function buildExport(state: ProjectState, options: ExportOptions, besideO
   letGoOfUnnamed(exported.heldScopes);
   const document = { ...projectDocument(exported.state), ...(unsigned ? { [SIGNATURES_LEFT_OUT]: "none" } : {}) };
   const wanted = { cascades: keepsCascades(options), agents: options.agents, delegation: options.agents };
-  const beside = wanted.cascades || wanted.agents ? (besideOf?.(exported.state) ?? NOTHING_EXPORTED_BESIDE) : NOTHING_EXPORTED_BESIDE;
+  const beside = wanted.cascades || wanted.agents ? (besideOf?.(exported.state, keepsThreadTimes(options)) ?? NOTHING_EXPORTED_BESIDE) : NOTHING_EXPORTED_BESIDE;
   const held = Object.fromEntries(BESIDE_KEYS.flatMap((key) => (wanted[key] && keepsSomething(beside[key]) ? [[key, beside[key]]] : [])));
   return serializeCanonical({ ...document, ...held });
 }
