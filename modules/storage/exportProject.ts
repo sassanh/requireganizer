@@ -268,7 +268,7 @@ export interface ReadExport {
  * object. Throws what is wrong.
  */
 export function readExport(value: unknown): ReadExport {
-  if (!isRecord(value)) return { state: parseProject(value), beside: NOTHING_EXPORTED_BESIDE };
+  if (!isRecord(value) || !("schemaVersion" in value)) throw new InvalidJsonError("The file is not an export.");
   const document: Record<string, unknown> = { ...value };
   let unsigned = false;
   if (SIGNATURES_LEFT_OUT in document) {

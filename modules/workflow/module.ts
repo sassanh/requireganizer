@@ -47,6 +47,7 @@ import {
   textValue,
 } from "./records";
 import {
+  type RemovedUnit,
   type Thread,
   type ThreadAnswer,
   type ThreadAuthor,
@@ -194,8 +195,12 @@ export interface Scope {
   readonly namedItems: ReadonlySet<string>;
   /** The removed items it keeps after they left their registers, by id. */
   readonly leftItems: readonly string[];
+  /** Keep, with each of its threads on an item of `ids`, or on a coverage or an impact of one, the name of what it is on and what the item says, while a scope still stores the item. */
+  markThreadsRemoved(ids: ReadonlySet<string>): void;
   /** Delete each item of `ids` it stores, and forget what its stages took in of them. */
   forget(ids: ReadonlySet<string>): void;
+  /** The text of an item it stores as it is now. */
+  textOf(id: string): string;
   locate(id: string): { item: Item; register: string } | null;
   /** The version of an item it stores; null for one it does not store. */
   versionOf(id: string): ItemVersion | null;
@@ -713,14 +718,24 @@ export function recordCompletions(root: IAnyStateTreeNode, scopes: () => readonl
 }
 
 /**
+ * Delete each item of `ids` from the project of `scopes`, and forget what any
+ * of their stages took in of it. A thread may be in another scope than the
+ * item it is on, and an item's code is its position, so every thread keeps
+ * what it is on before any item goes.
+ */
+export function forgetItems(scopes: readonly Scope[], ids: ReadonlySet<string>): void {
+  for (const scope of scopes) scope.markThreadsRemoved(ids);
+  for (const scope of scopes) scope.forget(ids);
+}
+
+/**
  * Delete, in each of `scopes`, each removed item that has left its register
  * and that none of them names any more, as their `namedItems` find names,
  * and forget what any of their stages took in of it.
  */
 export function letGoOfUnnamed(scopes: readonly Scope[], kept: ReadonlySet<string> = new Set()): void {
   const named = new Set([...kept, ...scopes.flatMap((scope) => [...scope.namedItems])]);
-  const unnamed = new Set(scopes.flatMap((scope) => scope.leftItems.filter((id) => !named.has(id))));
-  for (const scope of scopes) scope.forget(unnamed);
+  forgetItems(scopes, new Set(scopes.flatMap((scope) => scope.leftItems.filter((id) => !named.has(id)))));
 }
 
 /** A register's items in the order the page shows them: each of its kinds' items in the order the register holds them. */
@@ -2381,34 +2396,45 @@ export function workflowModuleModel(workflow: Workflow) {
         }
       }
 
-      function markThreadsRemoved(unitIds: ReadonlySet<string>): void {
-        if (!self.threads.some(({ unitId }) => unitId != null && unitIds.has(unitId))) return;
-        self.threads = self.threads.map((thread) =>
-          thread.unitId != null && unitIds.has(thread.unitId) && thread.removedUnit == null
-            ? { ...thread, removedUnit: { name: self.unitLabel(thread.unitId), text: self.textOf(parseUnitId(thread.unitId).itemId) } }
-            : thread,
-        );
+      /** What `thread` is on, once the item of `ids` it is on, or whose coverage or impact it is on, goes; null when it is on none of them, or already keeps it. */
+      function removedUnitOf(thread: Thread, ids: ReadonlySet<string>): RemovedUnit | null {
+        if (thread.unitId == null || thread.removedUnit != null) return null;
+        const { itemId } = parseUnitId(thread.unitId);
+        const holder = ids.has(itemId) ? self.heldScopes.find(({ storedIndex }) => storedIndex.has(itemId)) : undefined;
+        return holder == null ? null : { name: self.unitLabel(thread.unitId), text: holder.textOf(itemId) };
       }
 
-      /** Delete an item this scope stores, keeping the threads on it, its coverages and its impacts readable from their registers. */
-      function deleteItem(id: string): void {
-        const stored = self.storedIndex.get(id)!;
-        const unitIds = new Set([id]);
-        for (const register of workflow.registerIds) {
-          unitIds.add(coverageUnitId(register, id));
-          unitIds.add(impactUnitId(register, id));
+      function markThreadsRemoved(ids: ReadonlySet<string>): void {
+        const marked = self.threads.map((thread) => {
+          const removedUnit = removedUnitOf(thread, ids);
+          return removedUnit == null ? thread : { ...thread, removedUnit };
+        });
+        if (marked.some((thread, index) => thread !== self.threads[index])) self.threads = marked;
+      }
+
+      /** Delete each item of `ids` this scope stores, keeping its threads on them, their coverages and their impacts readable from their registers. */
+      function deleteItems(ids: ReadonlySet<string>): void {
+        const stored = new Set([...ids].filter((id) => self.storedIndex.has(id)));
+        markThreadsRemoved(stored);
+        // The index is built again once a register changes, so it is read before any does.
+        const registers = new Set([...stored].map((id) => self.storedIndex.get(id)!.register));
+        for (const id of stored) for (const register of workflow.registerIds) self.stageNode(register)?.coverages.delete(id);
+        for (const register of registers) {
+          const { items } = self.registerNode(register);
+          const stays = items.map(({ id }) => !stored.has(id));
+          // Items next to each other go at once, the last first, so that pages are sent what goes rather than the whole register.
+          for (let end = stays.length; end > 0; ) {
+            const start = stays.lastIndexOf(true, end - 1) + 1;
+            if (start < end) items.splice(start, end - start);
+            end = start - 1;
+          }
         }
-        markThreadsRemoved(unitIds);
-        for (const register of workflow.registerIds) self.stageNode(register)?.coverages.delete(id);
-        self.registerNode(stored.register).items.remove(stored.item);
       }
 
       /** Delete each item of `ids` this scope stores, and forget what its stages took in of them. */
       function forget(ids: ReadonlySet<string>): void {
-        for (const id of ids) {
-          if (self.storedIndex.has(id)) deleteItem(id);
-          for (const register of workflow.registerIds) self.stageNode(register)?.intake.delete(id);
-        }
+        deleteItems(ids);
+        for (const id of ids) for (const register of workflow.registerIds) self.stageNode(register)?.intake.delete(id);
       }
 
       /** Let go, across the project, of each removed item that has left its register and that nothing names any more: done as each action that changes items ends. */
@@ -2816,7 +2842,7 @@ export function workflowModuleModel(workflow: Workflow) {
           const moved = self.leaving(ids);
           const moving = new Set(ids);
           self.threads = self.threads.filter(({ unitId }) => unitId == null || !moving.has(unitId));
-          for (const { id } of moved) deleteItem(id);
+          deleteItems(moving);
           return moved;
         },
         /**
@@ -3053,6 +3079,7 @@ export function workflowModuleModel(workflow: Workflow) {
           if (cycles.length > 0) throw new UserFacingError(joinedUnitText(cycles, "\n"));
           letGo();
         },
+        markThreadsRemoved,
         forget,
         /** The spec owner writes a message on a unit: a new thread, or the next message of its open one. Returns the thread's id. */
         messageUnit(unitId: string, text: string): string {

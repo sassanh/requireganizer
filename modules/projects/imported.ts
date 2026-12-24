@@ -23,9 +23,19 @@ export function importedProject(text: string, fileName: string): ReadExport {
   return read;
 }
 
+/** The JSON a file holds; null for one that begins as no export does, cut short or not, since an export is one JSON object. Throws where any other that is no JSON breaks. */
+function fileJson(text: string): unknown {
+  if (!text.trimStart().startsWith("{")) return null;
+  try {
+    return parseJson(text, "It");
+  } catch (error) {
+    throw new InvalidJsonError(`The file is not an export, or is one cut short or damaged. ${(error as Error).message}`, error);
+  }
+}
+
 function readFile(text: string, fileName: string): ReadExport {
   try {
-    const read = readExport(parseJson(text, "The file"));
+    const read = readExport(fileJson(text));
     refuseFaultyParkedChanges(read.state);
     const threads = threadsOf(read.state);
     const cascades = readWhole(read.beside, "cascades", (kept) => importedCascades(kept, threads));
