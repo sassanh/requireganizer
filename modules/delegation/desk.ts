@@ -136,6 +136,32 @@ export class Desk {
     return this.threadAt(place)!.messages.findLast((message) => message.author.kind === "person" && messageAsks(message) != null)?.id ?? null;
   }
 
+  /**
+   * The agent that last answered in a thread for work, not for a review: the
+   * author of the last message written while its author had the thread for
+   * that, or by which an agent took the thread for work the spec owner asked
+   * of it elsewhere; null for none. A message of an agent that did not have
+   * the thread, such as one correcting its Review answer, answers nothing.
+   */
+  lastAnswerer(place: ThreadPlace): AgentId | null {
+    const thread = this.threadAt(place);
+    if (thread == null) return null;
+    const here = (each: ThreadPlace) => each.scopeId === place.scopeId && each.threadId === place.threadId;
+    const taking = new Set(this.record.waits.flatMap((wait) => (here(wait) ? [wait.messageId] : [])));
+    const [answers, cancelled] = [this.reviewAnswersOf(place), this.cancelledReviewsOf(place)];
+    const forWork = this.record.assignments.filter((assignment) => {
+      if (!here(assignment)) return false;
+      const messages = thread.messages.filter(({ at }) => (at ?? "") <= assignment.since);
+      return threadAsks({ ...thread, messages }, answers, cancelled).kind !== "review";
+    });
+    const { author } =
+      thread.messages.findLast(
+        ({ id, author: by, at }) =>
+          by.kind === "agent" && (taking.has(id) || (at != null && forWork.some(({ agentId, since, until }) => agentId === by.agentId && since <= at && (until == null || at <= until)))),
+      ) ?? {};
+    return author?.kind === "agent" ? author.agentId : null;
+  }
+
   /** The open project's modules and its product level; none while no project is open. */
   scopes(): OpenScope[] {
     const project = this.project();
