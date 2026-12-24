@@ -58,8 +58,8 @@ export function firstAgent(view: DelegationView, place: ChoicePlace, track: Trac
   return given ?? view.scopeAgents[place.scopeId] ?? null;
 }
 
-/** The agents a thread at a place can be assigned to on a track, the one it goes to first leading, each with why it cannot take it, if it cannot. */
-export function choicesFor(agents: AgentsView, view: DelegationView, store: Store, place: ChoicePlace, track: Track = "send"): Choices {
+/** The agents a thread at a place can be assigned to on a track, the one it goes to first leading, after the first of `preferred` that can take it, each with why it cannot take it, if it cannot. */
+export function choicesFor(agents: AgentsView, view: DelegationView, store: Store, place: ChoicePlace, track: Track = "send", preferred: readonly AgentId[] = []): Choices {
   const context: TakeContext = {
     thread: place.threadId == null ? null : { scopeId: place.scopeId, threadId: place.threadId },
     closed: store.workflow.isRegister(place.register) ? store.threadClosed(place.threadId, place.register, "assignment") : null,
@@ -73,7 +73,8 @@ export function choicesFor(agents: AgentsView, view: DelegationView, store: Stor
     const problem = whyCannotTake(agent, context);
     return { id, label: agentLabel(agent), problem: problem == null ? null : String(problem) };
   };
-  const offeredIds = [...new Set([firstAgent(view, place, track), view.scopeAgents[place.scopeId]].filter((id): id is AgentId => id != null))];
+  const preferredId = preferred.find((id) => choice(id)?.problem === null);
+  const offeredIds = [...new Set([preferredId, firstAgent(view, place, track), view.scopeAgents[place.scopeId]].filter((id): id is AgentId => id != null))];
   const offered = offeredIds.flatMap((id) => choice(id) ?? []);
   const startedHere = (id: AgentId) => {
     const started = view.startedIn[id];

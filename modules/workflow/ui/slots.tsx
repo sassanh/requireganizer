@@ -49,8 +49,8 @@ export interface WorkflowSlots {
   threadNext?: (props: { threadId: string; preview: boolean }) => ReactNode;
   /** Whether another module has something left in an open thread, such as an answer an agent is to give or a change to sign; once none has, resolving it is the spec owner's next step. */
   threadUnfinished?: (threadId: string) => boolean;
-  /** What an open thread shows of itself once its title row is expanded, lying over its messages, such as its workers and its counts; rendered only while expanded. */
-  thread?: (props: { threadId: string; preview: boolean }) => ReactNode;
+  /** What an open thread shows of itself once its title row is expanded, lying over its messages, such as its workers and its counts, given the way to collapse the row again, such as once an action goes on in the thread's message box; rendered only while expanded. */
+  thread?: (props: { threadId: string; preview: boolean; collapse: () => void }) => ReactNode;
   /** What another module does with a key pressed in an open thread outside a field, such as a shortcut of its own, given the way to leave the thread and the overlays around it; true once it took the key. */
   threadKey?: (threadId: string, event: KeyboardEvent, leave: () => void) => boolean;
   /** Under a thread message, on lines of their own. */

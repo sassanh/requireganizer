@@ -3,4 +3,4 @@ export { AskToUnpark, default as DelegationWorkflowSlots, SendInThread } from ".
 export { ConfirmationHost, ScopeAgentsTab, default as ThreadsControls, useAvailableAgents } from "./ThreadsControls";
 export { ScopeWorkingSign } from "./WorkingSign";
 export { COUNTS_EXPAND, ScopeNameThreads, ScopeOpenThreads, ThreadCounts } from "./ThreadCount";
-export { canReviewThread, openThreadReview } from "./reviewOpeners";
+export { canReviewThread, openThreadReview, threadReviewCount } from "./reviewOpeners";

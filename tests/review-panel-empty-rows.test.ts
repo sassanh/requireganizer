@@ -19,7 +19,7 @@ function lending(): Store {
   return project.listedModules[0]!.content as Store;
 }
 
-const part = (register: string, units: number, changed: number): ReviewPartView => ({ scopeId: "lending", register, units, changed, takers: [] });
+const part = (register: string, units: number, changed: number): ReviewPartView => ({ scopeId: "lending", register, units, changed, givers: [], takers: [] });
 
 /** Each row of what to review, by its label's start, with whether its checkbox shows checked and whether it is disabled. */
 function rows(parts: ReviewPartView[], of: ReviewOf): Record<string, { checked: boolean; disabled: boolean }> {
@@ -43,7 +43,7 @@ function rows(parts: ReviewPartView[], of: ReviewOf): Record<string, { checked: 
 }
 
 describe("the Review panel's parts to review", () => {
-  it("shows a part with no unit changed since the latest Review answer unchecked, when it is the only part", () => {
+  it("shows a part with no unit changed since it was last reviewed unchecked, when it is the only part", () => {
     const shown = rows([part("requirements", 5, 0)], "what changed");
     assert.deepEqual(shown["Current stage: Requirements"], { checked: false, disabled: true });
   });

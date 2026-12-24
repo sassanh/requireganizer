@@ -15,12 +15,13 @@ export interface WaitingThreadState extends WaitingThread {
   summary: string;
 }
 
-/** A part of what a Review request in a thread may cover: units of one register of a module or the product level, and those of them that changed since the thread's latest Review answer. */
+/** A part of what a Review request in a thread may cover: units of one register of a module or the product level, those of them that changed since the thread's Review answers, and the agents whose findings and choices are open there, the latest first, as only they can withdraw them. */
 export interface ReviewPart {
   scopeId: string;
   register: string;
   units: string[];
   changed: string[];
+  givers: AgentId[];
 }
 
 /** Something besides threads agents have that the spec owner confirms before an action, such as an agent reviewing its own work. */
@@ -296,23 +297,26 @@ export class Desk {
    * holds there.
    * For any other thread on a register itself: every unit of the register.
    * For any other thread: nothing. Each part names what changed in it since
-   * the thread's latest Review answer, as a review of only what changed
-   * counts it: each unit that answer did not check as it is now or that has
-   * a finding or a choice open in the thread; nothing before that answer.
+   * the thread's Review answers, as a review of only what changed counts it:
+   * each unit that the latest of them to check it did not check as it is now,
+   * or that has a finding or a choice open in the thread; nothing before the
+   * first Review answer.
    */
   reviewParts(place: ThreadPlace): { held: boolean; parts: ReviewPart[] } {
     const { desk } = this.cascades;
     const thread = this.threadAt(place);
     if (thread == null) return { held: false, parts: [] };
-    const latestId = desk.reviewAnswerIds(place).at(-1);
-    const latest = latestId == null ? null : desk.cascade(place).reviewAnswers.find(({ messageId }) => messageId === latestId);
-    const seen = new Map(latest?.checked.map(({ unitId, covers }) => [unitId, covers]) ?? []);
-    const noted = new Set(desk.openNotes(place).flatMap(({ body }) => (body.kind === "pointer" ? [] : [notedUnitId(body)])));
-    const part = (scopeId: string, register: string, units: string[]): ReviewPart => ({
+    const answered = desk.reviewAnswerIds(place).length > 0;
+    const checked = desk.checkedText(place);
+    const notes = desk.openNotes(place).flatMap(({ id, agentId, body }) => (body.kind === "pointer" ? [] : [{ id, agentId, unitId: notedUnitId(body) }]));
+    const noted = new Set(notes.map(({ unitId }) => unitId));
+    /** One part, with the notes open there: those on its units, and those `also` names by id. */
+    const part = (scopeId: string, register: string, units: string[], also: ReadonlySet<string> = new Set()): ReviewPart => ({
       scopeId,
       register,
       units,
-      changed: latest == null ? [] : units.filter((unitId) => noted.has(unitId) || seen.get(unitId) !== desk.coversNow(unitId)),
+      changed: answered ? units.filter((unitId) => noted.has(unitId) || checked.get(unitId) !== desk.coversNow(unitId)) : [],
+      givers: [...new Set(notes.flatMap(({ id, agentId, unitId }) => (also.has(id) || units.includes(unitId) ? [agentId] : [])).reverse())],
     });
     const held = [...(desk.live().holdOf(thread.id)?.units ?? [])];
     if (held.length === 0) {
@@ -320,14 +324,14 @@ export class Desk {
       const { store } = this.scope(place.scopeId);
       return { held: false, parts: [part(place.scopeId, thread.register, store.registerUnits(thread.register).map(({ unitId }) => unitId))] };
     }
-    const front = new Set(desk.front(place).map(({ scopeId, register }) => `${scopeId}/${register}`));
+    const front = new Map(desk.work(place).front.map((line) => [`${line.scopeId}/${line.register}`, line]));
     const parts = this.scopes().flatMap(({ id, store }) => {
       const byRegister = new Map<string, string[]>();
       for (const [unitId, holder] of held) {
         const register = holder === store ? store.unitState(unitId)?.register : undefined;
         if (register != null) byRegister.set(register, [...(byRegister.get(register) ?? []), unitId]);
       }
-      return store.workflow.registerIds.filter((register) => byRegister.has(register) && front.has(`${id}/${register}`)).map((register) => part(id, register, byRegister.get(register)!));
+      return store.workflow.registerIds.filter((register) => byRegister.has(register) && front.has(`${id}/${register}`)).map((register) => part(id, register, byRegister.get(register)!, new Set(front.get(`${id}/${register}`)!.notes.map(({ id: noteId }) => noteId))));
     });
     return { held: true, parts };
   }
@@ -337,6 +341,11 @@ export class Desk {
     if (ask.covers != null) return [...ask.covers.units];
     const thread = this.threadAt(place);
     return thread == null ? [] : this.scope(place.scopeId).store.registerUnits(thread.register).map(({ unitId }) => unitId);
+  }
+
+  /** The units a review a thread asks for is to check: those its Review request names, for a review of what changed, or every unit it covers; each still there. */
+  askedUnits(place: ThreadPlace, ask: ThreadAsk): string[] {
+    return ask.kind !== "review" ? [] : (ask.units ?? this.askCovers(place, ask)).filter((unitId) => this.cascades.desk.coversNow(unitId) != null);
   }
 
   // Changes of state.
@@ -361,13 +370,15 @@ export class Desk {
    * Hand a waiting thread no agent has to an agent; what it failed with
    * before is no longer shown. Assigned for work, any ask but a Review
    * request, the agent joins the thread's workers: refused while it works
-   * on another thread.
+   * on another thread. A Review request asks it to check each unit as it is
+   * now.
    */
   assign(key: string, agentId: AgentId): Assignment {
     const waiting = this.waitingThread(key);
     if (waiting.holder != null) throw new UserFacingError("An agent has that thread. Stop it first.");
     const place = { scopeId: waiting.scopeId, threadId: waiting.thread.id };
-    if (waiting.ask.kind !== "review") this.joinWorkers(place, agentId);
+    if (waiting.ask.kind === "review") this.cascades.desk.noteReviewAsked(place, this.openReviewRequest(place)!, this.askedUnits(place, waiting.ask));
+    else this.joinWorkers(place, agentId);
     const assignment: Assignment = { id: newId(), scopeId: waiting.scopeId, threadId: waiting.thread.id, agentId, since: now(), until: null, end: null };
     const { [threadKey({ scopeId: waiting.scopeId, threadId: waiting.thread.id })]: _shown, ...failures } = this.record.failures;
     this.save({ ...this.record, assignments: [...this.record.assignments, assignment], failures });

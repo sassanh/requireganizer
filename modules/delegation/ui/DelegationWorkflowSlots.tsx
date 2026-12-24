@@ -16,8 +16,9 @@ import { choicesFor } from "./choices";
 import { messageAsks } from "../annotations";
 import AskCard from "./AskCard";
 import { type DelegationPageValue, useDelegation } from "./context";
+import type { ThreadReviewView } from "../host";
 import { provideThreadReview, type ReviewedRegister } from "./reviewOpeners";
-import { ReviewAssignButton, ReviewMenuButton, type ReviewOf, ReviewPanel, ReviewRequestButton } from "./ReviewRequest";
+import { carried, ReviewAssignButton, ReviewMenuButton, type ReviewOf, ReviewPanel, ReviewRequestButton } from "./ReviewRequest";
 import SendChoice, { openSendChoice } from "./SendChoice";
 import { RegisterOpenThreads } from "./ThreadCount";
 import { WaitRow } from "./ThreadList";
@@ -62,13 +63,20 @@ const RegisterAsks = observer(function RegisterAsks({ register }: { register: st
   );
 });
 
+/** What a thread's Review panel opened on the register `at` asks for at first: what changed there, or everything while nothing did; and how many units that is. */
+function reviewAt(review: ThreadReviewView, at: ReviewedRegister | null): { of: ReviewOf; count: number } {
+  const part = review.parts.find(({ scopeId, register }) => scopeId === at?.scopeId && register === at.register);
+  const of: ReviewOf = review.answered && part != null && part.changed > 0 ? "what changed" : "everything";
+  return { of, count: part == null ? 0 : carried(part, of) };
+}
+
 /**
  * The Review request of an open thread that is neither parked nor frozen and has anything
  * to review: "Ask to review" before its first Review answer; once it has
  * one, "Review what changed" and "Review everything". While it shows, its
  * panel can be opened from elsewhere with one register chosen, such as from
  * the cascade's front: a review of what changed while units there changed
- * since the latest Review answer, else of everything.
+ * since they were last reviewed, else of everything.
  */
 const ThreadReview = observer(function ThreadReview({ place, register }: { place: ThreadPlace; register: string }) {
   const { view } = useDelegation();
@@ -79,10 +87,9 @@ const ThreadReview = observer(function ThreadReview({ place, register }: { place
   const anchor = useRef<HTMLSpanElement>(null);
   const [asked, setAsked] = useState<ReviewedRegister | null>(null);
   const key = threadKey(place);
-  useEffect(() => (shown ? provideThreadReview(parseThreadKey(key), setAsked) : undefined), [shown, key]);
+  useEffect(() => (shown ? provideThreadReview(parseThreadKey(key), { open: setAsked, count: (at) => reviewAt(review, at).count }) : undefined), [shown, key, review]);
   if (!shown) return null;
-  const changedThere = review.parts.find((part) => part.scopeId === asked?.scopeId && part.register === asked.register)?.changed ?? 0;
-  const of: ReviewOf = review.answered && changedThere > 0 ? "what changed" : "everything";
+  const { of } = reviewAt(review, asked);
   const changed = review.parts.reduce((sum, part) => sum + part.changed, 0);
   return (
     <span ref={anchor} style={{ display: "inline-flex" }}>

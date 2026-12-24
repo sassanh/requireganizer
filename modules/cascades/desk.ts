@@ -7,8 +7,8 @@ import type { Store } from "store";
 import { newId } from "utilities";
 import { type ItemVersion, parseUnitId, revisionOf, signableInOneAct, type Thread, unitRestsOn, versionIn } from "workflow";
 
-import { type ChangedItem, changedItems, changedSince, isParked, openNotes, type ParkedChange, parkedChangesOf, type Proposed, proposalCandidates, sameVersion, standingReviewAnswers, stands } from "./cascade";
-import { cascadeFront, type FrontRegister, unsettled } from "./front";
+import { type ChangedItem, changedItems, changedSince, isParked, latestChecks, openNotes, type ParkedChange, parkedChangesOf, type Proposed, proposalCandidates, sameVersion, standingReviewAnswers, stands } from "./cascade";
+import { cascadeFront, type FrontRegister, isOutOfDate, isUncovered } from "./front";
 import { type Hold, type Overlap, ProjectCascades, unitSigned } from "./holds";
 import { notedUnitId, type NotedUnit } from "./notes";
 import {
@@ -19,15 +19,17 @@ import {
   type ChangeAuthor,
   type CheckedUnit,
   type DoneMark,
-  doneMarkKey,
   EMPTY_RECORD,
   type MadeChange,
   type NoteBody,
   type ParkRequest,
   parseStoredCascades,
+  registerAtKey,
+  type ReviewAnswer,
   storedCascadesRecord,
   type ThreadPlace,
   threadKey,
+  type UnitThen,
 } from "./record";
 
 /** Every item a project stores, by id, with its kind and version now, and the thread whose cascade holds each held item. */
@@ -76,17 +78,72 @@ export interface GivenReply {
 }
 
 /**
- * Where the work of a cascade stands in a register at its front: to write,
- * while no done mark of the cascade counts there or a finding or a choice is
- * open in its thread on a unit there; to review, once a done mark counts and
- * nothing is open there, while some unsettled unit there is not checked, as
- * it is now, by the latest Review answer of the thread that checked it; to
- * sign, once every one is.
+ * Whose turn it is in a register at a cascade's front, going by what is
+ * missing there now, never by what happened last. A "done" speaks of what is
+ * left to write, and a review of the text, so each counts until what it
+ * speaks of changes.
  */
-export type FrontState = "to write" | "to review" | "to sign";
+export enum FrontState {
+  /** The agent's turn: a finding or a choice open there has no "done" after it, whatever else is left to write there. */
+  NeedsAddressing = "needs addressing",
+  /** The agent's turn: anything else there is left to write that no "done" came after. */
+  NeedsUpdate = "needs update",
+  /** The reviewer's turn: nothing is left to write, but a unit there was not reviewed as it is now, or a finding or a choice is still open there. */
+  ReadyForReview = "ready for review",
+  /** The spec owner's turn: nothing is left to write or to review. */
+  ReadyToSign = "ready to sign",
+}
 
-/** A register at a cascade's front, with the units of the cascade there that are unsettled and rest only on what is signed, where its work stands there, and whether a done mark of the cascade counts there. */
-export type FrontWork = Omit<FrontRegister, "unsettled"> & { state: FrontState; done: boolean };
+/** A finding or a choice open in a thread: its id, the agent that gave it, and whether a "done" answered it since. */
+export interface OpenNote {
+  id: string;
+  agentId: AgentId;
+  answered: boolean;
+}
+
+/**
+ * A register a cascade has work in: the items out of date there and the
+ * items of an earlier stage nothing there covers, by id, each but those a
+ * "done" was said with as they are now; and the findings and choices open
+ * there. Only the last are given for a register not at the front.
+ */
+export interface RegisterWork extends RegisterAt {
+  outOfDate: string[];
+  uncovered: string[];
+  notes: OpenNote[];
+}
+
+/** A register at a cascade's front, with whose turn it is there; the findings and choices open there include those on an item its units rest on, whose own register is not at the front. */
+export interface FrontWork extends RegisterWork {
+  state: FrontState;
+}
+
+/**
+ * A register holding something the spec owner can sign that was reviewed:
+ * the unsigned units there, each as the latest Review answer that checked it
+ * left it, with no finding or choice open on it. `together` are those one
+ * act can sign; `oneByOne` those of the cascade that are signable, but not
+ * in a set, such as where the register's definition does not let them be.
+ */
+export interface RegisterToSign extends RegisterAt {
+  together: string[];
+  oneByOne: string[];
+}
+
+/**
+ * The work of a thread's cascade: its front, and off it, the registers with
+ * a finding or a choice to address that no register at the front has open:
+ * of each module or the product level, the earliest such stage, while the
+ * thread can write there, and each other such register. A stage after the
+ * front's cannot be written in yet, so what is found there waits for the
+ * front to reach it. Beside both, every register with something reviewed to
+ * sign, whatever else is left there.
+ */
+export interface CascadeWork {
+  front: FrontWork[];
+  offFront: RegisterWork[];
+  toSign: RegisterToSign[];
+}
 
 /** A parked change as an unpark reads it: the pair, the item's version now, null for none, and whether that is no longer its version before the change. */
 export type ParkedChangeNow = ParkedChange & { now: ItemVersion | null; conflicting: boolean };
@@ -217,62 +274,60 @@ export class CascadesDesk {
         given == null || agentId == null
           ? cascade.notes
           : [
-              ...cascade.notes.map((note) => (note.closed == null && given.withdrawn.includes(note.id) ? { ...note, closed: { how: "withdrawn" as const, at } } : note)),
+              ...cascade.notes.map((note) => (messageId != null && given.withdrawn.includes(note.id) ? { ...note, closed: { how: "withdrawn" as const, at, messageId } } : note)),
               ...given.notes.map((body) => ({ id: newId(), agentId, at, messageId, body, closed: null })),
             ],
-      reviewAnswers:
-        given?.reviewAnswer == null || agentId == null || messageId == null ? cascade.reviewAnswers : [...cascade.reviewAnswers, { messageId, agentId, at, ...given.reviewAnswer }],
     });
-    // Marked once the changes count, so that each mark records the units its register holds with them.
-    if (done.length > 0) this.saveMarks(place, done.map((at) => this.markOf(place, at, by, messageId)));
+    if (agentId == null || messageId == null || (done.length === 0 && given?.reviewAnswer == null)) return;
+    // What the reply says is done or reviewed is read once its changes and withdrawals count, and never speaks of what it finds itself.
+    const written = this.cascade(place);
+    const earlier = this.notesByRegister(place).filter((note) => note.messageId !== messageId);
+    const reviewed = new Set((given?.reviewAnswer?.checked ?? []).flatMap(({ unitId }) => this.registerOf(unitId) ?? []).map(registerAtKey));
+    const left = earlier.filter((note) => note.agentId === agentId && [...note.openIn].some((key) => reviewed.has(key))).map(({ id }) => id);
+    this.saveCascade(place, {
+      ...written,
+      reviewAnswers: given?.reviewAnswer == null ? written.reviewAnswers : [...written.reviewAnswers, { messageId, agentId, at, ...given.reviewAnswer, left }],
+      doneMarks: [
+        ...written.doneMarks,
+        ...done.map(({ scopeId, register }): DoneMark => {
+          const key = registerAtKey({ scopeId, register });
+          return { scopeId, register, by: { kind: "agent", agentId }, at, messageId, units: this.heldIn(place, { scopeId, register }), answers: earlier.filter(({ openIn }) => openIn.has(key)).map(({ id }) => id) };
+        }),
+      ],
+    });
   }
 
-  // Done marks.
+  /** A Review request, by its message, was given to an agent to check these units: each is kept as it is now, in place of what an agent given it before was to check, which is what the Review answer to it speaks of. */
+  noteReviewAsked(place: ThreadPlace, messageId: string, unitIds: readonly string[]): void {
+    const cascade = this.cascade(place);
+    this.saveCascade(place, { ...cascade, reviewsAsked: [...cascade.reviewsAsked.filter((asked) => asked.messageId !== messageId), { messageId, units: this.asNow(unitIds) }] });
+  }
 
-  /** Every unit a thread's cascade holds in a register now, with what a signature on it would cover. */
-  private heldIn(place: ThreadPlace, at: RegisterAt): { unitId: string; covers: string }[] {
-    const live = this.live();
-    const hold = live.holdOf(place.threadId);
-    if (hold == null) return [];
-    return [...hold.units].flatMap(([unitId, store]) => {
-      if (live.project.idOf(store) !== at.scopeId || store.unitState(unitId)?.register !== at.register) return [];
-      const covers = store.signingCovers(unitId);
+  /** Each unit the Review answers of a thread checked, by id, with what a signature on it covered when the agent of the latest of them that checked it was given it. */
+  checkedText(place: ThreadPlace): Map<string, string> {
+    const thread = this.threadAt(place);
+    return new Map(thread == null ? [] : [...latestChecks(thread, this.cascade(place))].map(([unitId, { covers }]) => [unitId, covers]));
+  }
+
+  /** The units the agent a Review request was last given to was to check, each as it was then. */
+  reviewAsked(place: ThreadPlace, messageId: string): UnitThen[] {
+    return this.cascade(place).reviewsAsked.find((asked) => asked.messageId === messageId)?.units ?? [];
+  }
+
+  // Whose turn it is.
+
+  /** Those of some units that are still there, with what a signature on each would cover now. */
+  private asNow(unitIds: readonly string[]): UnitThen[] {
+    return unitIds.flatMap((unitId) => {
+      const covers = this.coversNow(unitId);
       return covers == null ? [] : [{ unitId, covers }];
     });
   }
 
-  /** A done mark of a thread's cascade for a register, as it holds it now. */
-  private markOf(place: ThreadPlace, at: RegisterAt, by: ChangeAuthor, messageId: string | null): DoneMark {
-    return { scopeId: at.scopeId, register: at.register, by, at: new Date().toISOString(), messageId, units: this.heldIn(place, at) };
-  }
-
-  /** Keep done marks in a thread's cascade, each in place of the one for its register. */
-  private saveMarks(place: ThreadPlace, marks: readonly DoneMark[]): void {
-    const cascade = this.cascade(place);
-    const replaced = new Set(marks.map(doneMarkKey));
-    this.saveCascade(place, { ...cascade, doneMarks: [...cascade.doneMarks.filter((mark) => !replaced.has(doneMarkKey(mark))), ...marks] });
-  }
-
-  /** The spec owner marked the work of a thread's cascade in a register done, or cleared its mark; refused for a register where the open cascade holds nothing unsettled. */
-  markDone(place: ThreadPlace, at: RegisterAt, done: boolean): void {
-    if (!done) {
-      const cascade = this.cascade(place);
-      this.saveCascade(place, { ...cascade, doneMarks: cascade.doneMarks.filter((mark) => doneMarkKey(mark) !== doneMarkKey(at)) });
-      return;
-    }
-    if (!this.unsettledIn(place).has(doneMarkKey(at))) throw new UserFacingError("The thread's cascade holds nothing there to mark done.");
-    this.saveMarks(place, [this.markOf(place, at, { kind: "spec owner" }, null)]);
-  }
-
-  /** The registers, by `doneMarkKey`, where a thread's open cascade holds an unsettled unit. */
-  private unsettledIn(place: ThreadPlace): Set<string> {
+  /** Every unit a thread's cascade holds in a register now, as it is. */
+  private heldIn(place: ThreadPlace, at: RegisterAt): UnitThen[] {
     const live = this.live();
-    const keys = new Set<string>();
-    for (const [unitId, store] of live.holdOf(place.threadId)?.units ?? []) {
-      const register = store.unitState(unitId)?.register;
-      if (register != null && unsettled(store, unitId)) keys.add(doneMarkKey({ scopeId: live.project.idOf(store), register }));
-    }
-    return keys;
+    return this.asNow([...(live.holdOf(place.threadId)?.units ?? [])].flatMap(([unitId, store]) => (live.project.idOf(store) === at.scopeId && store.unitState(unitId)?.register === at.register ? [unitId] : [])));
   }
 
   /** The front of a thread's open cascade, as `cascadeFront` reads it from what it holds; none for a cascade that holds nothing, such as a parked one. */
@@ -287,35 +342,168 @@ export class CascadesDesk {
     return cascadeFront(held, (itemId) => live.storeOfItem(itemId), (scopeId, register) => live.closedToWrites(scopeId, place.threadId, register) == null, live.project.allScopes.map((store) => live.project.idOf(store)));
   }
 
-  /** Whether a done mark counts: it still stands, as an undo can take back the reply that gave it, and each unit the cascade holds in its register is one it records, as it recorded it. */
-  private markCounts(thread: Thread, mark: DoneMark, held: readonly { unitId: string; covers: string }[]): boolean {
-    if (!stands(thread, mark.messageId)) return false;
-    const recorded = new Map(mark.units.map(({ unitId, covers }) => [unitId, covers]));
-    return held.every(({ unitId, covers }) => recorded.get(unitId) === covers);
+  /** The register holding a unit now; null for a unit gone. */
+  private registerOf(unitId: string): RegisterAt | null {
+    const live = this.live();
+    const store = live.storeOfItem(parseUnitId(unitId).itemId);
+    const register = store?.unitState(unitId)?.register;
+    return store == null || register == null ? null : { scopeId: live.project.idOf(store), register };
   }
 
-  /** Each register at the front of a thread's open cascade, with where its work stands there. */
-  frontWork(place: ThreadPlace): FrontWork[] {
+  /** Every item some units rest on, directly or through other items. */
+  private restOn(unitIds: readonly string[]): Set<string> {
+    const live = this.live();
+    const found = new Set<string>();
+    const waiting = [...unitIds];
+    while (waiting.length > 0) {
+      const unitId = waiting.pop()!;
+      const store = live.storeOfItem(parseUnitId(unitId).itemId);
+      if (store == null) continue;
+      for (const itemId of unitRestsOn(store, unitId)) {
+        if (found.has(itemId)) continue;
+        found.add(itemId);
+        waiting.push(itemId);
+      }
+    }
+    return found;
+  }
+
+  /** Whether an item has a version now, or had it since, as its history keeps it; an undo that takes a change back leaves no such version. */
+  private hasHad(itemId: string, version: ItemVersion): boolean {
+    const live = this.live();
+    const item = live.storeOfItem(itemId)?.storedIndex.get(itemId)?.item;
+    return item != null && (sameVersion(live.versionOf(itemId), version) || item.history.some((kept) => sameVersion(kept.version, version)));
+  }
+
+  /**
+   * The findings and choices open in a thread, each with its own register and
+   * the registers it is open in now: its own, and, for one on an item whose
+   * register is not at the front, each register at the front whose unsettled
+   * units rest on the item. One on a unit gone is open in no register.
+   */
+  private notesByRegister(place: ThreadPlace): (CascadeNote & { own: RegisterAt; openIn: Set<string> })[] {
+    const open = this.openNotes(place).filter(({ body }) => body.kind !== "pointer");
+    if (open.length === 0) return [];
+    const front = new Map(this.front(place).map((line) => [registerAtKey(line), line]));
+    const restedOn = new Map<string, Set<string>>();
+    const restsOn = (key: string, line: FrontRegister, itemId: string): boolean => {
+      const items = restedOn.get(key) ?? this.restOn(line.unsettled);
+      restedOn.set(key, items);
+      return items.has(itemId);
+    };
+    return open.flatMap((note) => {
+      const { body } = note;
+      const own = body.kind === "pointer" ? null : this.registerOf(notedUnitId(body));
+      if (body.kind === "pointer" || own == null) return [];
+      const openIn = new Set([registerAtKey(own)]);
+      if (!front.has(registerAtKey(own)) && body.unit == null) for (const [key, line] of front) if (restsOn(key, line, body.itemId)) openIn.add(key);
+      return [{ ...note, own, openIn }];
+    });
+  }
+
+  /** Whether a "done" answered a finding or a choice, once for every register it is open in: one of `marks` answers it, given since the agent that gave it last said it holds, by giving it or by leaving it open in a Review answer of `reviews`. */
+  private isAnswered(note: CascadeNote, marks: readonly DoneMark[], reviews: readonly ReviewAnswer[]): boolean {
+    const held = reviews.reduce((latest, { at, left }) => (left.includes(note.id) && at > latest ? at : latest), note.at);
+    return marks.some(({ at, answers }) => at >= held && answers.includes(note.id));
+  }
+
+  /**
+   * The registers, by key, where an agent changed an item for a cascade with
+   * no "done" since for the register it changed it in, or the one holding it
+   * now if it moved. A change an undo took back does not count, nor does one
+   * the spec owner signed, or signed a later version of.
+   */
+  private unsaidChanges(cascade: CascadeRecord, marks: readonly DoneMark[]): Set<string> {
+    const live = this.live();
+    const doneAt = new Map<string, string>();
+    for (const mark of marks) if (mark.at > (doneAt.get(registerAtKey(mark)) ?? "")) doneAt.set(registerAtKey(mark), mark.at);
+    const registers = new Set<string>();
+    for (const { by, at, changes } of cascade.writes) {
+      if (by.kind !== "agent") continue;
+      for (const { itemId, kind, after } of changes) {
+        const store = live.storeOfItem(itemId);
+        if (store == null) continue;
+        const madeIn = after.scope == null ? store : (live.storeWithId(after.scope) ?? store);
+        const changedIn = registerAtKey({ scopeId: live.project.idOf(madeIn), register: madeIn.workflow.registerOfKind(kind) });
+        const now = this.registerOf(itemId);
+        // An item no register holds any more, such as a draft removed again, was last in the one it was removed from.
+        const key = now == null ? changedIn : registerAtKey(now);
+        if (registers.has(key) || [changedIn, key].some((each) => (doneAt.get(each) ?? "") >= at)) continue;
+        const signedAt = store.storedIndex.get(itemId)?.item.signature?.at ?? "";
+        if (at > signedAt && !live.versionSigned(itemId) && this.hasHad(itemId, after)) registers.add(key);
+      }
+    }
+    return registers;
+  }
+
+  /** The registers holding what a finding or a choice open in a thread is on. */
+  notedRegisters(place: ThreadPlace): RegisterAt[] {
+    return this.openNotes(place).flatMap(({ body }) => (body.kind === "pointer" ? [] : (this.registerOf(notedUnitId(body)) ?? [])));
+  }
+
+  /** The work of a thread's cascade, worked out from what is there now, never kept; none for a thread that is resolved or parked. */
+  work(place: ThreadPlace): CascadeWork {
     const thread = this.threadAt(place);
-    if (thread == null || thread.resolution != null) return [];
+    if (thread == null || thread.resolution != null || isParked(thread)) return { front: [], offFront: [], toSign: [] };
     const live = this.live();
     const cascade = this.cascade(place);
-    const answers = standingReviewAnswers(thread, cascade);
-    const checked = new Map<string, string>();
-    for (const answer of answers) for (const { unitId, covers } of answer.checked) checked.set(unitId, covers);
-    const placeOf = (unitId: string): string | null => {
-      const store = live.storeOfItem(parseUnitId(unitId).itemId);
-      const register = store?.unitState(unitId)?.register;
-      return store == null || register == null ? null : doneMarkKey({ scopeId: live.project.idOf(store), register });
-    };
-    const noted = new Set(openNotes(thread, cascade).flatMap(({ body }) => (body.kind === "pointer" ? [] : [placeOf(notedUnitId(body))])));
-    return this.front(place).map((front) => {
-      const key = doneMarkKey(front);
-      const mark = cascade.doneMarks.find((each) => doneMarkKey(each) === key);
-      const done = mark != null && this.markCounts(thread, mark, this.heldIn(place, front));
-      const reviewed = front.unsettled.every((unitId) => checked.get(unitId) === this.coversNow(unitId));
-      const state: FrontState = !done || noted.has(key) ? "to write" : reviewed ? "to sign" : "to review";
-      return { scopeId: front.scopeId, register: front.register, units: front.units, state, done };
+    const marks = cascade.doneMarks.filter(({ messageId }) => stands(thread, messageId));
+    const reviews = standingReviewAnswers(thread, cascade);
+    const notes = this.notesByRegister(place).map((note) => ({ ...note, answered: this.isAnswered(note, marks, reviews) }));
+    const noteOf = ({ id, agentId, answered }: OpenNote): OpenNote => ({ id, agentId, answered });
+    const checked = this.checkedText(place);
+    const unsaid = this.unsaidChanges(cascade, marks);
+    const front = this.front(place).map((line): FrontWork => {
+      const key = registerAtKey(line);
+      const here = notes.filter(({ openIn }) => openIn.has(key));
+      const said = new Set(marks.flatMap((mark) => (registerAtKey(mark) === key ? mark.units.map(({ unitId, covers }) => `${unitId} ${covers}`) : [])));
+      const left = (needsWriting: (store: Store, unitId: string) => boolean): string[] =>
+        line.unsettled.flatMap((unitId) => {
+          const { itemId } = parseUnitId(unitId);
+          return needsWriting(live.storeOfItem(itemId)!, unitId) && !said.has(`${unitId} ${this.coversNow(unitId)}`) ? [itemId] : [];
+        });
+      const outOfDate = left(isOutOfDate);
+      const uncovered = left(isUncovered);
+      const needsUpdate = unsaid.has(key) || outOfDate.length > 0 || uncovered.length > 0;
+      const reviewed = here.length === 0 && line.unsettled.every((unitId) => checked.get(unitId) === this.coversNow(unitId));
+      const state = here.some(({ answered }) => !answered) ? FrontState.NeedsAddressing : needsUpdate ? FrontState.NeedsUpdate : reviewed ? FrontState.ReadyToSign : FrontState.ReadyForReview;
+      return { scopeId: line.scopeId, register: line.register, outOfDate, uncovered, notes: here.map(noteOf), state };
+    });
+    const atFront = new Set(front.map(registerAtKey));
+    const offFront = live.project.allScopes.flatMap((store): RegisterWork[] => {
+      const scopeId = live.project.idOf(store);
+      const due = notes.filter(({ own, openIn, answered }) => !answered && own.scopeId === scopeId && ![...openIn].some((key) => atFront.has(key)));
+      if (due.length === 0) return [];
+      const { workflow } = store;
+      const registers = workflow.registerIds.filter((register) => due.some(({ own }) => own.register === register));
+      const stage = registers.find((register) => workflow.isStage(register));
+      return registers
+        .filter((register) => (workflow.isStage(register) ? register === stage && live.closedToWrites(scopeId, place.threadId, register) == null : true))
+        .map((register) => ({ scopeId, register, outOfDate: [], uncovered: [], notes: due.filter(({ own }) => own.register === register).map(noteOf) }));
+    });
+    return { front, offFront, toSign: this.toSign(place, thread, cascade) };
+  }
+
+  /** The registers with something reviewed to sign in an open thread, in the order the project shows them. */
+  private toSign(place: ThreadPlace, thread: Thread, cascade: CascadeRecord): RegisterToSign[] {
+    const live = this.live();
+    const held = live.holdOf(place.threadId)?.units;
+    const noted = new Set(openNotes(thread, cascade).flatMap(({ body }) => (body.kind === "pointer" ? [] : [notedUnitId(body)])));
+    const candidates = new Map(proposalCandidates(this.coversNow, thread, cascade).map((unit) => [unit.unitId, unit]));
+    const reviewed = new Map<string, string[]>();
+    for (const [unitId, { covers }] of latestChecks(thread, cascade)) {
+      const at = noted.has(unitId) || this.coversNow(unitId) !== covers ? null : this.registerOf(unitId);
+      if (at != null) reviewed.set(registerAtKey(at), [...(reviewed.get(registerAtKey(at)) ?? []), unitId]);
+    }
+    return live.project.allScopes.flatMap((store) => {
+      const scopeId = live.project.idOf(store);
+      return store.workflow.registerIds.flatMap((register): RegisterToSign[] => {
+        const unitIds = reviewed.get(registerAtKey({ scopeId, register })) ?? [];
+        // Signed by themselves, so what rests on another register's unsigned units waits for those.
+        const together = this.inOneAct(unitIds.flatMap((unitId) => candidates.get(unitId) ?? [])).map(({ unitId }) => unitId);
+        const oneByOne = unitIds.filter((unitId) => !together.includes(unitId) && held?.has(unitId) === true && store.signable(unitId));
+        return together.length + oneByOne.length === 0 ? [] : [{ scopeId, register, together, oneByOne }];
+      });
     });
   }
 
@@ -387,18 +575,9 @@ export class CascadesDesk {
    * by another thread does not take it away.
    */
   changedByResolved(place: ThreadPlace): string[] {
-    const live = this.live();
-    const reached = new Map<string, Set<string>>();
-    for (const { changes } of this.cascade(place).writes) {
-      for (const { itemId, after } of changes) reached.set(itemId, (reached.get(itemId) ?? new Set()).add(revisionOf(after)));
-    }
-    return [...reached].flatMap(([itemId, revisions]) => {
-      const stored = live.storeOfItem(itemId)?.storedIndex.get(itemId)?.item;
-      const now = live.versionOf(itemId);
-      if (stored == null || now == null) return [];
-      const had = revisions.has(revisionOf(now)) || stored.history.some(({ version }) => revisions.has(revisionOf(version)));
-      return had ? [itemId] : [];
-    });
+    const reached = new Map<string, ItemVersion[]>();
+    for (const { changes } of this.cascade(place).writes) for (const { itemId, after } of changes) reached.set(itemId, [...(reached.get(itemId) ?? []), after]);
+    return [...reached].flatMap(([itemId, versions]) => (versions.some((version) => this.hasHad(itemId, version)) ? [itemId] : []));
   }
 
   /** The replies of a thread that are Review answers and still stand, by message id. */

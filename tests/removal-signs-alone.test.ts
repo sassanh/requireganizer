@@ -51,7 +51,7 @@ function removalResting() {
     const before = content.versionOf(itemId)!;
     write();
     changes.push({ itemId, kind: content.storedIndex.get(itemId)!.item.kind, before, after: content.versionOf(itemId)! });
-    runInAction(() => record.set({ [key]: { writes: [{ by: { kind: "spec owner" }, at: AT, messageId: null, changes: [...changes] }], notes: [], reviewAnswers: [], parkRequests: [], doneMarks: [] } }));
+    runInAction(() => record.set({ [key]: { writes: [{ by: { kind: "spec owner" }, at: AT, messageId: null, changes: [...changes] }], notes: [], reviewsAsked: [], reviewAnswers: [], parkRequests: [], doneMarks: [] } }));
   };
   change(b, () => content.writeItems([{ type: "change", item: b, content: { name: "Order", description: "Stages in their order.", capability: [a] } }]));
   change(c, () => content.writeItems([{ type: "remove", item: c }]));

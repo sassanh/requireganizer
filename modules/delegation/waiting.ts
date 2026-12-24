@@ -200,6 +200,13 @@ export function reviewProposes(store: Store, register: string): boolean {
 export const PROPOSAL_RULE =
   "Give a finding on every unit that breaks a published rule that applies to it, and a choice on every unit that makes a choice the items it rests on leave open to more than one reasonable answer, naming that choice; every other unit that your changes for the thread do not touch and that can be signed in a set, as things are or once the units proposed with it are signed, is proposed for the spec owner to sign in one act; a unit that could be signed only once a unit with a finding or a choice is signed is not.";
 
+/** What every agent working on a thread is told of the registers it marks done. */
+export const DONE_RULE =
+  "Mark done each register where your work for the thread is done, with nothing more to change there, whether you changed all, some or none of what is out of date, not covered or found there: only that tells the spec owner the register is ready for review. It may be a register at the thread's cascade's front, as get_thread gives it under front, one with a finding or a choice open in the thread, or one your write changes. It answers every finding and choice open there, so say in the reply why anything they are on can stay as it is. Mark none where work is left, or in a reply that asks the spec owner something. The mark belongs to this thread's cascade alone, and the register needs work again once you change something there without marking it, something there goes out of date or is left uncovered, or a review finds something or leaves a finding or a choice open.";
+
+/** What every agent answering a review is told of the findings and choices it gave before. */
+export const WITHDRAW_RULE = "Withdraw, by its id, each finding and choice you gave that is open in the thread and no longer holds: one you leave open says it still holds.";
+
 /** Whether a review of these registers asks for a proposal: the definition of any of them lets any of its units be signed in a set. */
 export function reviewProposesAny(store: Store, registers: readonly string[]): boolean {
   return registers.some((register) => store.workflow.isRegister(register) && reviewProposes(store, register));
@@ -232,7 +239,7 @@ export function askText(ask: Ask, registerLabel: string, proposes: boolean, cove
       return `Update ${registerLabel}: write it from scratch, carry into it what changed in the stages it builds on, or make the change I ask for in this thread, following the published rules of each kind of item it holds.`;
     case "review": {
       const of = covered == null ? registerLabel : `what this thread's changes hold in ${covered}`;
-      const what = ask.units == null ? of : `${of}, only what changed since the latest Review answer: ${unitCount(ask.units.length)}`;
+      const what = ask.units == null ? of : `${of}, only what changed since it was last reviewed: ${unitCount(ask.units.length)}`;
       return `Review ${what}: check each unit against the published rules that apply to it, give a finding for each rule a unit breaks${signRest}.`;
     }
     case "unpark":
@@ -255,15 +262,15 @@ export function ownMessageOf(text: string): string {
 /**
  * What a Review request asks to have checked, as an agent reads it: the
  * units get_thread lists under units. For a review of what changed, every
- * other unit the review covers stays as the latest Review answer checked
- * it; for a review of everything, they are every unit the review covers:
+ * other unit the review covers stays as the latest Review answer that checked
+ * it left it; for a review of everything, they are every unit the review covers:
  * what the thread's changes hold in `covered`, or every unit of the
  * thread's register for null.
  */
 export function reviewOfText(ask: Extract<Ask, { kind: "review" }>, covered: string | null): string {
   const of = covered == null ? "the thread's register" : `what this thread's changes hold in ${covered}`;
   if (ask.units != null) {
-    return `a review of only what changed in ${of}: the ${ask.units.length === 1 ? "unit" : `${ask.units.length} units`} under units, each changed since the latest Review answer checked it or with a finding or choice open in the thread; every other unit of it stays as that answer checked it`;
+    return `a review of only what changed in ${of}: the ${ask.units.length === 1 ? "unit" : `${ask.units.length} units`} under units, each not checked by any Review answer, changed since the latest one that checked it was given to its agent, or with a finding or choice open in the thread; every other unit of it stays as it was last checked`;
   }
   return covered == null ? "a review of everything: every unit of the register" : `a review of everything ${of}: the ${unitCount(ask.covers?.units.length ?? 0)} under units, and nothing else`;
 }
@@ -312,8 +319,8 @@ export function assignmentPrompt(waiting: HeldThread, summary: string, scope: Op
       const reviewedArgument = ` with scope: ${JSON.stringify(reviewed.id)}`;
       const read = `The spec owner assigned you a thread asking for a review${where}: ${summary}. It asks for ${reviewOfText(waiting.ask, covers == null ? null : coveredText(scopes, covers))}. Read thread ${thread} with get_thread, which names what to review under asks, the rules of the kinds of item of ${registers.map((register) => `register ${register}`).join(" and ")} with get_register_rules${reviewedArgument} and the units with get_items${reviewedArgument}.`;
       return reviewProposesAny(reviewed.store, registers)
-        ? `${read} Answer the thread with a Review answer: reply_to_thread with answer: "review", giving findings and choices. ${PROPOSAL_RULE} ${cannot}`
-        : `${read} Answer the thread with a Review answer: reply_to_thread with answer: "review", giving a finding for each unit that breaks a published rule that applies to it: the unit, the rule as published, and how the unit breaks it. ${cannot}`;
+        ? `${read} Answer the thread with a Review answer: reply_to_thread with answer: "review", giving findings and choices. ${PROPOSAL_RULE} ${WITHDRAW_RULE} ${cannot}`
+        : `${read} Answer the thread with a Review answer: reply_to_thread with answer: "review", giving a finding for each unit that breaks a published rule that applies to it: the unit, the rule as published, and how the unit breaks it. ${WITHDRAW_RULE} ${cannot}`;
     }
     case "unpark":
       return `The spec owner assigned you a parked thread to unpark${where}: ${summary}. Read thread ${thread} with get_thread, and its parked changes with get_parked_changes. Then unpark it with unpark_thread, in one write: give a new change for each conflicting item, keep or change each other one, and reply. ${cannot}`;

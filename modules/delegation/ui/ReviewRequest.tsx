@@ -12,10 +12,10 @@ import { attempt } from "components/notices";
 
 import { ownWorkText } from "../desk";
 import type { AssignTarget, ReviewPartView, ThreadReviewView } from "../host";
-import { choicesFor, firstAgent } from "./choices";
+import { choicesFor } from "./choices";
 import { useDelegation } from "./context";
 
-/** What a Review request asks for: everything the thread or the register is on, or what changed since the thread's latest Review answer. */
+/** What a Review request asks for: everything the thread or the register is on, or what changed since it was last reviewed. */
 export type ReviewOf = "everything" | "what changed";
 
 /** A choice of the panel's agent list, by the value it is kept under. */
@@ -40,7 +40,7 @@ function Why({ why, children }: { why: string | null; children: ReactElement }) 
 const unitCount = (count: number) => `${count} ${count === 1 ? "unit" : "units"}`;
 
 /** How many units a Review request carries from a part of what it may cover, as `of` asks. */
-const carried = (part: ReviewPartView, of: ReviewOf) => (of === "what changed" ? part.changed : part.units);
+export const carried = (part: ReviewPartView, of: ReviewOf) => (of === "what changed" ? part.changed : part.units);
 
 /** Whether a Review request would carry a unit from a part, as `of` asks; a part that carries none is never chosen. */
 const carriesAny = (part: ReviewPartView | undefined, of: ReviewOf): part is ReviewPartView => part != null && carried(part, of) > 0;
@@ -87,7 +87,7 @@ export function CoverChoice({
   const store = scopeStore(chosenScope);
   const parts = review.parts.filter(({ scopeId }) => scopeId === chosenScope);
   const stagePart = store == null ? undefined : parts.find(({ register }) => store.workflow.isStage(register));
-  const unchanged = (label: string) => `Nothing to review: nothing this thread's changes hold in ${label} changed since the latest Review answer, and nothing it found there is open.`;
+  const unchanged = (label: string) => `Nothing to review: nothing this thread's changes hold in ${label} changed since it was last reviewed, and no finding or choice is open there.`;
   const slots: { key: string; label: string; part: ReviewPartView | undefined; nothing: string; means?: string }[] = [
     ...(store == null ? [] : store.workflow.registerIds.filter((register) => !store.workflow.isStage(register))).map((register) => {
       const part = parts.find((each) => each.register === register);
@@ -147,7 +147,8 @@ export function CoverChoice({
 
 /**
  * The panel a Review request is sent from: in a thread whose changes hold a
- * unit, what it covers; the agent it goes to, preselected, with the offered
+ * unit, what it covers; the agent it goes to, preselected, one with a finding
+ * or a choice open in what the request covers first, with the offered
  * agents first and every other agent and a new agent from each template
  * once the spec owner asks for more; a warning while that agent made
  * changes for the thread or took part in what the request covers; how many
@@ -182,22 +183,20 @@ export const ReviewPanel = observer(function ReviewPanel({
   const delegation = useDelegation();
   const agents = useAgents().view;
   const store = delegation.scopeStore(scopeId);
-  const place = { scopeId, register, threadId };
-  const choices = store == null ? null : choicesFor(agents, delegation.view, store, place, "review");
-  const preselected = firstAgent(delegation.view, place, "review");
   const review = threadId == null ? null : (delegation.view.threadReviews[threadKey({ scopeId, threadId })] ?? null);
   const firstScope = review == null ? scopeId : (chosenFirst?.scopeId ?? firstCoveredScope(review, of, delegation.shownScopeId) ?? scopeId);
   const [chosenScope, setChosenScope] = useState(firstScope);
   const partsOf = (chosen: string) => (review?.parts ?? []).filter((part) => part.scopeId === chosen).map((part) => part.register);
   const [chosenRegisters, setChosenRegisters] = useState<string[]>(() => (chosenFirst == null ? partsOf(firstScope) : partsOf(firstScope).filter((each) => each === chosenFirst.register)));
-  const [chosen, setChosen] = useState<string>(
-    preselected != null && choices?.offered.some(({ id, problem }) => id === preselected && problem == null)
-      ? `agent:${preselected}`
-      : // Giving the request to no agent changes nothing, so the first agent that can take it is chosen at first.
-        assigning != null && choices != null
-        ? ((id) => (id == null ? NO_AGENT : `agent:${id}`))(choices.offered.find(({ problem }) => problem == null)?.id)
-        : NO_AGENT,
-  );
+  const held = review?.held === true;
+  const covered = review == null ? [] : review.parts.filter((part) => !held || (part.scopeId === chosenScope && chosenRegisters.includes(part.register) && carriesAny(part, of)));
+  // Only the agent that gave a finding or a choice can withdraw it, so one with any still open in what the request covers comes first.
+  const givers = assigning != null ? [] : covered.flatMap((part) => part.givers);
+  const choices = store == null ? null : choicesFor(agents, delegation.view, store, { scopeId, register, threadId }, "review", givers);
+  // Giving the request to no agent changes nothing, so the first agent that can take it is chosen at first.
+  const first = assigning != null ? choices?.offered.find(({ problem }) => problem == null) : choices?.offered[0];
+  const [picked, setPicked] = useState<string | null>(null);
+  const chosen = picked ?? (first == null || first.problem != null ? NO_AGENT : `agent:${first.id}`);
   const [more, setMore] = useState(false);
   const [listOpen, setListOpen] = useState(false);
   const askedForMore = useRef(false);
@@ -206,8 +205,6 @@ export const ReviewPanel = observer(function ReviewPanel({
   if (choices == null || store == null) return null;
   const hasMore = choices.others.length > 0 || choices.templates.length > 0;
   const target: AssignTarget | null = chosen.startsWith("agent:") ? { agent: chosen.slice("agent:".length) } : chosen.startsWith("template:") ? { template: chosen.slice("template:".length) } : null;
-  const held = review?.held === true;
-  const covered = review == null ? [] : review.parts.filter((part) => !held || (part.scopeId === chosenScope && chosenRegisters.includes(part.register) && carriesAny(part, of)));
   const count = review == null ? store.registerUnits(register).length : covered.reduce((sum, part) => sum + carried(part, of), 0);
   const ownWork =
     assigning != null && threadId != null
@@ -247,7 +244,7 @@ export const ReviewPanel = observer(function ReviewPanel({
           label="Agent"
           value={chosen}
           onChange={(event) => {
-            if (event.target.value !== MORE) setChosen(event.target.value);
+            if (event.target.value !== MORE) setPicked(event.target.value);
           }}
           slotProps={{
             select: {
@@ -308,7 +305,7 @@ export const ReviewPanel = observer(function ReviewPanel({
               </Link>
             )}
             <Typography variant="caption" color="text.secondary">
-              {of === "what changed" ? `${unitCount(count)} changed since the latest Review answer` : `Covers ${unitCount(count)}`}
+              {of === "what changed" ? `${unitCount(count)} changed since last reviewed` : `Covers ${unitCount(count)}`}
             </Typography>
           </>
         )}

@@ -65,7 +65,7 @@ function cascadeOnD() {
     const holds: CascadesPageValue["view"]["holds"] = {};
     for (const hold of desk.live().holds()) for (const unitId of hold.units.keys()) holds[unitId] = { ...hold.cascade.place, label: "A thread" };
     // Each thread's cascade as the host sends it, with the items it changed now and its front; the rest of it is not read here.
-    const cascadeOf = (at: typeof place) => ({ scopeId, threadId: at.threadId, register: "requirements", changed: desk.changedOf(at).map(({ itemId }) => itemId), parked: null, front: desk.frontWork(at) }) as unknown as CascadesPageValue["view"]["cascades"][number];
+    const cascadeOf = (at: typeof place) => ({ scopeId, threadId: at.threadId, register: "requirements", changed: desk.changedOf(at).map(({ itemId }) => itemId), parked: null, ...desk.work(at) }) as unknown as CascadesPageValue["view"]["cascades"][number];
     return { client: null as never, view: { ...EMPTY_CASCADES_VIEW, cascades: [cascadeOf(place), cascadeOf(other)], holds }, scopes: [{ id: scopeId, name: null }], scopeStore: (id) => (id === scopeId ? content : null), askToUnpark: null, sendInThread: null, askToReview: null };
   };
   return { content, a, b, d, place, other, change, addFeature, cascades, needs: registerKey(scopeId, "needs"), features: registerKey(scopeId, "features-and-target-users"), requirements: registerKey(scopeId, "requirements") };
@@ -81,21 +81,19 @@ describe("the front of a thread's cascade", () => {
   const stagesOf = (stages: readonly { register: string }[]) => stages.map(({ register }) => register);
 
   it("is only the upstream stage while the change there is not signed, and the downstream stage whose items it put out of date once it is", async () => {
-    const { threadFront, frontSummary, openFront } = await frontModule();
+    const { threadFront, openFront } = await frontModule();
     const { content, b, d, place, change, cascades, features, needs } = cascadeOnD();
     // B drafted: D, and Needs' coverage of and impact on B, rest on B, not yet signed; only Features is the front.
     change(b, "feature", "name", "Ordering");
     assert.deepEqual(stagesOf(threadFront(cascades(), place)), ["features-and-target-users"]);
     assert.deepEqual([...openFront(cascades())], [features]);
-    // Its line's tooltip says what is pending there.
-    assert.deepEqual(frontSummary(cascades(), threadFront(cascades(), place)[0]!), ["1 change to sign"]);
+    assert.deepEqual(threadFront(cascades(), place)[0]!.outOfDate, []);
 
     // B signed: D is out of date, to be written again or signed as it is; Needs is the front, and going through finds D there to sign.
     signAll(content, "features-and-target-users");
     assert.deepEqual(stagesOf(threadFront(cascades(), place)), ["needs"]);
     assert.deepEqual([...openFront(cascades())], [needs]);
-    // Needs' coverage of B rests on D, out of date, so it is not at the front yet.
-    assert.deepEqual(frontSummary(cascades(), threadFront(cascades(), place)[0]!), ["1 out of date", "1 impact to sign"]);
+    assert.deepEqual(threadFront(cascades(), place)[0]!.outOfDate, [d]);
     assert.equal(cascades().view.holds[d]?.threadId, place.threadId);
     assert.ok(content.signable(d));
 
@@ -107,7 +105,7 @@ describe("the front of a thread's cascade", () => {
   });
 
   it("is the downstream stage where a new item signed upstream has nothing covering it yet, until that coverage is signed", async () => {
-    const { threadFront, frontSummary } = await frontModule();
+    const { threadFront } = await frontModule();
     const { content, place, addFeature, cascades } = cascadeOnD();
     const f = addFeature("Undo");
     assert.deepEqual(stagesOf(threadFront(cascades(), place)), ["features-and-target-users"]);
@@ -118,7 +116,7 @@ describe("the front of a thread's cascade", () => {
     assert.equal(cascades().view.holds[covered]?.threadId, place.threadId);
     assert.ok(content.signable(covered));
     assert.deepEqual(stagesOf(threadFront(cascades(), place)), ["needs"]);
-    assert.deepEqual(frontSummary(cascades(), threadFront(cascades(), place)[0]!), ["1 feature nothing covers yet"]);
+    assert.deepEqual(threadFront(cascades(), place)[0]!.uncovered, [f]);
 
     // The coverage signed: the front moves on from Needs.
     content.sign(covered, content.signingCovers(covered)!);

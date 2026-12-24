@@ -48,11 +48,8 @@ export interface Pointer {
 /** What a note says: a finding or a choice on one unit, or a pointer to a set of units. */
 export type NoteBody = ({ kind: "finding" } & Finding) | ({ kind: "choice" } & Choice) | ({ kind: "pointer" } & Pointer);
 
-/** How a note stopped being open, apart from its thread being resolved: withdrawn by the agent that had the thread, or dismissed by the spec owner. */
-export interface NoteClosed {
-  how: "withdrawn" | "dismissed";
-  at: string;
-}
+/** How a note stopped being open, apart from its thread being resolved: withdrawn by the agent that gave it, with the reply it withdrew it in, or dismissed by the spec owner. */
+export type NoteClosed = { how: "withdrawn"; at: string; messageId: string } | { how: "dismissed"; at: string };
 
 /**
  * A finding, choice or pointer given in a thread: the id an agent names it
@@ -69,7 +66,7 @@ export interface CascadeNote {
   closed: NoteClosed | null;
 }
 
-/** A unit a Review answer checked: the unit, what a signature on it covered then, and whether the agent's own changes for the thread touched it or the agent had taken part in it then. */
+/** A unit a Review answer checked: the unit, what a signature on it covered when the agent was given the review, and whether the agent's own changes for the thread touched it or the agent had taken part in it then. */
 export interface CheckedUnit {
   unitId: string;
   covers: string;
@@ -79,12 +76,13 @@ export interface CheckedUnit {
   ownWork?: true;
 }
 
-/** An agent's reply that is a Review answer: the reply, the agent, when, and every unit it checked. */
+/** An agent's reply that is a Review answer: the reply, the agent, when, every unit it checked, and the findings and choices the agent gave before that it left open there, by id, which says they still hold. */
 export interface ReviewAnswer {
   messageId: string;
   agentId: AgentId;
   at: string;
   checked: CheckedUnit[];
+  left: string[];
 }
 
 /** How the spec owner decided an agent's request to park threads. */
@@ -102,42 +100,53 @@ export interface ParkRequest {
   decided: ParkDecision | null;
 }
 
-/** A unit a done mark records: the unit, and what a signature on it covered when the mark was given. */
-export interface MarkedUnit {
+/** A unit as it was at some moment: the unit, and what a signature on it covered then. */
+export interface UnitThen {
   unitId: string;
   covers: string;
 }
 
+/** What a Review request gave an agent to check: the spec owner's message that asks for the review, and each unit it asks for, as it was when the request was last given to an agent. */
+export interface ReviewAsked {
+  messageId: string;
+  units: UnitThen[];
+}
+
 /**
- * The mark that the work of a cascade in one register is done: nothing
- * more to change there. It belongs to the cascade alone, for one register of
- * one module or of the product level: who gave it, when, the reply an agent
- * gave it with, null for the spec owner's, and every unit the cascade held
- * there then, as it was. It counts while each unit the cascade holds there is
- * one of them, as it was.
+ * An agent's mark that its work for a cascade in one register is done:
+ * nothing more to change there. It belongs to the cascade alone, for one
+ * register of one module or of the product level: the agent that gave it,
+ * when, the reply it gave it with, every unit the cascade held there then, as
+ * it was, and every finding and choice given before that reply and open
+ * there then, by id, which it answers. It stands while the thread holds that reply.
  */
 export interface DoneMark {
   scopeId: string;
   register: string;
-  by: ChangeAuthor;
+  by: Extract<ChangeAuthor, { kind: "agent" }>;
   at: string;
-  messageId: string | null;
-  units: MarkedUnit[];
+  messageId: string;
+  units: UnitThen[];
+  answers: string[];
 }
 
-/** The key a done mark is kept by among a cascade's: its module or product level and its register. */
-export const doneMarkKey = ({ scopeId, register }: Pick<DoneMark, "scopeId" | "register">): string => `${scopeId}/${register}`;
+/** The key of a register of a module or of the product level among every register of the project. */
+export const registerAtKey = ({ scopeId, register }: Pick<DoneMark, "scopeId" | "register">): string => `${scopeId}/${register}`;
 
-/** What Cascades keeps of one thread's cascade, apart from the project's history: its writes, its notes, its Review answers, the requests to park made in it, oldest first, and its done marks, one for each register at most. */
+/** The key a done mark is kept by among a cascade's: its reply and its register, as a reply marks each register once. */
+const doneMarkKey = (mark: DoneMark): string => `${mark.messageId}/${registerAtKey(mark)}`;
+
+/** What Cascades keeps of one thread's cascade, apart from the project's history: its writes, its notes, what its Review requests gave agents to check, its Review answers, the requests to park made in it, and its done marks, oldest first. */
 export interface CascadeRecord {
   writes: CascadeWrite[];
   notes: CascadeNote[];
+  reviewsAsked: ReviewAsked[];
   reviewAnswers: ReviewAnswer[];
   parkRequests: ParkRequest[];
   doneMarks: DoneMark[];
 }
 
-export const EMPTY_CASCADE: CascadeRecord = { writes: [], notes: [], reviewAnswers: [], parkRequests: [], doneMarks: [] };
+export const EMPTY_CASCADE: CascadeRecord = { writes: [], notes: [], reviewsAsked: [], reviewAnswers: [], parkRequests: [], doneMarks: [] };
 
 /** What Cascades keeps beside a project: each thread's cascade, by thread key. */
 export type CascadesRecord = Readonly<Record<string, CascadeRecord>>;
@@ -149,6 +158,7 @@ export const cascadeIn = (record: CascadesRecord, place: ThreadPlace): CascadeRe
 
 const text = (value: unknown): value is string => typeof value === "string";
 const textOrNull = (value: unknown): value is string | null => value === null || typeof value === "string";
+const textOf = (value: unknown): string | null => (text(value) ? value : null);
 
 /** An item version as a record or a thread keeps it; null for what is not one. */
 export function versionOf(value: unknown): ItemVersion | null {
@@ -214,13 +224,19 @@ function bodyOf(value: unknown): NoteBody | null {
   }
 }
 
+function closedOf(value: unknown): NoteClosed | null {
+  if (!isRecord(value) || !text(value.at)) return null;
+  if (value.how === "dismissed") return { how: "dismissed", at: value.at };
+  return value.how === "withdrawn" && text(value.messageId) ? { how: "withdrawn", at: value.at, messageId: value.messageId } : null;
+}
+
 function noteOf(value: unknown): CascadeNote | null {
   if (!isRecord(value) || !text(value.id) || !text(value.agentId) || !text(value.at) || !textOrNull(value.messageId)) return null;
   const body = bodyOf(value.body);
   if (body == null) return null;
-  const closed = value.closed;
-  if (closed !== null && (!isRecord(closed) || (closed.how !== "withdrawn" && closed.how !== "dismissed") || !text(closed.at))) return null;
-  return { id: value.id, agentId: value.agentId, at: value.at, messageId: value.messageId, body, closed: closed == null ? null : { how: closed.how as NoteClosed["how"], at: closed.at as string } };
+  const closed = value.closed === null ? null : closedOf(value.closed);
+  if (closed == null && value.closed !== null) return null;
+  return { id: value.id, agentId: value.agentId, at: value.at, messageId: value.messageId, body, closed };
 }
 
 function checkedOf(value: unknown): CheckedUnit | null {
@@ -232,17 +248,21 @@ const list = <Value>(entry: unknown, read: (item: unknown) => Value | null): Val
 
 function reviewAnswerOf(value: unknown): ReviewAnswer | null {
   if (!isRecord(value) || !text(value.messageId) || !text(value.agentId) || !text(value.at)) return null;
-  return { messageId: value.messageId, agentId: value.agentId, at: value.at, checked: list(value.checked, checkedOf) };
+  return { messageId: value.messageId, agentId: value.agentId, at: value.at, checked: list(value.checked, checkedOf), left: list(value.left, textOf) };
 }
 
-function markedUnitOf(value: unknown): MarkedUnit | null {
+function unitThenOf(value: unknown): UnitThen | null {
   return isRecord(value) && text(value.unitId) && text(value.covers) ? { unitId: value.unitId, covers: value.covers } : null;
 }
 
+function reviewAskedOf(value: unknown): ReviewAsked | null {
+  return isRecord(value) && text(value.messageId) ? { messageId: value.messageId, units: list(value.units, unitThenOf) } : null;
+}
+
 function doneMarkOf(value: unknown): DoneMark | null {
-  if (!isRecord(value) || !text(value.scopeId) || !text(value.register) || !text(value.at) || !textOrNull(value.messageId)) return null;
+  if (!isRecord(value) || !text(value.scopeId) || !text(value.register) || !text(value.at) || !text(value.messageId)) return null;
   const by = authorOf(value.by);
-  return by == null ? null : { scopeId: value.scopeId, register: value.register, by, at: value.at, messageId: value.messageId, units: list(value.units, markedUnitOf) };
+  return by?.kind !== "agent" ? null : { scopeId: value.scopeId, register: value.register, by, at: value.at, messageId: value.messageId, units: list(value.units, unitThenOf), answers: list(value.answers, textOf) };
 }
 
 function writeOf(value: unknown, versions: StoredVersions): CascadeWrite | null {
@@ -264,6 +284,7 @@ function cascadeOf(value: unknown): CascadeRecord | null {
   return {
     writes: list(value.writes, (write) => writeOf(write, NO_VERSIONS)),
     notes: list(value.notes, noteOf),
+    reviewsAsked: list(value.reviewsAsked, reviewAskedOf),
     reviewAnswers: list(value.reviewAnswers, reviewAnswerOf),
     parkRequests: list(value.parkRequests, parkRequestOf),
     doneMarks: list(value.doneMarks, doneMarkOf),
@@ -271,9 +292,9 @@ function cascadeOf(value: unknown): CascadeRecord | null {
 }
 
 /** What one entry of a stored record holds of a thread's cascade. */
-type StoredKind = "write" | "version" | "note" | "reviewAnswer" | "parkRequest" | "doneMark";
+type StoredKind = "write" | "version" | "note" | "reviewAsked" | "reviewAnswer" | "parkRequest" | "doneMark";
 
-const STORED_KINDS: readonly StoredKind[] = ["write", "version", "note", "reviewAnswer", "parkRequest", "doneMark"];
+const STORED_KINDS: readonly StoredKind[] = ["write", "version", "note", "reviewAsked", "reviewAnswer", "parkRequest", "doneMark"];
 
 /** The key of one entry of a stored record: the thread, what the entry holds, and its id among the thread's entries of that kind; a write's id is its place among the thread's writes. */
 const storedKey = (key: string, kind: StoredKind, id: string | number): string => JSON.stringify([key, kind, id]);
@@ -292,8 +313,8 @@ function parseStoredKey(stored: string): { key: string; kind: StoredKind; id: st
 }
 
 /**
- * The stored value of each write, note, Review answer and request to park
- * read from storage, or made for one, by the object a cascade holds: an
+ * The stored value of each entry of a cascade, other than a version, read
+ * from storage, or made for one, by the object a cascade holds: an
  * entry that did not change is the same stored value, which storage
  * recognises as unchanged and does not write again.
  */
@@ -319,9 +340,9 @@ const storedEntries = new WeakMap<CascadeRecord, readonly (readonly [string, unk
 
 /**
  * A thread's cascade as storage keeps it: an entry for each write, each
- * version its writes hold, once, by its revision, each note, Review answer
- * and request to park, so that a change to the cascade writes only the
- * entries it adds or changes. A write names its versions by revision, since
+ * version its writes hold, once, by its revision, and everything else it
+ * keeps, so that a change to the cascade writes only the entries it adds or
+ * changes. A write names its versions by revision, since
  * a cascade holds the same version many times, as one change's after and the
  * next one's before. An export holds each version whole, in its write.
  */
@@ -339,6 +360,7 @@ function storedCascade(key: string, cascade: CascadeRecord): readonly (readonly 
     ...writes,
     ...[...versions].map(([revision, version]) => [storedKey(key, "version", revision), version] as const),
     ...cascade.notes.map((note) => [storedKey(key, "note", note.id), storedValues.get(note) ?? note] as const),
+    ...cascade.reviewsAsked.map((asked) => [storedKey(key, "reviewAsked", asked.messageId), storedValues.get(asked) ?? asked] as const),
     ...cascade.reviewAnswers.map((answer) => [storedKey(key, "reviewAnswer", answer.messageId), storedValues.get(answer) ?? answer] as const),
     ...cascade.parkRequests.map((request) => [storedKey(key, "parkRequest", request.id), storedValues.get(request) ?? request] as const),
     ...cascade.doneMarks.map((mark) => [storedKey(key, "doneMark", doneMarkKey(mark)), storedValues.get(mark) ?? mark] as const),
@@ -363,12 +385,12 @@ function readStored<Value extends object>(raw: unknown, read: (value: unknown) =
 /** What a project's record keeps of Cascades, as storage holds it; what cannot be read is left out. */
 export function parseStoredCascades(value: unknown): CascadesRecord {
   if (!isRecord(value)) return EMPTY_RECORD;
-  type Read = { writes: [number, unknown][]; versions: Map<string, ItemVersion>; notes: CascadeNote[]; reviewAnswers: ReviewAnswer[]; parkRequests: ParkRequest[]; doneMarks: DoneMark[] };
+  type Read = { writes: [number, unknown][]; versions: Map<string, ItemVersion>; notes: CascadeNote[]; reviewsAsked: ReviewAsked[]; reviewAnswers: ReviewAnswer[]; parkRequests: ParkRequest[]; doneMarks: DoneMark[] };
   const threads = new Map<string, Read>();
   for (const [stored, raw] of Object.entries(value)) {
     const parsed = parseStoredKey(stored);
     if (parsed == null) continue;
-    const thread: Read = threads.get(parsed.key) ?? { writes: [], versions: new Map(), notes: [], reviewAnswers: [], parkRequests: [], doneMarks: [] };
+    const thread: Read = threads.get(parsed.key) ?? { writes: [], versions: new Map(), notes: [], reviewsAsked: [], reviewAnswers: [], parkRequests: [], doneMarks: [] };
     threads.set(parsed.key, thread);
     switch (parsed.kind) {
       case "write":
@@ -382,6 +404,9 @@ export function parseStoredCascades(value: unknown): CascadesRecord {
       case "note":
         thread.notes.push(...readStored(raw, noteOf));
         break;
+      case "reviewAsked":
+        thread.reviewsAsked.push(...readStored(raw, reviewAskedOf));
+        break;
       case "reviewAnswer":
         thread.reviewAnswers.push(...readStored(raw, reviewAnswerOf));
         break;
@@ -393,11 +418,12 @@ export function parseStoredCascades(value: unknown): CascadesRecord {
         break;
     }
   }
-  return Object.fromEntries([...threads].map(([key, { writes, versions, notes, reviewAnswers, parkRequests, doneMarks }]) => [
+  return Object.fromEntries([...threads].map(([key, { writes, versions, notes, reviewsAsked, reviewAnswers, parkRequests, doneMarks }]) => [
     key,
     {
       writes: writes.sort(([left], [right]) => left - right).flatMap(([, raw]) => readStored(raw, (each) => writeOf(each, versions))),
       notes,
+      reviewsAsked,
       reviewAnswers,
       parkRequests,
       doneMarks,
@@ -414,9 +440,8 @@ export function parseCascadesRecord(value: unknown): CascadesRecord {
   }));
 }
 
-/** Whether a cascade keeps nothing: no write, note, Review answer, request to park or done mark. */
-const keepsNothing = ({ writes, notes, reviewAnswers, parkRequests, doneMarks }: CascadeRecord): boolean =>
-  writes.length === 0 && notes.length === 0 && reviewAnswers.length === 0 && parkRequests.length === 0 && doneMarks.length === 0;
+/** Whether a cascade keeps nothing. */
+const keepsNothing = (cascade: CascadeRecord): boolean => Object.values(cascade).every((kept: readonly unknown[]) => kept.length === 0);
 
 /** The cascade of each of `threads` that keeps anything, by thread key. */
 function cascadesOfThreads(record: CascadesRecord, threads: readonly ThreadPlace[]): CascadesRecord {
@@ -455,9 +480,9 @@ function unionBy<Entry>(kept: readonly Entry[], taken: readonly Entry[], key: (e
 /**
  * One thread's cascade as it is kept and as an export brought it: every write
  * of either, each once, oldest first, as a run of changes reads them; each
- * note, Review answer and request to park once, a closed note in place of the
- * same note open and a decided request in place of the same request waiting;
- * and, for each register, the later of the two done marks.
+ * note, asked review, Review answer, request to park and done mark once, a
+ * closed note in place of the same note open and a decided request in place
+ * of the same request waiting.
  * The import of an export of the same project loses nothing made since the
  * export, which an undo of the import brings back with its threads.
  */
@@ -467,9 +492,10 @@ function mergedCascade(kept: CascadeRecord, taken: CascadeRecord): CascadeRecord
     // Stable, so writes made at the same time keep the order they were kept in.
     writes: writes.sort((left, right) => left.at.localeCompare(right.at)),
     notes: unionBy(kept.notes, taken.notes, ({ id }) => id, (note, known) => known.closed == null && note.closed != null),
+    reviewsAsked: unionBy(kept.reviewsAsked, taken.reviewsAsked, ({ messageId }) => messageId, () => false),
     reviewAnswers: unionBy(kept.reviewAnswers, taken.reviewAnswers, ({ messageId }) => messageId, () => false),
     parkRequests: unionBy(kept.parkRequests, taken.parkRequests, ({ id }) => id, (request, known) => known.decided == null && request.decided != null),
-    doneMarks: unionBy(kept.doneMarks, taken.doneMarks, doneMarkKey, (mark, known) => mark.at > known.at),
+    doneMarks: unionBy(kept.doneMarks, taken.doneMarks, doneMarkKey, () => false),
   };
 }
 

@@ -90,7 +90,7 @@ describe("stored cascades", () => {
   const first = version("one");
   const second = version("two");
   const write = (before: typeof first | null, after: typeof first) => ({ by: { kind: "spec owner" as const }, at: "2026-12-01T00:00:00.000Z", messageId: null, changes: [{ itemId: "i", kind: "purpose", before, after }] });
-  const record = { "m/t": { writes: [write(null, first), write(first, second)], notes: [], reviewAnswers: [], parkRequests: [], doneMarks: [] } };
+  const record = { "m/t": { writes: [write(null, first), write(first, second)], notes: [], reviewsAsked: [], reviewAnswers: [], parkRequests: [], doneMarks: [] } };
 
   it("keep each write and each version of a cascade on its own, each version once, by revision, and read back the same record", () => {
     const stored = storedCascadesRecord(record);

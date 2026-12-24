@@ -64,7 +64,7 @@ describe("the front of a cascade in a module that waits for another module", () 
     catalog.writeItems([{ type: "change", item: c, content: { ...catalog.storedIndex.get(c)!.item.content, obligation: "list each product on sale." } }], null, place.threadId);
     const made: MadeChange = { itemId: c, kind: "requirement", before, after: catalog.versionOf(c)! };
     desk.noteWork(place, { kind: "spec owner" }, null, [made]);
-    const front = () => desk.frontWork(place).map(({ scopeId, register }) => [scopeId, register]);
+    const front = () => desk.work(place).front.map(({ scopeId, register }) => [scopeId, register]);
 
     // Billing's requirements wait for Catalog's to be signed, so nothing in Billing can be worked on, its acceptance criteria included.
     assert.notEqual(desk.live().closedToWrites(billingId, place.threadId, "acceptance-criteria"), null);

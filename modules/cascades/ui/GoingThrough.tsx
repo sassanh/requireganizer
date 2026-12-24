@@ -82,7 +82,10 @@ export function pointerGroupId(noteId: string): string {
 /** The id of the group of the units of a cascade the spec owner can sign now. */
 export const SIGNABLE_GROUP = "signable";
 
-/** The groups of a cascade: the items changed for its thread, every unit it holds, those of them the spec owner can sign now, `signable`, the units with an open finding, those with an open choice, each open pointer with its text, the units it proposes, those it leaves out only because they rest on units with a finding or a choice, and all of them; none for a group that holds nothing. */
+/** The id of the group of a cascade's units that were reviewed and that the spec owner can sign now. */
+export const TO_SIGN_GROUP = "to-sign";
+
+/** The groups of a cascade: the items changed for its thread, every unit it holds, those of them the spec owner can sign now, `signable`, those of these that were reviewed, the units with an open finding, those with an open choice, each open pointer with its text, the units it proposes, those it leaves out only because they rest on units with a finding or a choice, and all of them; none for a group that holds nothing. */
 function groupsOf(work: CascadeView, held: readonly string[], signable: readonly string[], rank: ReadonlyMap<string, number>): Group[] {
   const ordered = (unitIds: Iterable<string>) => [...new Set(unitIds)].sort((left, right) => (rank.get(left) ?? Infinity) - (rank.get(right) ?? Infinity));
   const noted = (kind: "finding" | "choice") => work.notes.flatMap(({ body }) => (body.kind === kind ? [body.unitId] : []));
@@ -91,6 +94,7 @@ function groupsOf(work: CascadeView, held: readonly string[], signable: readonly
     { id: "changed", label: "Changed", section: "units", unitIds: ordered(work.changed) },
     { id: "held", label: "Held", section: "units", unitIds: ordered(held) },
     { id: SIGNABLE_GROUP, label: "Signable", section: "units", unitIds: ordered(signable) },
+    { id: TO_SIGN_GROUP, label: "Ready to sign", section: "units", unitIds: ordered(work.toSign.flatMap(({ together, oneByOne }) => [...together, ...oneByOne])) },
     { id: "proposed", label: "Proposed", section: "units", unitIds: ordered(work.proposed.map(({ unitId }) => unitId)) },
     { id: "waiting", label: "Waiting", section: "units", unitIds: ordered(work.waiting.map(({ unitId }) => unitId)) },
     { id: "findings", label: "Findings", section: "open", unitIds: ordered(noted("finding")) },

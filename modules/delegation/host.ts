@@ -19,6 +19,7 @@ import { type AgentInterfaceAddition, agentToolChange, agentToolDescriptions, ca
 import { type AgentChange, type LastChanges, lastChanger } from "./lastChanges";
 import type { Failure } from "./record";
 import {
+  DONE_RULE,
   askMessage,
   askText,
   assignmentPrompt,
@@ -57,7 +58,7 @@ export interface DelegationHostApi {
   assignReviewRequest(scopeId: string, threadId: string, messageId: string, target: AssignTarget, confirmed?: string[]): void;
   /** Ask for registers of a module to be updated, each in a thread of its own, assigned to `target` or to none. */
   askToUpdate(scopeId: string, registers: string[], target: AssignTarget | null, confirmed?: string[]): void;
-  /** Send a Review request: in a thread of its own on a register for `threadId` null, else in the thread; of what changed since the thread's latest Review answer, or of everything; with the spec owner's own message, if any; assigned to `target` or to none. */
+  /** Send a Review request: in a thread of its own on a register for `threadId` null, else in the thread; of what changed since it was last reviewed, or of everything; with the spec owner's own message, if any; assigned to `target` or to none. */
   requestReview(request: ReviewRequest, target: AssignTarget | null, confirmed?: string[]): void;
   /** Ask an agent to unpark a parked thread, assigned to `target` or to none. */
   askToUnpark(scopeId: string, threadId: string, target: AssignTarget | null, confirmed?: string[]): void;
@@ -73,7 +74,7 @@ export interface ReviewRequest {
   register: string;
   /** The thread it is sent in; null to open a thread of its own on the register. */
   threadId: string | null;
-  /** What changed since the thread's latest Review answer, or everything. */
+  /** What changed since it was last reviewed, or everything. */
   of: "what changed" | "everything";
   /** In a thread whose changes hold a unit: the module or the product level, and its registers, whose held units it covers; null in any other thread. */
   covers: { scopeId: string; registers: string[] } | null;
@@ -150,12 +151,13 @@ export const EMPTY_DELEGATION_VIEW: DelegationView = {
   workingOn: {},
 };
 
-/** A part of what a Review request in a thread may cover, as the page shows it: how many units it holds, how many changed, and the agents that took part in one. */
+/** A part of what a Review request in a thread may cover, as the page shows it: how many units it holds, how many changed, the agents whose findings and choices are open there, the latest first, and the agents that took part in one. */
 export interface ReviewPartView {
   scopeId: string;
   register: string;
   units: number;
   changed: number;
+  givers: AgentId[];
   takers: AgentId[];
 }
 
@@ -185,7 +187,7 @@ const NEW_AGENT = "a new internal agent";
 
 /** The instructions every agent gets of the work on the spec. */
 function workInstructions(): string {
-  return `Requireganizer holds the spec the spec owner signs for this project, register by register, each item traced to what it builds on. Read it before building: get_workflow_state, called with no scope, lists the modules and the product level, each by the id to pass as scope to each tool that takes one, and, given a scope, shows which registers there are and which stages are open; get_register_rules gives the published rules of each kind of item a register holds, and get_items reads a register's items. ${FINGERPRINT_RULE} Write, change and remove items with write_items, always for a thread assigned to you; the spec owner signs them, and no tool signs. The changes made for a thread are its cascade: while a change is not signed, the cascade holds the item it adds, changes or removes, every item resting on it, and the coverages and impacts on them; signing a change releases them, but for each item it put out of date and each coverage and impact it left without a signature that counts, which the cascade holds until that one is signed itself. A write that would change, put out of date or build on what another thread's cascade holds is refused and changes nothing; ask the spec owner, or ask for that thread to be parked with request_parking, then write again once it is parked. You work on one thread at a time: each thread keeps a list of its workers, the agent that opened it and each agent assigned to it for work, any ask but a review, until the spec owner takes the agent off it or resolves the thread; while you are on the list of an open thread that is not parked, an assignment of another thread to you for work is refused, naming that thread. Ask the spec owner to take you off a thread's workers to work elsewhere. Your writes of items for a thread assigned to you for a review are refused, since a Review answer gives no changes; your writes for another thread assigned to you go on as usual. The spec owner assigns you threads by your name; a message telling you of one names it by its thread_id and gives the id of its assignment, which you pass to report_cannot_answer, its register, what it asks (kind: message, an answer to the spec owner's message; update, the update of the register; review, a review; unpark, unparking the thread), and its scope, the id of the module or of the product level it is in, with a module's name as scope_name: pass that scope to each tool that takes one. A tool that names a thread works on that thread's module or product level and takes no scope. Read the thread with get_thread. Answer a thread with a reply in it, with reply_to_thread, or with write_items and its reply; your reply to a thread assigned to you may give findings, each naming an item, a published rule of its kind that it breaks, and how. Your reply to a thread assigned to you for work, never for a review, marks done, with done, each register at the thread's cascade's front, as get_thread gives it under front, where your work for the thread is done, with nothing more to change there, whether you changed all, some or none of what is out of date or not covered there; it marks none where work is left, or when it asks the spec owner something, and an agent that cannot answer marks none. Your reply ends your assignment to the thread. When you cannot answer a thread assigned to you, pass the id of its assignment to report_cannot_answer. To point the spec owner to a set of items, coverages and impacts that need them, pass pointTo with write_items or reply_to_thread, with one text of at most 80 characters saying why. For work the spec owner asks of you outside the project, bring it into the thread you work on with continue_thread, or open a thread with open_thread first while you work on none. ${replyRulesText()}`;
+  return `Requireganizer holds the spec the spec owner signs for this project, register by register, each item traced to what it builds on. Read it before building: get_workflow_state, called with no scope, lists the modules and the product level, each by the id to pass as scope to each tool that takes one, and, given a scope, shows which registers there are and which stages are open; get_register_rules gives the published rules of each kind of item a register holds, and get_items reads a register's items. ${FINGERPRINT_RULE} Write, change and remove items with write_items, always for a thread assigned to you; the spec owner signs them, and no tool signs. The changes made for a thread are its cascade: while a change is not signed, the cascade holds the item it adds, changes or removes, every item resting on it, and the coverages and impacts on them; signing a change releases them, but for each item it put out of date and each coverage and impact it left without a signature that counts, which the cascade holds until that one is signed itself. A write that would change, put out of date or build on what another thread's cascade holds is refused and changes nothing; ask the spec owner, or ask for that thread to be parked with request_parking, then write again once it is parked. You work on one thread at a time: each thread keeps a list of its workers, the agent that opened it and each agent assigned to it for work, any ask but a review, until the spec owner takes the agent off it or resolves the thread; while you are on the list of an open thread that is not parked, an assignment of another thread to you for work is refused, naming that thread. Ask the spec owner to take you off a thread's workers to work elsewhere. Your writes of items for a thread assigned to you for a review are refused, since a Review answer gives no changes; your writes for another thread assigned to you go on as usual. The spec owner assigns you threads by your name; a message telling you of one names it by its thread_id and gives the id of its assignment, which you pass to report_cannot_answer, its register, what it asks (kind: message, an answer to the spec owner's message; update, the update of the register; review, a review; unpark, unparking the thread), and its scope, the id of the module or of the product level it is in, with a module's name as scope_name: pass that scope to each tool that takes one. A tool that names a thread works on that thread's module or product level and takes no scope. Read the thread with get_thread. Answer a thread with a reply in it, with reply_to_thread, or with write_items and its reply; your reply to a thread assigned to you may give findings, each naming an item, a published rule of its kind that it breaks, and how. Your reply to a thread assigned to you for work, never for a review, gives done, the registers it marks done. ${DONE_RULE} An agent that cannot answer marks none. Your reply ends your assignment to the thread. When you cannot answer a thread assigned to you, pass the id of its assignment to report_cannot_answer. To point the spec owner to a set of items, coverages and impacts that need them, pass pointTo with write_items or reply_to_thread, with one text of at most 80 characters saying why. For work the spec owner asks of you outside the project, bring it into the thread you work on with continue_thread, or open a thread with open_thread first while you work on none. ${replyRulesText()}`;
 }
 
 /**
@@ -597,8 +599,8 @@ export class DelegationHost {
 
   /**
    * Send a Review request: in a thread of its own on a register, or in an
-   * open thread that is not parked, of what changed since its latest Review
-   * answer or of everything; with the spec owner's own message, if any,
+   * open thread that is not parked, of what changed since it was last
+   * reviewed or of everything; with the spec owner's own message, if any,
    * after what it asks; assigned to the target, or to none.
    */
   private requestReview(request: ReviewRequest, target: AssignTarget | null, confirmed: readonly string[]): void {
@@ -632,7 +634,7 @@ export class DelegationHost {
       if (of === "what changed") {
         if (this.desk.reviewAnswersOf(place).size === 0) throw new UserFacingError("The thread has no Review answer yet, so ask for a review of everything.");
         units = chosen.flatMap(({ changed }) => changed);
-        if (units.length === 0) throw new UserFacingError("Nothing in what you chose changed since the latest Review answer, and nothing it found is open.");
+        if (units.length === 0) throw new UserFacingError("Nothing in what you chose changed since it was last reviewed, and no finding or choice is open there.");
       }
     } else if (of === "what changed") {
       throw new UserFacingError("A thread of its own has no Review answer yet, so ask for a review of everything.");
@@ -798,7 +800,7 @@ export class DelegationHost {
         threadReviews[threadKey(place)] = {
           answered: desk.reviewAnswersOf(place).size > 0,
           held,
-          parts: parts.map(({ scopeId, register, units, changed }) => ({ scopeId, register, units: units.length, changed: changed.length, takers: [...desk.takersOfUnits(units, desk.scopes().find(({ id }) => id === scopeId)?.store)] })),
+          parts: parts.map(({ scopeId, register, units, changed, givers }) => ({ scopeId, register, units: units.length, changed: changed.length, givers, takers: [...desk.takersOfUnits(units, desk.scopes().find(({ id }) => id === scopeId)?.store)] })),
           changers: [...desk.changersOf(place)],
         };
       }

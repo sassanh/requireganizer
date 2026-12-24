@@ -136,8 +136,8 @@ function OneLineTitle({ text }: { text: string }) {
  * whether it waits for the spec owner, and its buttons. A
  * click or tap anywhere on it but on its buttons expands it: a panel slides
  * down from under it over the messages, which stay in place, showing the
- * title whole and what other modules show of the thread; another click
- * slides it back up.
+ * title whole and what other modules show of the thread; another click, or
+ * what they show there, slides it back up.
  */
 const ThreadView = observer(function ThreadView({
   register,
@@ -286,7 +286,7 @@ const ThreadView = observer(function ThreadView({
                   <Typography variant="body2" sx={{ fontWeight: 600, width: "100%" }}>
                     {titleText}
                   </Typography>
-                  <Slot name="thread" props={{ threadId: open.id, preview: preview != null }} />
+                  <Slot name="thread" props={{ threadId: open.id, preview: preview != null, collapse: () => setExpanded(false) }} />
                 </Paper>
               </Slide>
             </Box>

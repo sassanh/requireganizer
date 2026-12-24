@@ -3,7 +3,7 @@ import { isRecord } from "lib/json";
 import { type ItemHistory, type ItemVersion, type KeptVersion, revisionOf, type SignatureMark, type Thread } from "workflow";
 
 import { notedUnitId, type NotedUnit, type ProposedUnit } from "./notes";
-import { type CascadeNote, type CascadeRecord, type ReviewAnswer, versionOf } from "./record";
+import { type CascadeNote, type CascadeRecord, type CheckedUnit, type ReviewAnswer, versionOf } from "./record";
 
 /** The key Cascades keeps its annotation of a thread under, in the project's history with the thread. */
 const OWN = "cascades";
@@ -137,10 +137,15 @@ export function stands(thread: Pick<Thread, "messages">, messageId: string | nul
   return messageId == null || thread.messages.some(({ id }) => id === messageId);
 }
 
+/** Whether a note is closed: dismissed, or withdrawn with a reply that still stands, as an undo that takes the reply back takes the withdrawal back. */
+function isClosed(thread: Pick<Thread, "messages">, { closed }: Pick<CascadeNote, "closed">): boolean {
+  return closed != null && (closed.how === "dismissed" || stands(thread, closed.messageId));
+}
+
 /** The notes open in a thread: given in it, still standing, neither withdrawn nor dismissed, while the thread is not resolved. */
 export function openNotes(thread: Pick<Thread, "messages" | "resolution">, cascade: Pick<CascadeRecord, "notes">): CascadeNote[] {
   if (thread.resolution != null) return [];
-  return cascade.notes.filter((note) => note.closed == null && stands(thread, note.messageId));
+  return cascade.notes.filter((note) => !isClosed(thread, note) && stands(thread, note.messageId));
 }
 
 /** The Review answers of a thread that still stand, in the order the thread holds them. */
@@ -149,9 +154,9 @@ export function standingReviewAnswers(thread: Pick<Thread, "messages">, cascade:
   return cascade.reviewAnswers.filter(({ messageId }) => place.has(messageId)).sort((left, right) => place.get(left.messageId)! - place.get(right.messageId)!);
 }
 
-/** The thread's latest Review answer that still stands; null for none. */
-export function latestReviewAnswer(thread: Pick<Thread, "messages">, cascade: Pick<CascadeRecord, "reviewAnswers">): ReviewAnswer | null {
-  return standingReviewAnswers(thread, cascade).at(-1) ?? null;
+/** Each unit the Review answers of a thread checked, by id, as the latest of them that checked it did, with that answer. */
+export function latestChecks(thread: Pick<Thread, "messages">, cascade: Pick<CascadeRecord, "reviewAnswers">): Map<string, CheckedUnit & { answer: ReviewAnswer }> {
+  return new Map(standingReviewAnswers(thread, cascade).flatMap((answer) => answer.checked.map((unit) => [unit.unitId, { ...unit, answer }] as const)));
 }
 
 /** A unit a thread proposes, with the Review answer that checked it. */
@@ -167,13 +172,11 @@ export type Proposed = ProposedUnit & { answer: ReviewAnswer };
  * sign, as things are or once the others it proposes are signed.
  */
 export function proposalCandidates(covers: (unitId: string) => string | null, thread: Pick<Thread, "messages" | "resolution">, cascade: Pick<CascadeRecord, "reviewAnswers" | "notes">): Proposed[] {
-  const answers = standingReviewAnswers(thread, cascade);
-  const latest = new Map<string, ReviewAnswer>();
-  for (const answer of answers) for (const { unitId } of answer.checked) latest.set(unitId, answer);
+  const latest = latestChecks(thread, cascade);
   const noted = new Set(openNotes(thread, cascade).flatMap(({ body }) => (body.kind === "pointer" ? [] : [notedUnitId(body)])));
-  return answers.flatMap((answer) =>
+  return standingReviewAnswers(thread, cascade).flatMap((answer) =>
     answer.checked.flatMap(({ unitId, covers: checked, touched, ownWork }): Proposed[] =>
-      latest.get(unitId) !== answer || touched === true || noted.has(unitId) || covers(unitId) !== checked ? [] : [{ unitId, covers: checked, ...(ownWork === true ? { ownWork } : {}), answer }],
+      latest.get(unitId)?.answer !== answer || touched === true || noted.has(unitId) || covers(unitId) !== checked ? [] : [{ unitId, covers: checked, ...(ownWork === true ? { ownWork } : {}), answer }],
     ),
   );
 }

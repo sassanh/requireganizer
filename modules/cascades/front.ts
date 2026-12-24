@@ -1,5 +1,5 @@
 import type { Store } from "store";
-import { unitRestsOn } from "workflow";
+import { LinkReason, unitRestsOn } from "workflow";
 
 import { unitSigned } from "./holds";
 
@@ -24,6 +24,18 @@ export function unsettled(store: Store, unitId: string): boolean {
   const state = store.unitState(unitId);
   if (state == null) return false;
   return state.kind === "item" ? state.signsAs != null : !state.signatureCounts;
+}
+
+/** Whether a unit is an item to write again: an item it links to changed or was removed since it was written. One that only waits for the signature of what it links to is not. */
+export function isOutOfDate(store: Store, unitId: string): boolean {
+  const state = store.unitState(unitId);
+  return state?.kind === "item" && !state.removed && state.outOfDateCauses.some(({ reasons }) => reasons.includes(LinkReason.Changed) || reasons.includes(LinkReason.Removed));
+}
+
+/** Whether a unit is a coverage with no item of its stage referencing the item it is of, and with no signature that counts. */
+export function isUncovered(store: Store, unitId: string): boolean {
+  const state = store.unitState(unitId);
+  return state?.kind === "coverage" && !state.signatureCounts && state.referencing.length === 0;
 }
 
 /**

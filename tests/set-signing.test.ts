@@ -79,6 +79,7 @@ function chainInCascade({ needsOpen = false, changedFirstOnly = false, desk = nu
     [`${scopeId}/${threadId}`]: {
       writes: [{ by: { kind: "spec owner" }, at: new Date().toISOString(), messageId: null, changes: (changedFirstOnly ? ids.slice(0, 1) : ids).map((itemId) => ({ itemId, kind: "requirement", before: null, after: store.versionOf(itemId)! })) }],
       notes: [],
+      reviewsAsked: [],
       reviewAnswers: [],
       parkRequests: [],
       doneMarks: [],
@@ -165,8 +166,8 @@ describe("signing a set", () => {
     const { store, ids, coverage } = chainInCascade();
     const [first, second, third] = ids as [string, string, string];
     const checked = [coverage, third, second, first].map((unitId) => ({ unitId, covers: store.signingCovers(unitId)! }));
-    const answer = { messageId: "m1", agentId: "agent" as never, at: "", checked };
-    const choice = { id: "n1", agentId: "agent" as never, at: "", messageId: "m1", body: { kind: "choice" as const, itemId: second, revision: "r", choice: "which way" }, closed: null as { how: "withdrawn"; at: string } | null };
+    const answer = { messageId: "m1", agentId: "agent" as never, at: "", checked, left: [] };
+    const choice = { id: "n1", agentId: "agent" as never, at: "", messageId: "m1", body: { kind: "choice" as const, itemId: second, revision: "r", choice: "which way" }, closed: null as { how: "withdrawn"; at: string; messageId: string } | null };
     const thread = { messages: [{ id: "m1" }] as never, resolution: null };
     const proposed = (notes: (typeof choice)[], touched: string[] = []) => {
       const candidates = proposalCandidates(
@@ -180,7 +181,7 @@ describe("signing a set", () => {
     // A choice on the second leaves it out, and with it what rests on it.
     assert.deepEqual(proposed([choice]), [first]);
     // Once the choice is withdrawn, they come back.
-    assert.deepEqual(proposed([{ ...choice, closed: { how: "withdrawn", at: "" } }]), [first, second, third, coverage]);
+    assert.deepEqual(proposed([{ ...choice, closed: { how: "withdrawn", at: "", messageId: "m1" } }]), [first, second, third, coverage]);
     // A unit the agent's own changes touched is not proposed, nor what rests on it.
     assert.deepEqual(proposed([], [first]), []);
   });
@@ -195,7 +196,7 @@ describe("signing a set", () => {
     const key = `${scopeId}/${threadId}`;
     const cascade = holder.desk.kept[key]!;
     const choice = { id: newId(), agentId: "agent" as never, at: new Date().toISOString(), messageId, body: { kind: "choice" as const, itemId: second, revision: store.signingCovers(second)!, choice: "which way" }, closed: null };
-    holder.desk.load(storedCascadesRecord({ [key]: { ...cascade, reviewAnswers: [{ messageId, agentId: "agent" as never, at: new Date().toISOString(), checked }], notes: [choice] } }));
+    holder.desk.load(storedCascadesRecord({ [key]: { ...cascade, reviewAnswers: [{ messageId, agentId: "agent" as never, at: new Date().toISOString(), checked, left: [] }], notes: [choice] } }));
     const place = { scopeId, threadId };
     assert.deepEqual(holder.desk.proposed(place).map(({ unitId }) => unitId), [first]);
     assert.deepEqual(holder.desk.waiting(place), [

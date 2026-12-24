@@ -8,15 +8,21 @@ export interface ReviewedRegister {
   register: string;
 }
 
-/** How each open thread's own Review panel opens with a register chosen, by thread key, while its Review button is shown. */
-const openers = observable.map<string, (at: ReviewedRegister) => void>({}, { deep: false });
+/** A thread's own Review panel: how it opens with a register chosen, and how many units the request it then opens with asks to review. */
+export interface ThreadReviewOpener {
+  open: (at: ReviewedRegister) => void;
+  count: (at: ReviewedRegister) => number;
+}
+
+/** Each open thread's own Review panel, by thread key, while its Review button is shown. */
+const openers = observable.map<string, ThreadReviewOpener>({}, { deep: false });
 
 /** Let a thread's Review panel be opened from elsewhere while its Review button is shown; returns how to stop. */
-export function provideThreadReview(place: ThreadPlace, open: (at: ReviewedRegister) => void): () => void {
+export function provideThreadReview(place: ThreadPlace, opener: ThreadReviewOpener): () => void {
   const key = threadKey(place);
-  runInAction(() => openers.set(key, open));
+  runInAction(() => openers.set(key, opener));
   return () => {
-    if (openers.get(key) === open) runInAction(() => openers.delete(key));
+    if (openers.get(key) === opener) runInAction(() => openers.delete(key));
   };
 }
 
@@ -27,7 +33,12 @@ export function canReviewThread(place: ThreadPlace): boolean {
 
 /** Open a thread's own Review panel, as its Review button does, with the register `at` chosen; false while the button is not shown. */
 export function openThreadReview(place: ThreadPlace, at: ReviewedRegister): boolean {
-  const open = openers.get(threadKey(place));
-  open?.(at);
-  return open != null;
+  const opener = openers.get(threadKey(place));
+  opener?.open(at);
+  return opener != null;
+}
+
+/** How many units the request a thread's own Review panel opens with for the register `at` asks to review; 0 while its Review button is not shown. */
+export function threadReviewCount(place: ThreadPlace, at: ReviewedRegister): number {
+  return openers.get(threadKey(place))?.count(at) ?? 0;
 }

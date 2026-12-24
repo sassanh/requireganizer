@@ -68,8 +68,8 @@ tool signs.
   they hold in the registers under `registers` of the module or product
   level under `scope`) and whether it is of everything or of only what
   changed. Check each unit listed under `units` (for only what changed,
-  every other unit the review covers stays as the latest Review answer
-  checked it), reading it with `scope` where `asks` gives one, against the
+  every other unit the review covers stays as it was last checked), reading
+  it with `scope` where `asks` gives one, against the
   published rules that apply to it, then answer with a Review
   answer: `reply_to_thread` with `answer: "review"`, giving `findings`: each
   names the rule exactly as `get_register_rules` publishes it, how it is
@@ -87,23 +87,34 @@ tool signs.
   no `answer`: the thread then still asks for its review.
 - When your work for a thread assigned to you for work is done in a
   register at its cascade's front, as `get_thread` gives it under `front`,
-  mark it with `done` in your reply, whether you changed all, some or none
-  of what is out of date or not covered there: it tells the person the
-  register is ready for review. Mark none where work is left, or in a reply
-  that asks the person something; a thread asking for a review marks none.
-  The mark belongs to that thread's cascade alone and stops counting once
-  anything the cascade holds there, or what it rests on, changes.
+  in one with a finding or a choice open in the thread, or in one your write
+  changes, mark it with `done` in your reply, whether you changed all, some or none of what is out
+  of date, not covered or found there: only that tells the person the
+  register is ready for review. It answers every finding and choice open
+  there, so say why anything they are on can stay as it is. Mark none where
+  work is left, or in a reply that asks the person something; a thread asking
+  for a review marks none. The mark belongs to that thread's cascade alone,
+  and the register needs work again once you change something there without
+  marking it, something there goes out of date or is left uncovered, or a
+  review finds something or leaves a finding or a choice open.
 - `get_thread` gives the thread's cascade: the items changed for it, its
   open findings, choices and pointers, each with an `id`, the units it
-  proposes, whether it is parked, and the requests to park made in it. Give
+  proposes, whether it is parked, and the requests to park made in it. Each
+  register under `front` names what is left to do there now: the items out
+  of date (`outOfDate`), the items nothing there covers yet (`notCovered`),
+  and the ids of the findings and choices to address (`toAddress`), which
+  each register under `offFront` names too. A message asking you to update a
+  register gives only how many there are, so take them from there. Give
   only new findings, choices and pointers: those given before stay open
   until withdrawn, dismissed or the thread is resolved. Withdraw those you
-  gave that no longer hold, such as findings your changes fixed, with
-  `withdraw` and their ids.
+  gave that no longer hold, such as findings changes since then fixed, with
+  `withdraw` and their ids: in a review, one you leave open says it still
+  holds.
 - A parked thread takes nothing but unparking. When the person asks you to
   unpark one, read its parked changes with `get_parked_changes`, then
   unpark it in one write with `unpark_thread`: give a new change for each
-  conflicting parked change, keep or change the others, and reply.
+  conflicting parked change, keep or change the others, and reply, with
+  `done` for each register where nothing is left to change.
 - When you cannot answer a thread assigned to you, pass its `id`, which
   names its scope, to `report_cannot_answer` with why.
 - Before writing a register, read the rules of each kind of item it holds with

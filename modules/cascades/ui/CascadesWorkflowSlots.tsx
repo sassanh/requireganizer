@@ -19,12 +19,13 @@ import { inListOrder, type Thread, threadPlace } from "workflow";
 import { canWriteInThread, THREAD_BUTTON, ThreadRow, ThreadView, useLeave, useWorkflowSlots, useWorkflowView, type WorkflowSlots, workflowSlotsContext, writeInThread, WrittenText } from "workflow/ui";
 
 import { frozenText, heldUnitText } from "../cascade";
+import { FrontState, type FrontWork, type RegisterAt, type RegisterWork } from "../desk";
 import type { ThreadPlace } from "../record";
-import { type CascadesView, type CascadeView, type FrontView, type NamedThread, type NoteView, type ParkRequestView, type ReachedThread, registerKey } from "../view";
+import { type CascadesView, type CascadeView, type NamedThread, type NoteView, type ParkRequestView, type ReachedThread, registerKey } from "../view";
 import { AgentNote, CascadeNote } from "./AgentNote";
 import { type CascadesPageValue, useCascade, useCascades } from "./context";
-import { addressRequest, frontLabel, frontSummary, openFront, threadFront, writeRequest } from "./front";
-import { GoingThroughPanel, goingThroughContext, type GoingThroughValue, type Group, pointerGroupId, type RegisterPlace, sameGroup, scopesHolding, SIGNABLE_GROUP, signableHeld, useCascadeGroups, useGoingThrough } from "./GoingThrough";
+import { frontLabel, offFront, openFront, threadFront, toAddress, toSign, toUpdate, updateRequest } from "./front";
+import { GoingThroughPanel, goingThroughContext, type GoingThroughValue, type Group, pointerGroupId, type RegisterPlace, sameGroup, scopesHolding, SIGNABLE_GROUP, signableHeld, TO_SIGN_GROUP, useCascadeGroups, useGoingThrough } from "./GoingThrough";
 import { signProposed } from "./signing";
 
 /** What a parked thread says in place of a box for messages. */
@@ -340,11 +341,18 @@ function SignReviewed({ cascade }: { cascade: CascadeView }) {
   const { length } = cascade.proposed;
   return (
     <Tooltip title={length === 1 ? "The last review found nothing wrong with it, and it hasn't changed since." : `The last review found nothing wrong with these ${length}, and they haven't changed since.`}>
-      <Button size="small" variant="contained" color="success" onClick={() => signProposed((unitId) => holderStore(cascades, unitId), cascade)}>
+      <Button size="small" variant="contained" color="success" onClick={() => signProposed((unitId) => holderStore(cascades, unitId), cascade.proposed)}>
         Sign reviewed ({length})
       </Button>
     </Tooltip>
   );
+}
+
+/** Ask an agent to update registers, in the thread's message box and with its own choice of agent; with a choice to make, the choice of agent stays closed until the spec owner has made it or left it to the agent. The thread's details, which lie over the box, collapse. */
+function askToUpdate(cascades: CascadesPageValue, place: ThreadPlace, lines: readonly RegisterWork[], collapse: () => void): void {
+  collapse();
+  const { text, decide } = updateRequest(cascades, place, lines);
+  writeInThread(place.threadId, text, !decide);
 }
 
 /**
@@ -443,19 +451,23 @@ const CascadeSummary = observer(function CascadeSummary({ threadId, parkPrompt, 
   );
 });
 
-/** The groups of the cascade's front, in order, each with what its lines offer. */
+/** The groups of the cascade's front, in order, each with its color. */
 const FRONT_GROUPS = [
-  { state: "to write", label: "To write" },
-  { state: "to review", label: "To review" },
-  { state: "to sign", label: "To sign" },
-] as const;
+  { state: FrontState.NeedsAddressing, label: "Needs addressing", color: "error.main" },
+  { state: FrontState.NeedsUpdate, label: "Needs update", color: "warning.main" },
+  { state: FrontState.ReadyForReview, label: "Ready for review", color: "info.main" },
+  { state: FrontState.ReadyToSign, label: "Ready to sign", color: "success.main" },
+];
 
-/** A button of the cascade's front with a tooltip saying what it does; a disabled button shows no tooltip of its own, so the tooltip is on what holds it. */
-function FrontButton({ title, label, disabled, onClick }: { title: string; label: string; disabled: boolean; onClick: () => void }) {
+/** How tall the list of the cascade's front is, whatever it holds: about five registers, the rest scrolling. */
+const FRONT_HEIGHT = 264;
+
+/** A button of the cascade's front with a tooltip saying what it does; a disabled button shows no tooltip of its own, so the tooltip is on what holds it. The tooltips of the front name nothing to open, so the pointer passes through them and the list keeps scrolling under it. */
+function FrontButton({ title, label, disabled, variant = "outlined", onClick }: { title: string; label: string; disabled: boolean; variant?: "outlined" | "text"; onClick: () => void }) {
   return (
-    <Tooltip title={title}>
-      <Box component="span" sx={{ display: "inline-flex" }}>
-        <Button size="small" variant="text" disabled={disabled} sx={{ minWidth: 0, px: 0.75 }} onClick={onClick}>
+    <Tooltip title={title} disableInteractive>
+      <Box component="span" sx={{ display: "inline-flex", flexShrink: 0 }}>
+        <Button size="small" variant={variant} disabled={disabled} sx={{ py: 0.125 }} onClick={onClick}>
           {label}
         </Button>
       </Box>
@@ -464,106 +476,182 @@ function FrontButton({ title, label, disabled, onClick }: { title: string; label
 }
 
 /**
+ * One register of the cascade's front: its name, which goes through what can
+ * be signed there, under it what its one action acts on, and that action.
+ */
+function FrontRow({ label, pending, disabled, onGoThrough, action }: { label: string; pending: readonly string[]; disabled: boolean; onGoThrough: () => void; action: ReactNode }) {
+  return (
+    <Stack direction="row" sx={{ alignItems: "center", gap: 1, px: 1.25, py: 0.75, borderTop: 1, borderColor: "divider", "&:hover": { bgcolor: "action.hover" } }}>
+      <Box sx={{ flexGrow: 1, minWidth: 0 }}>
+        <Tooltip title="Go through what you can sign there" disableInteractive>
+          <Box component="span" sx={{ display: "flex", minWidth: 0 }}>
+            <ButtonBase
+              disabled={disabled}
+              onClick={onGoThrough}
+              sx={{ justifyContent: "flex-start", textAlign: "left", minWidth: 0, borderRadius: 0.5, "&:hover": { textDecoration: "underline" }, "&.Mui-focusVisible": { outline: 2, outlineColor: "primary.main" } }}
+            >
+              <Typography component="span" variant="body2" sx={{ fontWeight: 600 }}>
+                {label}
+              </Typography>
+            </ButtonBase>
+          </Box>
+        </Tooltip>
+        {pending.length > 0 && (
+          <Typography variant="caption" color="text.secondary" sx={{ display: "block", lineHeight: 1.4 }}>
+            {pending.join(" · ")}
+          </Typography>
+        )}
+      </Box>
+      {action}
+    </Stack>
+  );
+}
+
+/**
  * In an open thread's details: the front of its cascade, for each module or
  * the product level its earliest stage and each other register where it has
- * work, to sign or to write, on signed ground; grouped under To write, To
- * review and To sign, as where the work stands there, each group shown while
- * it has a line. Each line has a tooltip saying what is pending there, and
- * going through what can be signed there opens from it, or moves there
- * while that cascade is gone through. A To write line asks an agent to write
- * it, in the thread's message box and with its own choice of agent, and
- * "Write all" asks for every one; with a choice open there, the choice of
- * agent stays closed until the spec owner has filled in their choice and
- * sends it. A To review line opens the thread's own
- * Review panel on it. The spec owner marks a register's work done, or not.
- * The asks are off whenever the thread's own Send or Review are, and
- * marking is off while a cascade is gone through.
+ * work on signed ground; in a list of a fixed height that scrolls, grouped
+ * under Needs addressing, Needs update and Ready for review, as whose turn it
+ * is there, each group shown while it has a register; with, under Needs
+ * addressing, the registers off the front with a finding or a choice to
+ * address, and, under Ready to sign, every register with something reviewed
+ * to sign, listed there too while something else is left in it. Each says
+ * how much its action acts on, and nothing else; going through what can be
+ * signed there opens from its name, or moves there while that cascade is
+ * gone through. One that needs addressing or an update asks an agent for it,
+ * in the thread's message box and with its own choice of agent, one that
+ * needs both asks for both, and "Address all" and "Update all" ask for every
+ * one in their group; with a choice open there, the choice of agent stays
+ * closed until the spec owner has made theirs, or left it to the agent, and
+ * sends it. One ready for review opens the thread's own Review panel on it.
+ * One ready to sign signs in one act what was reviewed there; what can only
+ * be signed one by one is on a line of its own, which goes through it. The
+ * asks are off whenever the thread's own Send or Review are, and each
+ * collapses the thread's details, which lie over where it goes on.
  */
-export const CascadeFront = observer(function CascadeFront({ threadId, locked, goneThrough }: { threadId: string; locked: boolean; goneThrough: boolean }) {
+export const CascadeFront = observer(function CascadeFront({ threadId, locked, goneThrough, collapse }: { threadId: string; locked: boolean; goneThrough: boolean; collapse: () => void }) {
   const cascades = useCascades();
   const goingThrough = useGoingThrough();
   const leave = useLeave();
   const scopeId = cascades.scopes.find(({ id }) => cascades.scopeStore(id)?.threads.some((thread) => thread.id === threadId))?.id ?? null;
   if (scopeId == null) return null;
   const place = { scopeId, threadId };
-  const lines = threadFront(cascades, place);
-  if (lines.length === 0) return null;
+  // What is found off the front is addressed as what is found at it.
+  const lines = [...threadFront(cascades, place), ...offFront(cascades, place).map((line): FrontWork => ({ ...line, state: FrontState.NeedsAddressing }))];
+  const signs = toSign(cascades, place);
+  if (lines.length === 0 && signs.length === 0) return null;
   const writes = canWriteInThread(threadId);
   const reviews = cascades.askToReview?.can(place) === true;
-  // A request with a choice to fill in stays in the box, the choice of agent closed, until the spec owner has made it.
-  const write = (asked: readonly FrontView[]) => {
-    const { text, decide } = writeRequest(cascades, place, asked);
-    writeInThread(threadId, text, !decide);
+  /** Open the thread's own Review panel on a register, beside the message box the details lie over. */
+  const review = ({ scopeId: reviewedIn, register }: RegisterWork) => {
+    collapse();
+    cascades.askToReview?.open(place, { scopeId: reviewedIn, register });
   };
-  const mark = (line: FrontView, done: boolean) =>
-    attempt(() => cascades.client.markRegisterDone(scopeId, threadId, { scopeId: line.scopeId, register: line.register }, done), done ? "It could not be marked done." : "Its done mark could not be cleared.");
-  const toWrite = lines.filter(({ state }) => state === "to write");
+  const goThrough = ({ scopeId: goneIn, register }: RegisterAt, groupId = SIGNABLE_GROUP) => {
+    const at = { scopeId: goneIn, register };
+    if (goneThrough) {
+      goingThrough.goTo(groupId, at);
+      return;
+    }
+    leave();
+    goingThrough.start(place, groupId, at);
+  };
+  const goThroughClosed = locked && !goneThrough;
+  /** Sign in one act what was reviewed in one register. */
+  const sign = (unitIds: readonly string[]) => {
+    const chosen = new Set(unitIds);
+    const proposed = cascades.view.cascades.find((cascade) => cascade.scopeId === scopeId && cascade.threadId === threadId)?.proposed ?? [];
+    signProposed((unitId) => holderStore(cascades, unitId), proposed.filter(({ unitId }) => chosen.has(unitId)));
+  };
+  /** A line of the front: its register, how much its action acts on, and the action. */
+  const row = (at: RegisterAt, key: string, pending: readonly string[], action: (label: string) => ReactNode) => {
+    const label = frontLabel(cascades, at);
+    return <FrontRow key={`${registerKey(at.scopeId, at.register)}:${key}`} label={label} pending={pending} disabled={goThroughClosed} onGoThrough={() => goThrough(at)} action={action(label)} />;
+  };
+  const rowOf = (line: FrontWork): ReactNode[] => {
+    const update = toUpdate(line);
+    switch (line.state) {
+      case FrontState.NeedsAddressing:
+        // The "done" that answers what is found there speaks of everything left to write there, so it is all asked for at once.
+        return [
+          row(line, "address", [...toAddress(cascades, place, line), ...update], (label) => (
+            <FrontButton
+              title={`Ask an agent to address the findings and choices open in ${label}${update.length > 0 ? " and update what is out of date or not covered there" : ""}, in the thread's message box`}
+              label={update.length > 0 ? "Address and update" : "Address"}
+              disabled={!writes}
+              onClick={() => askToUpdate(cascades, place, [line], collapse)}
+            />
+          )),
+        ];
+      case FrontState.NeedsUpdate:
+        return [
+          // With nothing out of date or uncovered, what is left is an agent's own changes there, which it has not said are done.
+          row(line, "update", update.length > 0 ? update : ["Changes not marked done"], (label) => (
+            <FrontButton title={`Ask an agent to update ${label}, in the thread's message box`} label="Update" disabled={!writes} onClick={() => askToUpdate(cascades, place, [line], collapse)} />
+          )),
+        ];
+      case FrontState.ReadyForReview: {
+        const count = cascades.askToReview?.count(place, line) ?? 0;
+        return [row(line, "review", count > 0 ? [`${count} to review`] : [], (label) => <FrontButton title={`Ask an agent to review ${label}`} label="Review" disabled={!reviews} onClick={() => review(line)} />)];
+      }
+      case FrontState.ReadyToSign:
+        // Listed with every other register that has something reviewed to sign.
+        return [];
+    }
+  };
+  const signRows = signs.flatMap((line) => [
+    ...(line.together.length > 0
+      ? [row(line, "sign", [`${line.together.length} to sign`], (label) => <FrontButton title={`Sign what was reviewed in ${label}`} label="Sign" disabled={goThroughClosed} onClick={() => sign(line.together)} />)]
+      : []),
+    ...(line.oneByOne.length > 0
+      ? [row(line, "go through", [`${line.oneByOne.length} to sign one by one`], (label) => <FrontButton title={`Go through what was reviewed in ${label}, to sign it one by one`} label="Go through" disabled={goThroughClosed} onClick={() => goThrough(line, TO_SIGN_GROUP)} />)]
+      : []),
+  ]);
   return (
-    <Stack spacing={0.25} sx={{ width: "100%", alignItems: "stretch" }}>
-      <Typography variant="overline" color="text.secondary" sx={{ lineHeight: 1.5 }}>
+    <Box sx={{ width: "100%", border: 1, borderColor: "divider", borderRadius: 1, overflow: "hidden", bgcolor: "background.paper" }}>
+      <Typography variant="subtitle2" sx={{ px: 1.25, py: 0.75, bgcolor: "action.hover" }}>
         Cascade front
       </Typography>
-      {FRONT_GROUPS.map(({ state, label: groupLabel }) => {
-        const inGroup = lines.filter((line) => line.state === state);
-        if (inGroup.length === 0) return null;
-        return (
-          <Stack key={state} spacing={0} role="group" aria-label={groupLabel}>
-            <Stack direction="row" sx={{ alignItems: "center", gap: 1, minHeight: 28 }}>
-              <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600 }}>
-                {groupLabel}
-              </Typography>
-              {state === "to write" && <FrontButton title="Ask an agent to write every register to write, in the thread's message box" label="Write all" disabled={!writes} onClick={() => write(toWrite)} />}
-            </Stack>
-            {inGroup.map((line) => {
-              const label = frontLabel(cascades, line);
-              const pending = frontSummary(cascades, line);
-              return (
-                <Stack key={registerKey(line.scopeId, line.register)} direction="row" sx={{ alignItems: "center", gap: 0.5, flexWrap: "wrap" }}>
-                  <Tooltip
-                    placement="right"
-                    title={
-                      <>
-                        {pending.map((each) => (
-                          <Box key={each}>{each}</Box>
-                        ))}
-                      </>
-                    }
-                  >
-                    <Box component="span" sx={{ display: "inline-flex", mr: "auto" }}>
-                      <Button
-                        size="small"
-                        disabled={locked && !goneThrough}
-                        aria-label={`Go through what you can sign in ${label}`}
-                        sx={{ textTransform: "none", justifyContent: "flex-start", textAlign: "left" }}
-                        onClick={() => {
-                          if (goneThrough) {
-                            goingThrough.goTo(SIGNABLE_GROUP, line);
-                            return;
-                          }
-                          leave();
-                          goingThrough.start(place, SIGNABLE_GROUP, line);
-                        }}
-                      >
-                        {label}
-                      </Button>
-                    </Box>
-                  </Tooltip>
-                  {state === "to write" && <FrontButton title={`Ask an agent to write ${label}, in the thread's message box`} label="Write" disabled={!writes} onClick={() => write([line])} />}
-                  {state === "to review" && (
-                    <FrontButton title={`Ask an agent to review ${label}`} label="Review" disabled={!reviews} onClick={() => cascades.askToReview?.open(place, { scopeId: line.scopeId, register: line.register })} />
-                  )}
-                  {line.done ? (
-                    <FrontButton title={`The work in ${label} is not done: clear its done mark`} label="Not done" disabled={locked} onClick={() => mark(line, false)} />
-                  ) : (
-                    <FrontButton title={`The work in ${label} is done: mark it, so it is ready for review`} label="Mark as done" disabled={locked} onClick={() => mark(line, true)} />
-                  )}
-                </Stack>
-              );
-            })}
-          </Stack>
-        );
-      })}
-    </Stack>
+      {/* The scrollbar has a strip of its own: one lying over the list would go under the names that stay in view. */}
+      <Box
+        sx={{
+          height: FRONT_HEIGHT,
+          overflowY: "auto",
+          overscrollBehavior: "contain",
+          borderTop: 1,
+          borderColor: "divider",
+          "&::-webkit-scrollbar": { width: 8 },
+          "&::-webkit-scrollbar-thumb": { bgcolor: "action.disabled", borderRadius: 1 },
+        }}
+      >
+        {FRONT_GROUPS.map(({ state, label: groupLabel, color }) => {
+          const inGroup = lines.filter((line) => line.state === state);
+          const rows = state === FrontState.ReadyToSign ? signRows : inGroup.flatMap(rowOf);
+          if (rows.length === 0) return null;
+          return (
+            <Box key={state} role="group" aria-label={groupLabel} sx={{ "& + &": { borderTop: 1, borderColor: "divider" } }}>
+              {/* The group's name stays in view while its registers scroll under it, a pixel past the top, so that none shows above it where the browser rounds. */}
+              <Stack direction="row" sx={{ position: "sticky", top: "-1px", zIndex: 1, bgcolor: "background.paper", alignItems: "center", gap: 1, px: 1.25, minHeight: 34 }}>
+                <Box sx={{ width: 8, height: 8, borderRadius: "50%", bgcolor: color, flexShrink: 0 }} />
+                <Typography variant="caption" sx={{ fontWeight: 700 }}>
+                  {groupLabel}
+                </Typography>
+                <Typography variant="caption" color="text.secondary" sx={{ mr: "auto" }}>
+                  {rows.length}
+                </Typography>
+                {state === FrontState.NeedsAddressing && (
+                  <FrontButton title="Ask an agent to address every register that needs addressing, in the thread's message box" label="Address all" variant="text" disabled={!writes} onClick={() => askToUpdate(cascades, place, inGroup, collapse)} />
+                )}
+                {state === FrontState.NeedsUpdate && (
+                  <FrontButton title="Ask an agent to update every register that needs an update, in the thread's message box" label="Update all" variant="text" disabled={!writes} onClick={() => askToUpdate(cascades, place, inGroup, collapse)} />
+                )}
+              </Stack>
+              {rows}
+            </Box>
+          );
+        })}
+      </Box>
+    </Box>
   );
 });
 
@@ -581,33 +669,11 @@ const StageTurnDot = observer(function StageTurnDot({ register }: { register: st
   );
 });
 
-/**
- * Under a thread message that is a Review answer, that it is; and, while a
- * finding or a choice it gave is still open, "Address", which writes in the
- * thread's message box the request to address them, below anything typed,
- * then opens the choice of agent; with a choice in it, the choice of agent
- * stays closed until the spec owner has filled in their choice and sends it.
- * Off whenever the thread's message box takes no message.
- */
+/** Under a thread message that is a Review answer, that it is. */
 export const MessageNote = observer(function MessageNote({ threadId, messageId }: { threadId: string; messageId: string }) {
   const cascades = useCascades();
-  const cascade = cascades.view.cascades.find((each) => each.threadId === threadId && each.reviewAnswers.includes(messageId));
-  if (cascade == null) return null;
-  const request = addressRequest(cascades, { scopeId: cascade.scopeId, threadId }, messageId);
-  return (
-    <Stack direction="row" sx={{ alignItems: "center", gap: 1, flexWrap: "wrap", alignSelf: "flex-start" }}>
-      <Chip size="small" color="success" variant="outlined" icon={<FactCheck />} label="Review answer" />
-      {request != null && (
-        <Tooltip title={request.decide ? "Write the request to address what this answer found in the message box, with a line for each of your choices to fill in" : "Ask an agent to address what this answer found, in the thread's message box"}>
-          <Box component="span" sx={{ display: "inline-flex" }}>
-            <Button size="small" variant="outlined" disabled={!canWriteInThread(threadId)} onClick={() => writeInThread(threadId, request.text, !request.decide)}>
-              Address
-            </Button>
-          </Box>
-        </Tooltip>
-      )}
-    </Stack>
-  );
+  if (!cascades.view.cascades.some((each) => each.threadId === threadId && each.reviewAnswers.includes(messageId))) return null;
+  return <Chip size="small" color="success" variant="outlined" icon={<FactCheck />} label="Review answer" sx={{ alignSelf: "flex-start" }} />;
 });
 
 /**
@@ -737,7 +803,7 @@ export default function CascadesWorkflowSlots({ children }: { children: ReactNod
         <>
           {outer.thread?.(props)}
           {!props.preview && <CascadeSummary threadId={props.threadId} parkPrompt={parkPrompt} locked={goingThroughPlace != null} goneThrough={goingThroughPlace?.threadId === props.threadId} />}
-          {!props.preview && <CascadeFront threadId={props.threadId} locked={goingThroughPlace != null} goneThrough={goingThroughPlace?.threadId === props.threadId} />}
+          {!props.preview && <CascadeFront threadId={props.threadId} locked={goingThroughPlace != null} goneThrough={goingThroughPlace?.threadId === props.threadId} collapse={props.collapse} />}
         </>
       ),
       registerBadge: (props) => (

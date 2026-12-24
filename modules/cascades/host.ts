@@ -8,7 +8,7 @@ import type { Store } from "store";
 import { type ItemHistory, type ItemReturn, type ItemVersion, parseUnitId, type Thread, withTrialCopies } from "workflow";
 
 import { frozenText, heldUnitText, isParked, openNotes, type ParkedChange, parkedAnnotation, resolvedWhileParked, sameVersion, standingReviewAnswers } from "./cascade";
-import { CascadesDesk, type ParkedChangeNow, type ProjectItems } from "./desk";
+import { CascadesDesk, type ParkedChangeNow, type ProjectItems, type RegisterAt } from "./desk";
 import { type Overlap, type ProjectCascades } from "./holds";
 import { notedUnitId } from "./notes";
 import { type ChangeAuthor, type MadeChange, type ParkRequest, type ThreadPlace, threadKey } from "./record";
@@ -30,8 +30,6 @@ export interface CascadesHostApi {
   dismissNote(scopeId: string, threadId: string, noteId: string): void;
   /** Why each unit is in a thread's cascade: each item it changed, with every change made to it for the thread, and the changed items through which it holds every other unit. */
   readCascadeReasons(scopeId: string, threadId: string): CascadeReasons;
-  /** Mark the work of a thread's cascade in a register of a module or of the product level done, or clear its mark. */
-  markRegisterDone(scopeId: string, threadId: string, at: { scopeId: string; register: string }, done: boolean): void;
 }
 
 /**
@@ -134,7 +132,6 @@ export class CascadesHost {
       },
       dismissNote: (scopeId, threadId, noteId) => this.desk.dismiss({ scopeId, threadId }, noteId),
       readCascadeReasons: (scopeId, threadId) => ({ changes: this.cascadeChanges({ scopeId, threadId }), heldThrough: Object.fromEntries(this.live().heldThrough(threadId)) }),
-      markRegisterDone: (scopeId, threadId, at, done) => this.desk.markDone({ scopeId, threadId }, at, done),
     };
   }
 
@@ -341,9 +338,11 @@ export class CascadesHost {
    * `items` gives it, as an agent or the spec owner chose them: all or none,
    * refused as `checkUnpark` refuses it. It takes its Hold again; the
    * change of each item joins its cascade, with the reply that tells of it,
-   * if any.
+   * if any, and the registers that reply marks done. An agent made only the
+   * changes it gave a new version: each other one comes back as the spec
+   * owner's, who asked for the unparking.
    */
-  unpark(place: ThreadPlace, items: readonly ItemSetTo[], by: ChangeAuthor, messageId: string | null = null): void {
+  unpark(place: ThreadPlace, items: readonly ItemSetTo[], by: ChangeAuthor, messageId: string | null = null, done: readonly RegisterAt[] = []): void {
     this.checkUnpark(place, items);
     const live = this.live();
     const open = live.open(place.threadId)!;
@@ -352,11 +351,14 @@ export class CascadesHost {
       return version == null || sameVersion(now, version) ? [] : [{ itemId, kind, before: now, after: version }];
     });
     // An item parking took out comes back with the history it had then.
-    const kept = new Map(this.desk.parkedChanges(place).flatMap(({ itemId, history }) => (history == null ? [] : [[itemId, history] as const])));
+    const parked = this.desk.parkedChanges(place);
+    const kept = new Map(parked.flatMap(({ itemId, history }) => (history == null ? [] : [[itemId, history] as const])));
+    const asParked = ({ itemId, after }: MadeChange) => parked.some((change) => change.itemId === itemId && sameVersion(change.after, after));
     this.returnAll(items.map((item) => (kept.has(item.itemId) ? { ...item, history: kept.get(item.itemId)! } : item)));
     const { key } = parkedAnnotation(null);
     open.store.annotateThread(open.thread.id, key, null);
-    this.desk.noteWork(place, by, messageId, changes);
+    this.desk.noteWork(place, { kind: "spec owner" }, messageId, changes.filter(asParked));
+    this.desk.noteWork(place, by, messageId, changes.filter((change) => !asParked(change)), { notes: [], withdrawn: [], reviewAnswer: null, done });
   }
 
   // The spec owner's store actions.
@@ -603,7 +605,7 @@ export class CascadesHost {
       parked: parked == null ? null : { changes: parked.length, unparksDirectly: parked.every(({ itemId, before }) => sameVersion(live.versionOf(itemId), before)) },
       resolvedWhileParked: resolvedWhileParked(thread),
       parkRequests: cascade.parkRequests.map((request) => ({ ...request, threads: request.threads.map((asked) => ({ ...asked, label: this.desk.threadLabel(asked) })) })),
-      front: this.desk.frontWork(place),
+      ...this.desk.work(place),
     };
     const shows = changed.length > 0 || notes.length > 0 || proposed.length > 0 || reviewAnswers.length > 0 || parked != null || view.resolvedWhileParked || view.parkRequests.length > 0 || view.unfinished;
     return shows ? view : null;

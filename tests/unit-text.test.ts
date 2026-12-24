@@ -34,7 +34,7 @@ function heldFeature() {
   const before = content.versionOf(a)!;
   content.writeItems([{ type: "change", item: a, content: { name: "Stages", description: "Staged workflow." } }]);
   const made: MadeChange = { itemId: a, kind: "capability", before, after: content.versionOf(a)! };
-  const record: CascadesRecord = { [threadKey({ scopeId, threadId: thread })]: { writes: [{ by: { kind: "spec owner" }, at: AT, messageId: null, changes: [made] }], notes: [], reviewAnswers: [], parkRequests: [], doneMarks: [] } };
+  const record: CascadesRecord = { [threadKey({ scopeId, threadId: thread })]: { writes: [{ by: { kind: "spec owner" }, at: AT, messageId: null, changes: [made] }], notes: [], reviewsAsked: [], reviewAnswers: [], parkRequests: [], doneMarks: [] } };
   const cascades = new ProjectCascades(project, () => record);
   return { project, content, a, b, scopeId, cascades };
 }

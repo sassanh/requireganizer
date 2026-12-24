@@ -525,7 +525,7 @@ export class ProjectCascades implements ThreadWorkRules {
   }
 
   /** Whether an item's version now is the one its signature covers, or the project no longer stores it: a change of it so signed is the spec's, whichever cascade made it. */
-  private versionSigned(itemId: string): boolean {
+  versionSigned(itemId: string): boolean {
     const store = this.storeOfItem(itemId);
     const stored = store?.storedIndex.get(itemId);
     if (store == null || stored == null) return true;

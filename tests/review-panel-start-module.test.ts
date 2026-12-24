@@ -10,7 +10,7 @@ type Name = "lending" | "catalog" | "billing";
  * The module the Review panel of thread "t" of "Catalog", asking to review
  * what changed, chooses at first, by its name, while the page shows `shown`
  * and the thread's changes hold units in each of `held`, in that order, of
- * which those of `changed` changed since its latest Review answer.
+ * which those of `changed` changed since it was last reviewed.
  */
 async function firstModule(shown: Name, held: readonly Name[], changed: readonly Name[]): Promise<string> {
   const React = await import("react");
@@ -31,7 +31,7 @@ async function firstModule(shown: Name, held: readonly Name[], changed: readonly
   const review: ThreadReviewView = {
     answered: true,
     held: true,
-    parts: held.map((name) => ({ scopeId: ids[name], register: "requirements", units: 2, changed: changed.includes(name) ? 1 : 0, takers: [] })),
+    parts: held.map((name) => ({ scopeId: ids[name], register: "requirements", units: 2, changed: changed.includes(name) ? 1 : 0, givers: [], takers: [] })),
     changers: [],
   };
   const view = { threadReviews: { [threadKey({ scopeId: catalog, threadId: "t" })]: review }, defaults: {}, scopeAgents: {}, startedIn: {}, workingOn: {}, reviewRequestOwnWork: {} };
