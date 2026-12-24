@@ -56,9 +56,10 @@ function FoldedText({ text }: { text: string }) {
  * A thread's messages, each one focusable, so the page can return to the one
  * an item was opened from: the spec owner's set apart from the agents', each
  * with its author and how long ago it was written, its text or what another
- * module shows in its place, and what other modules show under it.
+ * module shows in its place, and what other modules show under it. A letter
+ * typed in the reply redraws none of them.
  */
-function Messages({ thread, preview }: { thread: Thread; preview: boolean }) {
+const Messages = observer(function Messages({ thread, preview }: { thread: Thread; preview: boolean }) {
   const labelOf = useAuthorLabel();
   const slots = useWorkflowSlots();
   return (
@@ -102,7 +103,7 @@ function Messages({ thread, preview }: { thread: Thread; preview: boolean }) {
       })}
     </Stack>
   );
-}
+});
 
 /** Unsent messages by unit or thread, kept while the page is open so closing a thread by accident loses nothing. */
 const drafts = new Map<string, MessageDraft | null>();
