@@ -32,5 +32,6 @@ export { THREAD_BUTTON, default as ThreadView } from "./ThreadView";
 export { default as ThreadPanel } from "./ThreadPanel";
 export { canWriteInThread, writeInThread } from "./threadWriting";
 export { threadDockContext, useThreadDock } from "./threadDock";
+export { type ThreadImages, threadImagesContext } from "./threadImages";
 export { default as WrittenText } from "./WrittenText";
 export { type ThreadSendProps, useAuthorLabel, threadAllowed, useCanSign, useThreadAllowed, useWaitsForSpecOwner, useWorkflowSlots, type WorkflowSlots, workflowSlotsContext } from "./slots";

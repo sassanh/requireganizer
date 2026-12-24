@@ -1,6 +1,6 @@
 import { Agent, type AgentEvent, type AgentMessage, type AgentTool, type StreamFn } from "@earendil-works/pi-agent-core";
 
-import type { AgentToolDescription } from "../interface";
+import type { AgentToolAnswer, AgentToolDescription } from "../interface";
 import type { AgentId, ContextTopic } from "../record";
 import type { AgentRegistry } from "../registry";
 import { templateStream } from "./gateway";
@@ -14,7 +14,7 @@ export interface RunRequest {
   prompt: string;
   tools: readonly AgentToolDescription[];
   /** Carry out a call of the agent's, unless the run is stopped before it is, as `stopped` tells. */
-  call(name: string, args: Record<string, unknown>, stopped: AbortSignal): Promise<string>;
+  call(name: string, args: Record<string, unknown>, stopped: AbortSignal): Promise<AgentToolAnswer>;
   /** How long a request to the AI provider may go without anything returned before the run fails. */
   requestTimeoutMs: number;
 }
@@ -36,6 +36,15 @@ function unfinished(message: unknown): boolean {
   if (message == null || typeof message !== "object") return false;
   const { role, stopReason } = message as { role?: unknown; stopReason?: unknown };
   return role === "assistant" && (stopReason === "error" || stopReason === "aborted");
+}
+
+/** What an agent's kept context holds in place of an image it was shown, as an image is kept once, with the thread naming it. */
+const IMAGE_SHOWN = { type: "text", text: "(An image was shown here. Read it again to see it.)" } as const;
+
+/** A message as the agent's context keeps it: each image a tool showed as words saying so. */
+function keptMessage(message: AgentMessage): AgentMessage {
+  if (message.role !== "toolResult" || !message.content.some(({ type }) => type === "image")) return message;
+  return { ...message, content: message.content.map((block) => (block.type === "image" ? IMAGE_SHOWN : block)) };
 }
 
 const minutes = (ms: number) => `${Math.round(ms / 60_000)} minute${Math.round(ms / 60_000) === 1 ? "" : "s"}`;
@@ -149,7 +158,7 @@ export class InternalAgentRunner {
     let added: AgentMessage[] | null = null;
     const keep = (messages: readonly AgentMessage[], until: string | null = null) => {
       if (stopped.signal.aborted) return;
-      added = [...messages];
+      added = messages.map(keptMessage);
       this.registry.keepContextPart(agentId, index, { topic: request.topic, from, until, messages: added });
     };
     const running: Running = {
@@ -188,7 +197,10 @@ export class InternalAgentRunner {
         label: description.name,
         description: description.description,
         parameters: description.inputSchema as unknown as AgentTool["parameters"],
-        execute: async (_toolCallId, params) => ({ content: [{ type: "text", text: await request.call(description.name, params as Record<string, unknown>, stopped.signal) }], details: {} }),
+        execute: async (_toolCallId, params) => {
+          const { text, images } = await request.call(description.name, params as Record<string, unknown>, stopped.signal);
+          return { content: [{ type: "text", text }, ...images.map((image) => ({ type: "image" as const, ...image }))], details: {} };
+        },
       }));
       const agent = new Agent({
         initialState: {

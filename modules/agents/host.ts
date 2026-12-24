@@ -1,7 +1,7 @@
 import { UserFacingError } from "lib/errors";
 import { newId } from "utilities";
 
-import type { AgentToolDescription, WorkInterface } from "./interface";
+import type { AgentToolAnswer, AgentToolDescription, WorkInterface } from "./interface";
 import { InternalAgentRunner } from "./internal/runner";
 import type { AgentId, ContextPart } from "./record";
 import { type AgentCaller, type AgentNotice, AgentRegistry, NAME_TOOL, NAME_YOURSELF_TEXT, type Registration } from "./registry";
@@ -13,8 +13,8 @@ import { type AgentsView, NameRequestAnswer } from "./view";
 export interface AgentsHostApi {
   /** The tools the agent this connection is can call on the project now. */
   listAgentTools(): Promise<AgentToolDescription[]>;
-  /** Run one of those tools for the agent this connection is; resolves to its text result. */
-  callAgentTool(name: string, args: Record<string, unknown>): Promise<string>;
+  /** Run one of those tools for the agent this connection is; resolves to its answer. */
+  callAgentTool(name: string, args: Record<string, unknown>): Promise<AgentToolAnswer>;
   /** What an agent connecting is told of the project and its work. */
   agentInstructions(): string;
   /** This connection is a coding agent's, as its coding tool tells. The host then sends it the messages meant for its session. */
@@ -245,23 +245,26 @@ export class AgentsHost {
    * agent, so that the agents it keeps are known before the caller is: a host
    * that has just started knows none of them until then.
    */
-  async callTool(name: string, args: Record<string, unknown>, caller: AgentCaller): Promise<string> {
+  async callTool(name: string, args: Record<string, unknown>, caller: AgentCaller): Promise<AgentToolAnswer> {
     await this.session.openOnlyProject();
-    if (name === NAME_TOOL) {
-      if (!("connection" in caller)) throw new UserFacingError("Only a coding agent names itself.");
-      if (typeof args.name !== "string") throw new UserFacingError("name must be a string.");
-      const named = this.registry.nameSelf(caller.connection, args.name, args.agentId);
-      const id = named.sessionless ? ` Your id is ${named.agentId}: pass it as agentId with every call.` : "";
-      if (named.asksForName) {
-        return `A coding agent not connected now has the name “${args.name.trim()}”. The spec owner is asked whether to archive it and give you its name as a new agent with none of its work, or to let you go on as that agent; until they answer, nothing else is open to you.${id}`;
-      }
-      if (named.letIn) return `You are “${args.name.trim()}”.${id} The spec owner let you in already, so the project is open to you.`;
-      return `You are “${args.name.trim()}”.${id} The spec owner is asked whether to let you in; until they do, nothing else is open to you.`;
-    }
+    if (name === NAME_TOOL) return { text: this.nameCaller(args, caller), images: [] };
     const { agentId: givenId, ...rest } = args;
     const sessionless = "connection" in caller && this.registry.isSessionless(caller.connection);
     const agent = this.registry.caller(caller, sessionless ? givenId : undefined);
     return this.work.call(name, sessionless ? rest : args, agent);
+  }
+
+  /** Name a coding agent as it asks, and tell it what that opens to it. */
+  private nameCaller(args: Record<string, unknown>, caller: AgentCaller): string {
+    if (!("connection" in caller)) throw new UserFacingError("Only a coding agent names itself.");
+    if (typeof args.name !== "string") throw new UserFacingError("name must be a string.");
+    const named = this.registry.nameSelf(caller.connection, args.name, args.agentId);
+    const id = named.sessionless ? ` Your id is ${named.agentId}: pass it as agentId with every call.` : "";
+    if (named.asksForName) {
+      return `A coding agent not connected now has the name “${args.name.trim()}”. The spec owner is asked whether to archive it and give you its name as a new agent with none of its work, or to let you go on as that agent; until they answer, nothing else is open to you.${id}`;
+    }
+    if (named.letIn) return `You are “${args.name.trim()}”.${id} The spec owner let you in already, so the project is open to you.`;
+    return `You are “${args.name.trim()}”.${id} The spec owner is asked whether to let you in; until they do, nothing else is open to you.`;
   }
 
   /**

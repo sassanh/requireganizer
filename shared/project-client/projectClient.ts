@@ -39,6 +39,8 @@ import type { ClientPersistence } from "storage/persistence";
 import type { Store } from "store";
 import type { ItemHistory, SignatureFocusMove } from "workflow";
 
+import { PageImages } from "./pageImages";
+
 type Result<Name extends RequestName> = Awaited<ReturnType<HostApi[Name]>>;
 
 interface PendingRequest {
@@ -473,6 +475,8 @@ export class ProjectClient extends HostClient {
   readonly cascades: CascadesClient;
   /** The threads waiting for an agent, the spec owner's actions on them, and their confirmations. */
   readonly delegation: DelegationClient;
+  /** The images of thread messages this page shows and adds. */
+  readonly images = new PageImages((address) => this.request("readImage", address));
   private replica: ProjectStore;
   /** The earlier state shown in place of the project now; null while the project now is shown. */
   private preview: Preview | null = null;
@@ -837,8 +841,10 @@ export class ProjectClient extends HostClient {
     call: RootActionCall,
   ): Promise<unknown> {
     let args: unknown[];
+    let images: string[];
     try {
       args = wireArguments(call.name, call.args);
+      images = this.images.namedIn(args);
     } catch (error) {
       return Promise.reject(error);
     }
@@ -853,6 +859,7 @@ export class ProjectClient extends HostClient {
         ...(focusMove == null ? {} : { focusMove }),
         ...(assignTo == null ? {} : { assignTo }),
         ...(confirmed == null ? {} : { confirmed }),
+        ...(images.length === 0 ? {} : { images }),
       }),
     );
     this.focusMove?.movedTo.push(outcome.then(({ focusMovedTo }) => focusMovedTo));

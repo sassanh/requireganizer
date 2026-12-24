@@ -52,6 +52,7 @@ import {
   type ExportOptions,
   importIdOf,
   importKey,
+  isAddress,
   moduleContentOf,
   NOTHING_BESIDE,
   type Opening,
@@ -70,7 +71,7 @@ import {
 } from "storage";
 import type { OutsideChanges, PersistenceAdapter, PiecesReadAtOnce } from "storage/persistence";
 import { newId } from "utilities";
-import { type ItemHistory, recordCompletions } from "workflow";
+import { type ItemHistory, type MessageImage, parseImage, recordCompletions } from "workflow";
 
 
 /**
@@ -737,9 +738,7 @@ export class ProjectSession {
     const issued = issuedWriteOf(address, history, beside, otherImports, arrangement, state.project);
     if (sameIssuedWrite(this.issued, issued)) return;
     this.issued = issued;
-    const pieces = [...this.pieces.reachable([address, ...this.keeper.roots()])]
-      .filter((piece) => !this.storedPieces.has(piece))
-      .map((piece) => [piece, this.pieces.get(piece)!.bytes] as const);
+    const pieces = this.pieces.unstored([address, ...this.keeper.roots()], this.storedPieces);
     for (const [piece] of pieces) {
       this.storedPieces.add(piece);
       this.piecesWriting.set(piece, (this.piecesWriting.get(piece) ?? 0) + 1);
@@ -870,9 +869,10 @@ export class ProjectSession {
   /**
    * Walk the pieces of the given states, reading from storage those not
    * held. With `hold`, every piece read is held from then on. Resolves to
-   * the pieces reached and whether none was missing or damaged; stops early
-   * once `wanted` turns false. Throws when storage cannot be read, so a
-   * clean-up never mistakes an unreadable piece for one nothing needs.
+   * the pieces reached, with every image they name, which is never read here,
+   * and whether none was missing or damaged; stops early once `wanted` turns
+   * false. Throws when storage cannot be read, so a clean-up never mistakes
+   * an unreadable piece for one nothing needs.
    */
   private async walkPieces(
     projectId: string,
@@ -888,6 +888,7 @@ export class ProjectSession {
       for (const address of batch.keys()) reached.add(address);
       await Promise.all(
         [...batch].map(async ([address, level]) => {
+          if (level === "image") return;
           const held = this.pieces.childrenAt(address);
           if (held != null) {
             pending.push(...held);
@@ -982,6 +983,36 @@ export class ProjectSession {
   private heldStates(): Address[] {
     return [...this.keeper.heldStates(), ...[this.written.lastWritten, this.written.writing].filter((address) => address != null)];
   }
+
+  /**
+   * Make a change whose messages name `images`, given by their base64 text,
+   * holding them so that they are stored with the state that names them, and
+   * letting go of each the project does not name after it, such as when the
+   * change is refused. Throws, changing nothing, for a text that is no image
+   * a thread keeps.
+   */
+  withImages = <Result>(images: readonly unknown[], change: () => Result): Result => {
+    const read = images.map((image) => parseImage(image));
+    if (!read.every((image) => image != null)) throw new Error("What came with the message is no image a thread keeps.");
+    const { pieces } = this;
+    const added = read.map(({ data }) => ({ address: addressOfBytes(data), data })).filter(({ address }) => !this.storedPieces.has(address) && !pieces.has(address));
+    for (const { data } of added) pieces.holdImage(data);
+    try {
+      return change();
+    } finally {
+      const state = this.readyState();
+      const named = added.length === 0 || state == null ? new Set<Address>() : pieces.reachable([this.addressOf(state)]);
+      for (const { address } of added) if (!named.has(address)) pieces.dropImage(address);
+    }
+  };
+
+  /** The image at an address, as the open project keeps it; null for one it does not. */
+  image = async (address: string): Promise<MessageImage | null> => {
+    const state = this.readyState();
+    if (state == null || !isAddress(address)) return null;
+    const bytes = this.pieces.get(address)?.bytes ?? (await this.persistence.record.readPiece(state.project.id, address));
+    return bytes == null || addressOfBytes(bytes) !== address ? null : parseImage(bytes);
+  };
 
   /** Hold the project for this session, when sessions share its storage. False while another holds it. */
   private async claimProject(projectId: string, takeOver: boolean): Promise<boolean> {

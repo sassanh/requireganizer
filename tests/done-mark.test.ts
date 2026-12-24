@@ -200,19 +200,19 @@ async function agentWork() {
   agent.open();
   agent.agents.actAsCodingAgent({ session: null, sessionId: null, details: { tool: "test", toolVersion: null, host: null, sessionless: true, reachable: false } }, true);
   await settle();
-  const named = await agent.agents.callAgentTool("name_yourself", { name: "Bob" });
+  const named = (await agent.agents.callAgentTool("name_yourself", { name: "Bob" })).text;
   const agentId = /id is (\w+)/.exec(named)?.[1] ?? assert.fail(named);
   await page.agents.answerLetIn(agentId, true);
   await settle();
-  const { scopes } = JSON.parse(await agent.agents.callAgentTool("get_workflow_state", { agentId })) as { scopes: { id: string }[] };
+  const { scopes } = JSON.parse((await agent.agents.callAgentTool("get_workflow_state", { agentId })).text) as { scopes: { id: string }[] };
   const scopeId = scopes[0]!.id;
-  const opened = await agent.agents.callAgentTool("open_thread", { agentId, scope: scopeId, register: "domain-model", text: "Write the domain." });
+  const opened = (await agent.agents.callAgentTool("open_thread", { agentId, scope: scopeId, register: "domain-model", text: "Write the domain." })).text;
   const threadId = /Opened thread (\S+)/.exec(opened)?.[1] ?? assert.fail(opened);
   await agent.agents.callAgentTool("write_items", { agentId, scope: scopeId, thread: threadId, changes: [{ action: "add", register: "domain-model", kind: "thing", fields: { name: "Loan", lowercaseName: "loan", plural: "Loans", lowercasePlural: "loans", description: "A loan." } }] });
   await settle();
   page.delegation.setConfirmer(async (request) => [...request.threads.map(({ key }) => key), ...request.notes.map(({ key }) => key)]);
   const front = () => page.cascades.getView().cascades.find((each) => each.threadId === threadId)?.front.map(({ register, state }) => ({ register, state })) ?? [];
-  const call = (name: string, args: Record<string, unknown>) => agent.agents.callAgentTool(name, { agentId, ...args });
+  const call = (name: string, args: Record<string, unknown>) => agent.agents.callAgentTool(name, { agentId, ...args }).then(({ text }) => text);
   const thread = async () => JSON.parse(await call("get_thread", { threadId })) as Record<string, unknown> & { cascade?: { front?: unknown } };
   return { page, agentId, scopeId, threadId, front, call, thread };
 }

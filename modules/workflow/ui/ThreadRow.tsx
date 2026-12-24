@@ -91,7 +91,7 @@ const ThreadRow = observer(function ThreadRow({
       {/* The last message is a preview: the thread shows it in full, where its mentions can be opened. */}
       {last != null && (
         <Box sx={{ flex: "1 1 200px", minWidth: 0, display: "-webkit-box", WebkitLineClamp: 1, WebkitBoxOrient: "vertical", overflow: "hidden", pointerEvents: "none", color: "text.secondary", "& p": { m: 0 } }}>
-          <WrittenText text={`${labelOf(last)}: ${last.text}`} />
+          <WrittenText text={`${labelOf(last)}: ${last.text}`} namesImages />
         </Box>
       )}
       {actions}

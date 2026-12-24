@@ -149,7 +149,7 @@ export class ProjectList {
       project,
       state,
       address,
-      pieces: [...pieces.reachable([address])].map((piece) => [piece, pieces.get(piece)!.bytes] as const),
+      pieces: pieces.unstored([address]),
       writing: { lastWritten: null, writing: address, history, ...NOTHING_BESIDE, ...beside, otherImports: {} },
       written: { lastWritten: address, writing: null, history, ...NOTHING_BESIDE, ...beside, otherImports: {} },
       overOutsideChange: false,

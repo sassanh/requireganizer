@@ -44,7 +44,7 @@ describe("a tool that names a thread", () => {
     agent.open();
     agent.agents.actAsCodingAgent({ session: null, sessionId: null, details: { tool: "test", toolVersion: null, host: null, sessionless: true, reachable: false } }, true);
     await settle();
-    const named = await agent.agents.callAgentTool("name_yourself", { name: "Bob" });
+    const named = (await agent.agents.callAgentTool("name_yourself", { name: "Bob" })).text;
     const agentId = /id is (\w+)/.exec(named)?.[1];
     assert.ok(agentId != null, named);
     await first.agents.answerLetIn(agentId, true);
@@ -55,12 +55,12 @@ describe("a tool that names a thread", () => {
     for (const name of ["get_thread", "reply_to_thread", "continue_thread", "request_parking", "get_parked_changes", "unpark_thread"]) assert.equal(takesScope(name), false, name);
     assert.equal(takesScope("get_items"), true);
 
-    const opened = await agent.agents.callAgentTool("open_thread", { agentId, scope: catalog, register: "domain-model", text: "Write the domain." });
+    const opened = (await agent.agents.callAgentTool("open_thread", { agentId, scope: catalog, register: "domain-model", text: "Write the domain." })).text;
     const thread = /Opened thread (\S+) /.exec(opened)?.[1];
     assert.ok(thread != null, opened);
-    const read = JSON.parse(await agent.agents.callAgentTool("get_thread", { agentId, threadId: thread })) as { messages: unknown[] };
+    const read = JSON.parse((await agent.agents.callAgentTool("get_thread", { agentId, threadId: thread })).text) as { messages: unknown[] };
     assert.equal(read.messages.length, 1);
-    const replied = await agent.agents.callAgentTool("reply_to_thread", { agentId, threadId: thread, text: "Nothing to change." });
+    const replied = (await agent.agents.callAgentTool("reply_to_thread", { agentId, threadId: thread, text: "Nothing to change." })).text;
     assert.match(replied, /answering the thread/);
     await assert.rejects(agent.agents.callAgentTool("get_thread", { agentId, threadId: "no-such-thread" }), /There is no thread no-such-thread\./);
     await assert.rejects(agent.agents.callAgentTool("reply_to_thread", { agentId, threadId: "no-such-thread", text: "Hello." }), /There is no thread no-such-thread\./);

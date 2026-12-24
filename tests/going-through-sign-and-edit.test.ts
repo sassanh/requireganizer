@@ -39,10 +39,10 @@ describe("going through a cascade", () => {
     agent.open();
     agent.agents.actAsCodingAgent({ session: null, sessionId: null, details: { tool: "test", toolVersion: null, host: null, sessionless: true, reachable: false } }, true);
     await settle();
-    const bob = /id is (\w+)/.exec(await agent.agents.callAgentTool("name_yourself", { name: "Bob" }))?.[1] ?? assert.fail("Bob got no id.");
+    const bob = /id is (\w+)/.exec((await agent.agents.callAgentTool("name_yourself", { name: "Bob" })).text)?.[1] ?? assert.fail("Bob got no id.");
     await page.agents.answerLetIn(bob, true);
     await settle();
-    const { scopes } = JSON.parse(await agent.agents.callAgentTool("get_workflow_state", { agentId: bob })) as { scopes: { id: string }[] };
+    const { scopes } = JSON.parse((await agent.agents.callAgentTool("get_workflow_state", { agentId: bob })).text) as { scopes: { id: string }[] };
     const scope = scopes[0]!.id;
     const shown = () => page.getSnapshot().store.openableScope(scope)!;
 
@@ -54,7 +54,7 @@ describe("going through a cascade", () => {
     await settle();
 
     // An agent's thread adds a loan, which its cascade holds.
-    const opened = await agent.agents.callAgentTool("open_thread", { agentId: bob, scope, register: "domain-model", text: "Write the domain." });
+    const opened = (await agent.agents.callAgentTool("open_thread", { agentId: bob, scope, register: "domain-model", text: "Write the domain." })).text;
     const work = /Opened thread (\S+)/.exec(opened)?.[1] ?? assert.fail(opened);
     await agent.agents.callAgentTool("write_items", { agentId: bob, scope, thread: work, changes: [{ action: "add", register: "domain-model", kind: "thing", fields: { name: "Loan", lowercaseName: "loan", plural: "Loans", lowercasePlural: "loans", description: "A loan." } }] });
     await settle();
@@ -141,17 +141,17 @@ describe("going through a cascade", () => {
     agent.open();
     agent.agents.actAsCodingAgent({ session: null, sessionId: null, details: { tool: "test", toolVersion: null, host: null, sessionless: true, reachable: false } }, true);
     await settle();
-    const bob = /id is (\w+)/.exec(await agent.agents.callAgentTool("name_yourself", { name: "Bob" }))?.[1] ?? assert.fail("Bob got no id.");
+    const bob = /id is (\w+)/.exec((await agent.agents.callAgentTool("name_yourself", { name: "Bob" })).text)?.[1] ?? assert.fail("Bob got no id.");
     await page.agents.answerLetIn(bob, true);
     await settle();
-    const { scopes } = JSON.parse(await agent.agents.callAgentTool("get_workflow_state", { agentId: bob })) as { scopes: { id: string }[] };
+    const { scopes } = JSON.parse((await agent.agents.callAgentTool("get_workflow_state", { agentId: bob })).text) as { scopes: { id: string }[] };
     const scope = scopes[0]!.id;
     const shown = () => page.getSnapshot().store.openableScope(scope)!;
 
     // An agent's thread adds a book and a loan depending on it: the loan can be signed only once the book is.
-    const opened = await agent.agents.callAgentTool("open_thread", { agentId: bob, scope, register: "domain-model", text: "Write the domain." });
+    const opened = (await agent.agents.callAgentTool("open_thread", { agentId: bob, scope, register: "domain-model", text: "Write the domain." })).text;
     const work = /Opened thread (\S+)/.exec(opened)?.[1] ?? assert.fail(opened);
-    const written = await agent.agents.callAgentTool("write_items", {
+    const written = (await agent.agents.callAgentTool("write_items", {
       agentId: bob,
       scope,
       thread: work,
@@ -159,7 +159,7 @@ describe("going through a cascade", () => {
         { action: "add", register: "domain-model", kind: "thing", fields: { name: "Book", lowercaseName: "book", plural: "Books", lowercasePlural: "books", description: "A book." } },
         { action: "add", register: "domain-model", kind: "thing", fields: { name: "Loan", lowercaseName: "loan", plural: "Loans", lowercasePlural: "loans", description: "A loan." }, dependencies: ["change:1"] },
       ],
-    });
+    })).text;
     await settle();
     const units = shown().registerUnits("domain-model").map(({ unitId }) => unitId);
     const book = units.find((unitId) => shown().codeOf(unitId) === "THG-01") ?? assert.fail(written);

@@ -14,7 +14,7 @@ export function endpointModel(id: string, endpoint: string): Model<"openai-compl
     provider: new URL(endpoint).hostname,
     baseUrl: endpoint,
     reasoning: true,
-    input: ["text"],
+    input: ["text", "image"],
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     contextWindow: 1_048_576,
     maxTokens: 131_072,

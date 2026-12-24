@@ -31,7 +31,8 @@ tool signs.
   `threadsAssignedToYou` lists the threads the person assigned you, each with
   its `id`: an answer to their message, the update of the thread's register,
   a review, or unparking the thread, as its `asks` says. Read each thread
-  with `get_thread`.
+  with `get_thread`, and see the images its messages name with
+  `get_images`.
 - Every write is for a thread assigned to you: pass its id as `thread` to
   `write_items` and `reorder_items`. You write only for a thread assigned
   to you for work, never for a review: a Review answer gives no changes.

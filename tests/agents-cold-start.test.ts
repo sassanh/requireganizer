@@ -45,7 +45,7 @@ async function storageWithLetInAgent() {
   await settle();
   await page.selectProject((await page.createProject("P")).id, "P");
   const agent = await sessionlessAgent(host);
-  const id = /id is (\w+)/.exec(await agent.agents.callAgentTool("name_yourself", { name: "Ann" }))?.[1] ?? assert.fail("Ann got no id.");
+  const id = /id is (\w+)/.exec((await agent.agents.callAgentTool("name_yourself", { name: "Ann" })).text)?.[1] ?? assert.fail("Ann got no id.");
   await page.agents.answerLetIn(id, true);
   await settle();
   await session.flush();
@@ -58,7 +58,7 @@ describe("an agent calling a host that has just started", () => {
     const { storage, id } = await storageWithLetInAgent();
     const { session, host } = startedHost(storage);
     const agent = await sessionlessAgent(host);
-    assert.match(await agent.agents.callAgentTool("get_workflow_state", { agentId: id }), /scopes/);
+    assert.match((await agent.agents.callAgentTool("get_workflow_state", { agentId: id })).text, /scopes/);
     assert.equal(session.getSnapshot().status, "ready");
   });
 
@@ -66,13 +66,13 @@ describe("an agent calling a host that has just started", () => {
     const { storage, id } = await storageWithLetInAgent();
     const { host } = startedHost(storage);
     const agent = await sessionlessAgent(host);
-    assert.match(await agent.agents.callAgentTool("name_yourself", { name: "Ann", agentId: id }), /let you in already/);
+    assert.match((await agent.agents.callAgentTool("name_yourself", { name: "Ann", agentId: id })).text, /let you in already/);
   });
 
   it("asks the spec owner about a name a kept agent has when another agent's first call takes it", async () => {
     const { storage } = await storageWithLetInAgent();
     const { host } = startedHost(storage);
     const agent = await sessionlessAgent(host);
-    assert.match(await agent.agents.callAgentTool("name_yourself", { name: "Ann" }), /not connected now has the name/);
+    assert.match((await agent.agents.callAgentTool("name_yourself", { name: "Ann" })).text, /not connected now has the name/);
   });
 });

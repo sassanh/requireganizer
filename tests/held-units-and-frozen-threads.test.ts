@@ -96,19 +96,19 @@ describe("the spec owner and agents, on what a cascade holds", () => {
     agent.open();
     agent.agents.actAsCodingAgent({ session: null, sessionId: null, details: { tool: "test", toolVersion: null, host: null, sessionless: true, reachable: false } }, true);
     await settle();
-    const named = async (name: string) => /id is (\w+)/.exec(await agent.agents.callAgentTool("name_yourself", { name }))?.[1] ?? assert.fail(`${name} got no id.`);
+    const named = async (name: string) => /id is (\w+)/.exec((await agent.agents.callAgentTool("name_yourself", { name })).text)?.[1] ?? assert.fail(`${name} got no id.`);
     const bob = await named("Bob");
     const cat = await named("Cat");
     await page.agents.answerLetIn(bob, true);
     await page.agents.answerLetIn(cat, true);
     await settle();
     page.delegation.setConfirmer(async (request) => [...request.threads.map(({ key }) => key), ...request.notes.map(({ key }) => key)]);
-    const { scopes } = JSON.parse(await agent.agents.callAgentTool("get_workflow_state", { agentId: bob })) as { scopes: { id: string }[] };
+    const { scopes } = JSON.parse((await agent.agents.callAgentTool("get_workflow_state", { agentId: bob })).text) as { scopes: { id: string }[] };
     const scope = scopes[0]!.id;
     const shown = () => page.getSnapshot().store.openableScope(scope)!;
-    const opened = await agent.agents.callAgentTool("open_thread", { agentId: bob, scope, register: "domain-model", text: "Write the domain." });
+    const opened = (await agent.agents.callAgentTool("open_thread", { agentId: bob, scope, register: "domain-model", text: "Write the domain." })).text;
     const work = /Opened thread (\S+)/.exec(opened)?.[1] ?? assert.fail(opened);
-    const added = await agent.agents.callAgentTool("write_items", { agentId: bob, scope, thread: work, changes: [{ action: "add", register: "domain-model", kind: "thing", fields: { name: "Loan", lowercaseName: "loan", plural: "Loans", lowercasePlural: "loans", description: "A loan." } }] });
+    const added = (await agent.agents.callAgentTool("write_items", { agentId: bob, scope, thread: work, changes: [{ action: "add", register: "domain-model", kind: "thing", fields: { name: "Loan", lowercaseName: "loan", plural: "Loans", lowercasePlural: "loans", description: "A loan." } }] })).text;
     await settle();
     const loan = shown().registerUnits("domain-model")[0]!.unitId;
 
@@ -123,7 +123,7 @@ describe("the spec owner and agents, on what a cascade holds", () => {
 
     // The cascade changes the loan again: the thread on it, with no change of its own, is frozen.
     const fingerprint = /fingerprint (\w+)/.exec(added)?.[1] ?? assert.fail(added);
-    const read = JSON.parse(await agent.agents.callAgentTool("get_items", { agentId: bob, scope, register: "domain-model" })) as { items: { fingerprint: string }[] };
+    const read = JSON.parse((await agent.agents.callAgentTool("get_items", { agentId: bob, scope, register: "domain-model" })).text) as { items: { fingerprint: string }[] };
     const now = read.items[0]?.fingerprint ?? fingerprint;
     await agent.agents.callAgentTool("write_items", { agentId: bob, scope, thread: work, changes: [{ action: "change", item: now, fields: { description: "A loan of a book." } }] });
     await settle();

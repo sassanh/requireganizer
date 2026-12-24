@@ -24,19 +24,19 @@ describe("an agent that has a thread for a review", () => {
     agent.open();
     agent.agents.actAsCodingAgent({ session: null, sessionId: null, details: { tool: "test", toolVersion: null, host: null, sessionless: true, reachable: false } }, true);
     await settle();
-    const named = async (name: string) => /id is (\w+)/.exec(await agent.agents.callAgentTool("name_yourself", { name }))?.[1] ?? assert.fail(`${name} got no id.`);
+    const named = async (name: string) => /id is (\w+)/.exec((await agent.agents.callAgentTool("name_yourself", { name })).text)?.[1] ?? assert.fail(`${name} got no id.`);
     const bob = await named("Bob");
     const cat = await named("Cat");
     await page.agents.answerLetIn(bob, true);
     await page.agents.answerLetIn(cat, true);
     await settle();
     page.delegation.setConfirmer(async (request) => [...request.threads.map(({ key }) => key), ...request.notes.map(({ key }) => key)]);
-    const { scopes } = JSON.parse(await agent.agents.callAgentTool("get_workflow_state", { agentId: bob })) as { scopes: { id: string }[] };
+    const { scopes } = JSON.parse((await agent.agents.callAgentTool("get_workflow_state", { agentId: bob })).text) as { scopes: { id: string }[] };
     const scope = scopes[0]!.id;
     const opened = async (agentId: string, text: string) =>
-      /Opened thread (\S+)/.exec(await agent.agents.callAgentTool("open_thread", { agentId, scope, register: "domain-model", text }))?.[1] ?? assert.fail(`${text} was not opened.`);
+      /Opened thread (\S+)/.exec((await agent.agents.callAgentTool("open_thread", { agentId, scope, register: "domain-model", text })).text)?.[1] ?? assert.fail(`${text} was not opened.`);
     const add = (agentId: string, thread: string, name: string) =>
-      agent.agents.callAgentTool("write_items", { agentId, scope, thread, changes: [{ action: "add", register: "domain-model", kind: "thing", fields: { name, lowercaseName: name.toLowerCase(), plural: `${name}s`, lowercasePlural: `${name.toLowerCase()}s`, description: `A ${name}.` } }] });
+      agent.agents.callAgentTool("write_items", { agentId, scope, thread, changes: [{ action: "add", register: "domain-model", kind: "thing", fields: { name, lowercaseName: name.toLowerCase(), plural: `${name}s`, lowercasePlural: `${name.toLowerCase()}s`, description: `A ${name}.` } }] }).then(({ text }) => text);
     // Bob has his own thread for work; Cat writes in hers, which then asks Bob for a review.
     const own = await opened(bob, "Own work.");
     const reviewed = await opened(cat, "Cat's work.");

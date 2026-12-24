@@ -1,5 +1,5 @@
 import type { AgentsHostApi, AgentsHostEvent } from "./host";
-import type { AgentToolDescription } from "./interface";
+import type { AgentToolAnswer, AgentToolDescription } from "./interface";
 import type { AgentId, ContextPart } from "./record";
 import type { AgentNotice, Registration } from "./registry";
 import type { TemplateDraft } from "./templates";
@@ -79,7 +79,7 @@ export class AgentsClient {
 
   listAgentTools = (): Promise<AgentToolDescription[]> => this.request("listAgentTools");
 
-  callAgentTool = (name: string, args: Record<string, unknown>): Promise<string> => this.request("callAgentTool", name, args);
+  callAgentTool = (name: string, args: Record<string, unknown>): Promise<AgentToolAnswer> => this.request("callAgentTool", name, args);
 
   agentInstructions = (): Promise<string> => this.request("agentInstructions");
 

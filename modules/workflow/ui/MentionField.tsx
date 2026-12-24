@@ -6,7 +6,7 @@ import Mention, { type MentionNodeAttrs } from "@tiptap/extension-mention";
 import Paragraph from "@tiptap/extension-paragraph";
 import Text from "@tiptap/extension-text";
 import { UndoRedo } from "@tiptap/extensions";
-import { type Editor, EditorContent, Extension, type JSONContent, NodeViewWrapper, ReactNodeViewRenderer, type ReactNodeViewProps, useEditor } from "@tiptap/react";
+import { type Editor, EditorContent, Extension, type JSONContent, Node as EditorNode, NodeViewWrapper, ReactNodeViewRenderer, type ReactNodeViewProps, useEditor } from "@tiptap/react";
 import type { SuggestionOptions, SuggestionProps } from "@tiptap/suggestion";
 import { observer } from "mobx-react-lite";
 import {
@@ -14,6 +14,7 @@ import {
   forwardRef,
   type KeyboardEvent,
   type RefObject,
+  useContext,
   useEffect,
   useId,
   useImperativeHandle,
@@ -22,13 +23,17 @@ import {
   useState,
 } from "react";
 
+import { notifyFailure } from "components/notices";
+
 import type { MentionCandidate } from "../module";
 import { NAME_FORM_LABELS, NAME_FORMS, NameForm, type NameForms } from "../nameForms";
-import { mentionMarkup, mentionsIn } from "../threads";
+import { imageMarkup, imagesIn, mentionMarkup, mentionsIn } from "../threads";
 import { useNamingModule } from "./context";
 import ItemChip, { ItemMention, ItemOption, useMentionName } from "./ItemChip";
+import ThreadImage from "./ThreadImage";
+import { messageImageOf, threadImagesContext } from "./threadImages";
 
-/** A message or an item's text being written, as its editor holds it: paragraphs of plain text and marked mentions. */
+/** A message or an item's text being written, as its editor holds it: paragraphs of plain text, marked mentions and, in a message, images. */
 export type MessageDraft = JSONContent;
 
 const MENTION = "mention";
@@ -48,16 +53,33 @@ function attributesOf(node: { attrs?: Record<string, unknown> }): MentionAttribu
   return { id: String(node.attrs?.id), form: typeof form === "string" ? form : null };
 }
 
+const IMAGE = "image";
+
+/** What an image in the editor holds: the address it is kept at, and what it is called. */
+interface ImageAttributes {
+  address: string;
+  name: string;
+}
+
+/** What an image node of a draft holds. */
+function imageAttributesOf(node: { attrs?: Record<string, unknown> }): ImageAttributes {
+  return { address: String(node.attrs?.address), name: String(node.attrs?.name) };
+}
+
 /**
  * The message a draft sends: its paragraphs as lines, plain text as typed,
  * each marked mention by the name `nameOf` gives its item, and the form of
- * its name it gives.
+ * its name it gives, and each image by its address.
  */
 export function messageText(draft: MessageDraft | null, nameOf: (itemId: string) => string): string {
   return (draft?.content ?? [])
     .map(({ content = [] }) =>
       content
         .map((node) => {
+          if (node.type === IMAGE) {
+            const { address, name } = imageAttributesOf(node);
+            return imageMarkup(name, address);
+          }
           if (node.type !== MENTION) return node.text ?? "";
           const { id, form } = attributesOf(node);
           return mentionMarkup(nameOf(id), id, form);
@@ -69,17 +91,23 @@ export function messageText(draft: MessageDraft | null, nameOf: (itemId: string)
 
 /**
  * The draft of a text as it is kept: each line a paragraph, each marked
- * mention in it a mention of its item, in the form it gives.
+ * mention in it a mention of its item, in the form it gives, and, in a
+ * thread message, each image it names that image.
  */
-export function draftOf(text: string): MessageDraft {
+export function draftOf(text: string, { inItemText }: { inItemText: boolean }): MessageDraft {
+  const marked = (line: string) =>
+    [
+      ...mentionsIn(line).map(({ start, end, itemId, form }) => ({ start, end, node: { type: MENTION, attrs: { id: itemId, form } satisfies MentionAttributes } })),
+      ...(inItemText ? [] : imagesIn(line)).map(({ start, end, address, name }) => ({ start, end, node: { type: IMAGE, attrs: { address, name } satisfies ImageAttributes } })),
+    ].sort((left, right) => left.start - right.start);
   return {
     type: "doc",
     content: text.split("\n").map((line) => {
       const content: JSONContent[] = [];
       let last = 0;
-      for (const { start, end, itemId, form } of mentionsIn(line)) {
+      for (const { start, end, node } of marked(line)) {
         if (start > last) content.push({ type: "text", text: line.slice(last, start) });
-        content.push({ type: MENTION, attrs: { id: itemId, form } satisfies MentionAttributes });
+        content.push(node);
         last = end;
       }
       if (last < line.length) content.push({ type: "text", text: line.slice(last) });
@@ -254,6 +282,46 @@ function MentionView({ node }: ReactNodeViewProps) {
   );
 }
 
+/** How tall an image shows in the message being written. */
+const WRITTEN_IMAGE_HEIGHT = 64;
+
+function ImageView({ node }: ReactNodeViewProps) {
+  return (
+    <NodeViewWrapper as="span">
+      <ThreadImage {...imageAttributesOf(node)} height={WRITTEN_IMAGE_HEIGHT} opens={false} />
+    </NodeViewWrapper>
+  );
+}
+
+/** An image in a thread message being written, copied within messages as the image it is. */
+const MessageImageNode = EditorNode.create({
+  name: IMAGE,
+  group: "inline",
+  inline: true,
+  atom: true,
+  addAttributes: () => ({
+    address: { default: "", parseHTML: (element) => element.getAttribute("data-image"), renderHTML: ({ address }) => ({ "data-image": String(address) }) },
+    name: { default: "", parseHTML: (element) => element.textContent, renderHTML: () => ({}) },
+  }),
+  parseHTML: () => [{ tag: "span[data-image]" }],
+  renderHTML: ({ node, HTMLAttributes }) => ["span", HTMLAttributes, String(node.attrs.name)],
+  renderText: ({ node }) => String(node.attrs.name),
+  addNodeView: () => ReactNodeViewRenderer(ImageView),
+});
+
+/** Whether a drag or a paste brings files. */
+const bringsFiles = (data: DataTransfer | null): data is DataTransfer => data?.types.includes("Files") === true;
+
+/**
+ * The images a paste brings, such as a screenshot or an image file copied:
+ * none when it brings words with their formatting too, as an office program
+ * copies a picture of the words beside them.
+ */
+function pastedImages(data: DataTransfer | null): File[] {
+  if (!bringsFiles(data) || (data.types.includes("text/html") && data.types.includes("text/plain"))) return [];
+  return [...data.files].filter(({ type }) => type.startsWith("image/"));
+}
+
 /** The editor as a text field's input sees it: it takes the focus, and holds the message text. */
 interface FieldInput {
   focus: () => void;
@@ -309,6 +377,9 @@ const EditorInput = forwardRef<
  * chosen the same way, Esc going back to the items; unless one form alone is
  * typed in full, which is taken at once. Accepting replaces the typed text,
  * and its "#", with a marked mention of the item, in the form chosen.
+ *
+ * With `dropArea`, the message takes images: one pasted into it, or dropped
+ * anywhere in that area, goes where the caret is.
  */
 const MentionField = observer(function MentionField({
   label,
@@ -317,6 +388,7 @@ const MentionField = observer(function MentionField({
   itemText = null,
   autoFocus = false,
   maxHeight,
+  dropArea,
   value,
   onChange,
   onKeyDown,
@@ -330,6 +402,8 @@ const MentionField = observer(function MentionField({
   autoFocus?: boolean;
   /** How tall the text grows before it scrolls inside the field, such as "30vh"; no limit when left out. */
   maxHeight?: string;
+  /** For a thread message: where an image can be dropped to go into it, the field included, such as the thread it is written in. */
+  dropArea?: RefObject<HTMLElement | null>;
   value: MessageDraft | null;
   onChange: (value: MessageDraft) => void;
   onKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
@@ -348,6 +422,10 @@ const MentionField = observer(function MentionField({
   const [focused, setFocused] = useState(false);
   const [highlight, setHighlight] = useState<{ search: string; index: number } | null>(null);
   const [formsOf, setFormsOf] = useState<{ search: string; id: string } | null>(null);
+  const images = useContext(threadImagesContext);
+  /** Adds files to the message as the images they hold. */
+  const addImages = useRef<(files: readonly File[]) => Promise<void>>(async () => {});
+  const [draggedOver, setDraggedOver] = useState(false);
   const [extensions] = useState(() => [
     // Esc while the list shows an item's forms goes back to the items, before the suggestion closes the list.
     Extension.create({ name: "formsEscape", priority: 1000, addKeyboardShortcuts: () => ({ Escape: () => controls.current?.escape() ?? false }) }),
@@ -355,6 +433,7 @@ const MentionField = observer(function MentionField({
     Paragraph.extend({ addKeyboardShortcuts: () => ({ "Shift-Enter": ({ editor }) => editor.commands.splitBlock() }) }),
     Text,
     UndoRedo,
+    ...(itemText == null ? [MessageImageNode] : []),
     Mention.extend({
       addNodeView: () => ReactNodeViewRenderer(MentionView),
       addAttributes() {
@@ -417,6 +496,14 @@ const MentionField = observer(function MentionField({
         ...(open ? { "aria-controls": listId } : {}),
         ...(open && highlighted >= 0 ? { "aria-activedescendant": `${listId}-${highlighted}` } : {}),
       },
+      handlePaste: (_view, event) => {
+        const pasted = dropArea == null ? [] : pastedImages(event.clipboardData);
+        if (pasted.length === 0) return false;
+        void addImages.current(pasted);
+        return true;
+      },
+      // Files dropped on the editor are the drop area's, as anywhere else in it.
+      handleDrop: (_view, event) => dropArea != null && bringsFiles(event.dataTransfer),
     },
     onFocus: () => setFocused(true),
     onBlur: () => setFocused(false),
@@ -451,7 +538,47 @@ const MentionField = observer(function MentionField({
 
   useLayoutEffect(() => {
     controls.current = { items: () => candidates, inItemText: itemText != null, nameOf, keyDown, escape };
+    addImages.current = async (files) => {
+      for (const file of files) {
+        try {
+          const image = await messageImageOf(file);
+          if (editor == null || editor.isDestroyed || images == null) return;
+          const attrs: ImageAttributes = { address: images.add(image), name: file.name.replace(/\.[^.]+$/, "") };
+          editor.chain().focus().insertContent({ type: IMAGE, attrs }).run();
+        } catch (error) {
+          notifyFailure(error, "The image could not be added.");
+        }
+      }
+    };
   });
+
+  useEffect(() => {
+    const area = dropArea?.current;
+    if (area == null) return;
+    const over = (event: DragEvent) => {
+      if (!bringsFiles(event.dataTransfer)) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "copy";
+      setDraggedOver(true);
+    };
+    const leave = (event: DragEvent) => {
+      if (!(event.relatedTarget instanceof Node && area.contains(event.relatedTarget))) setDraggedOver(false);
+    };
+    const drop = (event: DragEvent) => {
+      setDraggedOver(false);
+      if (!bringsFiles(event.dataTransfer)) return;
+      event.preventDefault();
+      void addImages.current([...event.dataTransfer.files]);
+    };
+    area.addEventListener("dragover", over);
+    area.addEventListener("dragleave", leave);
+    area.addEventListener("drop", drop);
+    return () => {
+      area.removeEventListener("dragover", over);
+      area.removeEventListener("dragleave", leave);
+      area.removeEventListener("drop", drop);
+    };
+  }, [dropArea]);
 
   useEffect(() => {
     if (editor == null || value === given.current) return;
@@ -478,7 +605,13 @@ const MentionField = observer(function MentionField({
           if (!event.defaultPrevented) onKeyDown?.(event);
         }}
         slotProps={{ input: { inputComponent: EditorInput }, htmlInput: { editor, prefix } }}
-        sx={{ "& .ProseMirror": { minHeight: "2.875em", outline: "none", ...(maxHeight == null ? {} : { maxHeight, overflowY: "auto" }) }, "& .ProseMirror p": { m: 0 } }}
+        sx={{
+          borderRadius: 1,
+          ...(draggedOver ? { outline: "2px dashed", outlineColor: "primary.main", outlineOffset: 2 } : {}),
+          "& .ProseMirror": { minHeight: "2.875em", outline: "none", ...(maxHeight == null ? {} : { maxHeight, overflowY: "auto" }) },
+          "& .ProseMirror p": { m: 0 },
+          "& .ProseMirror-selectednode img": { boxShadow: (theme) => `0 0 0 2px ${theme.vars.palette.primary.main}` },
+        }}
       />
       <Popper open={open} anchorEl={field.current} placement="top-start" sx={{ zIndex: (theme) => theme.zIndex.modal + 1 }}>
         <Paper elevation={8} sx={{ width: 440, maxWidth: "calc(100vw - 32px)", maxHeight: 320, overflowY: "auto" }}>
@@ -555,8 +688,8 @@ export function MentionTextField({
   value: string;
   onChange: (value: string) => void;
 }) {
-  const [written, setWritten] = useState(() => ({ text: value, draft: draftOf(value) }));
-  if (written.text !== value) setWritten({ text: value, draft: draftOf(value) });
+  const [written, setWritten] = useState(() => ({ text: value, draft: draftOf(value, { inItemText: true }) }));
+  if (written.text !== value) setWritten({ text: value, draft: draftOf(value, { inItemText: true }) });
   return (
     <MentionField
       {...field}

@@ -29,13 +29,13 @@ async function requestedReview() {
   agent.open();
   agent.agents.actAsCodingAgent({ session: null, sessionId: null, details: { tool: "test", toolVersion: null, host: null, sessionless: true, reachable: false } }, true);
   await settle();
-  const named = await agent.agents.callAgentTool("name_yourself", { name: "Bob" });
+  const named = (await agent.agents.callAgentTool("name_yourself", { name: "Bob" })).text;
   const agentId = /id is (\w+)/.exec(named)?.[1] ?? assert.fail(named);
   await page.agents.answerLetIn(agentId, true);
   await settle();
-  const { scopes } = JSON.parse(await agent.agents.callAgentTool("get_workflow_state", { agentId })) as { scopes: { id: string }[] };
+  const { scopes } = JSON.parse((await agent.agents.callAgentTool("get_workflow_state", { agentId })).text) as { scopes: { id: string }[] };
   const scopeId = scopes[0]!.id;
-  const opened = await agent.agents.callAgentTool("open_thread", { agentId, scope: scopeId, register: "domain-model", text: "Write the domain." });
+  const opened = (await agent.agents.callAgentTool("open_thread", { agentId, scope: scopeId, register: "domain-model", text: "Write the domain." })).text;
   const threadId = /Opened thread (\S+)/.exec(opened)?.[1] ?? assert.fail(opened);
   await agent.agents.callAgentTool("write_items", { agentId, scope: scopeId, thread: threadId, changes: [{ action: "add", register: "domain-model", kind: "thing", fields: { name: "Loan", lowercaseName: "loan", plural: "Loans", lowercasePlural: "loans", description: "A loan." } }] });
   await settle();
@@ -51,7 +51,7 @@ async function requestedReview() {
   const openRequest = () => view().openReviewRequests[threadKey({ scopeId, threadId })];
   const request = openRequest() ?? assert.fail("The thread asks for no review.");
   const waiting = () => view().waiting.find(({ thread }) => thread.id === threadId);
-  const messages = async () => (JSON.parse(await agent.agents.callAgentTool("get_thread", { agentId, threadId })) as { messages: unknown[] }).messages.length;
+  const messages = async () => (JSON.parse((await agent.agents.callAgentTool("get_thread", { agentId, threadId })).text) as { messages: unknown[] }).messages.length;
   return { page, agent, agentId, scopeId, threadId, request, openRequest, waiting, messages, asked };
 }
 
@@ -95,7 +95,7 @@ describe("the open Review request of a thread", () => {
     const { page, agent, agentId, scopeId, threadId, request, openRequest, waiting } = await requestedReview();
     await page.delegation.assignThread(waiting()!.key, { agent: agentId });
     await settle();
-    const answered = await agent.agents.callAgentTool("reply_to_thread", { agentId, threadId, text: "Nothing breaks a rule.", answer: "review" });
+    const answered = (await agent.agents.callAgentTool("reply_to_thread", { agentId, threadId, text: "Nothing breaks a rule.", answer: "review" })).text;
     await settle();
     assert.equal(openRequest(), undefined, answered);
     assert.equal(waiting(), undefined);

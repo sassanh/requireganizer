@@ -34,7 +34,7 @@ describe("a finding's and a choice's text", () => {
     agent.open();
     agent.agents.actAsCodingAgent({ session: null, sessionId: null, details: { tool: "test", toolVersion: null, host: null, sessionless: true, reachable: false } }, true);
     await settle();
-    const named = async (name: string) => /id is (\w+)/.exec(await agent.agents.callAgentTool("name_yourself", { name }))?.[1] ?? assert.fail(`${name} got no id.`);
+    const named = async (name: string) => /id is (\w+)/.exec((await agent.agents.callAgentTool("name_yourself", { name })).text)?.[1] ?? assert.fail(`${name} got no id.`);
     const bob = await named("Bob");
     const cat = await named("Cat");
     await page.agents.answerLetIn(bob, true);
@@ -45,10 +45,10 @@ describe("a finding's and a choice's text", () => {
       asked.push(request);
       return [...request.threads.map(({ key }) => key), ...request.notes.map(({ key }) => key)];
     });
-    const { scopes } = JSON.parse(await agent.agents.callAgentTool("get_workflow_state", { agentId: bob })) as { scopes: { id: string }[] };
+    const { scopes } = JSON.parse((await agent.agents.callAgentTool("get_workflow_state", { agentId: bob })).text) as { scopes: { id: string }[] };
     const scope = scopes[0]!.id;
     const shown = () => page.getSnapshot().store.openableScope(scope)!;
-    const opened = await agent.agents.callAgentTool("open_thread", { agentId: bob, scope, register: "domain-model", text: "Write the domain." });
+    const opened = (await agent.agents.callAgentTool("open_thread", { agentId: bob, scope, register: "domain-model", text: "Write the domain." })).text;
     const work = /Opened thread (\S+)/.exec(opened)?.[1] ?? assert.fail(opened);
     await agent.agents.callAgentTool("write_items", { agentId: bob, scope, thread: work, changes: [{ action: "add", register: "domain-model", kind: "thing", fields: { name: "Loan", lowercaseName: "loan", plural: "Loans", lowercasePlural: "loans", description: "A loan." } }] });
     await settle();
@@ -62,20 +62,20 @@ describe("a finding's and a choice's text", () => {
 
     await page.delegation.requestReview({ scopeId: scope, register: "domain-model", threadId: work, of: "everything", covers: { scopeId: scope, registers: ["domain-model"] }, text: "" }, { agent: cat });
     await settle();
-    const read = JSON.parse(await agent.agents.callAgentTool("get_items", { agentId: cat, scope, register: "domain-model" })) as { items: { fingerprint: string }[] };
+    const read = JSON.parse((await agent.agents.callAgentTool("get_items", { agentId: cat, scope, register: "domain-model" })).text) as { items: { fingerprint: string }[] };
     const fingerprint = read.items[0]!.fingerprint;
-    const rules = await agent.agents.callAgentTool("get_register_rules", { agentId: cat, scope, register: "domain-model" });
+    const rules = (await agent.agents.callAgentTool("get_register_rules", { agentId: cat, scope, register: "domain-model" })).text;
     const rule = (/"rules":\s*\[\s*"((?:[^"\\]|\\.)*)"/.exec(rules)?.[1] ?? assert.fail(rules)).replace(/\\(.)/g, "$1");
     const finding = (how: string) => ({ agentId: cat, threadId: work, text: "One finding.", answer: "review", findings: [{ units: [{ item: fingerprint }], rule, how }] });
 
     // A mark naming no item refuses the reply, as it refuses a reply's text.
-    assert.match(await agent.agents.callAgentTool("reply_to_thread", finding("[XX-99](item:nothing) is missing.")).catch(String), /nothing/);
+    assert.match(await agent.agents.callAgentTool("reply_to_thread", finding("[XX-99](item:nothing) is missing.")).then(({ text }) => text).catch(String), /nothing/);
 
     await agent.agents.callAgentTool("reply_to_thread", finding(`[Loan](item:${fingerprint}#capitalized-singular) says too little.`));
     await settle();
     const note = page.cascades.getView().cascades.flatMap(({ notes }) => notes).find(({ body }) => body.kind === "finding") ?? assert.fail("No finding was kept.");
     assert.equal(note.body.kind === "finding" ? note.body.how : null, `[](item:${loan}#capitalized-singular) says too little.`);
-    const thread = JSON.parse(await agent.agents.callAgentTool("get_thread", { agentId: bob, threadId: work })) as { cascade: { findings: { how: string }[] } };
+    const thread = JSON.parse((await agent.agents.callAgentTool("get_thread", { agentId: bob, threadId: work })).text) as { cascade: { findings: { how: string }[] } };
     // Agents read it back as they read a reply's text: each item by its code.
     assert.match(thread.cascade.findings[0]!.how, new RegExp(`^\\[[A-Z]+-\\d+\\]\\(item:${fingerprint}#capitalized-singular\\) says too little\\.$`));
 

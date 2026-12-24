@@ -1,6 +1,7 @@
 export * from "./cachedViews";
 export * from "./definition";
 export * from "./hash";
+export * from "./images";
 export * from "./module";
 export * from "./nameForms";
 export * from "./records";

@@ -71,13 +71,13 @@ describe("an agent's scope", () => {
     agent.open();
     agent.agents.actAsCodingAgent({ session: null, sessionId: null, details: { tool: "test", toolVersion: null, host: null, sessionless: true, reachable: false } }, true);
     await settle();
-    const named = await agent.agents.callAgentTool("name_yourself", { name: "Bob" });
+    const named = (await agent.agents.callAgentTool("name_yourself", { name: "Bob" })).text;
     const agentId = /id is (\w+)/.exec(named)?.[1];
     assert.ok(agentId != null, named);
     await first.agents.answerLetIn(agentId, true);
     await settle();
 
-    const { scopes } = JSON.parse(await agent.agents.callAgentTool("get_workflow_state", { agentId })) as { scopes: { id: string }[] };
+    const { scopes } = JSON.parse((await agent.agents.callAgentTool("get_workflow_state", { agentId })).text) as { scopes: { id: string }[] };
     assert.deepEqual(new Set(scopes.map(({ id }) => id)), new Set([PRODUCT_LEVEL_ID, lending, catalog]));
     await assert.rejects(agent.agents.callAgentTool("get_items", { agentId, register: "domain-model" }), /Pass scope/);
     await agent.agents.callAgentTool("get_items", { agentId, scope: catalog, register: "domain-model" });

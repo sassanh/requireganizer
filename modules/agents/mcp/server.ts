@@ -174,8 +174,8 @@ export async function serveMcp(options: {
     }, options.progressIntervalMs ?? PROGRESS_INTERVAL_MS);
     try {
       await reachHost(client, hostWaitMs);
-      const text = await client.agents.callAgentTool(request.params.name, request.params.arguments ?? {});
-      return { content: [{ type: "text", text }] };
+      const { text, images } = await client.agents.callAgentTool(request.params.name, request.params.arguments ?? {});
+      return { content: [{ type: "text", text }, ...images.map((image) => ({ type: "image", ...image }))] };
     } catch (error) {
       const text = client.isConnectionLost(error)
         ? `The connection to Requireganizer ended before it answered, so the call may or may not have taken effect. Call get_workflow_state before calling ${request.params.name} again.`

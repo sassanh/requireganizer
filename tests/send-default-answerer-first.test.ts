@@ -31,7 +31,7 @@ async function twoAgents() {
     agent.open();
     agent.agents.actAsCodingAgent({ session: null, sessionId: null, details: { tool: "test", toolVersion: null, host: null, sessionless: true, reachable: false } }, true);
     await settle();
-    const named = await agent.agents.callAgentTool("name_yourself", { name });
+    const named = (await agent.agents.callAgentTool("name_yourself", { name })).text;
     const agentId = /id is (\w+)/.exec(named)?.[1] ?? assert.fail(named);
     await page.agents.answerLetIn(agentId, true);
     await settle();
@@ -39,14 +39,14 @@ async function twoAgents() {
   };
   const bob = await letIn("Bob");
   const carol = await letIn("Carol");
-  const { scopes } = JSON.parse(await bob.agent.agents.callAgentTool("get_workflow_state", { agentId: bob.agentId })) as { scopes: { id: string }[] };
+  const { scopes } = JSON.parse((await bob.agent.agents.callAgentTool("get_workflow_state", { agentId: bob.agentId })).text) as { scopes: { id: string }[] };
   const scopeId = scopes[0]!.id;
   /** The agent opens a thread on the domain model and adds a thing there; the thread's id. */
   const openAndAdd = async ({ agent, agentId }: { agent: HostClient; agentId: string }, name: string) => {
-    const opened = await agent.agents.callAgentTool("open_thread", { agentId, scope: scopeId, register: "domain-model", text: `Add ${name}.` });
+    const opened = (await agent.agents.callAgentTool("open_thread", { agentId, scope: scopeId, register: "domain-model", text: `Add ${name}.` })).text;
     const threadId = /Opened thread (\S+)/.exec(opened)?.[1] ?? assert.fail(opened);
     const lower = name.toLowerCase();
-    const wrote = await agent.agents.callAgentTool("write_items", { agentId, scope: scopeId, thread: threadId, changes: [{ action: "add", register: "domain-model", kind: "thing", fields: { name, lowercaseName: lower, plural: `${name}s`, lowercasePlural: `${lower}s`, description: `A ${lower}.` } }] });
+    const wrote = (await agent.agents.callAgentTool("write_items", { agentId, scope: scopeId, thread: threadId, changes: [{ action: "add", register: "domain-model", kind: "thing", fields: { name, lowercaseName: lower, plural: `${name}s`, lowercasePlural: `${lower}s`, description: `A ${lower}.` } }] })).text;
     await settle();
     assert.doesNotMatch(wrote, /refused/i, wrote);
     return threadId;

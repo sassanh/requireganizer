@@ -195,7 +195,7 @@ const ThreadPanel = observer(function ThreadPanel({
   writeBelow.current = (text, openPicker) => {
     const typed = drafts.get(draftKey) ?? null;
     const kept = messageText(typed, nameOf).trim().length === 0 ? [] : [...(typed?.content ?? []), { type: "paragraph" }];
-    setDraft({ type: "doc", content: [...kept, ...(draftOf(text).content ?? [])] });
+    setDraft({ type: "doc", content: [...kept, ...(draftOf(text, { inItemText: false }).content ?? [])] });
     if (openPicker) setSendAsked(true);
   };
   useEffect(() => (openId == null || !writes ? undefined : provideThreadWriter(openId, (text, openPicker) => writeBelow.current(text, openPicker))), [openId, writes]);
@@ -213,6 +213,9 @@ const ThreadPanel = observer(function ThreadPanel({
   const resolve = async () => {
     if (open != null && editable) await resolveThread(module, open.id);
   };
+
+  /** The whole thread, where an image can be dropped into the message being written. */
+  const panel = useRef<HTMLDivElement>(null);
 
   // The latest message shows first: the history opens at its end, then follows new messages there smoothly.
   const history = useRef<HTMLDivElement>(null);
@@ -239,6 +242,7 @@ const ThreadPanel = observer(function ThreadPanel({
 
   return (
     <Stack
+      ref={panel}
       spacing={1.5}
       sx={{ minHeight: 0, flexGrow: 1 }}
       // The send and resolve shortcuts work from anywhere in the panel, the message field included.
@@ -271,6 +275,7 @@ const ThreadPanel = observer(function ThreadPanel({
               autoFocus={autoFocus}
               // A long draft scrolls inside the field, so the messages above keep most of the thread.
               maxHeight="30vh"
+              dropArea={panel}
               label={open != null ? "Reply" : "Message"}
               value={draft}
               onChange={setDraft}

@@ -157,10 +157,18 @@ interface ScopedTool extends ToolBasics {
 /** A tool that works on no module or product level. */
 interface ScopelessTool extends ToolBasics {
   takesScope: false;
-  run(args: Arguments, call: ScopelessCall): string;
+  run(args: Arguments, call: ScopelessCall): ToolAnswer;
 }
 
 type AgentTool = ScopedTool | ScopelessTool;
+
+/** What a tool answers: its text, or its text with the addresses of the images it shows. */
+type ToolAnswer = string | ToolAnswerWithImages;
+
+interface ToolAnswerWithImages {
+  text: string;
+  images: readonly string[];
+}
 
 function stringArgument(args: Arguments, name: string): string {
   const value = args[name];
@@ -1222,7 +1230,7 @@ const threadTool: AgentTool = {
   description: {
     name: "get_thread",
     description:
-      "Read one thread, open or resolved: whom it waits for; what it is on, a unit or the register itself; what it asks now (asks), for a thread asking for more than an answer: its register's update, a review, with the units it asks for under units, and for a review in a thread with changes the module or the product level they are in under scope and their registers under registers, or unparking it; every message, with who wrote it, when, and reviewAnswer where it is a Review answer; its cascade (cascade): the items changed for it, each open finding, choice and pointer with its id, which withdraw takes, and the agent that gave it (by), a finding or choice with whether its unit changed since, the units it proposes, its front (front): each register where its work can be done now, by scope and register, with whose turn it is there (state): \"needs addressing\", an agent's, for findings and choices open there, \"needs update\", an agent's, for anything else, \"ready for review\", a reviewer's, or \"ready to sign\", the spec owner's, and what is left to do there as things are now, leaving out what a done in the thread already answered: the items out of date (outOfDate), the items of an earlier stage nothing there covers yet (notCovered), and the ids of the findings and choices to address (toAddress); a message asking you to update a register gives only how many there are; each register off its front with findings or choices to address now (offFront), by scope and register, with their ids (toAddress); whether it is parked, and the requests to park made in it; for an item, the item as get_items gives it; for a removed unit, what it said when it was removed (removedUnitText), by which a reply names it. A marked mention in a message reads [CODE](item:FINGERPRINT), by the item's code and fingerprint now, or by what the item said once it is gone; any other code in a message is plain text. A channel event about a thread assigned to you names the thread.",
+      "Read one thread, open or resolved: whom it waits for; what it is on, a unit or the register itself; what it asks now (asks), for a thread asking for more than an answer: its register's update, a review, with the units it asks for under units, and for a review in a thread with changes the module or the product level they are in under scope and their registers under registers, or unparking it; every message, with who wrote it, when, and reviewAnswer where it is a Review answer; its cascade (cascade): the items changed for it, each open finding, choice and pointer with its id, which withdraw takes, and the agent that gave it (by), a finding or choice with whether its unit changed since, the units it proposes, its front (front): each register where its work can be done now, by scope and register, with whose turn it is there (state): \"needs addressing\", an agent's, for findings and choices open there, \"needs update\", an agent's, for anything else, \"ready for review\", a reviewer's, or \"ready to sign\", the spec owner's, and what is left to do there as things are now, leaving out what a done in the thread already answered: the items out of date (outOfDate), the items of an earlier stage nothing there covers yet (notCovered), and the ids of the findings and choices to address (toAddress); a message asking you to update a register gives only how many there are; each register off its front with findings or choices to address now (offFront), by scope and register, with their ids (toAddress); whether it is parked, and the requests to park made in it; for an item, the item as get_items gives it; for a removed unit, what it said when it was removed (removedUnitText), by which a reply names it. A marked mention in a message reads [CODE](item:FINGERPRINT), by the item's code and fingerprint now, or by what the item said once it is gone; any other code in a message is plain text. An image in a message reads [NAME](image:ADDRESS): see it with get_images before you answer the message. A channel event about a thread assigned to you names the thread.",
     inputSchema: {
       type: "object",
       properties: { threadId: { type: "string", description: "The thread to read." } },
@@ -1233,6 +1241,29 @@ const threadTool: AgentTool = {
   run: (args, { scope, fingerprints, work, agent }) => {
     const thread = threadOfScope(scope, stringArgument(args, "threadId"));
     return JSON.stringify(threadWithUnit(scope.store, fingerprints, thread, readingOf(scope, work, agent)));
+  },
+};
+
+/** How many images one call shows at most: each may be `MAX_IMAGE_LENGTH` long, and a Durable Object holds an answer whole. */
+const MOST_IMAGES = 5;
+
+const imagesTool: AgentTool = {
+  takesScope: false,
+  makes: null,
+  description: {
+    name: "get_images",
+    description: `See images that thread messages name, such as the spec owner's screenshots. A message names an image as [NAME](image:ADDRESS), as get_thread gives it. The images come in the order you pass their addresses, at most ${MOST_IMAGES} in a call.`,
+    inputSchema: {
+      type: "object",
+      properties: { images: { type: "array", items: { type: "string" }, minItems: 1, maxItems: MOST_IMAGES, description: "The address of each image to see: what a message gives after image:." } },
+      required: ["images"],
+      additionalProperties: false,
+    },
+  },
+  run: ({ images }) => {
+    if (!isStringList(images) || images.length === 0) throw new UserFacingError("images must be a list of the addresses messages give after image:.");
+    if (images.length > MOST_IMAGES) throw new UserFacingError(`One call shows at most ${MOST_IMAGES} images. See the others with another call.`);
+    return { text: `The images, in order: ${images.join(", ")}.`, images };
   },
 };
 
@@ -1886,7 +1917,7 @@ const continueThreadTool: AgentTool = {
   },
 };
 
-const READ_TOOLS: readonly AgentTool[] = [workflowStateTool, registerRulesTool, itemsTool, threadTool, threadsTool];
+const READ_TOOLS: readonly AgentTool[] = [workflowStateTool, registerRulesTool, itemsTool, threadTool, threadsTool, imagesTool];
 
 /** The read tools other modules give, each working on the module or the product level a call names, as get_items does. */
 function addedReadTools(set: ToolSet): AgentTool[] {
@@ -1978,8 +2009,12 @@ function scopeOfThread(work: AgentWork, value: unknown, argument: string): OpenS
  * Run one tool for an agent, synchronously, so the host can take the call
  * as one change. Throws a message the agent can act on when the call fails.
  */
-export function callAgentTool(name: string, args: Arguments, work: AgentWork, agent: CallingAgent): string {
-  const tool = toolNamed(name, work);
+export function callAgentTool(name: string, args: Arguments, work: AgentWork, agent: CallingAgent): ToolAnswerWithImages {
+  const answer = answerOf(toolNamed(name, work), args, work, agent);
+  return typeof answer === "string" ? { text: answer, images: [] } : answer;
+}
+
+function answerOf(tool: AgentTool, args: Arguments, work: AgentWork, agent: CallingAgent): ToolAnswer {
   const assigned = assignedNamedBy(tool, args, work, agent);
   const { scope: named, ...rest } = args;
   if (!tool.takesScope) return tool.run(rest, { work, agent, assigned });

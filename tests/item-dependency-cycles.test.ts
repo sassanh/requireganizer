@@ -31,11 +31,11 @@ async function project({ carOnBoat = false }: { carOnBoat?: boolean } = {}) {
   agent.open();
   agent.agents.actAsCodingAgent({ session: null, sessionId: null, details: { tool: "test", toolVersion: null, host: null, sessionless: true, reachable: false } }, true);
   await settle();
-  const bob = /id is (\w+)/.exec(await agent.agents.callAgentTool("name_yourself", { name: "Bob" }))?.[1] ?? assert.fail("Bob got no id.");
+  const bob = /id is (\w+)/.exec((await agent.agents.callAgentTool("name_yourself", { name: "Bob" })).text)?.[1] ?? assert.fail("Bob got no id.");
   await page.agents.answerLetIn(bob, true);
   await settle();
   page.delegation.setConfirmer(async (request) => [...request.threads.map(({ key }) => key), ...request.notes.map(({ key }) => key)]);
-  const { scopes } = JSON.parse(await agent.agents.callAgentTool("get_workflow_state", { agentId: bob })) as { scopes: { id: string }[] };
+  const { scopes } = JSON.parse((await agent.agents.callAgentTool("get_workflow_state", { agentId: bob })).text) as { scopes: { id: string }[] };
   const scope = scopes[0]!.id;
   const shown = () => page.getSnapshot().store.openableScope(scope)!;
   const [car, boat] = [newId(), newId()];
@@ -48,7 +48,7 @@ async function project({ carOnBoat = false }: { carOnBoat?: boolean } = {}) {
     await Promise.resolve(shown().sign(id, shown().signingCovers(id)!));
     await settle();
   }
-  const call = (name: string, args: object) => agent.agents.callAgentTool(name, { agentId: bob, ...args });
+  const call = (name: string, args: object) => agent.agents.callAgentTool(name, { agentId: bob, ...args }).then(({ text }) => text);
   const fingerprint = async (code: string) =>
     (JSON.parse(await call("get_items", { scope, register: "domain-model" })) as { items: { code: string; fingerprint: string }[] }).items.find((item) => item.code === code)!.fingerprint;
   const thread = async () => /Opened thread (\S+)/.exec(await call("open_thread", { scope, register: "domain-model", text: "Link the things." }))?.[1] ?? assert.fail("No thread opened.");

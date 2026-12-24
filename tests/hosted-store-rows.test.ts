@@ -64,7 +64,7 @@ async function connectedAgent(host: ProjectHost, agentId?: string): Promise<{ ag
   agent.open();
   agent.agents.actAsCodingAgent({ session: null, sessionId: null, details: { tool: "test", toolVersion: null, host: null, sessionless: true, reachable: false } }, true);
   await settle();
-  const named = await agent.agents.callAgentTool("name_yourself", agentId == null ? { name: "Bob" } : { name: "Bob", agentId });
+  const named = (await agent.agents.callAgentTool("name_yourself", agentId == null ? { name: "Bob" } : { name: "Bob", agentId })).text;
   const id = /id is (\w+)/.exec(named)?.[1];
   assert.ok(id != null, named);
   return { agent, agentId: id };
@@ -90,19 +90,19 @@ async function projectWithAgent(storage: HostedSqlStorage) {
   await page.agents.answerLetIn(agentId, true);
   await settle();
   // Called with no scope, the workflow state lists the scopes; the project has one, as it has no modules.
-  const { scopes } = JSON.parse(await agent.agents.callAgentTool("get_workflow_state", { agentId })) as { scopes: { id: string }[] };
+  const { scopes } = JSON.parse((await agent.agents.callAgentTool("get_workflow_state", { agentId })).text) as { scopes: { id: string }[] };
   assert.equal(scopes.length, 1);
   const scope = scopes[0]!.id;
-  const opened = await agent.agents.callAgentTool("open_thread", { agentId, scope, register: "domain-model", text: "Write the domain." });
+  const opened = (await agent.agents.callAgentTool("open_thread", { agentId, scope, register: "domain-model", text: "Write the domain." })).text;
   const thread = /Opened thread (\S+)/.exec(opened)?.[1];
   assert.ok(thread != null, opened);
-  const added = await agent.agents.callAgentTool("write_items", { agentId, scope, thread, changes: [{ action: "add", register: "domain-model", kind: "thing", fields: { name: "Loan", lowercaseName: "loan", plural: "Loans", lowercasePlural: "loans", description: "A loan." } }] });
+  const added = (await agent.agents.callAgentTool("write_items", { agentId, scope, thread, changes: [{ action: "add", register: "domain-model", kind: "thing", fields: { name: "Loan", lowercaseName: "loan", plural: "Loans", lowercasePlural: "loans", description: "A loan." } }] })).text;
   let fingerprint = /fingerprint (\w+)/.exec(added)?.[1] ?? assert.fail(added);
   let changes = 0;
   const change = async (size: number): Promise<void> => {
     changes += 1;
     const description = `${changes} `.repeat(size).slice(0, size);
-    const written = await agent.agents.callAgentTool("write_items", { agentId, scope, thread, changes: [{ action: "change", item: fingerprint, fields: { description } }] });
+    const written = (await agent.agents.callAgentTool("write_items", { agentId, scope, thread, changes: [{ action: "change", item: fingerprint, fields: { description } }] })).text;
     fingerprint = /fingerprint (\w+)/.exec(written)?.[1] ?? assert.fail(written);
     await settle();
   };

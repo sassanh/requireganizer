@@ -38,7 +38,7 @@ describe("a storage error on the page", () => {
     agent.open();
     agent.agents.actAsCodingAgent({ session: null, sessionId: null, details: { tool: "test", toolVersion: null, host: null, sessionless: true, reachable: false } }, true);
     await settle();
-    const named = await agent.agents.callAgentTool("name_yourself", { name: "Bob" });
+    const named = (await agent.agents.callAgentTool("name_yourself", { name: "Bob" })).text;
     const agentId = /id is (\w+)/.exec(named)?.[1];
     assert.ok(agentId != null, named);
 

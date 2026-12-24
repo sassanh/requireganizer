@@ -60,13 +60,13 @@ describe("disconnecting a coding agent", () => {
     await assert.rejects(agent.agents.callAgentTool("get_workflow_state", {}), /not let you in yet/);
     await page.agents.answerLetIn(agentId, true);
     await settle();
-    assert.match(await agent.agents.callAgentTool("get_workflow_state", {}), /scopes/);
+    assert.match((await agent.agents.callAgentTool("get_workflow_state", {})).text, /scopes/);
   });
 
   it("takes a sessionless agent out of its connection, which still serves the others, until it names itself again and is let in", async () => {
     const { page, connectAgent, view } = await project();
     const agent = await connectAgent(null);
-    const idOf = async (name: string) => /id is (\w+)/.exec(await agent.agents.callAgentTool("name_yourself", { name }))?.[1] ?? assert.fail(`${name} got no id.`);
+    const idOf = async (name: string) => /id is (\w+)/.exec((await agent.agents.callAgentTool("name_yourself", { name })).text)?.[1] ?? assert.fail(`${name} got no id.`);
     const bob = await idOf("Bob");
     const cat = await idOf("Cat");
     await page.agents.answerLetIn(bob, true);
@@ -78,20 +78,20 @@ describe("disconnecting a coding agent", () => {
     assert.equal(view(bob).connected, false);
     assert.equal(view(bob).letIn, false);
     assert.equal(view(cat).connected, true);
-    assert.match(await agent.agents.callAgentTool("get_workflow_state", { agentId: cat }), /scopes/);
+    assert.match((await agent.agents.callAgentTool("get_workflow_state", { agentId: cat })).text, /scopes/);
     await assert.rejects(agent.agents.callAgentTool("get_workflow_state", { agentId: bob }), /has not let you in/);
-    assert.match(await agent.agents.callAgentTool("name_yourself", { name: "Bob", agentId: bob }), /asked whether to let you in/);
+    assert.match((await agent.agents.callAgentTool("name_yourself", { name: "Bob", agentId: bob })).text, /asked whether to let you in/);
     await settle();
     assert.equal(view(bob).askingToLetIn, true);
     await page.agents.answerLetIn(bob, true);
     await settle();
-    assert.match(await agent.agents.callAgentTool("get_workflow_state", { agentId: bob }), /scopes/);
+    assert.match((await agent.agents.callAgentTool("get_workflow_state", { agentId: bob })).text, /scopes/);
   });
 
   it("is refused for an agent that is not connected", async () => {
     const { page, connectAgent } = await project();
     const agent = await connectAgent(null);
-    const bob = /id is (\w+)/.exec(await agent.agents.callAgentTool("name_yourself", { name: "Bob" }))?.[1] ?? assert.fail("Bob got no id.");
+    const bob = /id is (\w+)/.exec((await agent.agents.callAgentTool("name_yourself", { name: "Bob" })).text)?.[1] ?? assert.fail("Bob got no id.");
     await page.agents.disconnectAgent(bob);
     await assert.rejects(page.agents.disconnectAgent(bob), /is not connected/);
   });

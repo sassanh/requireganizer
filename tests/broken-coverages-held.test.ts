@@ -251,10 +251,10 @@ describe("two agents on one story's requirements", () => {
       agent.open();
       agent.agents.actAsCodingAgent({ session: null, sessionId: null, details: { tool: "test", toolVersion: null, host: null, sessionless: true, reachable: false } }, true);
       await settle();
-      const id = /id is (\w+)/.exec(await agent.agents.callAgentTool("name_yourself", { name }))?.[1] ?? assert.fail(`${name} got no id.`);
+      const id = /id is (\w+)/.exec((await agent.agents.callAgentTool("name_yourself", { name })).text)?.[1] ?? assert.fail(`${name} got no id.`);
       await page.agents.answerLetIn(id, true);
       await settle();
-      return (tool: string, args: object) => agent.agents.callAgentTool(tool, { agentId: id, ...args });
+      return (tool: string, args: object) => agent.agents.callAgentTool(tool, { agentId: id, ...args }).then(({ text }) => text);
     };
     const [bob, ann] = [await agentNamed("Bob"), await agentNamed("Ann")];
     const { scopes } = JSON.parse(await bob("get_workflow_state", {})) as { scopes: { id: string }[] };
