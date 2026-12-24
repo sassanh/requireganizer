@@ -5,7 +5,7 @@ import { blankProjectState, createProjectStore } from "../modules/modules";
 import { newId } from "../shared/utilities";
 import { registerDomGlobals } from "./support/domGlobals";
 
-const hover = (element: Element) => element.dispatchEvent(new MouseEvent("mouseover", { bubbles: true, relatedTarget: document.body }));
+const hover = (element: Element) => element.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, screenX: 1 }));
 const rest = () => new Promise((resolve) => setTimeout(resolve, 300));
 
 describe("an item's preview", () => {

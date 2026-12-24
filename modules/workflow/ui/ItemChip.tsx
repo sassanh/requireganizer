@@ -65,8 +65,8 @@ function ItemPreview({ item, change }: { item: NamedItem; change: OutOfDateCause
 const PREVIEW_DELAY_MS = 100;
 
 interface ItemPreviews {
-  /** Show `content` beside `anchor`, a chip or mention, once the pointer rests on it, or at once on keyboard focus. */
-  show(anchor: HTMLElement, content: ReactNode, at: "pointer" | "focus"): void;
+  /** Show what `content` gives beside `anchor`, a chip or mention, shortly after the pointer moves on it, or at once on keyboard focus. */
+  show(anchor: HTMLElement, content: () => ReactNode, at: "pointer" | "focus"): void;
   /** Take the preview of `anchor` away, if it shows or is about to: shortly once the pointer leaves it, at once otherwise. */
   hide(anchor: HTMLElement, at: "pointer" | "focus"): void;
 }
@@ -80,46 +80,93 @@ const itemPreviewContext = createContext<ItemPreviews | null>(null);
  * would cost more to render than all the rest of its card. The pointer may
  * move from the chip or mention onto the preview, which stays while the
  * pointer is on it or on a preview opened from it, so its text can be
- * selected and its own chips and mentions previewed.
+ * selected and its own chips and mentions previewed. Scrolling opens none:
+ * a chip or mention that comes under a pointer that rests is previewed only
+ * once the pointer moves on it, and scrolling one away takes the preview the
+ * pointer opened with it, so that a preview never gets in the way of the
+ * scrolling.
  */
 export function ItemPreviewProvider({ children }: { children: ReactNode }) {
   const id = useId();
   // How long a preview stays once the pointer leaves its chip or mention or the preview, so the pointer can cross between them, as MUI's tooltip waits.
   const leaveDelay = useTheme().transitions.duration.shortest;
-  const [shown, setShown] = useState<{ anchor: HTMLElement; content: ReactNode } | null>(null);
-  /** What happens next to the preview of a chip or mention, once the pointer has rested on it or left it long enough. */
-  const next = useRef<{ anchor: HTMLElement; timer: ReturnType<typeof setTimeout> } | null>(null);
+  const [shown, setShown] = useState<{ anchor: HTMLElement; content: ReactNode; at: "pointer" | "focus" } | null>(null);
+  /** The chip or mention whose preview shows, as `shown` has it. */
+  const showing = useRef<HTMLElement | null>(null);
+  /** What happens next to the preview of a chip or mention, once the pointer has been on it or off it long enough. */
+  const next = useRef<{ anchor: HTMLElement; opens: boolean; timer: ReturnType<typeof setTimeout> } | null>(null);
+  /** Where the pointer is on the screen, and whether it came there with its last event: a browser also sends one when scrolling moves the page under a pointer that rests. */
+  const pointer = useRef<{ x: number; y: number; moved: boolean } | null>(null);
+  useEffect(() => {
+    const note = ({ screenX: x, screenY: y }: globalThis.MouseEvent) => {
+      const last = pointer.current;
+      pointer.current = { x, y, moved: last == null || last.x !== x || last.y !== y };
+    };
+    // Before any chip or mention reads it.
+    document.addEventListener("mousemove", note, { capture: true });
+    return () => document.removeEventListener("mousemove", note, { capture: true });
+  }, []);
   const previews = useMemo(() => {
     const cancel = () => {
       if (next.current != null) clearTimeout(next.current.timer);
       next.current = null;
     };
-    const later = (anchor: HTMLElement, delay: number, change: () => void) => {
+    const later = (anchor: HTMLElement, opens: boolean, delay: number, change: () => void) => {
       cancel();
       const timer = setTimeout(() => {
         next.current = null;
         change();
       }, delay);
-      next.current = { anchor, timer };
+      next.current = { anchor, opens, timer };
     };
-    const close = (anchor: HTMLElement) => setShown((current) => (current?.anchor === anchor ? null : current));
+    const close = (anchor: HTMLElement) => {
+      if (showing.current !== anchor) return;
+      showing.current = null;
+      setShown(null);
+    };
     return {
-      show: (anchor: HTMLElement, content: ReactNode, at: "pointer" | "focus") => {
-        const open = () => setShown({ anchor, content });
-        if (at === "pointer") return later(anchor, PREVIEW_DELAY_MS, open);
+      show: (anchor: HTMLElement, content: () => ReactNode, at: "pointer" | "focus") => {
+        const open = () => {
+          showing.current = anchor;
+          setShown({ anchor, content: content(), at });
+        };
+        if (at === "pointer") {
+          if (pointer.current?.moved !== true) return;
+          // It shows already, so it stays.
+          if (showing.current === anchor) return cancel();
+          if (next.current?.anchor === anchor && next.current.opens) return;
+          return later(anchor, true, PREVIEW_DELAY_MS, open);
+        }
         cancel();
         open();
       },
       hide: (anchor: HTMLElement, at: "pointer" | "focus") => {
-        if (at === "pointer") return later(anchor, leaveDelay, () => close(anchor));
+        if (at === "pointer") return later(anchor, false, leaveDelay, () => close(anchor));
         if (next.current?.anchor === anchor) cancel();
         close(anchor);
       },
       /** Keeps the preview while the pointer is on it. */
       stay: cancel,
-    } satisfies ItemPreviews & { stay: () => void };
+      /** Takes away the preview of a chip or mention, or the one about to show, whatever opened it. */
+      drop: (anchor: HTMLElement) => {
+        if (next.current?.anchor === anchor) cancel();
+        close(anchor);
+      },
+      /** The chip or mention whose preview is about to show. */
+      about: () => (next.current?.opens === true ? next.current.anchor : null),
+    } satisfies ItemPreviews & { stay: () => void; drop: (anchor: HTMLElement) => void; about: () => HTMLElement | null };
   }, [leaveDelay]);
   useEffect(() => previews.stay, [previews]);
+
+  // Scrolling moves the chip or mention away from the pointer. One the keyboard focused stays, as focusing it can scroll it into view.
+  const openedByPointer = shown?.at === "pointer" ? shown.anchor : null;
+  useEffect(() => {
+    const dropScrolled = ({ target }: Event) => {
+      for (const anchor of [previews.about(), openedByPointer]) if (anchor != null && target instanceof Node && target.contains(anchor)) previews.drop(anchor);
+    };
+    document.addEventListener("scroll", dropScrolled, { capture: true, passive: true });
+    return () => document.removeEventListener("scroll", dropScrolled, { capture: true });
+  }, [previews, openedByPointer]);
 
   // The chip or mention is described by its preview while it shows, and Escape takes the preview away, as for MUI's tooltip.
   useEffect(() => {
@@ -127,14 +174,14 @@ export function ItemPreviewProvider({ children }: { children: ReactNode }) {
     const { anchor } = shown;
     anchor.setAttribute("aria-describedby", id);
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setShown(null);
+      if (event.key === "Escape") previews.drop(anchor);
     };
     document.addEventListener("keydown", closeOnEscape);
     return () => {
       anchor.removeAttribute("aria-describedby");
       document.removeEventListener("keydown", closeOnEscape);
     };
-  }, [shown, id]);
+  }, [shown, id, previews]);
 
   return (
     <itemPreviewContext.Provider value={previews}>
@@ -182,10 +229,10 @@ function usePreview(content: () => ReactNode) {
   );
   const show = (element: HTMLElement, at: "pointer" | "focus") => {
     anchor.current = element;
-    previews.show(element, inOwnModule(content()), at);
+    previews.show(element, () => inOwnModule(content()), at);
   };
   return {
-    onMouseEnter: (event: MouseEvent<HTMLElement>) => show(event.currentTarget, "pointer"),
+    onMouseMove: (event: MouseEvent<HTMLElement>) => show(event.currentTarget, "pointer"),
     onMouseLeave: (event: MouseEvent<HTMLElement>) => previews.hide(event.currentTarget, "pointer"),
     // Only focus the keyboard gave, as MUI's tooltip opens: a click focuses the element too.
     onFocus: (event: FocusEvent<HTMLElement>) => {

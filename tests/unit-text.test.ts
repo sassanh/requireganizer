@@ -122,7 +122,7 @@ describe("texts naming units", () => {
       const chip = container.querySelector(".MuiChip-root") ?? assert.fail("No chip showed.");
       assert.equal(chip.textContent, "THG-01");
       await act(async () => {
-        chip.dispatchEvent(new MouseEvent("mouseover", { bubbles: true, relatedTarget: document.body }));
+        chip.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, screenX: 1 }));
         await new Promise((resolve) => setTimeout(resolve, 300));
       });
       assert.match((document.querySelector("[role=tooltip]") ?? assert.fail("No preview showed.")).textContent ?? "", /Money lent\./);
@@ -158,7 +158,7 @@ describe("texts naming units", () => {
       });
       const chip = container.querySelector(".MuiChip-root") ?? assert.fail("No chip showed.");
       await act(async () => {
-        chip.dispatchEvent(new MouseEvent("mouseover", { bubbles: true, relatedTarget: document.body }));
+        chip.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, screenX: 1 }));
         await new Promise((resolve) => setTimeout(resolve, 300));
       });
       const preview = document.querySelector("[role=tooltip]") ?? assert.fail("No preview showed.");
