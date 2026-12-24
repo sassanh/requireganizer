@@ -66,6 +66,8 @@ export interface CascadeView {
   reviewAnswers: string[];
   /** Whether the offer to sign the proposed units in one act stands: the thread is open, not parked, and a proposed unit can be signed as proposed. */
   offered: boolean;
+  /** Whether something is left in it before its thread is done: it is parked, a unit it holds is not signed, or a finding, a choice or a pointer is open. */
+  unfinished: boolean;
   /** Whether it can be parked: its thread is open, it is not parked, and its cascade holds something. */
   parkable: boolean;
   /** While it is parked: how many changes it set aside, and whether every changed item is still as it was before its change, so that it unparks directly. */

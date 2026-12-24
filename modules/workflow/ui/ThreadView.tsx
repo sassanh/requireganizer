@@ -1,15 +1,19 @@
 "use client";
 
-import { ChevronRight, Close, ExpandMore, OpenInNew, ViewSidebar } from "@mui/icons-material";
-import { Box, Chip, ClickAwayListener, Dialog, IconButton, Paper, Popper, Slide, Stack, Tooltip, Typography, useMediaQuery } from "@mui/material";
+import { ChevronRight, Close, DoneAll, ExpandMore, MoreHoriz, OpenInNew, ViewSidebar } from "@mui/icons-material";
+import { Box, Chip, ClickAwayListener, Dialog, IconButton, ListItemIcon, ListItemText, Menu, MenuItem, Paper, Popper, Slide, Stack, Tooltip, Typography, useMediaQuery } from "@mui/material";
 import { observer } from "mobx-react-lite";
-import { type KeyboardEvent, type MouseEvent, type ReactNode, useRef, useState } from "react";
+import { type KeyboardEvent, type MouseEvent, type ReactNode, useCallback, useRef, useState } from "react";
+
+import { ShortcutLabel } from "actions/ActionHint";
+import { resolveShortcut } from "actions/actions";
 
 import type { WorkflowModule } from "../module";
 import type { Thread } from "../threads";
 import { threadPlace } from "../units";
 import { type MessagePlace, useNamingModule, useWorkflowView } from "./context";
 import { LeaveProvider, useLeaving } from "./leaving";
+import { resolveThread } from "./resolving";
 import { Slot, useWaitsForSpecOwner, useWorkflowSlots } from "./slots";
 import ThreadPanel from "./ThreadPanel";
 
@@ -61,11 +65,44 @@ function placeLabel(module: WorkflowModule, naming: WorkflowModule, place: strin
   return first.removedUnit == null ? module.unitShownLabel(first.unitId) : `${first.removedUnit.name}, removed`;
 }
 
-/** Whether a click on the title row was on one of its own controls, such as an action button, which acts by itself and does not expand or collapse the row. */
+/** Whether a click on the title row was on one of its own controls, such as an action button or a menu one opened over the page, which acts by itself and does not expand or collapse the row. */
 function onControl(event: { target: EventTarget; currentTarget: Element }): boolean {
-  const control = event.target instanceof Element ? event.target.closest("button, a, input, [role='button']") : null;
-  return control != null && control !== event.currentTarget && event.currentTarget.contains(control);
+  if (!(event.target instanceof Element)) return false;
+  return !event.currentTarget.contains(event.target) || event.target.closest("button, a, input, [role='button']") !== event.currentTarget;
 }
+
+/** An open thread's More menu: the entries other modules add, such as parking it, then resolving it, whatever is left in it; nothing when there are none. */
+const ThreadMenu = observer(function ThreadMenu({ threadId, editable }: { threadId: string; editable: boolean }) {
+  const { module, preview } = useWorkflowView();
+  const slots = useWorkflowSlots();
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const close = useCallback(() => setAnchor(null), []);
+  const entries = [
+    ...(slots.threadMenu?.({ threadId, preview: preview != null, close }) ?? []),
+    ...(editable
+      ? [
+          <MenuItem key="resolve" onClick={() => { close(); void resolveThread(module, threadId); }}>
+            <ListItemIcon><DoneAll fontSize="small" /></ListItemIcon>
+            <ListItemText sx={{ mr: 3 }}>Resolve</ListItemText>
+            <ShortcutLabel shortcut={resolveShortcut} />
+          </MenuItem>,
+        ]
+      : []),
+  ];
+  if (entries.length === 0) return null;
+  return (
+    <>
+      <Tooltip title="More">
+        <IconButton size="small" aria-label="More" aria-haspopup="menu" aria-expanded={anchor != null} onClick={(event) => setAnchor(event.currentTarget)}>
+          <MoreHoriz fontSize="small" />
+        </IconButton>
+      </Tooltip>
+      <Menu anchorEl={anchor} open={anchor != null} onClose={close}>
+        {entries}
+      </Menu>
+    </>
+  );
+});
 
 /** A thread's title on one line, cut short with an ellipsis where it runs longer, then shown whole in a tooltip while hovered. */
 function OneLineTitle({ text }: { text: string }) {
@@ -186,6 +223,7 @@ const ThreadView = observer(function ThreadView({
             <Stack direction="row" sx={{ float: "right", alignItems: "center", gap: 0.5, ml: 1 }}>
               {open != null && waitsForSpecOwner(open) && <Chip size="small" color="warning" label="Waits for you" sx={{ flexShrink: 0, mr: 0.5 }} />}
               {open != null && slots.threadActions?.({ threadId: open.id, preview: preview != null })}
+              {open != null && <ThreadMenu threadId={open.id} editable={editable} />}
               {onGoTo != null ? (
                 <Tooltip title="Go to the thread">
                   <IconButton

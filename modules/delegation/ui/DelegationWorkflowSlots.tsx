@@ -315,6 +315,8 @@ export default function DelegationWorkflowSlots({ children }: { children: ReactN
     for (const { thread, holder } of delegation.view.waiting) {
       threadWaits.set(thread.id, holder == null ? { forSpecOwner: true, who: "Waits for you to assign it" } : { forSpecOwner: false, who: `“${labelOf(holder.agentId)}” has it` });
     }
+    // The threads an agent is still to answer, assigned or not, and those still asking for a review, such as one whose reviewer asked something first.
+    const unanswered = new Set([...delegation.view.waiting.map(({ thread }) => thread.id), ...Object.keys(delegation.view.openReviewRequests).map((key) => parseThreadKey(key).threadId)]);
     return {
       register: ({ register, preview }) => (preview ? null : <RegisterAsks register={register} />),
       registerBadge: ({ register, preview }) => (preview ? null : <RegisterOpenThreads register={register} />),
@@ -329,6 +331,7 @@ export default function DelegationWorkflowSlots({ children }: { children: ReactN
         return thread == null || message == null || ask == null ? null : <AskCard ask={ask} register={thread.register} text={message.text} />;
       },
       threadWaits,
+      threadUnfinished: (threadId) => unanswered.has(threadId),
       agentLabel: labelOf,
       send: {
         render: (props) => <ThreadSend {...props} />,

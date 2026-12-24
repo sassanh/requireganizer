@@ -1,11 +1,11 @@
 "use client";
 
 import { FactCheck, PauseCircleOutlined, PlaylistPlay } from "@mui/icons-material";
-import { Alert, Box, Button, ButtonBase, Chip, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Stack, Tooltip, Typography } from "@mui/material";
+import { Alert, Box, Button, ButtonBase, Chip, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, ListItemIcon, ListItemText, MenuItem, Stack, Tooltip, Typography } from "@mui/material";
 import { observer } from "mobx-react-lite";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 
-import { ActionTooltip } from "actions/ActionHint";
+import { ActionTooltip, ShortcutLabel } from "actions/ActionHint";
 import { goThroughShortcut, parkShortcut } from "actions/actions";
 import { labelOfId } from "agents";
 import { useAgents } from "agents/ui";
@@ -20,7 +20,7 @@ import { canWriteInThread, THREAD_BUTTON, ThreadRow, ThreadView, useLeave, useWo
 
 import { frozenText, heldUnitText } from "../cascade";
 import type { ThreadPlace } from "../record";
-import { type CascadesView, type FrontView, type NamedThread, type NoteView, type ParkRequestView, type ReachedThread, registerKey } from "../view";
+import { type CascadesView, type CascadeView, type FrontView, type NamedThread, type NoteView, type ParkRequestView, type ReachedThread, registerKey } from "../view";
 import { AgentNote, CascadeNote } from "./AgentNote";
 import { type CascadesPageValue, useCascade, useCascades } from "./context";
 import { addressRequest, frontLabel, frontSummary, openFront, threadFront, writeRequest } from "./front";
@@ -291,7 +291,7 @@ function holderStore(cascades: CascadesPageValue, unitId: string): Store | null 
  * is not open: going through it while it is not parked and holds a unit,
  * has an open finding, choice or pointer, or proposes a unit, once `leave`
  * closes the overlays the thread shows in; and parking it while it holds a
- * unit. The thread's buttons and its keys both act through these.
+ * unit. The thread's button, its menu and its keys all act through these.
  */
 function cascadeActions(
   cascades: CascadesPageValue,
@@ -319,44 +319,42 @@ function cascadeActions(
   };
 }
 
-/** In an open thread's title bar: the ways to go through its cascade and to park it, while they are open. */
+/** In an open thread's title bar: the way to go through its cascade, while it is open. */
 const CascadeActions = observer(function CascadeActions({ threadId, parkPrompt }: { threadId: string; parkPrompt: ParkPromptValue }) {
   const cascades = useCascades();
   const goingThrough = useGoingThrough();
-  const { goThrough, park } = cascadeActions(cascades, threadId, parkPrompt, goingThrough.start, useLeave());
+  const { goThrough } = cascadeActions(cascades, threadId, parkPrompt, goingThrough.start, useLeave());
+  if (goThrough == null) return null;
   return (
-    <>
-      {goThrough != null && (
-        <ActionTooltip name="Go through" shortcut={goThroughShortcut}>
-          <IconButton size="small" color="primary" aria-label="Go through" onClick={() => goThrough()}>
-            <PlaylistPlay fontSize="small" />
-          </IconButton>
-        </ActionTooltip>
-      )}
-      {park != null && (
-        <ActionTooltip name="Park" shortcut={parkShortcut}>
-          <IconButton size="small" aria-label="Park" onClick={park}>
-            <PauseCircleOutlined fontSize="small" />
-          </IconButton>
-        </ActionTooltip>
-      )}
-    </>
+    <ActionTooltip name="Go through" shortcut={goThroughShortcut}>
+      <IconButton size="small" color="primary" aria-label="Go through" onClick={() => goThrough()}>
+        <PlaylistPlay fontSize="small" />
+      </IconButton>
+    </ActionTooltip>
   );
 });
+
+/** Beside an open thread's send button, while it proposes units: signing them all in one act, saying how many they are. */
+function SignReviewed({ cascade }: { cascade: CascadeView }) {
+  const cascades = useCascades();
+  const { length } = cascade.proposed;
+  return (
+    <Tooltip title={length === 1 ? "The last review found nothing wrong with it, and it hasn't changed since." : `The last review found nothing wrong with these ${length}, and they haven't changed since.`}>
+      <Button size="small" variant="contained" color="success" onClick={() => signProposed((unitId) => holderStore(cascades, unitId), cascade)}>
+        Sign reviewed ({length})
+      </Button>
+    </Tooltip>
+  );
+}
 
 /**
  * In an open thread's expanded details: what its cascade holds, with how many of
  * its units the spec owner can sign now, kept up to date as they sign,
  * each count opening going through it at the group that lists what it
- * counts; a way to go through
- * it while it is not parked and holds a unit, has an open finding, choice or
- * pointer, or proposes a unit; while the offer stands, a way to sign the
- * proposed units in one act; a way to park it while it holds a unit;
- * while it is parked, that it is, and the one way to unpark it; and each
- * request to park made in it, open to the spec owner's decision until they
- * decide it. While a cascade is gone through, none of these changes
- * anything, so none is offered, but the way to sign in one act what the
- * cascade gone through proposes, as it holds those units.
+ * counts; while it is parked, that it is, and the one way to unpark it; and
+ * each request to park made in it, open to the spec owner's decision until
+ * they decide it. While a cascade is gone through, none of these changes
+ * anything, so none is offered.
  */
 const CascadeSummary = observer(function CascadeSummary({ threadId, parkPrompt, locked, goneThrough }: { threadId: string; parkPrompt: ParkPromptValue; locked: boolean; goneThrough: boolean }) {
   const cascades = useCascades();
@@ -428,11 +426,6 @@ const CascadeSummary = observer(function CascadeSummary({ threadId, parkPrompt, 
       )}
       <Stack direction="row" sx={{ alignItems: "center", gap: 1, flexWrap: "wrap", "&:empty": { display: "none" } }}>
         {cascade.parked != null && <Chip size="small" color="warning" label={`Parked: ${counted(cascade.parked.changes, "change", "changes")} set aside`} />}
-        {cascade.offered && store != null && (!locked || goneThrough) && (
-          <Button size="small" variant="contained" onClick={() => signProposed((unitId) => holderStore(cascades, unitId), cascade)}>
-            Sign these {cascade.proposed.length}
-          </Button>
-        )}
         {cascade.parked != null &&
           !locked &&
           (cascade.parked.unparksDirectly ? (
@@ -714,6 +707,32 @@ export default function CascadesWorkflowSlots({ children }: { children: ReactNod
           {!props.preview && goingThroughPlace == null && <CascadeActions threadId={props.threadId} parkPrompt={parkPrompt} />}
         </>
       ),
+      threadMenu: (props) => {
+        const entries = outer.threadMenu?.(props) ?? [];
+        const park = props.preview || goingThroughPlace != null ? null : cascadeActions(cascades, props.threadId, parkPrompt, goingThrough.start, () => {}).park;
+        if (park == null) return entries;
+        return [
+          ...entries,
+          <MenuItem key="park" onClick={() => { props.close(); park(); }}>
+            <ListItemIcon><PauseCircleOutlined fontSize="small" /></ListItemIcon>
+            <ListItemText sx={{ mr: 3 }}>Park</ListItemText>
+            <ShortcutLabel shortcut={parkShortcut} />
+          </MenuItem>,
+        ];
+      },
+      // While another cascade is gone through, what this one proposes is not signed.
+      threadNext: (props) => {
+        const next = outer.threadNext?.(props) ?? null;
+        const cascade = cascades.view.cascades.find(({ threadId }) => threadId === props.threadId);
+        if (props.preview || cascade?.offered !== true || (goingThroughPlace != null && goingThroughPlace.threadId !== props.threadId)) return next;
+        return (
+          <>
+            {next}
+            <SignReviewed cascade={cascade} />
+          </>
+        );
+      },
+      threadUnfinished: (threadId) => outer.threadUnfinished?.(threadId) === true || cascades.view.cascades.some((cascade) => cascade.threadId === threadId && cascade.unfinished),
       thread: (props) => (
         <>
           {outer.thread?.(props)}

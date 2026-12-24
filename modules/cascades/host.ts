@@ -598,13 +598,14 @@ export class CascadesHost {
       waiting: this.desk.waiting(place),
       reviewAnswers,
       offered: open != null && parked == null && proposed.length > 0,
+      unfinished: parked != null || notes.length > 0 || this.desk.unsignedHeld(place).length > 0,
       parkable: this.parkable(place),
       parked: parked == null ? null : { changes: parked.length, unparksDirectly: parked.every(({ itemId, before }) => sameVersion(live.versionOf(itemId), before)) },
       resolvedWhileParked: resolvedWhileParked(thread),
       parkRequests: cascade.parkRequests.map((request) => ({ ...request, threads: request.threads.map((asked) => ({ ...asked, label: this.desk.threadLabel(asked) })) })),
       front: this.desk.frontWork(place),
     };
-    const shows = changed.length > 0 || notes.length > 0 || proposed.length > 0 || reviewAnswers.length > 0 || parked != null || view.resolvedWhileParked || view.parkRequests.length > 0 || view.front.length > 0;
+    const shows = changed.length > 0 || notes.length > 0 || proposed.length > 0 || reviewAnswers.length > 0 || parked != null || view.resolvedWhileParked || view.parkRequests.length > 0 || view.unfinished;
     return shows ? view : null;
   }
 

@@ -485,18 +485,23 @@ export class CascadesDesk {
     });
   }
 
+  /** The units an open thread's cascade, not parked, holds that are not signed yet, each with the module or the product level holding it. */
+  unsignedHeld(place: ThreadPlace): { unitId: string; store: Store }[] {
+    return [...(this.live().holdOf(place.threadId)?.units ?? [])].flatMap(([unitId, store]) => {
+      const state = store.unitState(unitId);
+      if (state == null) return [];
+      const signed = state.kind === "item" ? state.signsAs == null : state.signatureCounts;
+      return signed ? [] : [{ unitId, store }];
+    });
+  }
+
   /** Why an open thread cannot be resolved now: its cascade, not parked, holds units not signed yet; null when it can be. */
   resolveProblem(place: ThreadPlace): UnitText | null {
     const live = this.live();
     const hold = live.holdOf(place.threadId);
     if (hold == null) return null;
     // Named from the thread's module or product level, so a unit of another one carries its name.
-    const unsigned = [...hold.units].flatMap(([unitId, store]) => {
-      const state = store.unitState(unitId);
-      if (state == null) return [];
-      const signed = state.kind === "item" ? state.signsAs == null : state.signatureCounts;
-      return signed ? [] : [{ ...hold.cascade.store.namedUnit(unitId), scopeId: live.project.idOf(store) }];
-    });
+    const unsigned = this.unsignedHeld(place).map(({ unitId, store }) => ({ ...hold.cascade.store.namedUnit(unitId), scopeId: live.project.idOf(store) }));
     if (unsigned.length === 0) return null;
     const named = unsigned.length > 5 ? unitText`${joinedUnitText(unsigned.slice(0, 5), ", ")} and ${unsigned.length - 5} more` : joinedUnitText(unsigned, ", ");
     return unitText`The thread still holds what is not signed: ${named}. Sign it first, or park the thread and then resolve it, which drops its unsigned changes.`;

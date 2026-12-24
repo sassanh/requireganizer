@@ -1,6 +1,6 @@
 "use client";
 
-import { DoneAll, Send } from "@mui/icons-material";
+import { Send } from "@mui/icons-material";
 import { Box, Button, Chip, IconButton, Link, Stack, Tooltip, Typography } from "@mui/material";
 import { observer } from "mobx-react-lite";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -18,6 +18,7 @@ import { type MessagePlace, messageAttributes, messageElement, perform, useWorkf
 import { useMentionName } from "./ItemChip";
 import { useLeave } from "./leaving";
 import MentionField, { draftOf, type MessageDraft, messageText } from "./MentionField";
+import { resolveThread } from "./resolving";
 import { Slot, useAuthorLabel, useWorkflowSlots } from "./slots";
 import { provideThreadWriter } from "./threadWriting";
 import WrittenText from "./WrittenText";
@@ -108,9 +109,11 @@ const drafts = new Map<string, MessageDraft | null>();
 
 /**
  * The threads on one unit, or one thread on a register itself: the resolved
- * ones to read, the open one to reply in and resolve, and the box that
- * opens a thread with a message, on the unit, or with `opensOnRegister` on the
- * register itself in a thread of its own.
+ * ones to read, the open one to reply in, and the box that opens a thread
+ * with a message, on the unit, or with `opensOnRegister` on the register
+ * itself in a thread of its own. Beside the open one's send button is the
+ * spec owner's next step in it, always in view: what another module gives,
+ * or resolving it once none has anything left in it.
  */
 const ThreadPanel = observer(function ThreadPanel({
   register,
@@ -207,8 +210,7 @@ const ThreadPanel = observer(function ThreadPanel({
   }, [sendAsked]);
 
   const resolve = async () => {
-    if (open == null || !editable) return;
-    await perform(() => module.resolveThread(open.id), "The thread could not be resolved.");
+    if (open != null && editable) await resolveThread(module, open.id);
   };
 
   // The latest message shows first: the history opens at its end, then follows new messages there smoothly.
@@ -279,15 +281,20 @@ const ThreadPanel = observer(function ThreadPanel({
               }}
             />
           )}
-          <Stack direction="row" sx={{ alignItems: "center", gap: 1, justifyContent: "flex-end" }}>
-            {open != null && slots.sendActions?.({ threadId: open.id, preview: preview != null })}
+          <Stack direction="row" sx={{ alignItems: "center", gap: 1, justifyContent: "flex-end", flexWrap: "wrap" }}>
             {open != null && (
-              <ActionTooltip name="Resolve" shortcut={resolveShortcut}>
-                <IconButton size="small" color="success" aria-label="Resolve" onClick={() => void resolve()}>
-                  <DoneAll fontSize="small" />
-                </IconButton>
-              </ActionTooltip>
+              <Box sx={{ mr: "auto" }}>
+                {slots.threadNext?.({ threadId: open.id, preview: preview != null })}
+                {slots.threadUnfinished?.(open.id) !== true && (
+                  <ActionTooltip name="Resolve" shortcut={resolveShortcut}>
+                    <Button size="small" variant="contained" color="success" onClick={() => void resolve()}>
+                      Resolve
+                    </Button>
+                  </ActionTooltip>
+                )}
+              </Box>
             )}
+            {open != null && slots.sendActions?.({ threadId: open.id, preview: preview != null })}
             {!writes ? null : slots.send != null ? (
               slots.send.render({ label: sendLabel, disabled: messageText(draft, nameOf).trim().length === 0, register, unitId, threadId: open?.id ?? null, send })
             ) : (

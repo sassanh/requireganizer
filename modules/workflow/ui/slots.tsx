@@ -40,6 +40,15 @@ export interface WorkflowSlots {
   unitNotes?: (props: { unitId: string; preview: boolean }) => ReactNode;
   /** In an open thread's title bar, before its own buttons, such as icon buttons acting on the thread. */
   threadActions?: (props: { threadId: string; preview: boolean }) => ReactNode;
+  /**
+   * In an open thread's More menu, before its own entries: menu items, each
+   * calling `close` once chosen, given as a list, as in a unit's.
+   */
+  threadMenu?: (props: { threadId: string; preview: boolean; close: () => void }) => ReactNode[];
+  /** At the start of an open thread's send row: the spec owner's own next step in it, such as signing in one act what a review found nothing wrong with; null while there is none. */
+  threadNext?: (props: { threadId: string; preview: boolean }) => ReactNode;
+  /** Whether another module has something left in an open thread, such as an answer an agent is to give or a change to sign; once none has, resolving it is the spec owner's next step. */
+  threadUnfinished?: (threadId: string) => boolean;
   /** What an open thread shows of itself once its title row is expanded, lying over its messages, such as its workers and its counts; rendered only while expanded. */
   thread?: (props: { threadId: string; preview: boolean }) => ReactNode;
   /** What another module does with a key pressed in an open thread outside a field, such as a shortcut of its own, given the way to leave the thread and the overlays around it; true once it took the key. */
