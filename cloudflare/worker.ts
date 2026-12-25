@@ -106,7 +106,7 @@ const hostedProject = {
           const held = await projectObjectOf(env, account, file.projectId).fetch(internalRequest(INTERNAL.holds, account, { projectId: file.projectId }));
           if (!held.ok) return new Response("There is no such project.", { status: 404, headers: TEXT });
         }
-        return answerFileRequest(bucketFiles(env.FILES, account), file, request);
+        return answerFileRequest(bucketFiles(env, account), file, request);
       }
       // The projects overview links to the account's index; a project's page and its MCP address, to that project's object.
       const projectId = mcpProject ?? url.searchParams.get(LINK_PROJECT_PARAMETER);

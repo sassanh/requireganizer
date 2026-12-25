@@ -11,6 +11,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, extname, join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { UserFacingError } from "lib/errors";
 import { isRecord, parseJsonObject } from "lib/json";
@@ -526,6 +527,8 @@ export class FilePersistenceAdapter implements PersistenceAdapter {
           throw new ProjectStorageError(PROJECT_SAVE_ERROR_MESSAGE, error);
         }
       }),
+    // Coding agents run on the computer that keeps it.
+    link: async (_projectId, address) => pathToFileURL(this.filePath(address)).href,
     list: () =>
       this.queued(() => {
         if (!existsSync(this.filesPath())) return [];

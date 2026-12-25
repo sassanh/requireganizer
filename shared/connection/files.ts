@@ -1,6 +1,6 @@
 import { type Address, fileProblem, isAddress } from "storage";
 import type { FilePersistence, PageFiles } from "storage/persistence";
-import { imageTypeOf, MAX_IMAGE_SIZE } from "workflow";
+import { MAX_TEXT_FILE_SIZE, mediaTypeOf } from "workflow";
 
 /** Where a server gives its pages the files of a project: this, then the project's id, then the file's address. */
 const FILES_PATH_PREFIX = "/files/";
@@ -36,7 +36,7 @@ export async function answerFileRequest(files: FilePersistence, { projectId, add
       if (bytes == null) return answer(404, "The project keeps no such file.");
       return new Response(bytes, {
         headers: {
-          "content-type": imageTypeOf(bytes) ?? "application/octet-stream",
+          "content-type": mediaTypeOf(bytes),
           // An address names the same bytes for good.
           "cache-control": "private, max-age=86400, immutable",
           // The file shows only in this host's own pages, and never as a page of its own.
@@ -47,10 +47,10 @@ export async function answerFileRequest(files: FilePersistence, { projectId, add
       });
     }
     case "PUT": {
-      // Told by the length it gives, so that no larger one is ever read.
+      // Told by the length it gives, so that no larger one is ever read; a text file is the largest a project keeps.
       const length = request.headers.get("content-length");
       if (length == null) return answer(411, "The request does not give the file's length.");
-      if (Number(length) > MAX_IMAGE_SIZE) return answer(413, `A file has at most ${MAX_IMAGE_SIZE} bytes.`);
+      if (Number(length) > MAX_TEXT_FILE_SIZE) return answer(413, `A file has at most ${MAX_TEXT_FILE_SIZE} bytes.`);
       const bytes = new Uint8Array(await request.arrayBuffer());
       const problem = await fileProblem(address, bytes);
       if (problem != null) return answer(400, problem);

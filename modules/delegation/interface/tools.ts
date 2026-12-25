@@ -162,18 +162,27 @@ interface ScopelessTool extends ToolBasics {
 
 type AgentTool = ScopedTool | ScopelessTool;
 
-/** What a tool answers: its text, or its text with the addresses of the images it shows. */
-type ToolAnswer = string | ToolAnswerWithImages;
+/** What a tool answers: its text, its text with the addresses of the images it shows, or a part of a text file. */
+export type ToolAnswer = string | { text: string; images: readonly string[] } | { textFile: TextFilePart };
 
-interface ToolAnswerWithImages {
-  text: string;
-  images: readonly string[];
+/** A text file by its address, and the part of it to read: the character it starts at, counted from 0, and how many it has. */
+export interface TextFilePart {
+  address: string;
+  from: number;
+  characters: number;
 }
 
 function stringArgument(args: Arguments, name: string): string {
   const value = args[name];
   if (typeof value !== "string") throw new UserFacingError(`${name} must be a string.`);
   return value;
+}
+
+/** A whole number an agent sent, within its range; `otherwise` when left out. */
+function wholeNumberArgument(args: Arguments, name: string, otherwise: number, least: number, most: number): number {
+  const value = args[name] ?? otherwise;
+  if (typeof value === "number" && Number.isInteger(value) && value >= least && value <= most) return value;
+  throw new UserFacingError(`${name} must be a whole number, ${most === Infinity ? `${least} or more` : `from ${least} to ${most}`}.`);
 }
 
 /** Whether a value an agent sent is a list of texts, such as fingerprints. */
@@ -1230,7 +1239,7 @@ const threadTool: AgentTool = {
   description: {
     name: "get_thread",
     description:
-      "Read one thread, open or resolved: whom it waits for; what it is on, a unit or the register itself; what it asks now (asks), for a thread asking for more than an answer: its register's update, a review, with the units it asks for under units, and for a review in a thread with changes the module or the product level they are in under scope and their registers under registers, or unparking it; every message, with who wrote it, when, and reviewAnswer where it is a Review answer; its cascade (cascade): the items changed for it, each open finding, choice and pointer with its id, which withdraw takes, and the agent that gave it (by), a finding or choice with whether its unit changed since, the units it proposes, its front (front): each register where its work can be done now, by scope and register, with whose turn it is there (state): \"needs addressing\", an agent's, for findings and choices open there, \"needs update\", an agent's, for anything else, \"ready for review\", a reviewer's, or \"ready to sign\", the spec owner's, and what is left to do there as things are now, leaving out what a done in the thread already answered: the items out of date (outOfDate), the items of an earlier stage nothing there covers yet (notCovered), and the ids of the findings and choices to address (toAddress); a message asking you to update a register gives only how many there are; each register off its front with findings or choices to address now (offFront), by scope and register, with their ids (toAddress); whether it is parked, and the requests to park made in it; for an item, the item as get_items gives it; for a removed unit, what it said when it was removed (removedUnitText), by which a reply names it. A marked mention in a message reads [CODE](item:FINGERPRINT), by the item's code and fingerprint now, or by what the item said once it is gone; any other code in a message is plain text. An image in a message reads [NAME](image:ADDRESS): see it with get_images before you answer the message. A channel event about a thread assigned to you names the thread.",
+      "Read one thread, open or resolved: whom it waits for; what it is on, a unit or the register itself; what it asks now (asks), for a thread asking for more than an answer: its register's update, a review, with the units it asks for under units, and for a review in a thread with changes the module or the product level they are in under scope and their registers under registers, or unparking it; every message, with who wrote it, when, and reviewAnswer where it is a Review answer; its cascade (cascade): the items changed for it, each open finding, choice and pointer with its id, which withdraw takes, and the agent that gave it (by), a finding or choice with whether its unit changed since, the units it proposes, its front (front): each register where its work can be done now, by scope and register, with whose turn it is there (state): \"needs addressing\", an agent's, for findings and choices open there, \"needs update\", an agent's, for anything else, \"ready for review\", a reviewer's, or \"ready to sign\", the spec owner's, and what is left to do there as things are now, leaving out what a done in the thread already answered: the items out of date (outOfDate), the items of an earlier stage nothing there covers yet (notCovered), and the ids of the findings and choices to address (toAddress); a message asking you to update a register gives only how many there are; each register off its front with findings or choices to address now (offFront), by scope and register, with their ids (toAddress); whether it is parked, and the requests to park made in it; for an item, the item as get_items gives it; for a removed unit, what it said when it was removed (removedUnitText), by which a reply names it. A marked mention in a message reads [CODE](item:FINGERPRINT), by the item's code and fingerprint now, or by what the item said once it is gone; any other code in a message is plain text. An image in a message reads [NAME](image:ADDRESS): see it with get_images before you answer the message. A text file in a message reads [NAME](textfile:ADDRESS): read it with get_text_file, or the parts of it that matter. A channel event about a thread assigned to you names the thread.",
     inputSchema: {
       type: "object",
       properties: { threadId: { type: "string", description: "The thread to read." } },
@@ -1266,6 +1275,47 @@ const imagesTool: AgentTool = {
     return { text: `The images, in order: ${images.join(", ")}.`, images };
   },
 };
+
+/** How many characters of a text file one call gives when it does not say: enough to see what the file is. */
+const USUAL_CHARACTERS = 4_000;
+
+/** How many characters of a text file one call can ask for. */
+const MOST_CHARACTERS = 30_000;
+
+const textFileTool: AgentTool = {
+  takesScope: false,
+  makes: null,
+  description: {
+    name: "get_text_file",
+    description: `Read a text file that a thread message names, such as a log. A message names one as [NAME](textfile:ADDRESS), as get_thread gives it. The answer gives the length of the file in characters and a part of its text; while more follows, next is what to pass as from to go on. Called with the file alone, it gives the first ${USUAL_CHARACTERS} characters: see from them and the length what the file is, then read on in larger parts, or only the part that matters, such as the end of a log, with a from near the length. Where link is given, the whole file can be downloaded from it for a few minutes, such as to search a long one.`,
+    inputSchema: {
+      type: "object",
+      properties: {
+        file: { type: "string", description: "The address of the file: what a message gives after textfile:." },
+        from: { type: "integer", minimum: 0, description: "The character to read from, counted from 0; the start of the file when left out." },
+        characters: { type: "integer", minimum: 1, maximum: MOST_CHARACTERS, description: `How many characters to read; ${USUAL_CHARACTERS} when left out.` },
+      },
+      required: ["file"],
+      additionalProperties: false,
+    },
+  },
+  run: (args) => ({
+    textFile: {
+      address: stringArgument(args, "file"),
+      from: wholeNumberArgument(args, "from", 0, 0, Infinity),
+      characters: wholeNumberArgument(args, "characters", USUAL_CHARACTERS, 1, MOST_CHARACTERS),
+    },
+  }),
+};
+
+/** What get_text_file answers for a file's text and, for an agent that can download it, a link to it. */
+export function textFileAnswer(text: string, { from, characters }: TextFilePart, link: string | null): string {
+  if (from >= text.length) throw new UserFacingError(`The file has ${text.length} characters. Pass a smaller from.`);
+  let end = Math.min(text.length, from + characters);
+  // Never between the two halves of one character, such as an emoji: the part takes it whole.
+  if (/^[\uD800-\uDBFF][\uDC00-\uDFFF]$/.test(text.slice(end - 1, end + 1))) end += 1;
+  return JSON.stringify({ length: text.length, ...(end < text.length ? { next: end } : {}), ...(link == null ? {} : { link }), text: text.slice(from, end) });
+}
 
 const threadsTool: AgentTool = {
   takesScope: true,
@@ -1917,7 +1967,7 @@ const continueThreadTool: AgentTool = {
   },
 };
 
-const READ_TOOLS: readonly AgentTool[] = [workflowStateTool, registerRulesTool, itemsTool, threadTool, threadsTool, imagesTool];
+const READ_TOOLS: readonly AgentTool[] = [workflowStateTool, registerRulesTool, itemsTool, threadTool, threadsTool, imagesTool, textFileTool];
 
 /** The read tools other modules give, each working on the module or the product level a call names, as get_items does. */
 function addedReadTools(set: ToolSet): AgentTool[] {
@@ -2009,12 +2059,8 @@ function scopeOfThread(work: AgentWork, value: unknown, argument: string): OpenS
  * Run one tool for an agent, synchronously, so the host can take the call
  * as one change. Throws a message the agent can act on when the call fails.
  */
-export function callAgentTool(name: string, args: Arguments, work: AgentWork, agent: CallingAgent): ToolAnswerWithImages {
-  const answer = answerOf(toolNamed(name, work), args, work, agent);
-  return typeof answer === "string" ? { text: answer, images: [] } : answer;
-}
-
-function answerOf(tool: AgentTool, args: Arguments, work: AgentWork, agent: CallingAgent): ToolAnswer {
+export function callAgentTool(name: string, args: Arguments, work: AgentWork, agent: CallingAgent): ToolAnswer {
+  const tool = toolNamed(name, work);
   const assigned = assignedNamedBy(tool, args, work, agent);
   const { scope: named, ...rest } = args;
   if (!tool.takesScope) return tool.run(rest, { work, agent, assigned });

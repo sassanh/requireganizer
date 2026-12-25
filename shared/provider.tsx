@@ -26,7 +26,7 @@ import { ProjectSession } from "project-session";
 import { type ExportOptions, webProjectAuthority } from "storage";
 import { webPersistence } from "storage/persistence";
 import { storeContext } from "store";
-import { threadImagesContext, threadUploadsContext } from "workflow/ui";
+import { threadFilesContext, threadUploadsContext } from "workflow/ui";
 
 import { projectContext, type ProjectContextValue } from "./projectContext";
 import { theme } from "./theme";
@@ -315,7 +315,7 @@ export default observer(function Providers({ children }: { children: React.React
           <cascadesContext.Provider value={cascadesValue}>
             {/* The shell's theme reaches what the modules' slots show beside the page too, such as going through a cascade. */}
             <PageShell connection={connection}>
-              <threadImagesContext.Provider value={client.images}>
+              <threadFilesContext.Provider value={client.messageFiles}>
                 <threadUploadsContext.Provider value={client.uploads}>
                   <DelegationWorkflowSlots>
                     <CascadesWorkflowSlots>
@@ -325,7 +325,7 @@ export default observer(function Providers({ children }: { children: React.React
                     </CascadesWorkflowSlots>
                   </DelegationWorkflowSlots>
                 </threadUploadsContext.Provider>
-              </threadImagesContext.Provider>
+              </threadFilesContext.Provider>
             </PageShell>
           </cascadesContext.Provider>
         </delegationContext.Provider>

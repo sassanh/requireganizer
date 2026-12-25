@@ -1025,6 +1025,12 @@ export class ProjectSession {
     return state == null || !isAddress(address) ? null : this.persistence.files.read(state.project.id, address);
   };
 
+  /** Where a program outside downloads a file from that the open project keeps, for a few minutes; null where none can. */
+  fileLink = async (address: string): Promise<string | null> => {
+    const state = this.readyState();
+    return state == null || !isAddress(address) ? null : this.persistence.files.link(state.project.id, address);
+  };
+
   /** Hold the project for this session, when sessions share its storage. False while another holds it. */
   private async claimProject(projectId: string, takeOver: boolean): Promise<boolean> {
     const authority = this.authority;

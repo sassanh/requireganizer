@@ -119,7 +119,7 @@ export interface StoredFile {
 }
 
 /**
- * The files messages name, such as images, each project's own: the same file
+ * The files messages name, images and text files, each project's own: the same file
  * in two projects is kept twice, so a project's files go with it. The page
  * reads and writes them itself, not through the project's host.
  */
@@ -128,6 +128,8 @@ export interface FilePersistence {
   read(projectId: string, address: Address): Promise<FileBytes | null>;
   /** Keep a file. One kept already is written again, so it counts as written now. */
   write(projectId: string, address: Address, bytes: FileBytes): Promise<void>;
+  /** Where a program outside, such as a coding agent, downloads a file from, for at least the next minutes; null for a storage none reaches. */
+  link(projectId: string, address: Address): Promise<string | null>;
   /** Every file kept for the project. */
   list(projectId: string): Promise<StoredFile[]>;
   delete(projectId: string, addresses: readonly Address[]): Promise<void>;

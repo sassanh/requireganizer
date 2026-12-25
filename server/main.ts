@@ -34,9 +34,9 @@ Options:
   -h, --help           Show this help
 
 Environment:
-  XDG_STATE_HOME       Where the server keeps history, restore points, images
-                       and the templates of internal agents (default
-                       ~/.local/state)
+  XDG_STATE_HOME       Where the server keeps history, restore points,
+                       attachments and the templates of internal agents
+                       (default ~/.local/state)
 `;
 
 function openBrowser(url: string): void {

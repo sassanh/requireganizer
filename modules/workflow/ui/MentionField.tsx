@@ -29,14 +29,15 @@ import { UserFacingError } from "lib/errors";
 
 import type { MentionCandidate } from "../module";
 import { NAME_FORM_LABELS, NAME_FORMS, NameForm, type NameForms } from "../nameForms";
-import { imageMarkup, imagesIn, mentionMarkup, mentionsIn } from "../threads";
+import { fileMarkup, filesIn, FileType, mentionMarkup, mentionsIn, type NamedFile } from "../threads";
 import { useNamingModule } from "./context";
 import ItemChip, { ItemMention, ItemOption, useMentionName } from "./ItemChip";
+import { messageFileOf, threadFilesContext } from "./threadFiles";
 import ThreadImage from "./ThreadImage";
-import { messageImageOf, threadImagesContext } from "./threadImages";
+import ThreadTextFile from "./ThreadTextFile";
 import UploadedFile from "./UploadedFile";
 
-/** A message or an item's text being written, as its editor holds it: paragraphs of plain text, marked mentions and, in a message, images. */
+/** A message or an item's text being written, as its editor holds it: paragraphs of plain text, marked mentions and, in a message, files. */
 export type MessageDraft = JSONContent;
 
 const MENTION = "mention";
@@ -56,32 +57,29 @@ function attributesOf(node: { attrs?: Record<string, unknown> }): MentionAttribu
   return { id: String(node.attrs?.id), form: typeof form === "string" ? form : null };
 }
 
-const IMAGE = "image";
+const FILE = "file";
 
-/** What an image in the editor holds: the address it is kept at, and what it is called. */
-interface ImageAttributes {
-  address: string;
-  name: string;
-}
+/** What a file in the editor holds: its type, the address it is kept at, and what it is called. */
+type FileAttributes = Pick<NamedFile, "type" | "address" | "name">;
 
-/** What an image node of a draft holds. */
-function imageAttributesOf(node: { attrs?: Record<string, unknown> }): ImageAttributes {
-  return { address: String(node.attrs?.address), name: String(node.attrs?.name) };
+/** What a file node of a draft holds. */
+function fileAttributesOf(node: { attrs?: Record<string, unknown> }): FileAttributes {
+  return { type: node.attrs?.type === FileType.Image ? FileType.Image : FileType.Text, address: String(node.attrs?.address), name: String(node.attrs?.name) };
 }
 
 /**
  * The message a draft sends: its paragraphs as lines, plain text as typed,
  * each marked mention by the name `nameOf` gives its item, and the form of
- * its name it gives, and each image by its address.
+ * its name it gives, and each file by its address.
  */
 export function messageText(draft: MessageDraft | null, nameOf: (itemId: string) => string): string {
   return (draft?.content ?? [])
     .map(({ content = [] }) =>
       content
         .map((node) => {
-          if (node.type === IMAGE) {
-            const { address, name } = imageAttributesOf(node);
-            return imageMarkup(name, address);
+          if (node.type === FILE) {
+            const { type, address, name } = fileAttributesOf(node);
+            return fileMarkup(type, name, address);
           }
           if (node.type !== MENTION) return node.text ?? "";
           const { id, form } = attributesOf(node);
@@ -95,13 +93,13 @@ export function messageText(draft: MessageDraft | null, nameOf: (itemId: string)
 /**
  * The draft of a text as it is kept: each line a paragraph, each marked
  * mention in it a mention of its item, in the form it gives, and, in a
- * thread message, each image it names that image.
+ * thread message, each file it names that file.
  */
 export function draftOf(text: string, { inItemText }: { inItemText: boolean }): MessageDraft {
   const marked = (line: string) =>
     [
       ...mentionsIn(line).map(({ start, end, itemId, form }) => ({ start, end, node: { type: MENTION, attrs: { id: itemId, form } satisfies MentionAttributes } })),
-      ...(inItemText ? [] : imagesIn(line)).map(({ start, end, address, name }) => ({ start, end, node: { type: IMAGE, attrs: { address, name } satisfies ImageAttributes } })),
+      ...(inItemText ? [] : filesIn(line)).map(({ start, end, type, address, name }) => ({ start, end, node: { type: FILE, attrs: { type, address, name } satisfies FileAttributes } })),
     ].sort((left, right) => left.start - right.start);
   return {
     type: "doc",
@@ -290,44 +288,45 @@ function MentionView({ node }: ReactNodeViewProps) {
 /** How tall an image shows in the message being written. */
 const WRITTEN_IMAGE_HEIGHT = 64;
 
-function ImageView({ node, editor }: ReactNodeViewProps) {
-  const { address, name } = imageAttributesOf(node);
+function FileView({ node, editor }: ReactNodeViewProps) {
+  const { type, address, name } = fileAttributesOf(node);
+  const isImage = type === FileType.Image;
   return (
     <NodeViewWrapper as="span">
-      <UploadedFile address={address} name={name} onRetry={() => editor.commands.focus()}>
-        <ThreadImage address={address} name={name} height={WRITTEN_IMAGE_HEIGHT} opens={false} />
+      <UploadedFile address={address} name={name} retryBeside={!isImage} onRetry={() => editor.commands.focus()}>
+        {isImage ? <ThreadImage address={address} name={name} height={WRITTEN_IMAGE_HEIGHT} opens={false} /> : <ThreadTextFile address={address} name={name} opens={false} />}
       </UploadedFile>
     </NodeViewWrapper>
   );
 }
 
-/** An image in a thread message being written, copied within messages as the image it is. */
-const MessageImageNode = EditorNode.create({
-  name: IMAGE,
+/** A file in a thread message being written, copied within messages as the file it is. */
+const MessageFileNode = EditorNode.create({
+  name: FILE,
   group: "inline",
   inline: true,
   atom: true,
   addAttributes: () => ({
-    address: { default: "", parseHTML: (element) => element.getAttribute("data-image"), renderHTML: ({ address }) => ({ "data-image": String(address) }) },
+    type: { default: FileType.Text, parseHTML: (element) => element.getAttribute("data-file-type"), renderHTML: ({ type }) => ({ "data-file-type": String(type) }) },
+    address: { default: "", parseHTML: (element) => element.getAttribute("data-file"), renderHTML: ({ address }) => ({ "data-file": String(address) }) },
     name: { default: "", parseHTML: (element) => element.textContent, renderHTML: () => ({}) },
   }),
-  parseHTML: () => [{ tag: "span[data-image]" }],
+  parseHTML: () => [{ tag: "span[data-file]" }],
   renderHTML: ({ node, HTMLAttributes }) => ["span", HTMLAttributes, String(node.attrs.name)],
   renderText: ({ node }) => String(node.attrs.name),
-  addNodeView: () => ReactNodeViewRenderer(ImageView),
+  addNodeView: () => ReactNodeViewRenderer(FileView),
 });
 
 /** Whether a drag or a paste brings files. */
 const bringsFiles = (data: DataTransfer | null): data is DataTransfer => data?.types.includes("Files") === true;
 
 /**
- * The images a paste brings, such as a screenshot or an image file copied:
- * none when it brings words with their formatting too, as an office program
+ * The files a paste brings, such as a screenshot or a file copied: none
+ * when it brings words with their formatting too, as an office program
  * copies a picture of the words beside them.
  */
-function pastedImages(data: DataTransfer | null): File[] {
-  if (!bringsFiles(data) || (data.types.includes("text/html") && data.types.includes("text/plain"))) return [];
-  return [...data.files].filter(({ type }) => type.startsWith("image/"));
+function pastedFiles(data: DataTransfer | null): File[] {
+  return !bringsFiles(data) || (data.types.includes("text/html") && data.types.includes("text/plain")) ? [] : [...data.files];
 }
 
 /** The editor as a text field's input sees it: it takes the focus, and holds the message text. */
@@ -386,7 +385,7 @@ const EditorInput = forwardRef<
  * typed in full, which is taken at once. Accepting replaces the typed text,
  * and its "#", with a marked mention of the item, in the form chosen.
  *
- * With `dropArea`, the message takes images: one pasted into it, or dropped
+ * With `dropArea`, the message takes images and text files: one pasted into it, or dropped
  * anywhere in that area, goes where the caret is.
  */
 const MentionField = observer(function MentionField({
@@ -411,7 +410,7 @@ const MentionField = observer(function MentionField({
   autoFocus?: boolean;
   /** How tall the text grows before it scrolls inside the field, such as "30vh"; no limit when left out. */
   maxHeight?: string;
-  /** For a thread message: where an image can be dropped to go into it, the field included, such as the thread it is written in. */
+  /** For a thread message: where a file can be dropped to go into it, the field included, such as the thread it is written in. */
   dropArea?: RefObject<HTMLElement | null>;
   /** Whether the text stays as it is for now, such as while it is being sent; the field keeps the focus. */
   fixed?: boolean;
@@ -433,9 +432,9 @@ const MentionField = observer(function MentionField({
   const [focused, setFocused] = useState(false);
   const [highlight, setHighlight] = useState<{ search: string; index: number } | null>(null);
   const [formsOf, setFormsOf] = useState<{ search: string; id: string } | null>(null);
-  const images = useContext(threadImagesContext);
-  /** Adds files to the message as the images they hold. */
-  const addImages = useRef<(files: readonly File[]) => Promise<void>>(async () => {});
+  const files = useContext(threadFilesContext);
+  /** Attaches files to the message. */
+  const attach = useRef<(added: readonly File[]) => Promise<void>>(async () => {});
   const [draggedOver, setDraggedOver] = useState(false);
   const [extensions] = useState(() => [
     // Esc while the list shows an item's forms goes back to the items, before the suggestion closes the list.
@@ -449,7 +448,7 @@ const MentionField = observer(function MentionField({
     Paragraph.extend({ addKeyboardShortcuts: () => ({ "Shift-Enter": ({ editor }) => editor.commands.splitBlock() }) }),
     Text,
     UndoRedo,
-    ...(itemText == null ? [MessageImageNode] : []),
+    ...(itemText == null ? [MessageFileNode] : []),
     Mention.extend({
       addNodeView: () => ReactNodeViewRenderer(MentionView),
       addAttributes() {
@@ -514,9 +513,9 @@ const MentionField = observer(function MentionField({
         ...(open && highlighted >= 0 ? { "aria-activedescendant": `${listId}-${highlighted}` } : {}),
       },
       handlePaste: (_view, event) => {
-        const pasted = dropArea == null ? [] : pastedImages(event.clipboardData);
+        const pasted = dropArea == null ? [] : pastedFiles(event.clipboardData);
         if (pasted.length === 0) return false;
-        void addImages.current(pasted);
+        void attach.current(pasted);
         return true;
       },
       // Files dropped on the editor are the drop area's, as anywhere else in it.
@@ -555,17 +554,17 @@ const MentionField = observer(function MentionField({
 
   useLayoutEffect(() => {
     controls.current = { items: () => candidates, inItemText: itemText != null, fixed, nameOf, keyDown, escape };
-    addImages.current = async (files) => {
-      for (const file of files) {
+    attach.current = async (added) => {
+      for (const file of added) {
         try {
-          const image = await messageImageOf(file);
-          if (images == null) return;
-          const attrs: ImageAttributes = { address: await images.add(image), name: file.name.replace(/\.[^.]+$/, "") };
+          const { type, name, bytes } = await messageFileOf(file);
+          if (files == null) return;
+          const attrs: FileAttributes = { type, address: await files.add(bytes), name };
           if (editor == null || editor.isDestroyed) return;
           if (controls.current?.fixed === true) throw new UserFacingError(`“${file.name}” was not added, as the message is being sent. Add it to the next one.`);
-          editor.chain().focus().insertContent({ type: IMAGE, attrs }).run();
+          editor.chain().focus().insertContent({ type: FILE, attrs }).run();
         } catch (error) {
-          notifyFailure(error, "The image could not be added.");
+          notifyFailure(error, `“${file.name}” could not be attached.`);
         }
       }
     };
@@ -587,7 +586,7 @@ const MentionField = observer(function MentionField({
       setDraggedOver(false);
       if (!bringsFiles(event.dataTransfer)) return;
       event.preventDefault();
-      void addImages.current([...event.dataTransfer.files]);
+      void attach.current([...event.dataTransfer.files]);
     };
     area.addEventListener("dragover", over);
     area.addEventListener("dragleave", leave);

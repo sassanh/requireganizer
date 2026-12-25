@@ -9,14 +9,14 @@ import { createProjectStore, type ProjectStore } from "modules";
 import type { ProjectSession } from "project-session";
 import { importKey, type ProjectState } from "storage";
 import type { Store } from "store";
-import { imageTypeOf, type Thread } from "workflow";
+import { imageTypeOf, textOf, type Thread } from "workflow";
 
 import { type Ask, asksAnnotation, messageAsks, type ReviewCovers } from "./annotations";
 import { type TakeContext, whyCannotTake } from "./availability";
 import { ConfirmationNeededError, Desk, type SpecOwnerAction, type WaitingThreadState } from "./desk";
 import { FINGERPRINT_RULE } from "./interface/fingerprintIndex";
 import { replyRulesText } from "./interface/replyRules";
-import { type AgentInterfaceAddition, agentToolChange, agentToolDescriptions, callAgentTool, type AgentWork, type ToolSet } from "./interface/tools";
+import { type AgentInterfaceAddition, agentToolChange, agentToolDescriptions, callAgentTool, type AgentWork, textFileAnswer, type TextFilePart, type ToolSet } from "./interface/tools";
 import { type AgentChange, type LastChanges, lastChanger } from "./lastChanges";
 import type { Failure } from "./record";
 import {
@@ -184,7 +184,7 @@ const NEW_AGENT = "a new internal agent";
 
 /** The instructions every agent gets of the work on the spec. */
 function workInstructions(): string {
-  return `Requireganizer holds the spec the spec owner signs for this project, register by register, each item traced to what it builds on. Read it before building: get_workflow_state, called with no scope, lists the modules and the product level, each by the id to pass as scope to each tool that takes one, and, given a scope, shows which registers there are and which stages are open; get_register_rules gives the published rules of each kind of item a register holds, and get_items reads a register's items. ${FINGERPRINT_RULE} Write, change and remove items with write_items, always for a thread assigned to you; the spec owner signs them, and no tool signs. The changes made for a thread are its cascade: while a change is not signed, the cascade holds the item it adds, changes or removes, every item resting on it, and the coverages and impacts on them; signing a change releases them, but for each item it put out of date and each coverage and impact it left without a signature that counts, which the cascade holds until that one is signed itself. A write that would change, put out of date or build on what another thread's cascade holds is refused and changes nothing; ask the spec owner, or ask for that thread to be parked with request_parking, then write again once it is parked. You work on one thread at a time: each thread keeps a list of its workers, the agent that opened it and each agent assigned to it for work, any ask but a review, until the spec owner takes the agent off it or resolves the thread; while you are on the list of an open thread that is not parked, an assignment of another thread to you for work is refused, naming that thread. Ask the spec owner to take you off a thread's workers to work elsewhere. Your writes of items for a thread assigned to you for a review are refused, since a Review answer gives no changes; your writes for another thread assigned to you go on as usual. The spec owner assigns you threads by your name; a message telling you of one names it by its thread_id and gives the id of its assignment, which you pass to report_cannot_answer, its register, what it asks (kind: message, an answer to the spec owner's message; update, the update of the register; review, a review; unpark, unparking the thread), and its scope, the id of the module or of the product level it is in, with a module's name as scope_name: pass that scope to each tool that takes one. A tool that names a thread works on that thread's module or product level and takes no scope. Read the thread with get_thread, and see each image its messages name with get_images. Answer a thread with a reply in it, with reply_to_thread, or with write_items and its reply; your reply to a thread assigned to you may give findings, each naming an item, a published rule of its kind that it breaks, and how. Your reply to a thread assigned to you for work, never for a review, gives done, the registers it marks done. ${DONE_RULE} An agent that cannot answer marks none. Your reply ends your assignment to the thread. When you cannot answer a thread assigned to you, pass the id of its assignment to report_cannot_answer. To point the spec owner to a set of items, coverages and impacts that need them, pass pointTo with write_items or reply_to_thread, with one text of at most 80 characters saying why. For work the spec owner asks of you outside the project, bring it into the thread you work on with continue_thread, or open a thread with open_thread first while you work on none. ${replyRulesText()}`;
+  return `Requireganizer holds the spec the spec owner signs for this project, register by register, each item traced to what it builds on. Read it before building: get_workflow_state, called with no scope, lists the modules and the product level, each by the id to pass as scope to each tool that takes one, and, given a scope, shows which registers there are and which stages are open; get_register_rules gives the published rules of each kind of item a register holds, and get_items reads a register's items. ${FINGERPRINT_RULE} Write, change and remove items with write_items, always for a thread assigned to you; the spec owner signs them, and no tool signs. The changes made for a thread are its cascade: while a change is not signed, the cascade holds the item it adds, changes or removes, every item resting on it, and the coverages and impacts on them; signing a change releases them, but for each item it put out of date and each coverage and impact it left without a signature that counts, which the cascade holds until that one is signed itself. A write that would change, put out of date or build on what another thread's cascade holds is refused and changes nothing; ask the spec owner, or ask for that thread to be parked with request_parking, then write again once it is parked. You work on one thread at a time: each thread keeps a list of its workers, the agent that opened it and each agent assigned to it for work, any ask but a review, until the spec owner takes the agent off it or resolves the thread; while you are on the list of an open thread that is not parked, an assignment of another thread to you for work is refused, naming that thread. Ask the spec owner to take you off a thread's workers to work elsewhere. Your writes of items for a thread assigned to you for a review are refused, since a Review answer gives no changes; your writes for another thread assigned to you go on as usual. The spec owner assigns you threads by your name; a message telling you of one names it by its thread_id and gives the id of its assignment, which you pass to report_cannot_answer, its register, what it asks (kind: message, an answer to the spec owner's message; update, the update of the register; review, a review; unpark, unparking the thread), and its scope, the id of the module or of the product level it is in, with a module's name as scope_name: pass that scope to each tool that takes one. A tool that names a thread works on that thread's module or product level and takes no scope. Read the thread with get_thread, and see each image its messages name with get_images and read each text file they name with get_text_file. Answer a thread with a reply in it, with reply_to_thread, or with write_items and its reply; your reply to a thread assigned to you may give findings, each naming an item, a published rule of its kind that it breaks, and how. Your reply to a thread assigned to you for work, never for a review, gives done, the registers it marks done. ${DONE_RULE} An agent that cannot answer marks none. Your reply ends your assignment to the thread. When you cannot answer a thread assigned to you, pass the id of its assignment to report_cannot_answer. To point the spec owner to a set of items, coverages and impacts that need them, pass pointTo with write_items or reply_to_thread, with one text of at most 80 characters saying why. For work the spec owner asks of you outside the project, bring it into the thread you work on with continue_thread, or open a thread with open_thread first while you work on none. ${replyRulesText()}`;
 }
 
 /**
@@ -276,8 +276,10 @@ export class DelegationHost {
         const work = this.work(agent);
         const makes = agentToolChange(name, work);
         const run = () => callAgentTool(name, args, work, agent);
-        const { text, images } = makes == null ? session.read(run) : session.change(makes, run, { agentId: agent.id });
-        return { text, images: await this.shownImages(images) };
+        const answer = makes == null ? session.read(run) : session.change(makes, run, { agentId: agent.id });
+        if (typeof answer === "string") return { text: answer, images: [] };
+        if ("textFile" in answer) return { text: await this.textFilePart(answer.textFile, agent), images: [] };
+        return { text: answer.text, images: await this.shownImages(answer.images) };
       },
       instructions: workInstructions,
     });
@@ -527,6 +529,15 @@ export class DelegationHost {
     const missing = read.filter(({ image }) => image == null).map(({ address }) => address);
     if (missing.length > 0) throw new UserFacingError(`The project keeps no image ${missing.join(" and no image ")}. Pass the address a message gives after image:, and leave out an image that is no longer kept.`);
     return read.map(({ image }) => image!);
+  }
+
+  /** The part of a text file a tool answers with, and for a coding agent, which can download it, a link to the whole; refused when the project does not keep it. */
+  private async textFilePart(part: TextFilePart, agent: CallingAgent): Promise<string> {
+    const { address } = part;
+    const bytes = await this.session.file(address);
+    const text = bytes == null || imageTypeOf(bytes) != null ? null : textOf(bytes);
+    if (text == null) throw new UserFacingError(`The project keeps no text file ${address}. Pass the address a message gives after textfile:.`);
+    return textFileAnswer(text, part, agent.kind === "coding" ? await this.session.fileLink(address) : null);
   }
 
   /** Have an internal agent work on a thread it has: told while it runs on it, else run on it; a run its AI provider fails ends its assignment, with why. */

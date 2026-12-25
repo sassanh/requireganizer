@@ -39,7 +39,7 @@ import type { ClientPersistence, PageFiles } from "storage/persistence";
 import type { Store } from "store";
 import type { ItemHistory, SignatureFocusMove } from "workflow";
 
-import { PageImages } from "./pageImages";
+import { MessageFiles } from "./messageFiles";
 import { PageUploads } from "./pageUploads";
 
 type Result<Name extends RequestName> = Awaited<ReturnType<HostApi[Name]>>;
@@ -116,8 +116,8 @@ interface Preview extends ShownPreview {
 
 const PREVIEW_REFUSAL = "This is a preview of an earlier state. Close it to change the project.";
 
-const imagesNotImported = (fileName: string): string =>
-  `${fileName} was not imported, and nothing changed. Its images could not be uploaded. Try again, or reload the page.`;
+const attachmentsNotImported = (fileName: string): string =>
+  `${fileName} was not imported, and nothing changed. Its attachments could not be uploaded. Try again, or reload the page.`;
 
 const NOT_OPEN_REFUSAL = "The project is still opening. Try again once it shows.";
 
@@ -491,8 +491,8 @@ export class ProjectClient extends HostClient {
   private readonly files: PageFiles;
   /** The uploads of the files this page adds to thread messages. */
   readonly uploads: PageUploads;
-  /** The images of thread messages this page shows and adds. */
-  readonly images: PageImages;
+  /** The files of thread messages this page shows and adds. */
+  readonly messageFiles: MessageFiles;
   private replica: ProjectStore;
   /** The earlier state shown in place of the project now; null while the project now is shown. */
   private preview: Preview | null = null;
@@ -539,7 +539,7 @@ export class ProjectClient extends HostClient {
     this.linked = linked;
     this.files = options.files ?? UNREACHED_FILES;
     this.uploads = new PageUploads(this.files, () => this.view.activeProject?.id ?? null);
-    this.images = new PageImages(this.files, this.uploads, this.openProjectId);
+    this.messageFiles = new MessageFiles(this.files, this.uploads, this.openProjectId);
     this.cascades = new CascadesClient(
       ((name: keyof CascadesHostApi, ...args: unknown[]) => this.request(name, ...(args as never))) as CascadesRequest,
       () => this.notify(),
@@ -695,24 +695,24 @@ export class ProjectClient extends HostClient {
     onProgress?: (progress: ImportProgress) => void,
   ): Promise<ProjectIdentity> => {
     const exported = await exportApart(text, fileName);
-    const imagesSent = exported.files.size === 0 ? null : 0;
-    onProgress?.({ fileSent: 0, built: false, imagesSent });
+    const attachmentsSent = exported.files.size === 0 ? null : 0;
+    onProgress?.({ fileSent: 0, built: false, attachmentsSent });
     const project = await this.requestSending(
       "importNewProject",
-      (fileSent) => onProgress?.({ fileSent, built: false, imagesSent }),
+      (fileSent) => onProgress?.({ fileSent, built: false, attachmentsSent }),
       exported.text,
       fileName,
       name,
     );
-    onProgress?.({ fileSent: 1, built: true, imagesSent });
+    onProgress?.({ fileSent: 1, built: true, attachmentsSent });
     try {
-      await this.storeFiles(project.id, exported, (sent) => onProgress?.({ fileSent: 1, built: true, imagesSent: sent }));
+      await this.storeFiles(project.id, exported, (sent) => onProgress?.({ fileSent: 1, built: true, attachmentsSent: sent }));
     } catch (error) {
       await this.deleteProject(project.id).catch((deletionError: unknown) => {
-        console.error("The project imported without its images could not be deleted.", deletionError);
-        throw new UserFacingError(`“${project.name}” was imported without all of its images. To add them, open it and import ${fileName} in its place.`, error);
+        console.error("The project imported without its attachments could not be deleted.", deletionError);
+        throw new UserFacingError(`“${project.name}” was imported without all of its attachments. To add them, open it and import ${fileName} in its place.`, error);
       });
-      throw new UserFacingError(imagesNotImported(fileName), error);
+      throw new UserFacingError(attachmentsNotImported(fileName), error);
     }
     return project;
   };
@@ -743,7 +743,7 @@ export class ProjectClient extends HostClient {
     const projectId = this.openProjectId();
     const exported = await exportApart(text, fileName);
     await this.storeFiles(projectId, exported).catch((error: unknown) => {
-      throw new UserFacingError(imagesNotImported(fileName), error);
+      throw new UserFacingError(attachmentsNotImported(fileName), error);
     });
     return this.delegation.confirmed("import the project", (confirmed) => this.request("importProjectFile", exported.text, fileName, confirmed));
   };
@@ -755,7 +755,7 @@ export class ProjectClient extends HostClient {
       try {
         return projectId == null ? null : await this.files.read(projectId, address);
       } catch (error) {
-        throw new UserFacingError("Nothing was exported, as the project's images could not be read. Try again, or reload the page.", error);
+        throw new UserFacingError("Nothing was exported, as the project's attachments could not be read. Try again, or reload the page.", error);
       }
     });
   };
@@ -928,7 +928,7 @@ export class ProjectClient extends HostClient {
     let uploaded: Promise<void> | null;
     try {
       args = wireArguments(call.name, call.args);
-      uploaded = this.images.uploadNamedIn(args);
+      uploaded = this.messageFiles.uploadNamedIn(args);
     } catch (error) {
       return Promise.reject(error);
     }
@@ -947,7 +947,7 @@ export class ProjectClient extends HostClient {
           ...(confirmed == null ? {} : { confirmed }),
         }),
       );
-    // The images a message names are stored before it.
+    // The files a message names are stored before it.
     const outcome = uploaded == null ? send() : uploaded.then(send);
     this.focusMove?.movedTo.push(outcome.then(({ focusMovedTo }) => focusMovedTo));
     return outcome.then(

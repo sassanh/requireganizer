@@ -29,8 +29,17 @@ export interface Env {
   PROJECT: ObjectNamespace;
   /** The Durable Objects that each keep one signed-in spec owner's list of projects, agent templates and providers' keys. */
   INDEX: ObjectNamespace;
-  /** The files messages name, such as images, of every project the deployment keeps. */
+  /** The files messages name, images and text files, of every project the deployment keeps. */
   FILES: FileBucket;
+  /**
+   * The bucket's S3 address, such as
+   * `https://<account id>.r2.cloudflarestorage.com/<bucket>`, and a key that
+   * may read it, to sign the links coding agents download files with. A
+   * deployment without all three gives no links.
+   */
+  FILES_S3_URL?: string;
+  FILES_ACCESS_KEY_ID?: string;
+  FILES_SECRET_ACCESS_KEY?: string;
   /** The interface's files, from the server build. */
   ASSETS: { fetch(request: Request): Promise<Response> };
   /**

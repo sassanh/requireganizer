@@ -231,6 +231,7 @@ export class WebPersistenceAdapter implements PersistenceAdapter {
         const file: FileRecord = { bytes, writtenAt: Date.now() };
         transaction.objectStore(FILES).put(file, [projectId, address]);
       }),
+    link: async () => null,
     list: (projectId) =>
       this.transact([FILES], "readonly", (transaction) => {
         // One at a time, so that their bytes are never all held at once.

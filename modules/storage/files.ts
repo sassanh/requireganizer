@@ -1,7 +1,7 @@
 import { base64Of, bytesOfBase64 } from "lib/base64";
 import { UserFacingError } from "lib/errors";
 import { InvalidJsonError, isRecord, parseJson } from "lib/json";
-import { imagesIn, imageTypeOf, MAX_IMAGE_SIZE } from "workflow";
+import { filesIn, imageTypeOf, MAX_IMAGE_SIZE, MAX_TEXT_FILE_SIZE, textOf } from "workflow";
 
 import { type Address, addressOfFile, type FileBytes, isAddress } from "./address";
 import { serializeCanonical } from "./canonicalJson";
@@ -9,15 +9,17 @@ import type { ProjectState } from "./projectState";
 
 /** What keeps a project from keeping bytes as the file at an address; null for nothing. */
 export async function fileProblem(address: Address, bytes: FileBytes): Promise<string | null> {
-  if (bytes.length > MAX_IMAGE_SIZE) return `The file ${address} is larger than ${MAX_IMAGE_SIZE} bytes.`;
-  if (imageTypeOf(bytes) == null) return `The file ${address} is no PNG, JPEG, GIF or WebP image.`;
+  const isImage = imageTypeOf(bytes) != null;
+  const most = isImage ? MAX_IMAGE_SIZE : MAX_TEXT_FILE_SIZE;
+  if (bytes.length > most) return `The file ${address} is larger than ${most} bytes.`;
+  if (!isImage && textOf(bytes) == null) return `The file ${address} is neither a PNG, JPEG, GIF or WebP image nor text in UTF-8.`;
   if ((await addressOfFile(bytes)) !== address) return `The file ${address} is damaged.`;
   return null;
 }
 
 /** Each file the texts of messages name, once. */
 export function filesNamedIn(texts: readonly string[]): Address[] {
-  return [...new Set(texts.flatMap((text) => imagesIn(text).map(({ address }) => address)))].filter(isAddress);
+  return [...new Set(texts.flatMap((text) => filesIn(text).map(({ address }) => address)))].filter(isAddress);
 }
 
 /** The key an export holds the files its messages name under: each file's bytes in base64, by its address. */

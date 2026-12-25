@@ -1,11 +1,13 @@
-import type { FileBucket } from "cloudflare/env";
+import { bucketLink } from "cloudflare/bucketLinks";
+import type { Env } from "cloudflare/env";
 import type { FilePersistence, StoredFile } from "storage/persistence/adapter";
 
 /** How many files the bucket deletes at once. */
 const DELETED_AT_ONCE = 1000;
 
 /** The files of one account's projects in the deployment's bucket, each under the account, its project and its address. */
-export function bucketFiles(bucket: FileBucket, account: string): FilePersistence {
+export function bucketFiles(env: Env, account: string): FilePersistence {
+  const bucket = env.FILES;
   const prefixOf = (projectId: string): string => `${account}/${encodeURIComponent(projectId)}/`;
   return {
     read: async (projectId, address) => {
@@ -15,6 +17,7 @@ export function bucketFiles(bucket: FileBucket, account: string): FilePersistenc
     write: async (projectId, address, bytes) => {
       await bucket.put(prefixOf(projectId) + address, bytes);
     },
+    link: (projectId, address) => bucketLink(env, prefixOf(projectId) + address),
     list: async (projectId) => {
       const prefix = prefixOf(projectId);
       const files: StoredFile[] = [];

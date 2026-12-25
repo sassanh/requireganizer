@@ -4,19 +4,20 @@ import { createContext } from "react";
 
 import { UserFacingError } from "lib/errors";
 
-import { imageTypeOf, MAX_IMAGE_SIZE } from "../images";
+import { imageTypeOf, MAX_IMAGE_SIZE, MAX_TEXT_FILE_SIZE, textOf } from "../messageFiles";
+import { FileType } from "../threads";
 
-/** The images of thread messages, as the page keeps them, each by the address messages name it by. */
-export interface ThreadImages {
-  /** Hold an image for a message to name, by its bytes, and resolve to its address. */
+/** The files of thread messages, as the page keeps them, each by the address messages name it by. */
+export interface ThreadFiles {
+  /** Hold a file for a message to name, by its bytes, and resolve to its address. */
   add(bytes: Uint8Array<ArrayBuffer>): Promise<string>;
-  /** Where an element shows the image at an address from, while the page holds it. */
+  /** Where an element shows the file at an address from, while the page holds it. */
   sourceOf(address: string): string | null;
-  /** Where an element shows the image at an address from, once it is read; null for one the project does not keep. */
+  /** Where an element shows the file at an address from, once it is read; null for one the project does not keep. */
   read(address: string): Promise<string | null>;
 }
 
-export const threadImagesContext = createContext<ThreadImages | null>(null);
+export const threadFilesContext = createContext<ThreadFiles | null>(null);
 
 /** The longest side of an image kept, in pixels: AI models take no longer one beside many others. */
 const LONGEST_SIDE = 2000;
@@ -71,7 +72,7 @@ async function encoded(image: HTMLImageElement, scale: number, [type, quality]: 
  * enough, else drawn again, as large as fits. Throws for a file that is no
  * image.
  */
-export async function messageImageOf(file: File): Promise<Uint8Array<ArrayBuffer>> {
+async function imageBytesOf(file: File): Promise<Uint8Array<ArrayBuffer>> {
   const image = await decoded(file);
   const fits = Math.min(1, LONGEST_SIDE / Math.max(image.naturalWidth, image.naturalHeight));
   const asItIs = fits === 1 ? await keptBytes(file) : null;
@@ -82,4 +83,23 @@ export async function messageImageOf(file: File): Promise<Uint8Array<ArrayBuffer
       if (drawn != null) return drawn;
     }
   }
+}
+
+/** The bytes of a text file, as they are. Throws for a file that is no text, or too large. */
+async function textBytesOf(file: File): Promise<Uint8Array<ArrayBuffer>> {
+  const bytes = file.size > MAX_TEXT_FILE_SIZE ? null : new Uint8Array(await file.arrayBuffer());
+  if (bytes == null || textOf(bytes) == null) throw new UserFacingError(`“${file.name}” could not be attached. Attach an image, or a text file of at most ${MAX_TEXT_FILE_SIZE / 1_000_000} MB.`);
+  return bytes;
+}
+
+/** Whether a file is an image: by what the browser takes it for, or by its bytes, for one whose name does not say. */
+async function isImage(file: File): Promise<boolean> {
+  return file.type.startsWith("image/") || imageTypeOf(new Uint8Array(await file.slice(0, 12).arrayBuffer())) != null;
+}
+
+/** A file as a thread keeps it: its type, what a message calls it, and its bytes. Throws for one no thread keeps. */
+export async function messageFileOf(file: File): Promise<{ type: FileType; name: string; bytes: Uint8Array<ArrayBuffer> }> {
+  return (await isImage(file))
+    ? { type: FileType.Image, name: file.name.replace(/\.[^.]+$/, ""), bytes: await imageBytesOf(file) }
+    : { type: FileType.Text, name: file.name, bytes: await textBytesOf(file) };
 }

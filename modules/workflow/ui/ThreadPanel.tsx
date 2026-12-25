@@ -109,7 +109,7 @@ const Messages = observer(function Messages({ thread, preview }: { thread: Threa
 /** Unsent messages by unit or thread, kept while the page is open so closing a thread by accident loses nothing. */
 const drafts = observable.map<string, MessageDraft | null>({}, { deep: false });
 
-/** The units and threads whose message is being sent, which may wait for its images: it stays in its box, as it is, until it is sent. */
+/** The units and threads whose message is being sent, which may wait for its attachments: it stays in its box, as it is, until it is sent. */
 const beingSent = observable.set<string>();
 
 /**
@@ -169,7 +169,7 @@ const ThreadPanel = observer(function ThreadPanel({
   const writes = editable && closed == null && (unitId != null || open != null || opensOnRegister);
 
   const sendable = !sending && messageText(draft, nameOf).trim().length > 0;
-  /** The whole thread, where an image can be dropped into the message being written. */
+  /** The whole thread, where a file can be dropped into the message being written. */
   const panel = useRef<HTMLDivElement>(null);
 
   // Each marked mention is sent by its item's code now, which the store checks against its id.
@@ -187,7 +187,7 @@ const ThreadPanel = observer(function ThreadPanel({
       } else {
         const started = (await module.openRegisterThread(register, message)) as string;
         threadId = started;
-        // The spec owner may have closed the box while the message waited for its images.
+        // The spec owner may have closed the box while the message waited for its attachments.
         if (panel.current != null) onThreadStarted?.(started);
       }
     }, "The message could not be sent.");

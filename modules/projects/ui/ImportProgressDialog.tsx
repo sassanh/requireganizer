@@ -85,11 +85,11 @@ export default function ImportProgressDialog({
   onOpen: (project: ProjectIdentity) => void;
 }) {
   const running = error == null && created == null;
-  const { fileSent, built, imagesSent } = progress;
+  const { fileSent, built, attachmentsSent } = progress;
   const steps: { label: string; done: boolean; fraction?: number }[] = [
     { label: "Uploading the file", done: fileSent >= 1, fraction: fileSent },
     { label: "Building the project", done: built },
-    ...(imagesSent == null ? [] : [{ label: "Uploading the images", done: created != null, fraction: imagesSent }]),
+    ...(attachmentsSent == null ? [] : [{ label: "Uploading the attachments", done: created != null, fraction: attachmentsSent }]),
   ];
   // The steps run one after another, so the first one not done is under way, or failed.
   const current = steps.findIndex(({ done }) => !done);

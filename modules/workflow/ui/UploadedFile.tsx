@@ -12,15 +12,28 @@ const RETRY_WIDTH = 72;
 /**
  * A file in a message being written, as `children` show it: dimmed until it
  * is uploaded, with how far it is along its bottom edge, or a button to try
- * again once that failed.
+ * again once that failed, on the file, or with `retryBeside`, for one that
+ * shows as a line of text, after it.
  */
-const UploadedFile = observer(function UploadedFile({ address, name, onRetry, children }: { address: string; name: string; onRetry: () => void; children: ReactNode }) {
+const UploadedFile = observer(function UploadedFile({
+  address,
+  name,
+  retryBeside = false,
+  onRetry,
+  children,
+}: {
+  address: string;
+  name: string;
+  retryBeside?: boolean;
+  onRetry: () => void;
+  children: ReactNode;
+}) {
   const uploads = useContext(threadUploadsContext);
   if (uploads == null) throw new Error("A file of a thread message must show inside the uploads of the page.");
   const state = uploads.stateOf(address);
   const failed = state === "failed";
   return (
-    <Box component="span" sx={{ position: "relative", display: "inline-block", maxWidth: "100%", verticalAlign: "bottom", ...(failed ? { minWidth: RETRY_WIDTH } : {}) }}>
+    <Box component="span" sx={{ position: "relative", display: "inline-block", maxWidth: "100%", verticalAlign: "bottom", ...(failed && !retryBeside ? { minWidth: RETRY_WIDTH } : {}) }}>
       <Box component="span" sx={{ opacity: state == null ? 1 : 0.5, transition: "opacity 200ms" }}>
         {children}
       </Box>
@@ -35,13 +48,13 @@ const UploadedFile = observer(function UploadedFile({ address, name, onRetry, ch
       {failed && (
         <Button
           size="small"
-          variant="contained"
+          variant={retryBeside ? "text" : "contained"}
           aria-label={`Retry uploading “${name}”`}
           onClick={() => {
             uploads.retry(address);
             onRetry();
           }}
-          sx={{ position: "absolute", top: "50%", left: "50%", transform: "translate(-50%, -50%)" }}
+          sx={retryBeside ? { ml: 0.5, py: 0 } : { position: "absolute", top: "50%", left: "50%", transform: "translate(-50%, -50%)" }}
         >
           Retry
         </Button>

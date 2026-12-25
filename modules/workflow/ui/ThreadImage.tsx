@@ -3,7 +3,7 @@
 import { Box, ButtonBase, Dialog, Skeleton, Typography } from "@mui/material";
 import { useContext, useEffect, useState } from "react";
 
-import { threadImagesContext } from "./threadImages";
+import { threadFilesContext } from "./threadFiles";
 
 /** How tall an image shows in a message, whatever its own height, so that nothing below it moves once it is read. */
 const SHOWN_HEIGHT = 160;
@@ -12,10 +12,10 @@ const SHOWN_HEIGHT = 160;
 type ShownImage = { source: string } | "reading" | "failed" | "missing";
 
 function useThreadImage(address: string): ShownImage {
-  const images = useContext(threadImagesContext);
-  if (images == null) throw new Error("An image of a thread message must show inside the images of the page.");
+  const files = useContext(threadFilesContext);
+  if (files == null) throw new Error("A file of a thread message must show inside the files of the page.");
   const [read, setRead] = useState<{ address: string; image: ShownImage } | null>(null);
-  const held = images.sourceOf(address);
+  const held = files.sourceOf(address);
   const isHeld = held != null;
   useEffect(() => {
     if (isHeld) return;
@@ -23,7 +23,7 @@ function useThreadImage(address: string): ShownImage {
     const show = (image: ShownImage) => {
       if (current) setRead({ address, image });
     };
-    images.read(address).then(
+    files.read(address).then(
       (source) => show(source == null ? "missing" : { source }),
       (error: unknown) => {
         console.error("An image of a thread message could not be read.", error);
@@ -33,7 +33,7 @@ function useThreadImage(address: string): ShownImage {
     return () => {
       current = false;
     };
-  }, [images, address, isHeld]);
+  }, [files, address, isHeld]);
   if (held != null) return { source: held };
   return read?.address === address ? read.image : "reading";
 }

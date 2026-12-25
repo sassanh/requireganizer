@@ -134,7 +134,7 @@ export class ProjectDurableObject {
   /** The project's host, made with the first request that names the project. */
   private serve(account: string, projectId: string): Promise<Served> {
     this.served ??= this.ctx.blockConcurrencyWhile(async () => {
-      const persistence = new SqlPersistenceAdapter(this.ctx.storage, { files: bucketFiles(this.env.FILES, account) });
+      const persistence = new SqlPersistenceAdapter(this.ctx.storage, { files: bucketFiles(this.env, account) });
       const settings = new SettingsStore(this.ctx.storage.sql);
       let held: unknown = [];
       try {

@@ -12,6 +12,7 @@ export function memoryFiles(now: () => Date = () => new Date()): FilePersistence
       files.set(address, { bytes, writtenAt: now().getTime() });
       projects.set(projectId, files);
     },
+    link: async () => null,
     list: async (projectId) => [...(projects.get(projectId) ?? [])].map(([address, { writtenAt }]) => ({ address, writtenAt })),
     delete: async (projectId, addresses) => {
       for (const address of addresses) projects.get(projectId)?.delete(address);

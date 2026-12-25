@@ -199,40 +199,49 @@ export function mentionedItem(href: string): { itemId: string; form: string | nu
   return href.startsWith(prefix) && href.length > prefix.length ? mentionAddress(href.slice(prefix.length)) : null;
 }
 
+/** What a file a thread message names is, as the scheme of the marked link naming it says. */
+export enum FileType {
+  Image = "image",
+  Text = "textfile",
+}
+
+const FILE_TYPES = Object.values(FileType);
+
 /**
- * An image in a thread message's text: a marked link of the `image` scheme,
- * naming the image by the address its file is kept at, so the text stays
- * plain and holds where in it the image goes. The link's text is what
- * the image is called.
+ * A file in a thread message's text, an image or a text file: a marked link
+ * of its type's scheme, naming the file by the address it is kept at, so the
+ * text stays plain and holds where in it the file goes. The link's text is
+ * what the file is called.
  */
-export interface NamedImage {
+export interface NamedFile {
   start: number;
   end: number;
+  type: FileType;
   name: string;
   address: string;
 }
 
-const IMAGE_SCHEME = "image";
-
-/** An image in a thread message's text, written as `[name](image:<address>)`. */
-export function imageMarkup(name: string, address: string): string {
-  return markedLink(name.replace(/\s+/g, " "), IMAGE_SCHEME, address);
+/** A file in a thread message's text, written as `[name](image:<address>)` or `[name](textfile:<address>)`. */
+export function fileMarkup(type: FileType, name: string, address: string): string {
+  return markedLink(name.replace(/\s+/g, " "), type, address);
 }
 
-/** Every image a text names, in order. */
-export function imagesIn(text: string): NamedImage[] {
-  return markedLinksIn(text, IMAGE_SCHEME).map(({ writtenAs, value, ...link }) => ({ ...link, name: writtenAs, address: value }));
+/** Every file a text names, in order. */
+export function filesIn(text: string): NamedFile[] {
+  return FILE_TYPES.flatMap((type) => markedLinksIn(text, type).map(({ writtenAs, value, ...link }) => ({ ...link, type, name: writtenAs, address: value }))).sort(
+    (left, right) => left.start - right.start,
+  );
 }
 
-/** The text with each image by its name alone, for where the text shows as plain words. */
-export function withImageNames(text: string): string {
-  return replaceMarkedLinks(text, IMAGE_SCHEME, ({ writtenAs }) => writtenAs);
+/** The text with each file by its name alone, for where the text shows as plain words. */
+export function withFileNames(text: string): string {
+  return replaceEach(text, filesIn(text), ({ name }) => name);
 }
 
-/** The address of the image a link's address names; null for any other link. */
-export function namedImage(href: string): string | null {
-  const prefix = `${IMAGE_SCHEME}:`;
-  return href.startsWith(prefix) && href.length > prefix.length ? href.slice(prefix.length) : null;
+/** The type and address of the file a link's address names; null for any other link. */
+export function namedFile(href: string): Pick<NamedFile, "type" | "address"> | null {
+  const type = FILE_TYPES.find((each) => href.startsWith(`${each}:`));
+  return type == null || href.length === type.length + 1 ? null : { type, address: href.slice(type.length + 1) };
 }
 
 function author(value: unknown, label: string): ThreadAuthor {

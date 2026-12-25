@@ -173,7 +173,7 @@ export default function ProjectSelector({ onSelect }: ProjectSelectorProps) {
   };
 
   // The host builds the project from the file, then the page uploads the
-  // file's images to it; the dialog shows each step, and the spec owner
+  // file's attachments to it; the dialog shows each step, and the spec owner
   // closes it or opens the project.
   const handleImport = async () => {
     if (pendingImport == null || pendingImport.started != null || savingRef.current) return;
@@ -183,7 +183,7 @@ export default function ProjectSelector({ onSelect }: ProjectSelectorProps) {
       setPendingImport((current) => (current?.text === text && current.started != null ? { ...current, started: { ...current.started, ...change } } : current));
     setPendingImport({
       ...pendingImport,
-      started: { progress: { fileSent: 0, built: false, imagesSent: null }, error: null, created: null },
+      started: { progress: { fileSent: 0, built: false, attachmentsSent: null }, error: null, created: null },
     });
     try {
       const created = await importNewProject(text, fileName, name, (progress) => show({ progress }));
@@ -193,7 +193,7 @@ export default function ProjectSelector({ onSelect }: ProjectSelectorProps) {
       console.error(`${fileName} was not imported.`, importError);
       show({ error: getUserFacingErrorMessage(importError, `${fileName} was not imported, and nothing changed. Try again.`) });
     }
-    // A project imported without its images may be left to delete, so the list is read after a failure too.
+    // A project imported without its attachments may be left to delete, so the list is read after a failure too.
     await persistence.projects.list().then(setProjects, (listError: unknown) => console.error("Could not list the projects.", listError));
     savingRef.current = false;
   };

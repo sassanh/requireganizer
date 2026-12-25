@@ -13,12 +13,12 @@ export interface ProjectMeta extends ProjectIdentity {
 
 /** What of an import as a new project is done so far. */
 export interface ImportProgress {
-  /** The share of the file, without its images, that has left the page. */
+  /** The share of the file, without its attachments, that has left the page. */
   fileSent: number;
   /** Whether the host built the project from it. */
   built: boolean;
-  /** The share of the file's images that has left the page; null when it holds none. */
-  imagesSent: number | null;
+  /** The share of the attachments, the files its messages name, that has left the page; null when it holds none. */
+  attachmentsSent: number | null;
 }
 
 export class ProjectStorageError extends Error {

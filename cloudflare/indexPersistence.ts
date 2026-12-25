@@ -151,6 +151,7 @@ export class IndexPersistence implements PersistenceAdapter {
   readonly files: FilePersistence = {
     read: async () => null,
     write: async () => this.refuse(),
+    link: async () => null,
     list: async () => [],
     delete: async () => {},
   };

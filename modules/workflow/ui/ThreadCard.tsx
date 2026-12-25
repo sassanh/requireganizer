@@ -4,7 +4,7 @@ import { Box, Paper, Stack, Typography } from "@mui/material";
 import { observer } from "mobx-react-lite";
 import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
 
-import { type Thread, withImageNames } from "../threads";
+import { type Thread, withFileNames } from "../threads";
 import { threadPlace } from "../units";
 import { type ThreadMark } from "./context";
 import { useAuthorLabel } from "./slots";
@@ -18,7 +18,7 @@ export const THREAD_GRID = { display: "grid", gridTemplateColumns: "repeat(auto-
 /** What bringing a previewed state back would do to a thread on a unit neither state holds. */
 export function ThreadMarkNote({ mark }: { mark: ThreadMark | null }) {
   if (mark == null) return null;
-  const quoted = (texts: readonly string[]) => texts.map(withImageNames).map((text) => `“${text.length > 80 ? `${text.slice(0, 80)}…` : text}”`).join(", ");
+  const quoted = (texts: readonly string[]) => texts.map(withFileNames).map((text) => `“${text.length > 80 ? `${text.slice(0, 80)}…` : text}”`).join(", ");
   return (
     <Stack sx={{ mt: 0.5, gap: 0.25 }}>
       {mark.onlyNow && <Typography variant="caption" sx={{ color: "error.main" }}>Bringing this back would remove this thread.</Typography>}
@@ -108,7 +108,7 @@ const ThreadCard = observer(function ThreadCard({
       {/* The first message is a preview: a click on it opens the thread, where its mentions can be opened. */}
       {first != null && (
         <Box sx={{ display: "-webkit-box", WebkitLineClamp: 4, WebkitBoxOrient: "vertical", overflow: "hidden", pointerEvents: "none" }}>
-          <WrittenText text={first.text} namesImages />
+          <WrittenText text={first.text} namesFiles />
         </Box>
       )}
       {latest != null && (
