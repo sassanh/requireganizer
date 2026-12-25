@@ -39,12 +39,12 @@ export function isEditableTarget(target: EventTarget | null): boolean {
   return false;
 }
 
-/** Focus sits in a transient overlay: leave its keys alone. */
+/** Focus sits in a transient overlay, or anywhere in an open modal, such as on what is around its dialog: leave its keys alone. */
 export function isOverlayTarget(target: EventTarget | null): boolean {
   return (
     target instanceof HTMLElement &&
     target.closest(
-      '[role="dialog"], [role="menu"], [role="listbox"]',
+      '[role="dialog"], [role="menu"], [role="listbox"], .MuiModal-root',
     ) != null
   );
 }

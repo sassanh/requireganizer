@@ -21,6 +21,7 @@ export {
 } from "./context";
 export { default as CountedLabel } from "./CountedLabel";
 export { default as ItemChip, ItemPreviewProvider } from "./ItemChip";
+export { useKeptFocus } from "./keptFocus";
 export { LeaveProvider, useLeave, useLeaving } from "./leaving";
 export { currentEntryKey, currentOpener, recordOpener, returnToOpener, subscribeToEntries } from "./openedFrom";
 export { default as RegisterNavigation } from "./RegisterNavigation";

@@ -3,7 +3,7 @@
 import { ChevronRight, Close, DoneAll, ExpandMore, MoreHoriz, OpenInNew, ViewSidebar } from "@mui/icons-material";
 import { Box, Chip, ClickAwayListener, Dialog, IconButton, ListItemIcon, ListItemText, Menu, MenuItem, Paper, Popper, Slide, Stack, Tooltip, Typography, useMediaQuery } from "@mui/material";
 import { observer } from "mobx-react-lite";
-import { type KeyboardEvent, type MouseEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, type MouseEvent, type ReactNode, useCallback, useRef, useState } from "react";
 
 import { ShortcutLabel } from "actions/ActionHint";
 import { resolveShortcut } from "actions/actions";
@@ -12,6 +12,7 @@ import type { WorkflowModule } from "../module";
 import type { Thread } from "../threads";
 import { threadPlace } from "../units";
 import { type MessagePlace, useNamingModule, useWorkflowView } from "./context";
+import { useKeptFocus } from "./keptFocus";
 import { LeaveProvider, useLeaving } from "./leaving";
 import { resolveThread } from "./resolving";
 import { Slot, useWaitsForSpecOwner, useWorkflowSlots } from "./slots";
@@ -127,23 +128,6 @@ function OneLineTitle({ text }: { text: string }) {
 }
 
 /**
- * Gives the focus back once a thread shown over something closes, however it
- * closes, such as when a message sent moves its row to another list. The
- * focus goes to what opened the thread or, where that is gone too, to what it
- * was in; it stays where it is when something else has taken it.
- */
-function useFocusBack(anchor: HTMLElement | null): void {
-  useEffect(() => {
-    if (anchor == null) return;
-    const around = anchor.parentElement?.closest<HTMLElement>("[tabindex]");
-    return () => {
-      if (document.activeElement !== document.body) return;
-      (anchor.isConnected ? anchor : around)?.focus({ preventScroll: true });
-    };
-  }, [anchor]);
-}
-
-/**
  * The threads at one place, opened from its card, or with no place the box
  * that opens a thread on the register: their messages, the reply or message
  * request box, and controls to dock the overlay and to close. The docked
@@ -197,7 +181,7 @@ const ThreadView = observer(function ThreadView({
   const naming = useNamingModule();
   const slots = useWorkflowSlots();
   const waitsForSpecOwner = useWaitsForSpecOwner();
-  useFocusBack(anchor);
+  const keptFocus = useKeptFocus(anchor);
   const overlay = useRef<HTMLDivElement>(null);
   // Leaving from the thread closes it, unless it is docked, which stays beside the page.
   const leave = useLeaving(form === "docked" ? () => {} : onClose);
@@ -327,9 +311,10 @@ const ThreadView = observer(function ThreadView({
       </Stack>
     </LeaveProvider>
   );
-  // It can take the focus, so that a click on its empty edge keeps the focus in the thread, where Escape closes it.
+  // It can take the focus, so that a click on its empty edge, or a button of the thread going away, keeps the focus in the thread, where Escape closes it.
   const closeOnEscape = (content: ReactNode) => (
     <Stack
+      ref={keptFocus}
       tabIndex={-1}
       sx={{ minHeight: 0, height: "100%", maxHeight: "inherit", outline: "none" }}
       onKeyDown={(event) => {

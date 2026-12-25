@@ -5,7 +5,7 @@ import { observer } from "mobx-react-lite";
 import { useState } from "react";
 
 import { useCascades } from "cascades/ui";
-import { ItemPreviewProvider, LeaveProvider, useLeaving, useWaitsForSpecOwner } from "workflow/ui";
+import { ItemPreviewProvider, LeaveProvider, useKeptFocus, useLeaving, useWaitsForSpecOwner } from "workflow/ui";
 
 import { threadCountPlaces } from "../threadCounts";
 import { useDelegation } from "./context";
@@ -84,6 +84,7 @@ export const ThreadCountBadge = observer(function ThreadCountBadge({ listed, gro
   // Where the list opened, at the badge's bottom left: it stays there while the badge changes its width.
   const [openAt, setOpenAt] = useState<{ top: number; left: number } | null>(null);
   const leave = useLeaving(() => setOpenAt(null));
+  const keptFocus = useKeptFocus();
   if (listed.length === 0 && openAt == null) return null;
   const waiting = listed.filter(({ thread }) => waitsForSpecOwner(thread)).length;
   const counts = countText(waiting, listed.length);
@@ -110,7 +111,7 @@ export const ThreadCountBadge = observer(function ThreadCountBadge({ listed, gro
         anchorPosition={openAt ?? undefined}
         disableEnforceFocus
         onClose={() => setOpenAt(null)}
-        slotProps={{ paper: { role: "dialog", "aria-label": counts === "" ? "Open threads" : counts, sx: { width: "min(640px, calc(100vw - 32px))", p: 2, ...size } } }}
+        slotProps={{ paper: { ref: keptFocus, role: "dialog", "aria-label": counts === "" ? "Open threads" : counts, sx: { width: "min(640px, calc(100vw - 32px))", p: 2, ...size } } }}
       >
         <LeaveProvider value={leave}>
           <ItemPreviewProvider>
