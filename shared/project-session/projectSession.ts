@@ -523,6 +523,9 @@ export class ProjectSession {
     return state;
   }
 
+  /** Refuse what is done ahead of a change, such as stopping agents for it, while the change itself would be refused. */
+  requireChangeable = (): void => void this.changeableState();
+
   /**
    * Run one change to the open project, synchronously, and record it as one
    * step when the project's state differs afterwards, with who made it and

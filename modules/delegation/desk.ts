@@ -2,6 +2,7 @@ import type { AgentId } from "agents/record";
 import { type CascadesHost, notedUnitId, parseThreadKey, type ThreadPlace, threadKey } from "cascades";
 import { unitText, type UnitTextPart, UserFacingError } from "lib/errors";
 import { PRODUCT_LEVEL_ID, type ProjectStore, scopeDisplayName } from "modules";
+import type { ProjectSession } from "project-session";
 import { newId } from "utilities";
 import { parseUnitId, revisionOf, type Scope, type Thread } from "workflow";
 
@@ -13,6 +14,11 @@ import { cancelledReviewsIn, type HeldThread, isHeld, type OpenScope, openScopes
 export interface WaitingThreadState extends WaitingThread {
   /** What it asks, in one line. */
   summary: string;
+}
+
+/** A thread an agent has that an action of the spec owner's concerns, with whether the action would freeze it. */
+export interface ConcernedThread extends WaitingThreadState {
+  freezes: boolean;
 }
 
 /** A part of what a Review request in a thread may cover: units of one register of a module or the product level, those of them that changed since the thread's Review answers, and the agents whose findings and choices are open there, the latest first, as only they can withdraw them. */
@@ -38,7 +44,7 @@ export interface ConfirmationNote {
  */
 export class ConfirmationNeededError extends UserFacingError {
   constructor(
-    readonly threads: readonly WaitingThreadState[],
+    readonly threads: readonly ConcernedThread[],
     readonly notes: readonly ConfirmationNote[],
   ) {
     super(
@@ -50,6 +56,9 @@ export class ConfirmationNeededError extends UserFacingError {
     this.name = "ConfirmationNeededError";
   }
 }
+
+/** An action by the spec owner that shows another state of the project, as the session tells what it would leave. */
+export type ReplacingAction = Parameters<ProjectSession["stateAfter"]>[0];
 
 /**
  * An action by the spec owner that may concern threads agents have,
@@ -63,6 +72,8 @@ export type SpecOwnerAction =
    * none.
    */
   | { kind: "send message"; scopeId: string; threadId: string | null; to: AgentId | null }
+  /** A change of items, a signature, archiving a module or bringing one back, which concerns only the threads it leaves frozen. */
+  | { kind: "change the project" }
   /** Parking or unparking the cascades of threads, which takes them from the agents that have them. */
   | { kind: "park or unpark"; threads: readonly ThreadPlace[] }
   | { kind: "assign"; key: string; agentId: AgentId }
@@ -72,12 +83,13 @@ export type SpecOwnerAction =
   | { kind: "remove worker"; place: ThreadPlace; agentId: AgentId }
   /** Cancelling a thread's Review request, which ends the assignment of the agent that has the thread, if any. */
   | { kind: "cancel review request"; place: ThreadPlace }
-  /** Undo, redo, going to a step or another state shown in place of the project: its modules as the move would leave them. */
-  | { kind: "move in history"; after: readonly OpenScope[] }
-  /** Importing a file in place of the project, or a move in its history that takes back or redoes such an import, which brings agents and threads of its own. */
-  | { kind: "move across an import" }
+  /** Showing another state in place of the project, with the action that does: the modules as it would leave them; null across an import in place of the project, made, taken back or redone, which brings agents and threads of its own. */
+  | { kind: "show another state"; by: ReplacingAction["kind"]; after: readonly OpenScope[] | null }
   /** Archiving an agent, with what the Agents module asks the spec owner to confirm of it. */
   | { kind: "archive"; agentId: AgentId; asks: readonly ConfirmationNote[] };
+
+/** For an action that leaves no thread frozen. */
+const NONE: ReadonlySet<string> = new Set();
 
 /** The key of the note on the open work resolving a thread closes. */
 const OPEN_WORK = "open work";
@@ -568,13 +580,13 @@ export class Desk {
   }
 
   /**
-   * What an action of the spec owner concerns: the threads agents have whose
-   * wait it would end or set waiting for another, whose cascade it parks or
-   * unparks, whose agent it archives or whose Review request it cancels; an
-   * agent it assigns a review of its own work; and what is still open in a
-   * thread it resolves.
+   * What an action of the spec owner concerns, apart from the threads it
+   * leaves frozen: the threads agents have whose wait it would end or set
+   * waiting for another, whose cascade it parks or unparks, whose agent it
+   * archives or whose Review request it cancels; an agent it assigns a review
+   * of its own work; and what is still open in a thread it resolves.
    */
-  concernedBy(action: SpecOwnerAction, labelOf: (agentId: AgentId) => string): { threads: HeldThread[]; notes: ConfirmationNote[] } {
+  private concernedBy(action: SpecOwnerAction, labelOf: (agentId: AgentId) => string): { threads: HeldThread[]; notes: ConfirmationNote[] } {
     const held = this.held();
     switch (action.kind) {
       case "resolve thread": {
@@ -586,6 +598,8 @@ export class Desk {
       }
       case "send message":
         return { threads: held.filter((waiting) => waiting.scopeId === action.scopeId && action.threadId != null && waiting.thread.id === action.threadId && waiting.holder.agentId !== action.to), notes: [] };
+      case "change the project":
+        return { threads: [], notes: [] };
       case "park or unpark":
         return { threads: held.filter((waiting) => action.threads.some(({ scopeId, threadId }) => waiting.scopeId === scopeId && waiting.thread.id === threadId)), notes: [] };
       case "assign": {
@@ -599,18 +613,15 @@ export class Desk {
         const note = ask?.kind === "review" ? this.ownWorkNote(action.place, this.askCovers(action.place, ask), action.agentId, labelOf) : null;
         return { threads: [], notes: note == null ? [] : [note] };
       }
-      case "move in history":
+      case "show another state":
         return {
-          // A thread whose step that set it waiting would be taken back.
+          // A thread it leaves behind, or whose step that set it waiting it would take back.
           threads: held.filter((waiting) => {
-            const after = action.after.find(({ id }) => id === waiting.scopeId)?.store;
-            const thread = after?.threads.find(({ id }) => id === waiting.thread.id);
-            return after == null || thread == null || !thread.messages.some(({ id }) => id === waiting.thread.messageId);
+            const thread = action.after?.find(({ id }) => id === waiting.scopeId)?.store.threads.find(({ id }) => id === waiting.thread.id);
+            return thread == null || !thread.messages.some(({ id }) => id === waiting.thread.messageId);
           }),
           notes: [],
         };
-      case "move across an import":
-        return { threads: held, notes: [] };
       case "archive":
         return { threads: held.filter((waiting) => waiting.holder.agentId === action.agentId), notes: [...action.asks] };
       case "remove worker":
@@ -620,15 +631,22 @@ export class Desk {
     }
   }
 
+  /** The threads agents have among those a change would leave frozen, given by id. */
+  heldAmong(frozen: ReadonlySet<string>): HeldThread[] {
+    return this.held().filter(({ thread }) => frozen.has(thread.id));
+  }
+
   /**
    * Let an action of the spec owner's be carried out: refused while it
-   * concerns what `confirmed` does not name. Returns the threads whose
-   * agents are to be stopped for it.
+   * concerns what `confirmed` does not name, each thread an agent has that it
+   * would leave frozen, of those `frozen` gives by id, included. Returns the
+   * threads whose agents are to be stopped for it.
    */
-  check(action: SpecOwnerAction, confirmed: readonly string[], labelOf: (agentId: AgentId) => string): HeldThread[] {
-    const { threads, notes } = this.concernedBy(action, labelOf);
+  check(action: SpecOwnerAction, confirmed: readonly string[], labelOf: (agentId: AgentId) => string, frozen: ReadonlySet<string> = NONE): HeldThread[] {
+    const { threads: concerned, notes } = this.concernedBy(action, labelOf);
+    const threads = [...concerned, ...this.heldAmong(frozen).filter(({ key }) => !concerned.some((each) => each.key === key))];
     if (threads.some(({ key }) => !confirmed.includes(key)) || notes.some(({ key }) => !confirmed.includes(key))) {
-      throw new ConfirmationNeededError(threads.map((waiting) => this.state(waiting)), notes);
+      throw new ConfirmationNeededError(threads.map((waiting) => ({ ...this.state(waiting), freezes: frozen.has(waiting.thread.id) })), notes);
     }
     return threads;
   }

@@ -2,7 +2,7 @@ import type { IJsonPatch } from "mobx-state-tree";
 
 import type { AgentsHostApi, AgentsHostEvent } from "agents";
 import type { CascadesHostApi, CascadesHostEvent, ReachedThread } from "cascades";
-import type { AssignTarget, ConfirmationNote, DelegationHostApi, DelegationHostEvent, WaitingThreadState } from "delegation";
+import type { AssignTarget, ConcernedThread, ConfirmationNote, DelegationHostApi, DelegationHostEvent } from "delegation";
 import type { FocusPlace, ListedRestorePoint, ListedSteps, PreviewTarget, StateDifference, StepListTarget } from "history";
 import type { UnitTextPart } from "lib/errors";
 import type { DeleteOptions, ProjectIdentity } from "lib/projectStorage";
@@ -23,7 +23,7 @@ import type { ItemHistory, SignatureFocusMove } from "workflow";
  * different builds checks it before any message is exchanged; change it
  * whenever a message changes shape.
  */
-export const PROTOCOL_VERSION = 39;
+export const PROTOCOL_VERSION = 40;
 
 /**
  * WebSocket close codes a host server ends a connection with when connecting
@@ -114,9 +114,9 @@ export interface HostApi extends AgentsHostApi, CascadesHostApi, DelegationHostA
   enableModules(name: string): void;
   /** Gives the id of the module added. */
   addModule(name: string): string;
-  archiveModule(id: string): void;
+  archiveModule(id: string, confirmed?: string[]): void;
   /** Bring an archived module back into the list of modules. */
-  bringBackModule(id: string): void;
+  bringBackModule(id: string, confirmed?: string[]): void;
   renameModule(id: string, name: string): void;
   /** Move a module to another place in the list of modules, counting from 0. */
   moveModule(id: string, place: number): void;
@@ -190,7 +190,7 @@ export interface WireError {
   name: string;
   message: string;
   /** For an action refused until the spec owner confirms what it concerns: what that is. */
-  confirmation?: { threads: readonly WaitingThreadState[]; notes: readonly ConfirmationNote[] };
+  confirmation?: { threads: readonly ConcernedThread[]; notes: readonly ConfirmationNote[] };
   /** For a change of the spec owner's refused because it would make cascades' Holds overlap: the threads of those cascades. */
   reached?: readonly ReachedThread[];
   /** For a user-facing failure whose message names units: the message with them. */

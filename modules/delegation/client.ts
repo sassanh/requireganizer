@@ -1,6 +1,6 @@
 import { UserFacingError } from "lib/errors";
 
-import { type ConfirmationNote, ConfirmationNeededError, type WaitingThreadState } from "./desk";
+import { type ConcernedThread, type ConfirmationNote, ConfirmationNeededError } from "./desk";
 import { type AssignTarget, type DelegationHostApi, type DelegationHostEvent, type DelegationView, EMPTY_DELEGATION_VIEW, type ReviewRequest } from "./host";
 
 /** How a client sends one of Delegation's calls to its host. */
@@ -12,7 +12,7 @@ export type DelegationRequest = <Name extends keyof DelegationHostApi>(
 /** What the spec owner is asked to confirm before an action: the threads whose agents it stops, and each note. */
 export interface ConfirmationRequest {
   action: string;
-  threads: readonly WaitingThreadState[];
+  threads: readonly ConcernedThread[];
   notes: readonly ConfirmationNote[];
 }
 
@@ -23,6 +23,7 @@ export type Confirmer = (request: ConfirmationRequest) => Promise<string[] | nul
 const STORE_ACTION_NAMES: Partial<Record<string, string>> = {
   writeItems: "make the change",
   restoreSigned: "return to the signed version",
+  moveItems: "move the items",
   resolveThread: "resolve the thread",
   replyAsSpecOwner: "send the message",
   messageUnit: "send the message",
@@ -63,17 +64,22 @@ export class DelegationClient {
 
   /**
    * Carry out an action the host refuses until the spec owner confirms what
-   * it concerns: ask them, then send it again with what they confirmed.
-   * Rejects when they give it up.
+   * it concerns: ask them, then send it again with what they confirmed. What
+   * it concerns may change while they are asked, so they are asked again, with
+   * what it concerns then, until the host takes what they confirmed. Rejects
+   * when they give it up, which changes nothing.
    */
   confirmed = async <Value>(action: string, send: (confirmed?: string[]) => Promise<Value>): Promise<Value> => {
-    try {
-      return await send();
-    } catch (error) {
-      if (!(error instanceof ConfirmationNeededError) || this.confirmer == null) throw error;
-      const confirmed = await this.confirmer({ action, threads: error.threads, notes: error.notes });
-      if (confirmed == null) throw new UserFacingError(`Gave up: ${action}.`);
-      return send(confirmed);
+    let confirmed: string[] | undefined;
+    for (;;) {
+      try {
+        return await send(confirmed);
+      } catch (error) {
+        if (!(error instanceof ConfirmationNeededError) || this.confirmer == null) throw error;
+        const answer = await this.confirmer({ action, threads: error.threads, notes: error.notes });
+        if (answer == null) throw new UserFacingError(`Gave up: ${action}.`);
+        confirmed = answer;
+      }
     }
   };
 

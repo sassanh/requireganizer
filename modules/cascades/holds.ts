@@ -378,6 +378,16 @@ export class ProjectCascades implements ThreadWorkRules {
     return holder == null || holder.thread.id === threadId ? null : holder;
   }
 
+  /** The threads frozen now, by id, each with the cascade that keeps it frozen. */
+  frozenNow(): Map<string, OpenCascade> {
+    return new Map(
+      this.allOpen().flatMap(({ thread }) => {
+        const holder = this.frozenBy(thread.id);
+        return holder == null ? [] : [[thread.id, holder] as const];
+      }),
+    );
+  }
+
   holdingThread(unitId: string): string | null {
     return this.holdOfUnit(unitId)?.cascade.thread.id ?? null;
   }

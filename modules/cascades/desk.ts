@@ -5,9 +5,9 @@ import { joinedUnitText, unitText, type UnitText, UserFacingError } from "lib/er
 import { type ProjectStore, scopeDisplayName } from "modules";
 import type { Store } from "store";
 import { newId } from "utilities";
-import { type ItemVersion, parseUnitId, revisionOf, signableInOneAct, type Thread, unitRestsOn, versionIn } from "workflow";
+import { type ItemVersion, parseUnitId, revisionOf, signableInOneAct, type Thread, unitRestsOn } from "workflow";
 
-import { type ChangedItem, changedItems, changedSince, isParked, latestChecks, openNotes, type ParkedChange, parkedChangesOf, type Proposed, proposalCandidates, sameVersion, standingReviewAnswers, stands } from "./cascade";
+import { type ChangedItem, changedItems, changedSince, isParked, latestChecks, openNotes, type ParkedChange, parkedChangesOf, type Proposed, proposalCandidates, removedVersion, sameVersion, standingReviewAnswers, stands } from "./cascade";
 import { type BlockedRegister, blockedOutside, cascadeFront, type FrontRegister, type HeldUnitPlace, isOutOfDate, isUncovered } from "./front";
 import { type Hold, type Overlap, ProjectCascades, unitSigned } from "./holds";
 import { notedUnitId, type NotedUnit } from "./notes";
@@ -42,6 +42,8 @@ export interface ProjectItems {
   overlaps: ReadonlyMap<string, Overlap>;
   /** What each open cascade held. */
   holds: readonly Hold[];
+  /** The threads that were frozen, by id. */
+  frozen: ReadonlySet<string>;
 }
 
 /** The threads whose cascades hold a coverage or an impact, as the project is now, by the id of each item it rests on, a coverage on the item it covers and each referencing it, and of each item that left it without a signature that counts, such as one that no longer references the item it covers. */
@@ -287,6 +289,30 @@ export class CascadesDesk {
           return { scopeId, register, by: { kind: "agent", agentId }, at, messageId, units: this.heldIn(place, { scopeId, register }), answers: earlier.filter(({ openIn }) => openIn.has(key)).map(({ id }) => id) };
         }),
       ],
+    });
+  }
+
+  /**
+   * What `look` finds while the record counts these changes among what their
+   * cascades changed, as carrying out a change being tried would leave it; the
+   * record is then as it was, and nothing of this is kept.
+   */
+  counting<Result>(joined: readonly { place: ThreadPlace; changes: readonly MadeChange[] }[], look: () => Result): Result {
+    const { kept } = this;
+    const at = new Date().toISOString();
+    const counted = Object.fromEntries(
+      joined.map(({ place, changes }): [string, CascadeRecord] => {
+        const cascade = this.cascade(place);
+        return [threadKey(place), { ...cascade, writes: [...cascade.writes, { by: { kind: "spec owner" }, at, messageId: null, changes: [...changes] }] }];
+      }),
+    );
+    return runInAction(() => {
+      try {
+        this.box.set({ ...kept, ...counted });
+        return look();
+      } finally {
+        this.box.set(kept);
+      }
     });
   }
 
@@ -682,12 +708,12 @@ export class CascadesDesk {
     return unitText`The thread still holds what is not signed: ${named}. Sign it first, or park the thread and then resolve it, which drops its unsigned changes.`;
   }
 
-  /** Every item the open project stores now, by id, with its kind and version, as an action is about to change them; and the thread whose cascade holds each held item. */
+  /** What the open project holds as an action is about to change it: every item it stores, by id, with its kind and version, and what its cascades hold and keep frozen. */
   snapshot(): ProjectItems {
     const live = this.live();
     const holders = new Map<string, ThreadPlace>();
     for (const hold of live.holds()) for (const itemId of hold.items) holders.set(itemId, hold.cascade.place);
-    return { items: itemsOf(live.project), holders, coveringHolders: coveringHoldersOf(live), overlaps: live.overlapsNow(), holds: live.holds() };
+    return { items: itemsOf(live.project), holders, coveringHolders: coveringHoldersOf(live), overlaps: live.overlapsNow(), holds: live.holds(), frozen: new Set(live.frozenNow().keys()) };
   }
 
   /**
@@ -723,8 +749,7 @@ export class CascadesDesk {
       // A held coverage or impact resting on the item changes with it, as it was before the change and as it is now.
       for (const place of [...(before.coveringHolders.get(itemId) ?? []), ...(coveringHoldersNow.get(itemId) ?? [])]) places.set(threadKey(place), place);
       if (places.size === 0) continue;
-      // An item gone with its change, such as one never signed that was removed, is removed as of the version it had.
-      const after = is?.version ?? versionIn(was!.version.scope, { ...was!.version, removed: true });
+      const after = is?.version ?? removedVersion(was!.version);
       for (const [key, place] of places) {
         const entry = byThread.get(key) ?? { place, changes: [] };
         entry.changes.push({ itemId, kind: (is ?? was)!.kind, before: was?.version ?? null, after });

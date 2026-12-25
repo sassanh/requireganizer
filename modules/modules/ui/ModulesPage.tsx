@@ -159,7 +159,7 @@ function CardFooter({ store, slot, scopeId }: { store: Store | null; slot: CardS
 }
 
 /** A module of the list: its name, how far its spec has come and what waits; it opens the module, and the open one is framed. */
-function ModuleCard({ module, onOpen, onError, slot }: { module: ModuleSummary; onOpen: (id: string, register?: string) => void; onError: (message: string) => void; slot: CardSlot | undefined }) {
+function ModuleCard({ module, onOpen, onError, slot }: { module: ModuleSummary; onOpen: (id: string, register?: string) => void; onError: (message: string | null) => void; slot: CardSlot | undefined }) {
   const { moduleStore, renameModule, archiveModule, modules } = useProject();
   // The project keeps at least one module.
   const only = modules.length <= 1;
@@ -170,6 +170,7 @@ function ModuleCard({ module, onOpen, onError, slot }: { module: ModuleSummary; 
   const store = moduleStore(module.id);
   const archive = () => {
     setMenuAnchor(null);
+    onError(null);
     archiveModule(module.id).catch((caught: unknown) => onError(errorText(caught)));
   };
   return (
@@ -660,10 +661,14 @@ function ArrangedModules({
 }
 
 /** The archived modules, each renamable and with a way to bring it back. */
-function ArchivedModules({ onError }: { onError: (message: string) => void }) {
+function ArchivedModules({ onError }: { onError: (message: string | null) => void }) {
   const { archivedModules, bringBackModule, renameModule } = useProject();
   const [open, setOpen] = useState(false);
   const [renamingId, setRenamingId] = useState<string | null>(null);
+  const bringBack = (id: string) => {
+    onError(null);
+    bringBackModule(id).catch((caught: unknown) => onError(errorText(caught)));
+  };
   if (archivedModules.length === 0) return null;
   return (
     <Stack sx={{ gap: 1 }}>
@@ -685,7 +690,7 @@ function ArchivedModules({ onError }: { onError: (message: string) => void }) {
                 <RenameButton name={module.name} label="Module" onClick={() => setRenamingId(module.id)} />
               </>
             )}
-            <Button size="small" data-cell-focus onClick={() => bringBackModule(module.id).catch((caught: unknown) => onError(errorText(caught)))}>
+            <Button size="small" data-cell-focus onClick={() => bringBack(module.id)}>
               Bring back
             </Button>
           </Paper>

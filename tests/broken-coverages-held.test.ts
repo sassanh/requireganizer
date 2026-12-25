@@ -73,7 +73,7 @@ function spec() {
     host.desk.noteWork(place, { kind: "spec owner" }, null, ids.map((itemId): MadeChange => ({ itemId, kind: store.storedIndex.get(itemId)!.item.kind, before: before.get(itemId) ?? null, after: store.versionOf(itemId)! })));
   };
   /** The threads that refuse setting an item to its version now with `patch`, for a thread. */
-  const refusing = (place: ThreadPlace, itemId: string, patch: Partial<ItemVersion>) => host.reachedBy(place, [{ itemId, kind: store.storedIndex.get(itemId)!.item.kind, version: { ...store.versionOf(itemId)!, ...patch } } satisfies ItemSetTo]).map(({ threadId }) => threadId);
+  const refusing = (place: ThreadPlace, itemId: string, patch: Partial<ItemVersion>) => host.effectOf(place, [{ itemId, kind: store.storedIndex.get(itemId)!.item.kind, version: { ...store.versionOf(itemId)!, ...patch } } satisfies ItemSetTo]).reached.map(({ threadId }) => threadId);
   const held = (place: ThreadPlace) => [...(host.desk.live().holdOf(place.threadId)?.units.keys() ?? [])];
   const says = (obligation: string) => ({ obligation, type: "functional" });
   return { host, live: () => host.desk.live(), store, sign, signAll, targetUser, feature, s, t, r1, r2, r3, first, second, write, refusing, held, says, coverage: (stage: string, itemId: string) => coverageUnitId(stage, itemId), impact: (stage: string, itemId: string) => impactUnitId(stage, itemId) };

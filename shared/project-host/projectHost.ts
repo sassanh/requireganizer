@@ -168,8 +168,14 @@ export class ProjectHost implements HostEndpoint {
       clearPersistenceError: () => session.clearPersistenceError(),
       enableModules: (name) => moduleChange(() => session.enableModules(name)),
       addModule: (name) => moduleChange(() => session.addModule(name)),
-      archiveModule: (id) => moduleChange(() => session.archiveModule(id)),
-      bringBackModule: (id) => moduleChange(() => session.bringBackModule(id)),
+      archiveModule: (id, confirmed) => {
+        this.delegation.clearModuleChange("archive", id, confirmed);
+        moduleChange(() => session.archiveModule(id));
+      },
+      bringBackModule: (id, confirmed) => {
+        this.delegation.clearModuleChange("bring back", id, confirmed);
+        moduleChange(() => session.bringBackModule(id));
+      },
       renameModule: (id, name) => moduleChange(() => session.renameModule(id, name)),
       moveModule: (id, place) => moduleChange(() => session.moveModule(id, place)),
       renameProject: (name) => session.renameProject(name),
@@ -233,8 +239,8 @@ export class ProjectHost implements HostEndpoint {
         const { scope, scopeId } = this.scopeOf(call);
         const before = this.cascades.clearStoreAction(scope, name, call.args);
         // Refused before any agent is stopped for it, when it would make the Holds of cascades overlap.
-        this.cascades.checkHeldApart(before, () => Reflect.apply(scope[name], scope, call.args));
-        this.delegation.clearStoreAction(scope, scopeId, name, call.args, call.confirmed ?? [], assignTo);
+        const frozen = this.cascades.checkHeldApart(before, () => Reflect.apply(scope[name], scope, call.args));
+        this.delegation.clearStoreAction(scope, scopeId, name, call.args, call.confirmed ?? [], assignTo, frozen);
         // The register is read before the action, which may remove the unit it starts from, such as a signed removal.
         const register = call.focusMove == null ? null : (scope.unitState(call.focusMove.from)?.register ?? null);
         let focusMovedTo: FocusPlace | null = null;

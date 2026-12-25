@@ -668,10 +668,10 @@ export class ProjectClient extends HostClient {
   };
 
   archiveModule = (id: string): Promise<void> =>
-    this.request("archiveModule", id);
+    this.carryOut("archive the module", (confirmed) => this.request("archiveModule", id, confirmed));
 
   bringBackModule = (id: string): Promise<void> =>
-    this.request("bringBackModule", id);
+    this.carryOut("bring back the module", (confirmed) => this.request("bringBackModule", id, confirmed));
 
   renameModule = (id: string, name: string): Promise<void> =>
     this.request("renameModule", id, name);
@@ -919,6 +919,16 @@ export class ProjectClient extends HostClient {
     return this.preview != null && REFUSED_DURING_PREVIEW.has(name) ? new UserFacingError(PREVIEW_REFUSAL) : null;
   }
 
+  /** Carry out a change of the spec owner's, once they confirm what it concerns; when it is refused for the threads whose Holds it reached, the page offers to park them. */
+  private async carryOut<Value>(action: string, send: (confirmed?: string[]) => Promise<Value>): Promise<Value> {
+    try {
+      return await this.delegation.confirmed(action, send);
+    } catch (error) {
+      if (error instanceof HoldsReachedError) this.cascades.offerToPark(error.threads);
+      throw error;
+    }
+  }
+
   /** Forward a root action called on the replica showing store image `store`. */
   private forwardAction(
     store: string,
@@ -936,7 +946,7 @@ export class ProjectClient extends HostClient {
     const assignTo = this.assignTo;
     const address = addressOf(call.context);
     const send = () =>
-      this.delegation.confirmed(storeActionName(call.name), (confirmed) =>
+      this.carryOut(storeActionName(call.name), (confirmed) =>
         this.request("runStoreAction", {
           store,
           address,
@@ -950,14 +960,7 @@ export class ProjectClient extends HostClient {
     // The files a message names are stored before it.
     const outcome = uploaded == null ? send() : uploaded.then(send);
     this.focusMove?.movedTo.push(outcome.then(({ focusMovedTo }) => focusMovedTo));
-    return outcome.then(
-      ({ result }) => result,
-      (error: unknown) => {
-        // The page offers to park the threads whose Holds the change reached.
-        if (error instanceof HoldsReachedError) this.cascades.offerToPark(error.threads);
-        throw error;
-      },
-    );
+    return outcome.then(({ result }) => result);
   }
 
   private remotePersistence(): ClientPersistence {

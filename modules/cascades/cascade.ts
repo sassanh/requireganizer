@@ -1,7 +1,7 @@
 import { unitText, type UnitText } from "lib/errors";
 import { isRecord } from "lib/json";
 import { parseItemHistory } from "storage";
-import { type ItemHistory, type ItemVersion, revisionOf, type Thread } from "workflow";
+import { type ItemHistory, type ItemVersion, revisionOf, type Thread, versionIn } from "workflow";
 
 import { notedUnitId, type NotedUnit, type ProposedUnit } from "./notes";
 import { type CascadeNote, type CascadeRecord, type CheckedUnit, readAs, type ReviewAnswer, versionOf } from "./record";
@@ -77,6 +77,11 @@ function revisionOfVersion(version: ItemVersion): string {
 export function sameVersion(left: ItemVersion | null, right: ItemVersion | null): boolean {
   if (left == null || right == null) return left === right;
   return left === right || revisionOfVersion(left) === revisionOfVersion(right);
+}
+
+/** The version a change leaves an item that is gone with it, such as one never signed that was removed: the version it had, removed. */
+export function removedVersion(version: ItemVersion): ItemVersion {
+  return versionIn(version.scope, { ...version, removed: true });
 }
 
 /** An item a cascade changed: the item, its kind, its version before the cascade's change, null for an item the cascade added, and each version its changes reached up to its version now. */

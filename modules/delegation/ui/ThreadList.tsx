@@ -18,6 +18,7 @@ import { inListOrder, type Thread, threadPlace } from "workflow";
 import { CountedLabel, ItemPreviewProvider, THREAD_GRID, ThreadCard, ThreadRow, ThreadView, useWaitsForSpecOwner } from "workflow/ui";
 
 import type { WaitingView } from "../host";
+import { threadsWithWorkIn } from "../threadCounts";
 import { choicesFor } from "./choices";
 import { useDelegation } from "./context";
 import SendChoice from "./SendChoice";
@@ -227,23 +228,11 @@ function useEveryOpenThread(): ListedThread[] {
   );
 }
 
-/**
- * The open threads of a module or the product level: each thread opened in
- * it, and each open thread of another place whose cascade's Hold has a unit
- * in it, as a register lists a thread holding its units. In the order
- * threads are listed.
- */
+/** The open threads of a module or the product level, as `threadsWithWorkIn` finds them, in the order threads are listed. */
 export function useScopeOpenThreads(scopeId: string): ListedThread[] {
   const { holds } = useCascades().view;
   const here = useDelegation().scopeStore(scopeId);
-  const open = useEveryOpenThread();
-  const holding = new Set<string>();
-  if (here != null) {
-    for (const [unitId, holder] of Object.entries(holds)) {
-      if (holder.scopeId !== scopeId && here.unitState(unitId) != null) holding.add(`${holder.scopeId} ${holder.threadId}`);
-    }
-  }
-  return open.filter((listed) => listed.scopeId === scopeId || holding.has(listed.key));
+  return threadsWithWorkIn(scopeId, useEveryOpenThread(), holds, (unitId) => here != null && here.unitState(unitId) != null);
 }
 
 /** A group of a list of threads, with what it says while it holds none. */

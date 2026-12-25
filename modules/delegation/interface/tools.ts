@@ -956,6 +956,18 @@ function doneLines(done: readonly RegisterAt[]): string[] {
   return done.length === 0 ? [] : [`Marked done for this thread's cascade: ${done.map(({ scopeId, register }) => `${register} of ${scopeId}`).join(", ")}.`];
 }
 
+/** The line a Review answer's result tells the agent what it proposed with: each unit the thread proposes by the answer given in this message, by its item's code and fingerprint. */
+function proposedLine(work: AgentWork, fingerprints: FingerprintIndex, place: ThreadPlace, messageId: string | null): string {
+  const named = work.cascades.desk.proposed(place).flatMap(({ unitId, answer }) => {
+    if (answer.messageId !== messageId) return [];
+    const address = parseUnitId(unitId);
+    const { shownAs, fingerprint } = fingerprints.nameOf(address.itemId);
+    const item = `${shownAs} (fingerprint ${fingerprint})`;
+    return [address.kind === "item" ? item : `the ${address.kind} of ${item} in ${address.stage}`];
+  });
+  return named.length === 0 ? "Your Review answer proposed nothing to the spec owner to sign." : `Your Review answer proposed to the spec owner to sign: ${named.join(", ")}.`;
+}
+
 /** The line a call's answer tells an agent its pointer with. */
 function pointerLine(store: Store, pointer: Pointer): string {
   return `The spec owner is led to ${pointer.places.map(({ unitId }) => (store.unitState(unitId) == null ? "a unit of another module" : store.unitLabel(unitId))).join(", ")} through the thread's cascade.`;
@@ -1402,6 +1414,9 @@ function registersWritten(store: Store, scope: OpenScope, changes: readonly Item
   }));
 }
 
+/** What a frozen thread is, and the writes and unparkings refused for freezing one, as agents read it. */
+const FROZEN_RULE = "A thread whose cascade has no change is frozen while another thread's cascade holds the unit it is on: it takes no message and is assigned to no agent. What would freeze a thread an agent has is refused and changes nothing, naming that thread; the thread it is made for may freeze when your reply comes with it.";
+
 const THREAD_PROPERTY = {
   type: "string",
   description: "The thread assigned to you that this write is for, by its id from get_workflow_state or get_thread, of any module or the product level; scope names where the items are. Every change you make joins that thread's cascade, which holds what it changes until the spec owner signs the change, resolves the thread or parks it.",
@@ -1437,9 +1452,34 @@ function threadOfScope(scope: OpenScope, threadId: string): Thread {
   return thread;
 }
 
-/** Refuse a call for a parked thread, which takes nothing but unparking. */
-function refuseParked(work: AgentWork, place: ThreadPlace): void {
+/** Refuse a call for a parked thread, which takes nothing but unparking, or for a frozen one, which takes no message and is assigned to no agent. */
+function refuseClosed(work: AgentWork, place: ThreadPlace): void {
   if (work.cascades.isParked(place)) throw new UserFacingError(`Thread ${place.threadId} is parked: it takes nothing but unparking, with get_parked_changes and unpark_thread, once the spec owner asks for it.`);
+  const frozen = work.cascades.frozen(place);
+  if (frozen != null) throw new UserFacingError(frozen);
+}
+
+/**
+ * Refuse a write or an unparking made for the thread `place` when it would
+ * leave a thread an agent has frozen, of those it would leave `frozen`, given
+ * by id. The thread it is made for counts too, unless it `answers` that
+ * thread, since no agent has it then.
+ */
+function refuseFreezing(work: AgentWork, agentId: AgentId, place: ThreadPlace, frozen: ReadonlySet<string>, answers: boolean): void {
+  const held = work.desk.heldAmong(frozen).filter(({ thread }) => !answers || thread.id !== place.threadId);
+  if (held.length === 0) return;
+  const named = (threads: readonly HeldThread[]) => threads.map(({ scopeId, thread }) => `“${work.cascades.desk.threadLabel({ scopeId, threadId: thread.id })}” (thread ${thread.id})`).join(", ");
+  const elsewhere = held.filter(({ thread }) => thread.id !== place.threadId);
+  const yours = elsewhere.filter(({ holder }) => holder.agentId === agentId);
+  const others = elsewhere.filter(({ holder }) => holder.agentId !== agentId);
+  throw new UserFacingError(
+    [
+      "This is refused and changes nothing.",
+      ...(elsewhere.length === held.length ? [] : [`It takes back all that was changed for thread ${place.threadId} while another thread's cascade holds what that thread is on, which would freeze it while you have it: send your reply with it, which ends your assignment.`]),
+      ...(yours.length === 0 ? [] : [`It would freeze ${named(yours)}, which you have: answer ${yours.length === 1 ? "it" : "them"}, then send this again.`]),
+      ...(others.length === 0 ? [] : [`It would freeze ${named(others)}, which ${others.length === 1 ? "another agent has" : "other agents have"}: send this again once ${others.length === 1 ? "it is" : "they are"} answered, or ask the spec owner in your thread.`]),
+    ].join(" "),
+  );
 }
 
 /** Refuse a change of items for a thread assigned to the agent for a review: a Review answer gives no changes. */
@@ -1481,7 +1521,7 @@ const writeTool: AgentTool = {
   description: {
     name: "write_items",
     description:
-      `Write, change and remove items of any registers of the module or the product level the call works on, for a thread assigned to you, all or none, following the published rules of each kind of item, from get_register_rules. Name each item by its fingerprint, as a tool gives it, whichever module or the product level holds it. An item missing a required field, referencing none of a kind it must reference, or breaking a rule of its kind (such as a name another item already has, a value of the wrong type, or an operation a step does not offer), is refused with each problem; the rules are checked once all the changes are applied, so their order does not matter. One write never changes a stage together with a stage that builds on it: change the earlier stage, and the later one in another write. A stage is open to the writes made for a thread while everything the thread's cascade holds in the stages it builds on is signed; nothing outside the cascade closes it, and the thread's messages are never held up. Each item a write for a thread makes can be signed once what it rests on is signed, and a removal at once, since it rests on nothing. Name an item this write adds, wherever a fingerprint goes, as "change:N", N being the place of its add change among the changes, counting from 1, so one write can add items that name each other. An added or changed item rests on the current versions of what it references and depends on; an item changed to exactly what it was stays as it was. Removing an item marks it as removed, a change the spec owner signs like any other: a signed item keeps its place and code until its removal is signed, and an item never signed leaves its register at once. A removed item is neither changed nor removed again. A reference links to an item of a stage this stage builds on; a dependency links to an item the register kind of its register lets it depend on, as get_register_rules publishes in the shared rules, of any module or the product level. The reply names each item the write added, changed, removed or left, by its code and the fingerprint it goes by now, so you can go on naming them without reading them again. Name the thread assigned to you that the write is for in thread: its changes join that thread's cascade. Pass reply to reply in that thread, and pointTo to point the spec owner to a set of items, coverages and impacts that need them. While a change is not signed, its cascade holds the item it added, changed or removed, every item resting on it, and the coverages and impacts on them; signing the change releases them, but for each item it put out of date and each coverage and impact it left without a signature that counts, which the cascade holds until that one is signed itself. A write that would leave its thread's cascade and another's holding the same item, coverage or impact, by changing, putting out of date or building on what another thread's cascade holds, is refused and changes nothing, naming those threads: ask the spec owner, or ask for them to be parked with request_parking, then write again once they are parked. You write only for a thread assigned to you for work, never for one assigned to you for a review, since a Review answer gives no changes; a thread you have for a review refuses only the writes that name it. You work on one thread at a time: each thread keeps a list of its workers, and while you are on the list of an open thread that is not parked, a write for any other thread is refused, naming that thread. A parked thread takes no write. Only the spec owner signs, parks and resolves threads. ${FINGERPRINT_RULE}`,
+      `Write, change and remove items of any registers of the module or the product level the call works on, for a thread assigned to you, all or none, following the published rules of each kind of item, from get_register_rules. Name each item by its fingerprint, as a tool gives it, whichever module or the product level holds it. An item missing a required field, referencing none of a kind it must reference, or breaking a rule of its kind (such as a name another item already has, a value of the wrong type, or an operation a step does not offer), is refused with each problem; the rules are checked once all the changes are applied, so their order does not matter. One write never changes a stage together with a stage that builds on it: change the earlier stage, and the later one in another write. A stage is open to the writes made for a thread while everything the thread's cascade holds in the stages it builds on is signed; nothing outside the cascade closes it, and the thread's messages are never held up. Each item a write for a thread makes can be signed once what it rests on is signed, and a removal at once, since it rests on nothing. Name an item this write adds, wherever a fingerprint goes, as "change:N", N being the place of its add change among the changes, counting from 1, so one write can add items that name each other. An added or changed item rests on the current versions of what it references and depends on; an item changed to exactly what it was stays as it was. Removing an item marks it as removed, a change the spec owner signs like any other: a signed item keeps its place and code until its removal is signed, and an item never signed leaves its register at once. A removed item is neither changed nor removed again. A reference links to an item of a stage this stage builds on; a dependency links to an item the register kind of its register lets it depend on, as get_register_rules publishes in the shared rules, of any module or the product level. The reply names each item the write added, changed, removed or left, by its code and the fingerprint it goes by now, so you can go on naming them without reading them again. Name the thread assigned to you that the write is for in thread: its changes join that thread's cascade. Pass reply to reply in that thread, and pointTo to point the spec owner to a set of items, coverages and impacts that need them. While a change is not signed, its cascade holds the item it added, changed or removed, every item resting on it, and the coverages and impacts on them; signing the change releases them, but for each item it put out of date and each coverage and impact it left without a signature that counts, which the cascade holds until that one is signed itself. A write that would leave its thread's cascade and another's holding the same item, coverage or impact, by changing, putting out of date or building on what another thread's cascade holds, is refused and changes nothing, naming those threads: ask the spec owner, or ask for them to be parked with request_parking, then write again once they are parked. ${FROZEN_RULE} You write only for a thread assigned to you for work, never for one assigned to you for a review, since a Review answer gives no changes; a thread you have for a review refuses only the writes that name it. You work on one thread at a time: each thread keeps a list of its workers, and while you are on the list of an open thread that is not parked, a write for any other thread is refused, naming that thread. A parked thread takes no write. Only the spec owner signs, parks and resolves threads. ${FINGERPRINT_RULE}`,
     inputSchema: {
       type: "object",
       properties: {
@@ -1518,7 +1558,7 @@ const writeTool: AgentTool = {
     const { desk } = work;
     const { thread, held, place, holder } = threadForCall(work, agent, args.thread, "this write");
     refuseReview(thread.id, held);
-    refuseParked(work, place);
+    refuseClosed(work, place);
     refuseWorkElsewhere(work, place, agent.id);
     const sent = sentChanges(args.changes);
     const names = new CallNames(fingerprints, addsOf(sent));
@@ -1539,9 +1579,7 @@ const writeTool: AgentTool = {
       ];
       if (problems.length > 0) throw new UserFacingError(problems.join("\n"));
     }
-    const written = itemsSetBy(store, changes, thread.id);
-    const refusal = work.cascades.refusalFor(place, written);
-    if (refusal != null) throw new UserFacingError(refusal);
+    refuseFreezing(work, agent.id, place, work.cascades.checkWrite(place, itemsSetBy(store, changes, thread.id)), reply != null);
     const codesBefore = codesNow(store);
     const before = versionsBefore(store, changes);
     const answers = reply == null ? null : { answers: [{ threadId: thread.id, text: reply.text }], author: { kind: "agent", agentId: agent.id } as const };
@@ -1599,7 +1637,7 @@ const reorderTool: AgentTool = {
     const { store } = scope;
     const { thread, held, place } = threadForCall(work, agent, args.thread, "this reorder");
     refuseReview(thread.id, held);
-    refuseParked(work, place);
+    refuseClosed(work, place);
     const register = registerNamed(store, args.register);
     const order = optionalStrings(args, "order", "reorder_items");
     if (order == null) throw new UserFacingError("order must be a list of fingerprints.");
@@ -1619,7 +1657,7 @@ const replyTool: AgentTool = {
   description: {
     name: "reply_to_thread",
     description:
-      `Add a message to an open thread that is not parked, on a unit or on the register itself, without changing items, such as to ask what the spec owner means, to say why the unit should stay as it is, or to answer a thread asking for a review with a Review answer. A message of the agent the thread is assigned to answers it, which ends the assignment, and may be a Review answer and give findings and choices; any other agent's leaves it waiting with the agent it is assigned to, who is told of it, and gives none of these. Any agent's message may withdraw findings, choices and pointers it gave that are open in the thread. Give only new findings, choices and pointers: those given before stay open until withdrawn, dismissed or the thread is resolved. To answer with changes, use write_items with reply. Pass pointTo to point the spec owner to a set of items, coverages and impacts that need them. Only the spec owner resolves a thread. ${replyRulesText()}`,
+      `Add a message to an open thread that is neither parked nor frozen, on a unit or on the register itself, without changing items, such as to ask what the spec owner means, to say why the unit should stay as it is, or to answer a thread asking for a review with a Review answer. A message of the agent the thread is assigned to answers it, which ends the assignment, and may be a Review answer and give findings and choices; any other agent's leaves it waiting with the agent it is assigned to, who is told of it, and gives none of these. Any agent's message may withdraw findings, choices and pointers it gave that are open in the thread. Give only new findings, choices and pointers: those given before stay open until withdrawn, dismissed or the thread is resolved. To answer with changes, use write_items with reply. Pass pointTo to point the spec owner to a set of items, coverages and impacts that need them. Only the spec owner resolves a thread. For a Review answer, the result names each unit it proposed to the spec owner to sign. ${replyRulesText()}`,
     inputSchema: {
       type: "object",
       properties: {
@@ -1649,7 +1687,7 @@ const replyTool: AgentTool = {
     ]);
     const thread = threadOfScope(scope, threadId);
     const place = { scopeId: scope.id, threadId };
-    if (work.cascades.isParked(place)) throw new UserFacingError(`Thread ${threadId} is parked: it takes nothing but unparking, once the spec owner asks for it.`);
+    refuseClosed(work, place);
     // Only the agent the thread is assigned to answers it and gives notes; any other agent's message leaves it waiting.
     const answering = heldByCaller(scope, work, agent, thread);
     const givesNotes = notes.answer != null || notes.findings.length > 0 || notes.choices.length > 0 || done.length > 0;
@@ -1680,6 +1718,7 @@ const replyTool: AgentTool = {
     else desk.agentMessaged(place, agent.id);
     return [
       answering == null ? "Replied. If the thread waits for an agent, it still does." : "Replied, answering the thread; your assignment to it ended, and the spec owner reads your reply.",
+      ...(notes.answer === "review" ? [proposedLine(work, fingerprints, place, messageId)] : []),
       ...doneLines(done),
       ...(pointed == null ? [] : [pointerLine(store, pointed)]),
     ].join("\n");
@@ -1763,7 +1802,7 @@ const unparkTool: AgentTool = {
   makes: "write of items",
   description: {
     name: "unpark_thread",
-    description: `Unpark a parked thread assigned to you, in one write, all or none, with a reply in it. Give a new change for each conflicting parked change, by its number from get_parked_changes; keep each other one, or change it too. A change gives the item's fields, merged onto its version after the parked change, its references and dependencies, each replacing those of that version, and removed, to remove it or keep it removed; an item the parked change added, and that the spec no longer holds, comes back under the same id. Each item is checked by the rules a write checks, apart from the stage rule. Unparking takes the thread's Hold again, so it is refused, changing nothing, when it would change, put out of date or build on what another thread's cascade holds, naming those threads: ask for them to be parked with request_parking, then unpark again. ${FINGERPRINT_RULE}`,
+    description: `Unpark a parked thread assigned to you, in one write, all or none, with a reply in it. Give a new change for each conflicting parked change, by its number from get_parked_changes; keep each other one, or change it too. A change gives the item's fields, merged onto its version after the parked change, its references and dependencies, each replacing those of that version, and removed, to remove it or keep it removed; an item the parked change added, and that the spec no longer holds, comes back under the same id. Each item is checked by the rules a write checks, apart from the stage rule. Unparking takes the thread's Hold again, so it is refused, changing nothing, when it would change, put out of date or build on what another thread's cascade holds, naming those threads: ask for them to be parked with request_parking, then unpark again. ${FROZEN_RULE} ${FINGERPRINT_RULE}`,
     inputSchema: {
       type: "object",
       properties: {
@@ -1832,7 +1871,7 @@ const unparkTool: AgentTool = {
       () => parseDone(work, scope, args.done),
     ]);
     // Everything that could refuse the call is checked before anything changes: the unparking, then the reply, which goes in while the thread is still parked.
-    work.cascades.checkUnpark(place, items);
+    refuseFreezing(work, agent.id, place, work.cascades.checkUnpark(place, items), true);
     const returned = new Set(items.map(({ kind, version }) => {
       const store = storeOfVersion(work, scope, version);
       return `${work.desk.scopes().find((each) => each.store === store)!.id}/${store.workflow.registerOfKind(kind)}`;
@@ -1934,7 +1973,7 @@ const continueThreadTool: AgentTool = {
   description: {
     name: "continue_thread",
     description:
-      "For a coding agent: bring work the spec owner asked of you outside the project, such as in your conversation with them, into a thread you are one of the workers of, open and not parked, while it is assigned to no agent: it adds your message saying, in your words, what they asked, and the thread is assigned to you again. You work on one thread at a time, so open a thread with open_thread only while you work on none. When what they asked has nothing to do with that thread's work, tell them in your conversation instead: they resolve that thread or park it, or let the work join it.",
+      "For a coding agent: bring work the spec owner asked of you outside the project, such as in your conversation with them, into a thread you are one of the workers of, open and neither parked nor frozen, while it is assigned to no agent: it adds your message saying, in your words, what they asked, and the thread is assigned to you again. You work on one thread at a time, so open a thread with open_thread only while you work on none. When what they asked has nothing to do with that thread's work, tell them in your conversation instead: they resolve that thread or park it, or let the work join it.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1955,7 +1994,7 @@ const continueThreadTool: AgentTool = {
     if (!work.desk.workersOf(place).includes(agent.id)) {
       throw new UserFacingError(`You are not one of the workers of thread ${threadId}: the agent that opened it and each agent assigned to it for work, until the spec owner takes it off. Open a thread with open_thread for this work while you work on none.`);
     }
-    refuseParked(work, place);
+    refuseClosed(work, place);
     const waiting = waitOf(scope, work, thread);
     if (waiting?.holder != null) throw new UserFacingError(`Thread ${threadId} is assigned to ${waiting.holder.agentId === agent.id ? "you" : "an agent"} now, so it is not continued: answer it, or wait until the spec owner ends that assignment.`);
     const names = new CallNames(fingerprints, [], "a message adds no items. Name an item that exists by its fingerprint.");

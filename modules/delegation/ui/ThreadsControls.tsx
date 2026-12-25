@@ -163,6 +163,7 @@ export function ConfirmationHost() {
     <Confirmation
       action={asked.request.action}
       threads={view.waiting.filter(({ key }) => keys.includes(key))}
+      freezing={asked.request.threads.flatMap(({ key, freezes }) => (freezes ? [key] : []))}
       notes={asked.request.notes}
       onGiveUp={() => finish(null)}
       onCarryOut={finish}

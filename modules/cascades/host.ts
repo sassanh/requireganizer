@@ -7,7 +7,7 @@ import type { ProjectSession } from "project-session";
 import type { Store } from "store";
 import { type ItemHistory, type ItemReturn, type ItemVersion, parseUnitId, type Thread, withTrialCopies } from "workflow";
 
-import { frozenText, heldUnitText, isParked, openNotes, type ParkedChange, parkedAnnotation, resolvedWhileParked, sameVersion, standingReviewAnswers } from "./cascade";
+import { frozenText, heldUnitText, isParked, openNotes, type ParkedChange, parkedAnnotation, removedVersion, resolvedWhileParked, sameVersion, standingReviewAnswers } from "./cascade";
 import { CascadesDesk, type ParkedChangeNow, type ProjectItems, type RegisterAt } from "./desk";
 import { type Overlap, type ProjectCascades } from "./holds";
 import { notedUnitId } from "./notes";
@@ -58,12 +58,19 @@ export interface ItemSetTo {
   history?: ItemHistory;
 }
 
+/** What a change would do to the open threads, as trying it finds: the threads whose cascades' Holds it would make overlap, and the threads it would leave frozen that are not frozen now, by id. */
+export interface ThreadsEffect {
+  reached: ReachedThread[];
+  frozen: ReadonlySet<string>;
+}
+
 /**
- * Lets another module check an action on threads before it is carried
- * out, such as parking threads agents have: it throws to refuse it, such as
- * to ask the spec owner to confirm what is not in `confirmed`.
+ * Lets another module check the parking or unparking of threads before it
+ * is carried out, with the ids of the threads it would leave frozen: it
+ * throws to refuse it, such as to ask the spec owner to confirm what is not in
+ * `confirmed`.
  */
-export type ThreadsGuard = (places: readonly ThreadPlace[], confirmed: readonly string[]) => void;
+export type ThreadsGuard = (places: readonly ThreadPlace[], frozen: ReadonlySet<string>, confirmed: readonly string[]) => void;
 
 /**
  * Cascades as a project host holds it: each thread's cascade kept beside
@@ -100,8 +107,7 @@ export class CascadesHost {
       parkThreads: (places, confirmed = []) => {
         const unparkable = places.filter((place) => !this.parkable(place));
         if (unparkable.length > 0) throw new UserFacingError(unitText`${joinedUnitText(unparkable.map((place) => unitText`“${this.desk.namedThreadLabel(place)}”`), ", ")} cannot be parked now: only an open thread that is not parked and whose cascade holds something can be.`);
-        this.guard(places, confirmed);
-        this.parkInStep(places);
+        this.parkInStep(places, confirmed);
       },
       unparkThread: (scopeId, threadId, confirmed = []) => {
         const place = { scopeId, threadId };
@@ -110,10 +116,10 @@ export class CascadesHost {
           throw new UserFacingError("Items it changed were changed again since it was parked, so it cannot unpark as it was. Ask an agent to unpark it.");
         }
         const items = changes.map(({ itemId, kind, after }) => ({ itemId, kind, version: after }));
-        const reached = this.reachedBy(place, items);
+        const { reached, frozen } = this.effectOf(place, items);
         if (reached.length > 0) return reached;
-        this.checkUnpark(place, items);
-        this.guard([place], confirmed);
+        this.checkUnparkRules(place, items);
+        this.guard([place], frozen, confirmed);
         this.session.change("edit", () => this.unpark(place, items, { kind: "spec owner" }), "spec owner", undefined, `Unparked “${this.desk.threadLabel(place)}”`);
         return [];
       },
@@ -123,8 +129,7 @@ export class CascadesHost {
         if (request == null || request.decided != null) throw new UserFacingError("That request to park was decided already.");
         if (how === "approved") {
           const parkable = request.threads.filter((asked) => this.parkable(asked));
-          this.guard(parkable, confirmed);
-          if (parkable.length > 0) this.parkInStep(parkable);
+          if (parkable.length > 0) this.parkInStep(parkable, confirmed);
         }
         const decided = this.desk.decideParkRequest(place, requestId, how);
         for (const listener of this.decidedListeners) listener(place, decided);
@@ -134,18 +139,18 @@ export class CascadesHost {
     };
   }
 
-  /** Let another module check each action on threads before it is carried out. */
+  /** Let another module check each parking and unparking of threads before it is carried out. */
   guardThreads(guard: ThreadsGuard): void {
     this.guards.push(guard);
   }
 
-  /** Let another module refuse each unparking of a thread, by whoever asks it, before anything else is checked. */
+  /** Let another module refuse each unparking of a thread, by whoever asks it. */
   guardUnparking(guard: (place: ThreadPlace) => void): void {
     this.unparkGuards.push(guard);
   }
 
-  private guard(places: readonly ThreadPlace[], confirmed: readonly string[]): void {
-    for (const guard of this.guards) guard(places, confirmed);
+  private guard(places: readonly ThreadPlace[], frozen: ReadonlySet<string>, confirmed: readonly string[]): void {
+    for (const guard of this.guards) guard(places, frozen, confirmed);
   }
 
   /** Hear of each request to park that the spec owner decided, with the thread it was made in. */
@@ -168,8 +173,11 @@ export class CascadesHost {
 
   // Parking and unparking.
 
-  /** Park the cascades of these threads in one step of the project's history. */
-  private parkInStep(places: readonly ThreadPlace[]): void {
+  /** Park the cascades of these threads in one step of the project's history; refused while that concerns threads agents have that `confirmed` does not name. */
+  private parkInStep(places: readonly ThreadPlace[], confirmed: readonly string[]): void {
+    const { frozenNow } = this;
+    const frozen = this.tried(() => this.parkAll(places), () => this.newlyFrozen(frozenNow));
+    this.guard(places, frozen, confirmed);
     const labels = places.map((place) => `“${this.desk.threadLabel(place)}”`).join(", ");
     this.session.change("edit", () => this.park(places), "spec owner", undefined, `Parked ${labels}`);
   }
@@ -242,27 +250,57 @@ export class CascadesHost {
   }
 
   /**
-   * The other cascades whose Holds would overlap the Hold of a thread's
-   * cascade once items are set to versions for it, as a write or unparking
-   * for it sets them: tried on the project itself, every change then taken
-   * back, with the items that change counted among the cascade's unsigned
-   * changes and the cascade holding though it is parked. A Hold is worked
-   * out again whole, so a change reaching another Hold through items resting
-   * on it, items it puts out of date or a coverage counts as much as one of
-   * its items. Each is named, with whether it can be parked. None when
-   * nothing refuses it.
+   * What setting items to versions for a thread's cascade, as a write or
+   * unparking for it sets them, would do to the other open threads: tried on
+   * the project itself, every change then taken back, with the items that
+   * change counted among the cascade's unsigned changes and the cascade
+   * holding though it is parked. A Hold is worked out again whole, so a
+   * change reaching another Hold through items resting on it, items it puts
+   * out of date or a coverage counts as much as one of its items. Each thread
+   * whose cascade's Hold would overlap this one's is named, with whether it
+   * can be parked.
    */
-  reachedBy(place: ThreadPlace, items: readonly ItemSetTo[]): ReachedThread[] {
+  effectOf(place: ThreadPlace, items: readonly ItemSetTo[]): ThreadsEffect {
     const live = this.live();
     const key = threadKey(place);
-    const moving = items.filter(({ itemId, version }) => !sameVersion(live.versionOf(itemId), version)).map(({ itemId }) => itemId);
-    const before = live.overlapsNow();
+    const changes = items.flatMap(({ itemId, kind, version }): MadeChange[] => {
+      const before = live.versionOf(itemId);
+      return sameVersion(before, version) ? [] : [{ itemId, kind, before, after: version ?? removedVersion(before!) }];
+    });
+    const { frozenNow } = this;
+    const overlapsNow = live.overlapsNow();
     const held = live.holds();
-    const after = this.tried(
-      () => this.returnAll(items),
-      () => live.overlaps(new Map([[key, moving]]), new Set([key]), held),
+    const { overlaps, frozen } = this.tried(
+      () => {
+        this.returnAll(items);
+        if (this.isParked(place)) this.annotateUnparked(place);
+      },
+      () => ({
+        overlaps: live.overlaps(new Map([[key, changes.map(({ itemId }) => itemId)]]), new Set([key]), held),
+        frozen: this.desk.counting([{ place, changes }], () => this.newlyFrozen(frozenNow)),
+      }),
     );
-    return this.newlyOverlapping(before, after, key);
+    return { reached: this.newlyOverlapping(overlapsNow, overlaps, key), frozen };
+  }
+
+  /** The threads frozen now, by id. */
+  get frozenNow(): ReadonlySet<string> {
+    return new Set(this.live().frozenNow().keys());
+  }
+
+  /**
+   * The threads a change leaves frozen, by id: those frozen in `after`, the
+   * project's cascades as the change leaves them, and not in `before`. Every
+   * change after which a thread can be frozen is compared here, whichever way
+   * it is made.
+   */
+  private newlyFrozen(before: ReadonlySet<string>, after: ProjectCascades = this.live()): ReadonlySet<string> {
+    return new Set([...after.frozenNow().keys()].filter((threadId) => !before.has(threadId)));
+  }
+
+  /** The threads that showing `project`, another state of the open project such as undo brings back, would leave frozen, by id. */
+  frozenByShowing(project: ProjectStore): ReadonlySet<string> {
+    return this.newlyFrozen(this.frozenNow, this.desk.cascadesOf(project));
   }
 
   /** The threads of the overlaps in `after` that `before` does not have, apart from the thread with key `acting`, named, with whether each can be parked. */
@@ -272,8 +310,8 @@ export class CascadesHost {
     return live.allOpen().flatMap(({ key, place }) => (keys.has(key) ? [{ ...place, label: this.desk.threadLabel(place), parkable: this.parkable(place) }] : []));
   }
 
-  /** What `look` finds once `trial` has changed the project, every change it made then taken back, in one step that nothing observing the project sees half done. */
-  private tried<Result>(trial: () => void, look: () => Result): Result {
+  /** What `look` finds once `trial` has changed the project, every change it made then taken back, in one step that nothing observing the project sees half done; throws what refuses the trial. */
+  tried<Result>(trial: () => void, look: () => Result): Result {
     const done = new Error("Tried.");
     let found: { result: Result } | null = null;
     runInAction(() => {
@@ -296,33 +334,42 @@ export class CascadesHost {
       .project.allScopes.reduceRight<() => Result>((inner, store) => () => store.takenBackOnFailure(inner), attempt)();
   }
 
-  /** Why an agent's setting items to versions for a thread is refused by other cascades' Holds, naming their threads and what it can do; null when nothing refuses it. */
-  refusalFor(place: ThreadPlace, items: readonly ItemSetTo[]): string | null {
-    const reached = this.reachedBy(place, items);
-    if (reached.length === 0) return null;
+  /** Refuse an agent's setting items to versions for a thread when other cascades' Holds do, naming their threads and what it can do. Gives the threads it would leave frozen, by id. */
+  checkWrite(place: ThreadPlace, items: readonly ItemSetTo[]): ReadonlySet<string> {
+    const { reached, frozen } = this.effectOf(place, items);
+    if (reached.length === 0) return frozen;
     const named = (threads: readonly ReachedThread[]) => threads.map(({ label, threadId }) => `“${label}” (thread ${threadId})`).join(", ");
     const parkable = reached.filter((thread) => thread.parkable);
     const signed = reached.filter((thread) => !thread.parkable);
-    return [
+    throw new UserFacingError([
       `This is refused and changes nothing: it would change, put out of date or build on what other open threads' cascades hold, so that their cascades and this thread's would hold the same items, coverages or impacts: ${named(reached)}.`,
       ...(parkable.length === 0 ? [] : [`Ask the spec owner in your thread, or ask for ${named(parkable)} to be parked with request_parking, then send it again once parked.`]),
       ...(signed.length === 0 ? [] : [`${named(signed)} cannot be parked now: ask the spec owner in your thread.`]),
-    ].join(" ");
+    ].join(" "));
   }
 
   /**
-   * Refuse unparking a parked thread with each item it parked set to the
-   * version `items` gives it: when an item would break the rules a write
-   * checks, apart from the stage rule, tried on copies of the modules and the
-   * product level the items go to, standing together in one trial of the
-   * project, so an item reads the items returning beside it; or when its Hold, worked out again from
-   * its changes, would overlap another cascade's Hold. Changes nothing.
+   * Refuse an agent's unparking of a parked thread with each item it parked
+   * set to the version `items` gives it: when `checkUnparkRules` refuses it, or
+   * when its Hold, worked out again from its changes, would overlap another
+   * cascade's Hold. Changes nothing. Gives the threads it would leave frozen,
+   * by id.
    */
-  checkUnpark(place: ThreadPlace, items: readonly ItemSetTo[]): void {
+  checkUnpark(place: ThreadPlace, items: readonly ItemSetTo[]): ReadonlySet<string> {
+    this.checkUnparkRules(place, items);
+    return this.checkWrite(place, items);
+  }
+
+  /**
+   * Refuse unparking a parked thread, whoever asks it, when another module
+   * refuses it, or when an item would break the rules a write checks, apart
+   * from the stage rule, tried on copies of the modules and the product level
+   * the items go to, standing together in one trial of the project, so an
+   * item reads the items returning beside it. Changes nothing.
+   */
+  private checkUnparkRules(place: ThreadPlace, items: readonly ItemSetTo[]): void {
     this.desk.parkedChanges(place);
     for (const guard of this.unparkGuards) guard(place);
-    const refusal = this.refusalFor(place, items);
-    if (refusal != null) throw new UserFacingError(refusal);
     const byStore = new Map<Store, ItemReturn[]>();
     for (const { store, entry } of this.returnsOf(items)) if (entry.version != null) byStore.set(store, [...(byStore.get(store) ?? []), entry]);
     const problems = withTrialCopies([...byStore.keys()], (copyOf) => {
@@ -334,17 +381,15 @@ export class CascadesHost {
 
   /**
    * Unpark a parked thread, setting each item it parked to the version
-   * `items` gives it, as an agent or the spec owner chose them: all or none,
-   * refused as `checkUnpark` refuses it. It takes its Hold again; the
-   * change of each item joins its cascade, with the reply that tells of it,
-   * if any, and the registers that reply marks done. An agent made only the
-   * changes it gave a new version: each other one comes back as the spec
-   * owner's, who asked for the unparking.
+   * `items` gives it, as an agent or the spec owner chose them, once what
+   * could refuse it was checked. It takes its Hold again; the change of each
+   * item joins its cascade, with the reply that tells of it, if any, and the
+   * registers that reply marks done. An agent made only the changes it gave a
+   * new version: each other one comes back as the spec owner's, who asked for
+   * the unparking.
    */
   unpark(place: ThreadPlace, items: readonly ItemSetTo[], by: ChangeAuthor, messageId: string | null = null, done: readonly RegisterAt[] = []): void {
-    this.checkUnpark(place, items);
     const live = this.live();
-    const open = live.open(place.threadId)!;
     const changes: MadeChange[] = items.flatMap(({ itemId, kind, version }) => {
       const now = live.versionOf(itemId);
       return version == null || sameVersion(now, version) ? [] : [{ itemId, kind, before: now, after: version }];
@@ -354,10 +399,15 @@ export class CascadesHost {
     const kept = new Map(parked.flatMap(({ itemId, history }) => (history == null ? [] : [[itemId, history] as const])));
     const asParked = ({ itemId, after }: MadeChange) => parked.some((change) => change.itemId === itemId && sameVersion(change.after, after));
     this.returnAll(items.map((item) => (kept.has(item.itemId) ? { ...item, history: kept.get(item.itemId)! } : item)));
-    const { key } = parkedAnnotation(null);
-    open.store.annotateThread(open.thread.id, key, null);
+    this.annotateUnparked(place);
     this.desk.noteWork(place, { kind: "spec owner" }, messageId, changes.filter(asParked));
     this.desk.noteWork(place, by, messageId, changes.filter((change) => !asParked(change)), { notes: [], withdrawn: [], reviewAnswer: null, done });
+  }
+
+  /** Take away the annotation a thread is parked with. */
+  private annotateUnparked(place: ThreadPlace): void {
+    const { key, value } = parkedAnnotation(null);
+    this.live().open(place.threadId)!.store.annotateThread(place.threadId, key, value);
   }
 
   // The spec owner's store actions.
@@ -436,15 +486,31 @@ export class CascadesHost {
     throw new UserFacingError(unitText`This is refused and changes nothing: it would bring back threads whose cascades hold the same items, coverages or impacts: ${joinedUnitText(named, ", ")}.`);
   }
 
-  /** Refuse a store action of the spec owner's as `heldApart` would, trying it and taking it back, before anything else is done for it. Changes nothing. */
-  checkHeldApart(before: ProjectItems, action: () => unknown): void {
-    const reached = this.tried(action, () => this.reachedBySpecOwner(before));
+  /**
+   * Refuse a change of the spec owner's that leaves the project as `project`,
+   * such as archiving a module or bringing one back, as `heldApart` refuses a
+   * store action: while it would make two cascades' Holds overlap. Changes
+   * nothing. Gives the threads it would leave frozen, by id.
+   */
+  checkChangedProject(project: ProjectStore): ReadonlySet<string> {
+    const live = this.live();
+    const reached = this.newlyOverlapping(live.overlapsNow(), this.desk.cascadesOf(project).overlaps(new Map(), new Set(), live.holds()), null);
     if (reached.length > 0) throw new HoldsReachedError(reached);
+    return this.frozenByShowing(project);
+  }
+
+  /** Refuse a store action of the spec owner's as `heldApart` would, trying it and taking it back, before anything else is done for it. Changes nothing. Gives the threads it would leave frozen, by id. */
+  checkHeldApart(before: ProjectItems, action: () => unknown): ReadonlySet<string> {
+    const { reached, frozen } = this.tried(action, (): ThreadsEffect => {
+      const joined = this.desk.specOwnerJoins(before);
+      return { reached: this.reachedBySpecOwner(before, joined), frozen: this.desk.counting([...joined.byThread.values()], () => this.newlyFrozen(before.frozen)) };
+    });
+    if (reached.length > 0) throw new HoldsReachedError(reached);
+    return frozen;
   }
 
   /** The threads whose cascades would hold what another's holds once the spec owner's changes made since `before` join the cascades they join. */
-  private reachedBySpecOwner(before: ProjectItems): ReachedThread[] {
-    const joined = this.desk.specOwnerJoins(before);
+  private reachedBySpecOwner(before: ProjectItems, joined = this.desk.specOwnerJoins(before)): ReachedThread[] {
     if (!joined.changedAny) return [];
     const changing = new Map([...joined.byThread].map(([key, { changes }]) => [key, changes.map(({ itemId }) => itemId)]));
     return this.newlyOverlapping(before.overlaps, this.live().overlaps(changing, new Set(), before.holds), null);
@@ -551,11 +617,7 @@ export class CascadesHost {
       if (Object.keys(reasons).length > 0) closedToWrites[place.threadId] = reasons;
     }
     const nonBlocking = live.allOpen().flatMap(({ thread }) => (live.blocksWhatItIsOn(thread.id) ? [] : [thread.id]));
-    const frozen: CascadesView["frozen"] = {};
-    for (const { thread } of live.allOpen()) {
-      const holder = live.frozenBy(thread.id);
-      if (holder != null) frozen[thread.id] = { ...holder.place, label: this.desk.threadLabel(holder.place) };
-    }
+    const frozen = Object.fromEntries([...live.frozenNow()].map(([threadId, holder]) => [threadId, { ...holder.place, label: this.desk.threadLabel(holder.place) }]));
     return { cascades, holds, resolvedOn, frozen, nonBlocking, closedToWrites, closedToSigning, keptItems: [...live.keptItems()] };
   }
 
@@ -647,6 +709,13 @@ export class CascadesHost {
   /** Whether a thread is open and parked. */
   isParked(place: ThreadPlace): boolean {
     return this.desk.isParked(place);
+  }
+
+  /** Whether a thread is open and parked with a change of an item of a module or the product level, or one that unparking puts there. */
+  parkedWithItemOf(place: ThreadPlace, scopeId: string): boolean {
+    const live = this.live();
+    const scope = live.storeWithId(scopeId);
+    return this.isParked(place) && this.parkedChanges(place).some(({ itemId, after }) => after.scope === scopeId || live.storeOfItem(itemId) === scope);
   }
 
   /** Why an open thread is frozen, naming the thread whose cascade holds what it is on; null for a thread that is not frozen. */

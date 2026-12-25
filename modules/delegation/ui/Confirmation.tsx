@@ -1,6 +1,6 @@
 "use client";
 
-import { Button, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, List, ListItem, ListItemText } from "@mui/material";
+import { Box, Button, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, List, ListItem, ListItemText } from "@mui/material";
 
 import { labelOfId } from "agents";
 import { useAgents } from "agents/ui";
@@ -14,14 +14,16 @@ import type { ConfirmationNote, WaitingThreadState } from "../desk";
 /**
  * Asks the spec owner, before an action they take that may be a mistake,
  * whether to give it up or carry it out: each thread it concerns that an
- * agent has, with what it asks and since when the agent has it, whose agent
- * carrying it out stops; and each note, such as an agent reviewing its own
- * work. `threads` is read live, so a thread no agent has any more drops out,
- * and once none is left the action is offered without stopping any agent.
+ * agent has, whose agent carrying it out stops, with what it asks, since when
+ * the agent has it and whether the action would freeze it; and each note,
+ * such as an agent reviewing its own work. `threads` is read live, so a
+ * thread no agent has any more drops out, and once none is left the action
+ * is offered without stopping any agent.
  */
 export default function Confirmation({
   action,
   threads,
+  freezing = [],
   notes = [],
   onGiveUp,
   onCarryOut,
@@ -30,6 +32,8 @@ export default function Confirmation({
   action: string | null;
   /** The threads it concerns that an agent still has. */
   threads: readonly WaitingThreadState[];
+  /** Those of the threads the action would freeze, by their keys. */
+  freezing?: readonly string[];
   notes?: readonly ConfirmationNote[];
   onGiveUp: () => void;
   /** Carry it out, confirming the threads listed and the notes, by their keys. */
@@ -64,7 +68,12 @@ export default function Confirmation({
                 <ListItem key={waiting.key} disableGutters>
                   <ListItemText
                     primary={waiting.summary}
-                    secondary={`“${labelOfId(view.agents, waiting.holder!.agentId)}” has had it ${howLongSince(waiting.holder!.since)}, assigned ${howLongAgo(waiting.holder!.since)}`}
+                    secondary={
+                      <>
+                        {`“${labelOfId(view.agents, waiting.holder!.agentId)}” has had it ${howLongSince(waiting.holder!.since)}, assigned ${howLongAgo(waiting.holder!.since)}`}
+                        {freezing.includes(waiting.key) && <Box component="span" sx={{ display: "block" }}>This would freeze the thread.</Box>}
+                      </>
+                    }
                   />
                 </ListItem>
               ))}

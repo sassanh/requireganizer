@@ -1,3 +1,22 @@
+import { type ThreadPlace, threadKey } from "cascades";
+
+/**
+ * The open threads of a module or the product level, of `open`, the open
+ * threads of the project: each thread opened in it, and each of another place
+ * whose cascade's Hold has a unit in it, as a register lists a thread holding
+ * its units. `holds` names the thread holding each held unit, and `hasUnit`
+ * says whether a unit is in the module or the product level.
+ */
+export function threadsWithWorkIn<Open extends { scopeId: string; thread: { id: string } }>(
+  scopeId: string,
+  open: readonly Open[],
+  holds: Readonly<Record<string, ThreadPlace>>,
+  hasUnit: (unitId: string) => boolean,
+): Open[] {
+  const holding = new Set(Object.entries(holds).flatMap(([unitId, holder]) => (hasUnit(unitId) ? [threadKey(holder)] : [])));
+  return open.filter((each) => each.scopeId === scopeId || holding.has(threadKey({ scopeId: each.scopeId, threadId: each.thread.id })));
+}
+
 /** An open thread with work in a module, as `threadCountPlaces` reads it: its key, its module or the product level, and its own register. */
 export interface WorkingThread {
   key: string;
