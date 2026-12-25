@@ -274,9 +274,9 @@ function NameButton({ agent }: { agent: AgentView }) {
 /**
  * The size every agent's card has, so the grid stays even: wide enough for
  * its last line with the badge's counts in full and for an unnamed agent's
- * label beside its button, and narrower only in a narrow dialog.
+ * label beside its buttons, and narrower only in a narrow dialog.
  */
-const CARD_WIDTH = "clamp(280px, 100%, 368px)";
+const CARD_WIDTH = "clamp(280px, 100%, 398px)";
 const CARD_HEIGHT = 84;
 
 /**
@@ -311,7 +311,6 @@ function AgentCard({ agent, onProblem }: { agent: AgentView; onProblem: (problem
           )}
           {agent.name == null && <NameButton agent={agent} />}
           <Stack direction="row" sx={{ flexShrink: 0 }}>
-            <DetailsInfo agent={agent} />
             {agent.kind === "internal" && (
               <Button size="small" onClick={() => setShowingContext(true)}>
                 Context
@@ -324,7 +323,11 @@ function AgentCard({ agent, onProblem }: { agent: AgentView; onProblem: (problem
                 </IconButton>
               </Tooltip>
             )}
-            {agent.name != null && (
+            <DetailsInfo agent={agent} />
+            {agent.name == null ? (
+              // The archive button's place, so the info button is where every card has it.
+              <Box sx={{ width: 30 }} />
+            ) : (
               <Tooltip title={`Archive “${agent.name}”`}>
                 <IconButton size="small" aria-label={`Archive “${agent.name}”`} onClick={() => client.archiveAgent(agent.id).then(() => onProblem(null), (error: unknown) => onProblem(errorText(error)))}>
                   <ArchiveOutlined fontSize="small" />

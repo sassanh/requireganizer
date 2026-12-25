@@ -1,6 +1,6 @@
 "use client";
 
-import { Box, ButtonBase, Popover, Stack, type SxProps, type Theme, Typography } from "@mui/material";
+import { Box, ButtonBase, Popover, type SxProps, type Theme } from "@mui/material";
 import { observer } from "mobx-react-lite";
 import { useState } from "react";
 
@@ -9,7 +9,7 @@ import { ItemPreviewProvider, LeaveProvider, useLeaving, useWaitsForSpecOwner } 
 
 import { threadCountPlaces } from "../threadCounts";
 import { useDelegation } from "./context";
-import { Listed, type ListedThread, useAgentOpenThreads, useScopeOpenThreads } from "./ThreadList";
+import { GroupedThreads, type ListedThread, ListedThreads, type ThreadGroup, useAgentThreadGroups, useScopeOpenThreads } from "./ThreadList";
 
 /** The counts a thread badge shows in full: how many wait for the spec owner and how many are open, each only where it shows. */
 export function countText(waiting: number, open: number): string {
@@ -76,20 +76,19 @@ export function ThreadCounts({ waiting, open }: { waiting: number; open: number 
 
 /**
  * The badge of some open threads: `ThreadCounts` for them, which opens a
- * list of them right there, those waiting for the spec owner first, each
- * marked in the attention colour by its own edge, each row as the lists of threads show it.
- * Nothing shows while none is open.
+ * list of them right there, in `groups` where given, opening on the first
+ * that holds a thread. Nothing shows while none is open.
  */
-export const ThreadCountBadge = observer(function ThreadCountBadge({ listed }: { listed: readonly ListedThread[] }) {
+export const ThreadCountBadge = observer(function ThreadCountBadge({ listed, groups }: { listed: readonly ListedThread[]; groups?: readonly ThreadGroup[] }) {
   const waitsForSpecOwner = useWaitsForSpecOwner();
-  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
-  const leave = useLeaving(() => setAnchor(null));
-  if (listed.length === 0 && anchor == null) return null;
-  const waiting = listed.filter(({ thread }) => waitsForSpecOwner(thread));
-  const rest = listed.filter(({ thread }) => !waitsForSpecOwner(thread));
-  const counts = countText(waiting.length, listed.length);
-  // A row waiting for the spec owner already shows that on its own edge, in the attention colour.
-  const row = (each: ListedThread) => <Listed key={each.key} listed={each} />;
+  // Where the list opened, at the badge's bottom left: it stays there while the badge changes its width.
+  const [openAt, setOpenAt] = useState<{ top: number; left: number } | null>(null);
+  const leave = useLeaving(() => setOpenAt(null));
+  if (listed.length === 0 && openAt == null) return null;
+  const waiting = listed.filter(({ thread }) => waitsForSpecOwner(thread)).length;
+  const counts = countText(waiting, listed.length);
+  // Groups have a fixed size, so switching them never resizes the list.
+  const size = groups == null ? ({ maxHeight: "min(60vh, 520px)", overflowY: "auto" } as const) : ({ height: "min(60vh, 320px)", display: "flex", flexDirection: "column" } as const);
   return (
     <>
       <ButtonBase
@@ -97,32 +96,28 @@ export const ThreadCountBadge = observer(function ThreadCountBadge({ listed }: {
         aria-haspopup="dialog"
         onClick={(event) => {
           event.stopPropagation();
-          setAnchor(event.currentTarget);
+          const { bottom, left } = event.currentTarget.getBoundingClientRect();
+          setOpenAt({ top: bottom, left });
         }}
         sx={[{ borderRadius: 10, flexShrink: 0 }, COUNTS_EXPAND] as SxProps<Theme>}
       >
-        <ThreadCounts waiting={waiting.length} open={listed.length} />
+        <ThreadCounts waiting={waiting} open={listed.length} />
       </ButtonBase>
       {/* A thread opens over it, so the focus may leave it. */}
       <Popover
-        open={anchor != null}
-        anchorEl={anchor}
+        open={openAt != null}
+        anchorReference="anchorPosition"
+        anchorPosition={openAt ?? undefined}
         disableEnforceFocus
-        onClose={() => setAnchor(null)}
-        anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
-        slotProps={{ paper: { role: "dialog", "aria-label": counts === "" ? "Open threads" : counts, sx: { width: "min(640px, calc(100vw - 32px))", maxHeight: "min(60vh, 520px)", overflowY: "auto", p: 2 } } }}
+        onClose={() => setOpenAt(null)}
+        slotProps={{ paper: { role: "dialog", "aria-label": counts === "" ? "Open threads" : counts, sx: { width: "min(640px, calc(100vw - 32px))", p: 2, ...size } } }}
       >
         <LeaveProvider value={leave}>
           <ItemPreviewProvider>
-            {listed.length === 0 ? (
-              <Typography variant="body2" color="text.secondary">
-                No thread is open here.
-              </Typography>
+            {groups == null ? (
+              <ListedThreads threads={listed} empty="No thread is open here." />
             ) : (
-              <Stack spacing={0.75}>
-                {waiting.map(row)}
-                {rest.map(row)}
-              </Stack>
+              <GroupedThreads groups={groups} first={(groups.find(({ threads }) => threads.length > 0) ?? groups[0]!).id} />
             )}
           </ItemPreviewProvider>
         </LeaveProvider>
@@ -136,9 +131,11 @@ export const ScopeOpenThreads = observer(function ScopeOpenThreads({ scopeId }: 
   return <ThreadCountBadge listed={useScopeOpenThreads(scopeId)} />;
 });
 
-/** The badge of the open threads an agent has or works on, as `useAgentOpenThreads` lists them, beside when the agent was last active. */
+/** The badge of the open threads an agent works on and those it reviews, as `useAgentThreadGroups` groups them, a thread in both counted once, beside when the agent was last active. */
 export const AgentOpenThreads = observer(function AgentOpenThreads({ agentId }: { agentId: string }) {
-  return <ThreadCountBadge listed={useAgentOpenThreads(agentId)} />;
+  const groups = useAgentThreadGroups(agentId);
+  const listed = new Map(groups.flatMap(({ threads }) => threads.map((each) => [each.key, each] as const)));
+  return <ThreadCountBadge listed={[...listed.values()]} groups={groups} />;
 });
 
 /**

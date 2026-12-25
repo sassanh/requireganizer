@@ -246,69 +246,112 @@ export function useScopeOpenThreads(scopeId: string): ListedThread[] {
   return open.filter((listed) => listed.scopeId === scopeId || holding.has(listed.key));
 }
 
-/** The open threads an agent has or works on: each assigned to it, and each it is on the list of workers of. In the order threads are listed. */
-export function useAgentOpenThreads(agentId: string): ListedThread[] {
-  const { view } = useDelegation();
-  const keys = new Set([
-    ...view.waiting.flatMap(({ scopeId, thread, holder }) => (holder?.agentId === agentId ? [threadKey({ scopeId, threadId: thread.id })] : [])),
-    ...Object.entries(view.workers).flatMap(([key, workers]) => (workers.includes(agentId) ? [key] : [])),
-  ]);
-  return useEveryOpenThread().filter(({ scopeId, thread }) => keys.has(threadKey({ scopeId, threadId: thread.id })));
+/** A group of a list of threads, with what it says while it holds none. */
+export interface ThreadGroup {
+  id: string;
+  label: string;
+  empty: string;
+  threads: ListedThread[];
 }
 
 /**
- * All threads of the product level and every module in three lists, one shown at a time, switched
- * with a button per list that counts its threads: those waiting for the
- * spec owner, those an agent has, and the resolved. It opens on those
- * waiting for the spec owner.
+ * The open threads of an agent in two groups, a thread in both where both
+ * hold: those it works on, being on their lists of workers or having them now
+ * for anything but a review; and those it reviews, having them now for a
+ * review or having given their latest Review answer. Each in the order
+ * threads are listed.
+ */
+export function useAgentThreadGroups(agentId: string): ThreadGroup[] {
+  const { view } = useDelegation();
+  const { cascades } = useCascades().view;
+  const asked = new Map(view.waiting.flatMap(({ scopeId, thread, holder, ask }) => (holder?.agentId === agentId ? [[threadKey({ scopeId, threadId: thread.id }), ask.kind]] : [])));
+  const latestAnswer = new Map(cascades.map((cascade) => [threadKey(cascade), cascade.reviewAnswers.at(-1)]));
+  const works: ListedThread[] = [];
+  const reviews: ListedThread[] = [];
+  for (const listed of useEveryOpenThread()) {
+    const { scopeId, thread } = listed;
+    const key = threadKey({ scopeId, threadId: thread.id });
+    const has = asked.get(key);
+    const answerer = thread.messages.find(({ id }) => id === latestAnswer.get(key))?.author;
+    if (view.workers[key]?.includes(agentId) === true || (has != null && has !== "review")) works.push(listed);
+    if (has === "review" || (answerer?.kind === "agent" && answerer.agentId === agentId)) reviews.push(listed);
+  }
+  return [
+    { id: "works", label: "Works on", empty: "It works on no thread.", threads: works },
+    { id: "reviews", label: "Reviews", empty: "It reviews no thread.", threads: reviews },
+  ];
+}
+
+/**
+ * Threads as every list of them shows them: the open as rows, those waiting
+ * for the spec owner first, each marked in the attention color by its own
+ * edge; the resolved as cards in a grid. For none, what `empty` says.
+ */
+export const ListedThreads = observer(function ListedThreads({ threads, empty }: { threads: readonly ListedThread[]; empty: string }) {
+  const waitsForSpecOwner = useWaitsForSpecOwner();
+  if (threads.length === 0) {
+    return (
+      <Typography variant="body2" color="text.secondary">
+        {empty}
+      </Typography>
+    );
+  }
+  const entry = (listed: ListedThread) => <Listed key={listed.key} listed={listed} />;
+  if (threads.every(({ thread }) => thread.resolution != null)) return <Box sx={THREAD_GRID}>{threads.map(entry)}</Box>;
+  return (
+    <Stack spacing={0.75}>
+      {threads.filter(({ thread }) => waitsForSpecOwner(thread)).map(entry)}
+      {threads.filter(({ thread }) => !waitsForSpecOwner(thread)).map(entry)}
+    </Stack>
+  );
+});
+
+/**
+ * Threads in groups, one shown at a time, switched with a button per group
+ * that counts its threads, with a dot in the attention color while one of
+ * them waits for the spec owner. It opens on the group `first` names, and
+ * only the spec owner switches it: a group that empties stays shown.
+ */
+export const GroupedThreads = observer(function GroupedThreads({ groups, first }: { groups: readonly ThreadGroup[]; first: string }) {
+  const waitsForSpecOwner = useWaitsForSpecOwner();
+  const [chosen, setChosen] = useState(first);
+  const shown = groups.find(({ id }) => id === chosen)!;
+  return (
+    // The switch stays put; only the list under it scrolls.
+    <Stack spacing={1.5} sx={{ flexGrow: 1, minHeight: 0 }}>
+      <ToggleButtonGroup
+        exclusive
+        size="small"
+        value={chosen}
+        aria-label="Threads"
+        onChange={(_event, id: string | null) => {
+          if (id != null) setChosen(id);
+        }}
+        sx={{ alignSelf: "flex-start", flexShrink: 0 }}
+      >
+        {groups.map(({ id, label, threads }) => (
+          <ToggleButton key={id} value={id} sx={{ textTransform: "none", px: 1.5, py: 0.25 }}>
+            <CountedLabel label={label} count={threads.length} attention={threads.some(({ thread }) => waitsForSpecOwner(thread)) ? "waits for you" : null} />
+          </ToggleButton>
+        ))}
+      </ToggleButtonGroup>
+      <Box sx={{ flexGrow: 1, minHeight: 0, overflowY: "auto" }}>
+        <ListedThreads threads={shown.threads} empty={shown.empty} />
+      </Box>
+    </Stack>
+  );
+});
+
+/**
+ * All threads of the product level and every module in three groups: those
+ * waiting for the spec owner, on which it opens, those an agent has, and the
+ * resolved.
  */
 const ThreadList = observer(function ThreadList() {
-  const [group, setGroup] = useState<Group>("waiting");
   const grouped = useThreadGroups();
-  const shown = grouped.get(group)!;
   return (
     <ItemPreviewProvider>
-      {/* The switch stays put; only the list under it scrolls. */}
-      <Stack spacing={1.5} sx={{ flexGrow: 1, minHeight: 0 }}>
-        <ToggleButtonGroup
-          exclusive
-          size="small"
-          value={group}
-          aria-label="Threads"
-          onChange={(_event, chosen: Group | null) => {
-            if (chosen != null) setGroup(chosen);
-          }}
-          sx={{ alignSelf: "flex-start", flexShrink: 0 }}
-        >
-          {GROUPS.map(({ group: each, label }) => {
-            const count = grouped.get(each)!.length;
-            return (
-              <ToggleButton key={each} value={each} sx={{ textTransform: "none", px: 1.5, py: 0.25 }}>
-                <CountedLabel label={label} count={count} attention={each === "waiting" && count > 0 ? "waits for you" : null} />
-              </ToggleButton>
-            );
-          })}
-        </ToggleButtonGroup>
-        <Box sx={{ flexGrow: 1, minHeight: 0, overflowY: "auto" }}>
-          {shown.length === 0 ? (
-            <Typography variant="body2" color="text.secondary">
-              {GROUPS.find(({ group: each }) => each === group)!.empty}
-            </Typography>
-          ) : group === "resolved" ? (
-            <Box sx={THREAD_GRID}>
-              {shown.map((listed) => (
-                <Listed key={listed.key} listed={listed} />
-              ))}
-            </Box>
-          ) : (
-            <Stack spacing={0.75}>
-              {shown.map((listed) => (
-                <Listed key={listed.key} listed={listed} />
-              ))}
-            </Stack>
-          )}
-        </Box>
-      </Stack>
+      <GroupedThreads groups={GROUPS.map(({ group, label, empty }) => ({ id: group, label, empty, threads: grouped.get(group)! }))} first="waiting" />
     </ItemPreviewProvider>
   );
 });
