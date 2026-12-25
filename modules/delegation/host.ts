@@ -1,20 +1,17 @@
-import { destroy } from "mobx-state-tree";
-
 import type { AgentId, AgentsHost, AgentView, CallingAgent, ShownImage } from "agents";
 import type { CascadesHost, NamedThread, ParkRequest, ThreadPlace } from "cascades";
 import { EXITS_GOING_THROUGH, isParked, parseThreadKey, threadKey } from "cascades";
 import type { AskedMove, HistoryAction, StepAuthor } from "history";
 import { base64Of } from "lib/base64";
 import { joinedUnitText, unitText, type UnitText, UserFacingError } from "lib/errors";
-import { createProjectStore, type ProjectStore } from "modules";
-import type { ProjectSession } from "project-session";
+import type { ProjectSession, StateCheck } from "project-session";
 import { importKey, type ProjectState } from "storage";
 import type { Store } from "store";
 import { imageTypeOf, textOf, type Thread } from "workflow";
 
 import { type Ask, asksAnnotation, messageAsks, type ReviewCovers } from "./annotations";
 import { type TakeContext, whyCannotTake } from "./availability";
-import { type ConfirmationNote, ConfirmationNeededError, Desk, type ReplacingAction, type SpecOwnerAction, type WaitingThreadState } from "./desk";
+import { type ConfirmationNote, ConfirmationNeededError, Desk, type SpecOwnerAction, type WaitingThreadState } from "./desk";
 import { FINGERPRINT_RULE } from "./interface/fingerprintIndex";
 import { replyRulesText } from "./interface/replyRules";
 import { type AgentInterfaceAddition, agentToolChange, agentToolDescriptions, callAgentTool, type AgentWork, textFileAnswer, type TextFilePart, type ToolSet } from "./interface/tools";
@@ -29,7 +26,6 @@ import {
   coveredText,
   type HeldThread,
   type OpenScope,
-  openScopes,
   reviewAskProblem,
   reviewProposes,
   reviewProposesAny,
@@ -433,24 +429,21 @@ export class DelegationHost {
 
   /** Stop the agents working on these threads: their assignments end, and each is told. */
   private stop(threads: readonly HeldThread[]): void {
-    for (const held of threads) {
-      this.desk.endAssignment(held.holder.assignmentId, "stopped");
-      this.stopWork(held);
-    }
+    for (const held of threads) this.stopping(held)(true);
   }
 
-  /** Stop the agent that has a thread working on it, its assignment as it is: an internal agent's run ends, and a coding agent is told. */
-  private stopWork(held: HeldThread): void {
-    const { agentId } = held.holder;
-    const agent = this.agents.registry.agent(agentId);
-    if (agent?.kind === "internal") {
-      this.agents.runner.abort(agentId, threadKey({ scopeId: held.scopeId, threadId: held.thread.id }));
-    } else {
-      this.agents.registry.tell(agentId, {
-        content: `The spec owner stopped you working on a thread: ${this.desk.summary(held)}. Your answer to it no longer counts; leave it.`,
-        meta: this.noticeMeta(held, { stopped: "true" }),
-      });
-    }
+  /** Stops the agent that has a thread working on it, once called, whatever the project shows by then: an internal agent's run ends, and a coding agent is told; its assignment ends too when `ends`. */
+  private stopping(held: HeldThread): (ends: boolean) => void {
+    const { agentId, assignmentId } = held.holder;
+    const notice = {
+      content: `The spec owner stopped you working on a thread: ${this.desk.summary(held)}. Your answer to it no longer counts; leave it.`,
+      meta: this.noticeMeta(held, { stopped: "true" }),
+    };
+    return (ends) => {
+      if (ends) this.desk.endAssignment(assignmentId, "stopped");
+      if (this.agents.registry.agent(agentId)?.kind === "internal") this.agents.runner.abort(agentId, threadKey({ scopeId: held.scopeId, threadId: held.thread.id }));
+      else this.agents.registry.tell(agentId, notice);
+    };
   }
 
   /** What a notice of a thread gives besides its text: the assignment's id, the thread, its register, what it asks, and its scope, a module's with its name. */
@@ -571,13 +564,12 @@ export class DelegationHost {
 
   /**
    * The threads whose agents an action by the spec owner that changes the
-   * project stops. Refused while the project takes no change, apart from
-   * opening the project changed outside, which is the choice such a change
-   * waits for; and while the action concerns what `confirmed` does not name,
-   * the threads it would leave frozen, given by id, included.
+   * project stops. Refused while the project takes no change, and while the
+   * action concerns what `confirmed` does not name, the threads it would leave
+   * frozen, given by id, included.
    */
   private cleared(action: SpecOwnerAction, confirmed: readonly string[], frozen?: ReadonlySet<string>): HeldThread[] {
-    if (action.kind !== "show another state" || action.by !== "open changed") this.session.requireChangeable();
+    this.session.requireChangeable();
     return this.desk.check(action, confirmed, this.labelOf, frozen);
   }
 
@@ -600,7 +592,7 @@ export class DelegationHost {
       store.replyAsSpecOwner(threadId, text, asksAnnotation(ask));
       return threadId;
     };
-    this.cascades.tried(() => asks.forEach(send), () => null);
+    this.session.getSnapshot().store.tried(() => asks.forEach(send), () => null);
     this.clearAction({ kind: "send message", scopeId, threadId, to: targetAgent(target) }, confirmed);
     this.session.change("thread message", () => asks.forEach((each) => this.setWaiting(scopeId, send(each), target)), "spec owner", undefined, description);
   }
@@ -735,22 +727,9 @@ export class DelegationHost {
    */
   clearModuleChange(change: "archive" | "bring back", moduleId: string, confirmed: readonly string[] = []): void {
     if (change === "archive") this.checkArchivable(moduleId);
-    this.inCopy(this.session.getSnapshot().store.state, (project) => {
-      if (change === "archive") project.archiveModule(moduleId, new Date().toISOString());
-      else project.bringBackModule(moduleId);
-      this.clearAction({ kind: "change the project" }, confirmed, this.cascades.checkChangedProject(project));
-    });
-  }
-
-  /** What `look` finds in a copy of the open project holding `state`, its cascades read from the record as the project's are; the copy then ends. */
-  private inCopy<Result>(state: ProjectState, look: (project: ProjectStore) => Result): Result {
-    const project = createProjectStore(state, [], { threadRules: this.cascades.desk.cascadesOf });
-    try {
-      return look(project);
-    } finally {
-      // Its views follow the cascades record until it is ended.
-      destroy(project);
-    }
+    const { store } = this.session.getSnapshot();
+    const frozen = this.cascades.checkChangedProject(() => (change === "archive" ? store.archiveModule(moduleId, new Date().toISOString()) : store.bringBackModule(moduleId)));
+    this.clearAction({ kind: "change the project" }, confirmed, frozen);
   }
 
   /**
@@ -781,79 +760,68 @@ export class DelegationHost {
   }
 
   /**
-   * Stop the agents an action by the spec owner that shows another state of
-   * the project, `after`, such as undo or an import, concerns, once nothing
-   * `checkReplacing` checks refuses it. Whether each thread waits, and which
-   * agent has it, stays as it is. An import in place of the project, made,
-   * taken back or redone, leaves behind every agent and thread the project
-   * has now: all work of agents stops, and which agent has which thread
-   * stays with them for the way back.
+   * Check an action by the spec owner that shows another state of the
+   * project: `move`, one in the history, or, for null, an import or opening
+   * the project as it changed outside. Refused while it concerns what
+   * `confirmed` does not name, threads agents have, those it would leave
+   * frozen included, and each one across an import in place of the project;
+   * and, for a move in the history, what changed since they were first asked
+   * that it takes back too, asked again after each such change, and, while
+   * they go through a cascade, what it changes outside it, which exits going
+   * through it. Once the state is kept, the agents of the threads it concerns
+   * are stopped; whether each thread waits, and which agent has it, stays as
+   * it is. An import in place of the project, made, taken back or redone,
+   * leaves behind every agent and thread the project has now: all work of
+   * agents stops, and which agent has which thread stays with them for the
+   * way back.
    */
-  clearReplacing(action: ReplacingAction, after: ProjectState | null, request: Partial<MoveRequest>): void {
-    const cleared = this.checkReplacing(action, after, request);
-    if (cleared == null) return;
-    if (!cleared.acrossImport) {
-      this.stop(cleared.held);
-      return;
-    }
-    for (const each of cleared.held) this.stopWork(each);
-    this.agents.runner.abortAll();
+  checkReplacing(move: HistoryAction | null, { confirmed = [], goneThrough = null, asked }: Partial<MoveRequest>): StateCheck {
+    return (after) => {
+      const { session, cascades, desk } = this;
+      const acrossImport = importKey(after) !== importKey(session.getSnapshot().store.state);
+      const now = move == null ? null : session.askedMove(move);
+      const since = move == null || asked == null ? null : session.changedSince(asked.from, after);
+      const exits = move != null && goneThrough != null && cascades.canGoThrough(goneThrough);
+      const shown = cascades.checkShowing(after, exits && !acrossImport ? { place: goneThrough, changes: session.changesTo(after) } : null);
+      const stops = new Map(desk.held().map((held) => [held, this.stopping(held)]));
+      let stopped: HeldThread[] = [];
+      return {
+        look: () => {
+          // Undo, redo, going to a step and a restore point keep the Holds apart and each agent on one counting list of workers, as every other action does.
+          const refused = move == null || acrossImport ? null : (shown.overlap() ?? this.sharedWorkers(after));
+          if (refused != null) return refused;
+          const frozen = acrossImport ? new Set<string>() : shown.frozen();
+          stopped = desk.concernedByShowing([...stops.keys()], acrossImport, frozen);
+          const asks: { key: string; text: () => UnitText }[] = [];
+          if (since != null) {
+            const state = cascades.desk.shownState(after, since.changes);
+            asks.push({ key: `changed since, up to ${now!.asked.from ?? "the start"}`, text: () => unitText`Since you were asked, ${this.authorsText(since.by)} changed ${cascades.desk.namedChanges(since.changes, state)}. If you go on, that is taken back too.` });
+          }
+          const outside = shown.outside();
+          if (exits && (acrossImport || outside != null)) asks.push({ key: EXITS_GOING_THROUGH, text: () => this.exitsText(move, since == null ? now!.by : null, outside) });
+          if ([...stopped, ...asks].every(({ key }) => confirmed.includes(key))) return null;
+          return () => {
+            const notes = asks.map(({ key, text }): ConfirmationNote => {
+              const said = text();
+              return { key, text: String(said), parts: said.parts };
+            });
+            return desk.confirmationNeeded(stopped, frozen, notes, asked ?? now?.asked ?? null);
+          };
+        },
+        kept: () => {
+          for (const held of stopped) stops.get(held)!(!acrossImport);
+          if (acrossImport) this.agents.runner.abortAll();
+        },
+      };
+    };
   }
 
-  /**
-   * Refuse an action by the spec owner that shows another state of the
-   * project, `after`, while it concerns what `confirmed` does not name:
-   * threads agents have, those it would leave frozen included, and each one
-   * across an import in place of the project; and, for a move in the
-   * history, what `askedOfMove` says of it. Gives the threads whose agents it
-   * stops, and whether it goes across such an import; null for an action that
-   * shows nothing else, as `after` is null for. Changes nothing.
-   */
-  checkReplacing(action: ReplacingAction, after: ProjectState | null, { confirmed = [], ...request }: Partial<MoveRequest>): { held: HeldThread[]; acrossImport: boolean } | null {
-    if (after == null) return null;
-    const move = action.kind === "import" || action.kind === "open changed" ? null : action;
-    const acrossImport = importKey(after) !== importKey(this.session.getSnapshot().store.state);
-    return this.inCopy(after, (project) => {
-      // Undo, redo, going to a step and a restore point keep the Holds apart and each agent on one counting list of workers, as every other action does.
-      if (move != null && !acrossImport) {
-        this.cascades.checkMovedProject(project);
-        this.checkWorkersIn(project);
-      }
-      const { asks, asked } = move == null ? { asks: [], asked: null } : this.askedOfMove(move, request, after, project, acrossImport);
-      const shown = acrossImport ? null : openScopes(project);
-      const frozen = acrossImport ? undefined : this.cascades.frozenByShowing(project);
-      return { held: this.cleared({ kind: "show another state", by: action.kind, after: shown, asks, asked }, confirmed, frozen), acrossImport };
-    });
-  }
-
-  /**
-   * What the spec owner is asked of a move in the history besides the agents
-   * it stops, with the move as it is asked about: what changed since they
-   * were first asked that the move takes back too, asked again after each
-   * such change; and, while they go through a cascade, what the move changes
-   * outside it, which exits going through it. `after` is the state it goes
-   * to, and `project` a copy of the project holding it; across an import in
-   * place of the project, it replaces all of it.
-   */
-  private askedOfMove(move: HistoryAction, { goneThrough = null, asked }: Pick<Partial<MoveRequest>, "goneThrough" | "asked">, after: ProjectState, project: ProjectStore, acrossImport: boolean): { asks: ConfirmationNote[]; asked: AskedMove } {
-    const { session, cascades } = this;
-    const now = session.askedMove(move);
-    const since = asked == null ? null : session.changedSince(asked.from, after);
-    const asks: ConfirmationNote[] = [];
-    const ask = (key: string, text: UnitText) => void asks.push({ key, text: String(text), parts: text.parts });
-    if (since != null) {
-      const changed = cascades.desk.namedChanges(since.changes, project);
-      ask(`changed since, up to ${now.asked.from ?? "the start"}`, unitText`Since you were asked, ${this.authorsText(since.by)} changed ${changed}. If you go on, that is taken back too.`);
-    }
-    if (goneThrough != null && cascades.canGoThrough(goneThrough)) {
-      const outside = acrossImport ? null : cascades.changedOutside(goneThrough, project, session.changesTo(after));
-      // What a step changed is told as its own while the move makes or takes back nothing else.
-      const does = now.by == null || since != null ? "changes what is" : `${move.kind === "undo" ? "takes back" : "makes again"} what ${this.authorsText([now.by])} changed`;
-      const exits = "If you go on, you exit going through.";
-      if (acrossImport) ask(EXITS_GOING_THROUGH, unitText`It replaces the whole project. ${exits}`);
-      else if (outside != null) ask(EXITS_GOING_THROUGH, unitText`It ${does} outside this cascade: ${outside}. ${exits}`);
-    }
-    return { asks, asked: asked ?? now.asked };
+  /** What the spec owner is told of a move that exits going through a cascade: that it changes what is outside it, with who made the step when all it does is take that back or make it again; null for `outside` when it replaces the whole project. */
+  private exitsText(move: HistoryAction, by: StepAuthor | null, outside: (() => UnitText) | null): UnitText {
+    const exits = "If you go on, you exit going through.";
+    if (outside == null) return unitText`It replaces the whole project. ${exits}`;
+    const does = by == null ? "changes what is" : `${move.kind === "undo" ? "takes back" : "makes again"} what ${this.authorsText([by])} changed`;
+    return unitText`It ${does} outside this cascade: ${outside()}. ${exits}`;
   }
 
   /** Who made some steps of the history, each named once, as the spec owner reads it. */
@@ -862,8 +830,9 @@ export class DelegationHost {
     return names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
   }
 
-  /** Refuse a state of the project that would leave an agent on the lists of workers of two open threads that are not parked. */
-  private checkWorkersIn(project: ProjectStore): void {
+  /** What refuses `after`, the state the project shows now, while it leaves an agent on the lists of workers of two open threads that are not parked; null for nothing. */
+  private sharedWorkers(after: ProjectState): (() => UserFacingError) | null {
+    const { store: project } = this.session.getSnapshot();
     const counting = (key: string): boolean => {
       const place = parseThreadKey(key);
       const thread = project.scopeWithId(place.scopeId)?.threads.find(({ id }) => id === place.threadId);
@@ -874,10 +843,14 @@ export class DelegationHost {
       if (!counting(key)) continue;
       for (const agentId of agents) byAgent.set(agentId, [...(byAgent.get(agentId) ?? []), parseThreadKey(key)]);
     }
-    const problems = [...byAgent].flatMap(([agentId, places]) =>
-      places.length < 2 ? [] : [unitText`“${this.labelOf(agentId)}” would work on ${joinedUnitText(places.map((place) => unitText`“${this.cascades.desk.namedThreadLabel(place)}” (thread ${place.threadId})`), " and ")}.`],
-    );
-    if (problems.length > 0) throw new UserFacingError(unitText`This is refused and changes nothing: it would bring back threads that are not parked whose workers include the same agent, and an agent works on one thread at a time. ${joinedUnitText(problems, " ")} The spec owner can take it off one of those threads' workers first.`);
+    const shared = [...byAgent].filter(([, places]) => places.length > 1);
+    if (shared.length === 0) return null;
+    const { desk } = this.cascades;
+    const shown = desk.shownState(after, { units: [], threads: shared.flatMap(([, places]) => places) });
+    return () => {
+      const problems = shared.map(([agentId, places]) => unitText`“${this.labelOf(agentId)}” would work on ${joinedUnitText(places.map((place) => unitText`“${desk.namedThreadLabel(place, shown)}” (thread ${place.threadId})`), " and ")}.`);
+      return new UserFacingError(unitText`This is refused and changes nothing: it would bring back threads that are not parked whose workers include the same agent, and an agent works on one thread at a time. ${joinedUnitText(problems, " ")} The spec owner can take it off one of those threads' workers first.`);
+    };
   }
 
   /** The session changed: a project that opens, and an import made in place of it, taken back or redone, brings what Delegation kept beside it. */

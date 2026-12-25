@@ -466,6 +466,30 @@ export function withTrialCopies<S extends Scope, Result>(scopes: readonly S[], a
   }
 }
 
+/**
+ * What `attempt` gives, made on `node` itself, a scope or a project of
+ * `scopes`; when it throws, every change it made is taken back whole, and so
+ * are the views of those scopes it first read, which would otherwise stay
+ * kept for keys, such as the ids of items it added, the scopes never came to
+ * hold.
+ */
+export function takenBackOnFailure<Result>(node: IAnyStateTreeNode, scopes: readonly IAnyStateTreeNode[], attempt: () => Result): Result {
+  const marks = scopes.map(viewsOf).map((views) => ({ views, mark: views.mark() }));
+  const recorder = recordPatches(node);
+  let made = false;
+  try {
+    const result = attempt();
+    made = true;
+    return result;
+  } finally {
+    recorder.stop();
+    if (!made) {
+      recorder.undo();
+      for (const { views, mark } of marks) views.endSince(mark);
+    }
+  }
+}
+
 /** A mention candidate as a scope keeps it, with whether an item's text may mention it. */
 type ScopeMentionCandidate = MentionCandidate & { mentionableInItemText: boolean };
 
@@ -1656,28 +1680,6 @@ export function workflowModuleModel(workflow: Workflow) {
           return project();
         },
         withTrialCopy,
-        /**
-         * What `attempt` gives, made on this scope itself; when it throws, every
-         * change it made to the scope is taken back whole, and so are the views
-         * it first read, which would otherwise stay kept for keys, such as the
-         * ids of items it added, the scope never came to hold.
-         */
-        takenBackOnFailure<Result>(attempt: () => Result): Result {
-          const mark = views.mark();
-          const recorder = recordPatches(self);
-          let made = false;
-          try {
-            const result = attempt();
-            made = true;
-            return result;
-          } finally {
-            recorder.stop();
-            if (!made) {
-              recorder.undo();
-              views.endSince(mark);
-            }
-          }
-        },
         /** The project's scopes other than this one, in page order. */
         get otherScopes(): ProjectScope[] {
           return otherScopes();
@@ -2922,7 +2924,7 @@ export function workflowModuleModel(workflow: Workflow) {
           const ownWork = (id: string) => forThread != null || rules?.holdingThread(id) != null;
           const keptRemovals = changes.flatMap((change) => (change.type === "remove" && ownWork(change.item) ? [change.item] : []));
           // The write is made on this scope itself and taken back whole when it meets a problem, so a copy of the scope is never built to try it first.
-          const outcome = self.takenBackOnFailure(() => {
+          const outcome = takenBackOnFailure(self, [self], () => {
             const applied = applyAll(changes, forThread);
             if (applied.problems.length > 0) throw new UserFacingError(joinedUnitText(applied.problems, "\n"));
             // Each answer passed above, so one that fails now is in a stage this write closes.

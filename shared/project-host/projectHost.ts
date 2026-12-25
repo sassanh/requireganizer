@@ -26,12 +26,13 @@ import {
   type StoreImage,
   type WireError,
 } from "connection";
-import { ConfirmationNeededError, DelegationHost, type MoveRequest, type ReplacingAction } from "delegation";
+import { ConfirmationNeededError, DelegationHost, type MoveRequest } from "delegation";
 import { DOMAIN_MODEL_AGENT_ADDITION } from "domain-model";
 import type { ChangeKind, FocusPlace } from "history";
 import { UserFacingError } from "lib/errors";
 import type { ProjectStore } from "modules";
 import type { ProjectSession, ProjectSessionSnapshot } from "project-session";
+import { sharedWith } from "storage";
 import type { StorageTraits } from "storage/persistence";
 import type { Store } from "store";
 import { newId } from "utilities";
@@ -122,6 +123,8 @@ export class ProjectHost implements HostEndpoint {
   private stopPatches: (() => void) | null = null;
   private sentHostInfo: HostInfo;
   private pendingPatches: IJsonPatch[] = [];
+  /** What the observed store held when its patches were last sent. */
+  private sentState: unknown = null;
   private flushScheduled = false;
   /** The agents of the project and the agent interface. */
   readonly agents: AgentsHost;
@@ -164,9 +167,6 @@ export class ProjectHost implements HostEndpoint {
       },
       [DOMAIN_MODEL_AGENT_ADDITION],
     );
-    const replacing = async (action: ReplacingAction, request: Partial<MoveRequest>): Promise<void> => this.delegation.clearReplacing(action, await session.stateAfter(action), request);
-    /** Clear undo, redo or going to a step at once, so that the move made next is the one that was checked, with nothing between them, such as another undo sent in the same instant. */
-    const moving = (action: Parameters<typeof session.stateAfterMove>[0], request: MoveRequest): void => this.delegation.clearReplacing(action, session.stateAfterMove(action), request);
     const moduleChange = <Result>(run: () => Result): Result => session.change("module change", run);
     this.api = {
       selectProject: (id, name, options) =>
@@ -190,36 +190,25 @@ export class ProjectHost implements HostEndpoint {
       createProject: (name) => session.createProject(name),
       importNewProject: (text, fileName, name) => session.importNewProject(text, fileName, name),
       takeOverProject: () => session.takeOverProject(),
-      importProjectFile: async (text, fileName, confirmed) => {
-        await replacing({ kind: "import", text, fileName }, { confirmed });
-        session.change("import", () => session.importProjectFile(text, fileName));
-      },
+      importProjectFile: async (text, fileName, confirmed) => session.change("import", () => session.importProjectFile(text, fileName, this.delegation.checkReplacing(null, { confirmed }))),
       exportProject: (options, restorePointId) => session.exportProject(options, restorePointId),
-      openChangedProject: async (confirmed) => {
-        await replacing({ kind: "open changed" }, { confirmed });
-        await session.openChangedProject();
-      },
+      openChangedProject: (confirmed) => session.openChangedProject(this.delegation.checkReplacing(null, { confirmed })),
       keepShownProject: () => session.keepShownProject(),
       leaveProjectRemoved: () => session.leaveProjectRemoved(),
       undo: async (request) => {
         const action = asAsked("undo", request);
-        moving(action, request);
-        return session.undo(action.step);
+        return session.undo(action.step, this.delegation.checkReplacing(action, request));
       },
       redo: async (request) => {
         const action = asAsked("redo", request);
-        moving(action, request);
-        return session.redo(action.step);
+        return session.redo(action.step, this.delegation.checkReplacing(action, request));
       },
       checkMove: async (action, request) => {
         const move = action.kind === "undo" || action.kind === "redo" ? asAsked(action.kind, request) : action;
-        this.delegation.checkReplacing(move, await session.stateAfter(move), { ...request, confirmed: [] });
+        await session.checkMove(move, this.delegation.checkReplacing(move, { ...request, confirmed: [] }));
       },
       listSteps: () => session.listSteps(),
-      goTo: async (target, request) => {
-        moving({ kind: "go to", target }, request);
-        session.goTo(target);
-      },
+      goTo: async (target, request) => session.goTo(target, this.delegation.checkReplacing({ kind: "go to", target }, request)),
       listRestorePoints: () => session.listRestorePoints(),
       differenceFromNow: (target) => session.differenceFromNow(target),
       preview: async (target) => {
@@ -236,10 +225,7 @@ export class ProjectHost implements HostEndpoint {
       itemHistory: (scopeId, itemId) => session.itemHistory(scopeId, itemId),
       reportFocus: (place) => session.reportFocus(place),
       makeRestorePoint: (name) => session.makeRestorePoint(name),
-      restoreToRestorePoint: async (restorePointId, request) => {
-        await replacing({ kind: "restore", restorePointId }, request);
-        await session.restoreToRestorePoint(restorePointId);
-      },
+      restoreToRestorePoint: (restorePointId, request) => session.restoreToRestorePoint(restorePointId, this.delegation.checkReplacing({ kind: "restore", restorePointId }, request)),
       pinRestorePoint: (restorePointId) => session.pinRestorePoint(restorePointId),
       unpinRestorePoint: (restorePointId) => session.unpinRestorePoint(restorePointId),
       deleteRestorePoint: (restorePointId) => session.deleteRestorePoint(restorePointId),
@@ -494,6 +480,7 @@ export class ProjectHost implements HostEndpoint {
     const observed = this.observed;
     if (observed == null || this.stopPatches != null) return;
     this.pendingPatches = [];
+    this.sentState = getSnapshot(observed.store);
     this.stopPatches = onPatch(observed.store, (patch) => {
       this.pendingPatches.push(patch);
     });
@@ -530,8 +517,12 @@ export class ProjectHost implements HostEndpoint {
    */
   private flushUpdate(): void {
     if (this.observed == null || this.pendingPatches.length === 0) return;
+    const { sentState } = this;
     const patches = pagePatches(this.pendingPatches);
     this.pendingPatches = [];
+    this.sentState = getSnapshot(this.observed.store);
+    // A change tried and taken back leaves the store as it was last sent.
+    if (sharedWith(sentState, this.sentState) === sentState) return;
     if (patches.length > 0) this.broadcast({ type: "store-update", update: { patches } });
   }
 }

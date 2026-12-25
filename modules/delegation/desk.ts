@@ -3,7 +3,6 @@ import { type CascadesHost, notedUnitId, parseThreadKey, type ThreadPlace, threa
 import type { AskedMove } from "history";
 import { unitText, type UnitTextPart, UserFacingError } from "lib/errors";
 import { PRODUCT_LEVEL_ID, type ProjectStore, scopeDisplayName } from "modules";
-import type { ProjectSession } from "project-session";
 import { newId } from "utilities";
 import { parseUnitId, revisionOf, type Scope, type Thread } from "workflow";
 
@@ -61,9 +60,6 @@ export class ConfirmationNeededError extends UserFacingError {
   }
 }
 
-/** An action by the spec owner that shows another state of the project, as the session tells what it would leave. */
-export type ReplacingAction = Parameters<ProjectSession["stateAfter"]>[0];
-
 /**
  * An action by the spec owner that may concern threads agents have,
  * checked before it is carried out.
@@ -87,10 +83,13 @@ export type SpecOwnerAction =
   | { kind: "remove worker"; place: ThreadPlace; agentId: AgentId }
   /** Cancelling a thread's Review request, which ends the assignment of the agent that has the thread, if any. */
   | { kind: "cancel review request"; place: ThreadPlace }
-  /** Showing another state in place of the project, with the action that does: the modules as it would leave them; null across an import in place of the project, made, taken back or redone, which brings agents and threads of its own. A move in the history comes with what else is asked of it, and with the move as it is asked about. */
-  | { kind: "show another state"; by: ReplacingAction["kind"]; after: readonly OpenScope[] | null; asks: readonly ConfirmationNote[]; asked: AskedMove | null }
   /** Archiving an agent, with what the Agents module asks the spec owner to confirm of it. */
   | { kind: "archive"; agentId: AgentId; asks: readonly ConfirmationNote[] };
+
+/** `concerned`, then those of `held` a change leaves frozen, given by id. */
+function withFrozen(concerned: readonly HeldThread[], held: readonly HeldThread[], frozen: ReadonlySet<string>): HeldThread[] {
+  return [...concerned, ...held.filter(({ key, thread }) => frozen.has(thread.id) && !concerned.some((each) => each.key === key))];
+}
 
 /** For an action that leaves no thread frozen. */
 const NONE: ReadonlySet<string> = new Set();
@@ -590,7 +589,7 @@ export class Desk {
    * archives or whose Review request it cancels; an agent it assigns a review
    * of its own work; and what is still open in a thread it resolves.
    */
-  private concernedBy(action: SpecOwnerAction, labelOf: (agentId: AgentId) => string): { threads: HeldThread[]; notes: readonly ConfirmationNote[]; asked?: AskedMove | null } {
+  private concernedBy(action: SpecOwnerAction, labelOf: (agentId: AgentId) => string): { threads: HeldThread[]; notes: readonly ConfirmationNote[] } {
     const held = this.held();
     switch (action.kind) {
       case "resolve thread": {
@@ -617,16 +616,6 @@ export class Desk {
         const note = ask?.kind === "review" ? this.ownWorkNote(action.place, this.askCovers(action.place, ask), action.agentId, labelOf) : null;
         return { threads: [], notes: note == null ? [] : [note] };
       }
-      case "show another state":
-        return {
-          // A thread it leaves behind, or whose step that set it waiting it would take back.
-          threads: held.filter((waiting) => {
-            const thread = action.after?.find(({ id }) => id === waiting.scopeId)?.store.threads.find(({ id }) => id === waiting.thread.id);
-            return thread == null || !thread.messages.some(({ id }) => id === waiting.thread.messageId);
-          }),
-          notes: action.asks,
-          asked: action.asked,
-        };
       case "archive":
         return { threads: held.filter((waiting) => waiting.holder.agentId === action.agentId), notes: action.asks };
       case "remove worker":
@@ -648,12 +637,27 @@ export class Desk {
    * threads whose agents are to be stopped for it.
    */
   check(action: SpecOwnerAction, confirmed: readonly string[], labelOf: (agentId: AgentId) => string, frozen: ReadonlySet<string> = NONE): HeldThread[] {
-    const { threads: concerned, notes, asked } = this.concernedBy(action, labelOf);
-    const threads = [...concerned, ...this.heldAmong(frozen).filter(({ key }) => !concerned.some((each) => each.key === key))];
-    if (threads.some(({ key }) => !confirmed.includes(key)) || notes.some(({ key }) => !confirmed.includes(key))) {
-      throw new ConfirmationNeededError(threads.map((waiting) => ({ ...this.state(waiting), freezes: frozen.has(waiting.thread.id) })), notes, asked);
-    }
+    const { threads: concerned, notes } = this.concernedBy(action, labelOf);
+    const threads = withFrozen(concerned, this.held(), frozen);
+    if ([...threads, ...notes].some(({ key }) => !confirmed.includes(key))) throw this.confirmationNeeded(threads, frozen, notes);
     return threads;
+  }
+
+  /**
+   * Of the threads agents had, `held`, those the state the project now shows
+   * in place of the one before concerns: each it leaves behind, or whose step
+   * that set it waiting it takes back, and each it leaves frozen; every one
+   * across an import in place of the project, which brings agents and threads
+   * of its own.
+   */
+  concernedByShowing(held: readonly HeldThread[], acrossImport: boolean, frozen: ReadonlySet<string>): HeldThread[] {
+    const left = held.filter(({ scopeId, thread: { id, messageId } }) => acrossImport || this.threadAt({ scopeId, threadId: id })?.messages.some((message) => message.id === messageId) !== true);
+    return withFrozen(left, held, frozen);
+  }
+
+  /** Asks the spec owner to confirm what an action concerns: threads agents have, those it leaves frozen, given by id, among them, and what the notes say. */
+  confirmationNeeded(threads: readonly HeldThread[], frozen: ReadonlySet<string>, notes: readonly ConfirmationNote[], asked: AskedMove | null = null): ConfirmationNeededError {
+    return new ConfirmationNeededError(threads.map((waiting) => ({ ...this.state(waiting), freezes: frozen.has(waiting.thread.id) })), notes, asked);
   }
 
   /** Every assignment, ended or not, for what threads show of who had them. */

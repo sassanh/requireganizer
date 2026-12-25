@@ -1,9 +1,10 @@
+import { runInAction } from "mobx";
 import { applySnapshot, getEnv, getParent, getSnapshot, type Instance, types } from "mobx-state-tree";
 
 import { type ModuleContent, type ProjectState, sharedWith } from "storage";
 import { PRODUCT_LEVEL_WORKFLOW, type Store, storeModelOf, WORKFLOW } from "store";
 import { newId } from "utilities";
-import { type ProjectScope, type ScopeProject, ScopeLevel, scopeProject, type ThreadWorkRules, viewsOf } from "workflow";
+import { type ProjectScope, type ScopeProject, ScopeLevel, scopeProject, takenBackOnFailure, type ThreadWorkRules, viewsOf } from "workflow";
 
 import { PROJECT_MODULE_DEPENDENCIES } from "./dependencies";
 import { historyUpdates } from "./itemHistory";
@@ -93,6 +94,30 @@ const ProjectModel = types
       },
       scopeWithId,
       openableScope,
+      /** What `attempt` gives, made on the project itself; when it throws, every change it made is taken back whole. */
+      takenBackOnFailure: <Result>(attempt: () => Result): Result => takenBackOnFailure(self, heldContents(self), attempt),
+      /**
+       * What `look` finds once `change` was made to the project itself, in one
+       * step that nothing observing the project sees half done. The change is
+       * taken back whole unless `keeps` keeps it for what was found, and when
+       * anything throws.
+       */
+      tried<Result>(change: () => void, look: () => Result, keeps: (found: Result) => boolean = () => false): Result {
+        const takenBack = new Error("Taken back.");
+        let found: { result: Result } | null = null;
+        runInAction(() => {
+          try {
+            takenBackOnFailure(self, heldContents(self), () => {
+              change();
+              found = { result: look() };
+              if (!keeps(found.result)) throw takenBack;
+            });
+          } catch (error) {
+            if (error !== takenBack) throw error;
+          }
+        });
+        return (found as { result: Result } | null)!.result;
+      },
       /** What the page shows for `id`: what it names where the project can show it, else the first listed module. */
       shownScope(id: string | null): Store {
         return (id == null ? null : openableScope(id)) ?? listedModules(self)[0]!.content;

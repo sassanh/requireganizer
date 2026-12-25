@@ -68,6 +68,7 @@ import {
   parseProject,
   readExport,
   type ReadExport,
+  sharedWith,
   threadsOf,
   type PieceLevel,
   PieceStore,
@@ -338,6 +339,17 @@ interface RestorePointPieces {
   files: ReadonlySet<Address>;
   imports: ReadonlySet<string>;
 }
+
+/** What a check read of the project as it was before it shows another state. */
+interface CheckedState {
+  /** What refuses that state, read once the project shows it and before anything observing the project sees it; null for nothing. What it gives words the refusal, once the project is as it was again. */
+  look: () => (() => Error) | null;
+  /** Carries out what goes with keeping that state, such as stopping agents, once nothing refuses it and still before anything observing the project sees it; when this throws, the state is not kept. */
+  kept: () => void;
+}
+
+/** Lets another module refuse `after`, another state the project is about to show; called while the project is as it was. */
+export type StateCheck = (after: ProjectState) => CheckedState;
 
 /**
  * A project's authority-side session: the live project store, the history
@@ -740,19 +752,20 @@ export class ProjectSession {
       this.writeAfterChange = true;
       return;
     }
+    const current = state.store.state;
+    const address = this.pieces.addressOf(current);
+    const history = this.keeper.history;
+    const { beside, otherImports } = this;
+    // A change tried and taken back leaves a new list that holds the same.
+    const arrangement = sharedWith(this.issued?.arrangement, getSnapshot(state.store).arrangement);
+    const issued = issuedWriteOf(address, history, beside, otherImports, arrangement, state.project);
+    if (sameIssuedWrite(this.issued, issued)) return;
     // Written once the spec owner has chosen which project to keep. Storage
     // would refuse it, and the refusal could arrive after the choice.
     if (this.outsideChange != null) {
       this.writeHeldBack = true;
       return;
     }
-    const current = state.store.state;
-    const address = this.pieces.addressOf(current);
-    const history = this.keeper.history;
-    const { beside, otherImports } = this;
-    const { arrangement } = getSnapshot(state.store);
-    const issued = issuedWriteOf(address, history, beside, otherImports, arrangement, state.project);
-    if (sameIssuedWrite(this.issued, issued)) return;
     this.issued = issued;
     const pieces = this.pieces.unstored([address, ...this.keeper.roots()], this.storedPieces);
     for (const [piece] of pieces) {
@@ -1156,28 +1169,45 @@ export class ProjectSession {
    * another import in place of the project: then what they keep for that
    * import, or what the import made now `brings`, takes its place, and what
    * they kept until now waits for the project to come back. A state that
-   * cannot be shown changes nothing.
+   * cannot be shown, or that `check` refuses once the project shows it,
+   * changes nothing; with `keeps` false, neither does one that is not refused.
    */
-  private showState({ store }: ReadySessionState, shown: ProjectState, brings?: BesideProject): void {
+  private showState({ store }: ReadySessionState, shown: ProjectState, check: StateCheck, { brings, keeps = true }: { brings?: BesideProject; keeps?: boolean } = {}): void {
+    const before = store.state;
+    const { arrangement } = getSnapshot(store);
+    const { modules } = brings ?? this.besideOf(shown);
+    const { look, kept } = check(shown);
+    const refusal = store.tried(
+      () => {
+        // The project's store takes only what differs, and so sends the page only that.
+        takeState(store, shown, parseModuleArrangement(modules));
+        this.pieces.recogniseLive(store.state, shown);
+      },
+      () => {
+        const found = look();
+        if (keeps && found == null) kept();
+        return found;
+      },
+      (found) => keeps && found == null,
+    );
+    if (refusal != null) throw refusal();
+    if (!keeps) return;
     const { beside: besideBefore, otherImports: othersBefore } = this;
-    const [before, left] = [store.state, this.besideOf(store.state)];
-    const { modules, ...beside } = brings ?? this.besideOf(shown);
+    const left = { ...besideBefore, modules: arrangement };
     this.beginOperation();
     try {
       if (importKey(shown) !== importKey(before)) {
-        const { [importKey(shown)]: _taken, ...others } = othersBefore;
+        const { [importKey(shown)]: taken, ...others } = othersBefore;
+        const { modules: _arrangement, ...beside } = brings ?? taken ?? left;
         this.otherImports = { ...others, [importKey(before)]: left };
         this.beside = beside;
       }
-      // The project's store takes only what differs, and so sends the page only that.
-      takeState(store, shown, parseModuleArrangement(modules));
-      this.pieces.recogniseLive(store.state, shown);
       this.scheduleWrite();
       this.publish();
     } catch (error) {
       this.beside = besideBefore;
       this.otherImports = othersBefore;
-      takeState(store, before, parseModuleArrangement(left.modules));
+      takeState(store, before, arrangement);
       this.scheduleWrite();
       this.publish();
       throw error;
@@ -1487,7 +1517,7 @@ export class ProjectSession {
    * Open the stored project that changed outside the session in place of
    * the one on screen, as one step undo takes back.
    */
-  openChangedProject = async (): Promise<void> => {
+  openChangedProject = async (check: StateCheck): Promise<void> => {
     const state = this.choosableState();
     const change = this.outsideChange;
     if (change?.kind !== "changed") return;
@@ -1504,9 +1534,17 @@ export class ProjectSession {
       this.publish();
       throw new UserFacingError(stored.kind === "missing" ? `${this.persistence.traits.name} was removed.` : stored.problem);
     }
+    const { outsideChange, writeHeldBack } = this;
     this.outsideChange = null;
     this.writeHeldBack = false;
-    this.change("opening a changed project", () => this.showState(current, stored.state));
+    try {
+      this.change("opening a changed project", () => this.showState(current, stored.state, check));
+    } catch (error) {
+      // The choice between the two projects stands open again.
+      this.outsideChange = outsideChange;
+      this.writeHeldBack = writeHeldBack;
+      throw error;
+    }
   };
 
   /** Write the project on screen over the stored one that changed or was removed outside the session. */
@@ -1569,19 +1607,17 @@ export class ProjectSession {
    * bringing back the project as it was before it. Undo is not itself a
    * step. Resolves to where the focus goes, or null to leave it where it is.
    */
-  undo = (step: string | null = null): MovedFocus | null => this.move(this.keeper.undo(step));
+  undo = (step: string | null, check: StateCheck): MovedFocus | null => this.move(this.keeper.undo(step), check);
 
   /** Redo the step after the current one the project was most recently at, or the one `step` names, bringing back the project as it was after it; resolves as undo does. */
-  redo = (step: string | null = null): MovedFocus | null => this.move(this.keeper.redo(step));
+  redo = (step: string | null, check: StateCheck): MovedFocus | null => this.move(this.keeper.redo(step), check);
 
-  private move(move: HistoryMove | null): MovedFocus | null {
+  private move(move: HistoryMove | null, check: StateCheck): MovedFocus | null {
     const state = this.changeableState();
     if (move == null) return null;
     const shown = this.keptState(move.state);
-    // What waits for the debounce is the project as it was before the move, which the move's own write replaces.
-    this.dropPendingWrite();
     this.keeper.prepareMove(move, this.liveStores());
-    this.showState(state, shown);
+    this.showState(state, shown, check);
     const focus = this.keeper.commitMove(move, this.liveStores(), this.scopeRank());
     this.focus = focus?.place ?? this.focus;
     this.scheduleWrite();
@@ -1597,8 +1633,8 @@ export class ProjectSession {
    * the oldest of them. Like undo and redo it moves within the history and
    * is not itself a step; it leaves the focus where it is.
    */
-  goTo = (target: StepListTarget): void => {
-    this.move(this.keeper.goTo(target));
+  goTo = (target: StepListTarget, check: StateCheck): void => {
+    this.move(this.keeper.goTo(target), check);
   };
 
   /** The restore points the keeping rule keeps now, newest first. */
@@ -1700,14 +1736,14 @@ export class ProjectSession {
    * that undo takes back. Its pieces are read from storage first; the state
    * is then shown inside the gate in one go, so no change lands between.
    */
-  restoreToRestorePoint = async (id: string): Promise<void> => {
+  restoreToRestorePoint = async (id: string, check: StateCheck): Promise<void> => {
     const state = this.changeableState();
     const address = await this.heldRestorePoint(state.project.id, id, "restored");
     if (address == null) return;
     this.change("restore", () => {
       const current = this.changeableState();
       this.keeper.restorePoint(id);
-      this.showState(current, this.keptState(address));
+      this.showState(current, this.keptState(address), check);
     });
   };
 
@@ -1788,46 +1824,31 @@ export class ProjectSession {
   /** Add a module, giving its id. */
   addModule = (name: string): string => this.changeableState().store.addModule(name);
 
-  /**
-   * The project as an action by the spec owner that shows another state
-   * would leave it, changing nothing: undo, redo, going to a step, importing
-   * a file in place of the project, restoring a restore point, or opening
-   * the project as it changed outside Requireganizer. Null when the action
-   * would show nothing else, such as with nothing to undo; an action that
-   * cannot be carried out throws as it would.
-   */
-  stateAfter = async (action: HistoryAction | { kind: "import"; text: string; fileName: string } | { kind: "open changed" }): Promise<ProjectState | null> => {
-    const state = this.readyState();
-    if (state == null) return null;
+  /** The move undo, redo or going to a step makes now; null with nothing to undo or redo, and for restoring, which moves nothing within the history. */
+  private moveOf(action: HistoryAction): HistoryMove | null {
     switch (action.kind) {
       case "undo":
+        return this.keeper.undo(action.step);
       case "redo":
+        return this.keeper.redo(action.step);
       case "go to":
-        return this.stateAfterMove(action);
-      case "import":
-        return importedInPlace(action.text, action.fileName).state;
-      case "restore": {
-        const address = await this.heldRestorePoint(state.project.id, action.restorePointId, "restored");
-        return address == null ? null : this.keptState(address);
-      }
-      case "open changed": {
-        if (this.outsideChange?.kind !== "changed") return null;
-        const stored = await this.readStoredProject(state.project);
-        return stored.kind === "readable" ? stored.state : null;
-      }
+        return this.keeper.goTo(action.target);
+      case "restore":
+        return null;
     }
-  };
+  }
 
-  /** `stateAfter` for undo, redo and going to a step, whose states are at hand, so that nothing comes between finding one and moving there. */
-  stateAfterMove = (action: Extract<HistoryAction, { kind: "undo" | "redo" | "go to" }>): ProjectState | null => {
-    if (this.readyState() == null) return null;
-    const found = action.kind === "undo" ? this.keeper.undo(action.step) : action.kind === "redo" ? this.keeper.redo(action.step) : this.keeper.goTo(action.target);
-    return found == null ? null : this.keptState(found.state);
+  /** Throws what refuses a move in the history now, `check` included, changing nothing. */
+  checkMove = async (action: HistoryAction, check: StateCheck): Promise<void> => {
+    const state = this.readyState();
+    if (state == null) return;
+    const address = action.kind === "restore" ? await this.heldRestorePoint(state.project.id, action.restorePointId, "restored") : (this.moveOf(action)?.state ?? null);
+    if (address != null) this.showState(this.changeableState(), this.keptState(address), check, { keeps: false });
   };
 
   /** A move in the history as the spec owner is asked about it now, with who made the step it takes back or makes again, if it does either. */
   askedMove = (action: HistoryAction): { asked: AskedMove; by: StepAuthor | null } => {
-    const found = action.kind === "undo" ? this.keeper.undo(action.step) : action.kind === "redo" ? this.keeper.redo(action.step) : null;
+    const found = this.moveOf(action);
     const step = found == null || found.direction === "go to" ? null : found.step;
     return { asked: { step: step?.id ?? null, from: this.keeper.position.currentStep }, by: step?.by ?? null };
   };
@@ -1896,10 +1917,10 @@ export class ProjectSession {
    * the file holds beside its project, and nothing of its own, which waits
    * with the states before the import and comes back with them.
    */
-  importProjectFile = (text: string, fileName: string): void => {
+  importProjectFile = (text: string, fileName: string, check: StateCheck): void => {
     const state = this.changeableState();
     const imported = importedInPlace(text, fileName);
-    this.showState(state, imported.state, { ...imported.beside, modules: null });
+    this.showState(state, imported.state, check, { brings: { ...imported.beside, modules: null } });
   };
 
   /**

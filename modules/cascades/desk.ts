@@ -3,7 +3,8 @@ import { observable, runInAction } from "mobx";
 import type { AgentId } from "agents/record";
 import type { StateChanges } from "history";
 import { joinedUnitText, type NamedUnit, unitText, type UnitText, UserFacingError } from "lib/errors";
-import { type ProjectStore, scopeDisplayName } from "modules";
+import { PRODUCT_LEVEL_ID, type ProjectStore, scopeDisplayName, workflowOf } from "modules";
+import type { ProjectState } from "storage";
 import type { Store } from "store";
 import { newId } from "utilities";
 import { type ItemVersion, parseUnitId, REMOVED_ITEM, revisionOf, signableInOneAct, type Thread, unitRestsOn } from "workflow";
@@ -64,6 +65,13 @@ function itemsOf(project: ProjectStore): Map<string, { kind: string; version: It
   const items = new Map<string, { kind: string; version: ItemVersion }>();
   for (const store of project.allScopes) for (const [id, { item }] of store.storedIndex) items.set(id, { kind: item.kind, version: store.versionOf(id)! });
   return items;
+}
+
+/** Another state of the project, by which units and threads are named where the project as it is lacks them. */
+interface OtherState {
+  state: ProjectState;
+  /** What the items those units and threads are on say in it, by id. */
+  texts: ReadonlyMap<string, string>;
 }
 
 /** A register of a module or of the product level, by the module's or the product level's id. */
@@ -233,46 +241,57 @@ export class CascadesDesk {
     return String(this.namedThreadLabel(place));
   }
 
-  /** A thread named as `threadLabel` names it, with the unit it is on as the page shows it, as its chip; read in `project`, the open one unless another state of it is given. */
-  namedThreadLabel(place: ThreadPlace, project = this.project()): UnitText {
+  /** A thread named as `threadLabel` names it, with the unit it is on as the page shows it, as its chip; read in `other` when only that state holds it. */
+  namedThreadLabel(place: ThreadPlace, other: OtherState | null = null): UnitText {
+    const project = this.project();
     const store = project == null ? null : this.cascadesOf(project).storeWithId(place.scopeId);
-    const thread = store?.threads.find(({ id }) => id === place.threadId);
-    if (project == null || store == null || thread == null) return unitText`a thread no longer there`;
-    const scope = scopeDisplayName(project, place.scopeId);
+    const known = store?.threads.find(({ id }) => id === place.threadId);
+    const from = known == null ? other : null;
+    const content = place.scopeId === PRODUCT_LEVEL_ID ? from?.state.productLevel : from?.state.modules.find(({ id }) => id === place.scopeId)?.content;
+    const thread = known ?? content?.threads.find(({ id }) => id === place.threadId);
+    if (project == null || thread == null) return unitText`a thread no longer there`;
+    const scope = scopeDisplayName(from?.state ?? project, place.scopeId);
     const on =
       thread.unitId == null
-        ? store.registerLabel(thread.register)
+        ? workflowOf(place.scopeId).register(thread.register).label
         : thread.removedUnit != null
           ? `${thread.removedUnit.name} (removed)`
-          : this.namedUnitIn(project, place.scopeId, thread.unitId);
+          : this.namedUnitIn(place.scopeId, thread.unitId, from);
     return unitText`${scope == null ? "" : `${scope}: `}thread on ${on}`;
   }
 
-  /** A unit as the open project names it, shown as its chip, or, on an item that only `project`, another state of it, holds, by what that item says there. */
-  private namedUnitIn(project: ProjectStore, scopeId: string, unitId: string): NamedUnit | string {
+  /** A unit as the open project names it, shown as its chip, or, on an item it does not name, by what that item says, in `other` when given. */
+  private namedUnitIn(scopeId: string, unitId: string, other: OtherState | null): NamedUnit | string {
     const { itemId } = parseUnitId(unitId);
     const holder = this.live().storeWithId(scopeId);
     if (holder?.itemNameOf(itemId) != null) return { ...holder.namedUnit(unitId), scopeId };
-    return this.cascadesOf(project).storeOfItem(itemId)?.textOf(itemId) ?? REMOVED_ITEM;
+    return (other == null ? this.live().storeOfItem(itemId)?.textOf(itemId) : other.texts.get(itemId)) ?? REMOVED_ITEM;
+  }
+
+  /** `state`, which the project shows now, as `units` and `threads` are named by it once the project shows another again. */
+  shownState(state: ProjectState, { units, threads }: Pick<StateChanges, "units" | "threads">): OtherState {
+    const live = this.live();
+    const itemIds = [...units, ...threads.flatMap((place) => this.threadAt(place) ?? [])].flatMap(({ unitId }) => (unitId == null ? [] : [parseUnitId(unitId).itemId]));
+    return { state, texts: new Map(itemIds.map((itemId) => [itemId, live.storeOfItem(itemId)?.textOf(itemId) ?? REMOVED_ITEM])) };
   }
 
   /**
    * What `changes` names, in one text, the first few and the rest counted:
    * modules, then units and threads, but those of a module that comes or
    * goes itself. Each is named as the open project names it, or, for what
-   * that one lacks, as `project`, the state the changes lead to, gives it: an
+   * that one lacks, as `other`, the state the changes lead to, gives it: an
    * item by what it says, which names the coverages and impacts on it too.
    */
-  namedChanges({ modulesEnabled, modules, units, threads }: StateChanges, project: ProjectStore): UnitText {
-    const projects = [this.live().project, project];
+  namedChanges({ modulesEnabled, modules, units, threads }: StateChanges, other: OtherState): UnitText {
+    const projects = [this.live().project, other.state];
     const whole = new Set(modules.flatMap(({ scopeId, change }) => (change === "rename" ? [] : [scopeId])));
     const inShown = <Change extends { scopeId: string }>(changed: readonly Change[]) => changed.filter(({ scopeId }) => !whole.has(scopeId));
-    const namedOfUnits = inShown(units).map(({ scopeId, unitId }) => this.namedUnitIn(project, scopeId, unitId));
+    const namedOfUnits = inShown(units).map(({ scopeId, unitId }) => this.namedUnitIn(scopeId, unitId, other));
     return namedUnits([
       ...(modulesEnabled == null ? [] : ["turning modules on"]),
       ...modules.map(({ scopeId }) => `“${projects.map((each) => scopeDisplayName(each, scopeId)).find((name) => name != null)}”`),
       ...new Set(namedOfUnits.map((unit) => (typeof unit === "string" ? `“${unit}”` : unit))),
-      ...inShown(threads).map((place) => unitText`“${this.namedThreadLabel(place, projects.find((each) => this.cascadesOf(each).storeWithId(place.scopeId)?.threads.some(({ id }) => id === place.threadId)))}”`),
+      ...inShown(threads).map((place) => unitText`“${this.namedThreadLabel(place, other)}”`),
     ]);
   }
 

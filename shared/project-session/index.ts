@@ -4,4 +4,5 @@ export {
   ProjectSession,
   type ProjectSessionSnapshot,
   type ProjectSessionStatus,
+  type StateCheck,
 } from "./projectSession";
