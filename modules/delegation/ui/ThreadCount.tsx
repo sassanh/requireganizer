@@ -110,7 +110,7 @@ export const ThreadCountBadge = observer(function ThreadCountBadge({ listed }: {
         disableEnforceFocus
         onClose={() => setAnchor(null)}
         anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
-        slotProps={{ paper: { "aria-label": counts === "" ? "Open threads" : counts, sx: { width: "min(640px, calc(100vw - 32px))", maxHeight: "min(60vh, 520px)", overflowY: "auto", p: 2 } } }}
+        slotProps={{ paper: { role: "dialog", "aria-label": counts === "" ? "Open threads" : counts, sx: { width: "min(640px, calc(100vw - 32px))", maxHeight: "min(60vh, 520px)", overflowY: "auto", p: 2 } } }}
       >
         <LeaveProvider value={leave}>
           <ItemPreviewProvider>

@@ -126,7 +126,7 @@ const ThreadsControls = observer(function ThreadsControls() {
         anchorReference="anchorPosition"
         anchorPosition={{ top: anchor.current?.getBoundingClientRect().bottom ?? 64, left: typeof window === "undefined" ? 0 : window.innerWidth - 8 }}
         transformOrigin={{ vertical: "top", horizontal: "right" }}
-        slotProps={{ paper: { sx: { width: "min(760px, calc(100vw - 32px))", height: "min(70vh, 640px)", display: "flex", flexDirection: "column", p: 2 } } }}
+        slotProps={{ paper: { role: "dialog", "aria-label": "Threads", sx: { width: "min(760px, calc(100vw - 32px))", height: "min(70vh, 640px)", display: "flex", flexDirection: "column", p: 2 } } }}
       >
         <Stack spacing={1.5} sx={{ flexGrow: 1, minHeight: 0 }}>
           <LeaveProvider value={leave}>
