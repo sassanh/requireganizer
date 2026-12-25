@@ -4,24 +4,28 @@ import { Forum } from "@mui/icons-material";
 import { Alert, Box, Button, Chip, IconButton, Paper, Stack, Tooltip, Typography, useTheme } from "@mui/material";
 import { reaction } from "mobx";
 import { observer } from "mobx-react-lite";
-import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { usePathname } from "next/navigation";
+import { createContext, Fragment, type ReactNode, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { labelOfId } from "agents";
 import { useAgents } from "agents/ui";
 import InModule from "components/InModule";
-import { isEditableTarget } from "hooks/shortcuts";
+import type { FocusPlace } from "history";
+import { isEditableTarget, type ShortcutBinding, useShortcut } from "hooks/shortcuts";
 import { howLongAgo } from "lib/elapsed";
 import { getUserFacingErrorMessage } from "lib/errors";
 import { requestPlace } from "lib/placeRequests";
+import { useProject } from "projectContext";
 import type { Store } from "store";
 import { NotApprovedReason, parseUnitId, REMOVED_ITEM, threadPlace, type UnitState } from "workflow";
 import { ItemPreviewProvider, messageElement, ThreadView, useThreadDock, WrittenText } from "workflow/ui";
 
+import { isParked } from "../cascade";
 import type { ThreadPlace } from "../record";
 import type { CascadeReasons, CascadeView, ItemChangesView, NoteView } from "../view";
 import { CascadeNote } from "./AgentNote";
-import { type CascadesPageValue, useCascades } from "./context";
+import { type CascadesPageValue, useCascade, useCascades } from "./context";
 import { frontLabel, unitPlace } from "./front";
 
 /** The thread whose cascade the spec owner goes through, if any, the group of it gone through, and the ways to start and end going through it and to choose a group. */
@@ -49,6 +53,45 @@ export type StartPlace = RegisterPlace | { unitIds: readonly string[] };
 export const goingThroughContext = createContext<GoingThroughValue>({ place: null, groupId: null, start: () => {}, chooseGroup: () => {}, goTo: () => {}, end: () => {} });
 
 export const useGoingThrough = (): GoingThroughValue => useContext(goingThroughContext);
+
+/** A cascade the spec owner chose to go through. */
+export interface ChosenCascade {
+  projectId: string | null;
+  /** The page it was chosen on, by its path. */
+  page: string | null;
+  place: ThreadPlace;
+  /** Where the focus was then. */
+  from: FocusPlace | null;
+  /** The group chosen, by its id; null for the first one. */
+  groupId: string | null;
+  /** Where in the group to start; null for its first unit. */
+  at: StartPlace | null;
+  /** The group gone through as it was last shown, kept in place until another is chosen. */
+  kept: Group | null;
+}
+
+/**
+ * Whether the cascade chosen is still there to go through: its thread is
+ * open and not parked, in the project now. A preview, or the project while
+ * it opens again, such as once its host restarted, says nothing of that, so
+ * it goes on until the page shows the project now. Leaving the project's
+ * page, or opening another project on it, ends it.
+ */
+export function useStillThere(chosen: ChosenCascade | null): boolean {
+  const { scopeStore } = useCascades();
+  const { status, activeProject, preview } = useProject();
+  const page = usePathname();
+  if (chosen == null || page !== chosen.page) return false;
+  if (status !== "ready" || preview != null) return true;
+  const thread = scopeStore(chosen.place.scopeId)?.threads.find(({ id }) => id === chosen.place.threadId);
+  return activeProject?.id === chosen.projectId && thread != null && thread.resolution == null && !isParked(thread);
+}
+
+/** What going through a cascade reads of it. */
+type WorkGoneThrough = Pick<CascadeView, "changed" | "notes" | "proposed" | "waiting" | "toSign" | "blocked">;
+
+/** The work of a cascade left with nothing, of which the host gives no view, such as once its only change was undone. */
+const NO_WORK: WorkGoneThrough = { changed: [], notes: [], proposed: [], waiting: [], toSign: [], blocked: [] };
 
 /** One group of a cascade the spec owner goes through unit by unit, with its units in the order the spec shows them. */
 export interface Group {
@@ -93,7 +136,7 @@ export const TO_SIGN_GROUP = "to-sign";
 export const BLOCKING_GROUP = "blocking";
 
 /** The groups of a cascade: the items changed for its thread, every unit it holds, those of them the spec owner can sign now, `signable`, those of these that were reviewed, the units with an open finding, those with an open choice, each open pointer with its text, the units it proposes, those it leaves out only because they rest on units with a finding or a choice, all of them, and, apart from these, the items outside it whose signatures it waits for; none for a group that holds nothing. */
-function groupsOf(work: CascadeView, held: readonly string[], signable: readonly string[], rank: ReadonlyMap<string, number>): Group[] {
+function groupsOf(work: WorkGoneThrough, held: readonly string[], signable: readonly string[], rank: ReadonlyMap<string, number>): Group[] {
   const ordered = (unitIds: Iterable<string>) => [...new Set(unitIds)].sort((left, right) => (rank.get(left) ?? Infinity) - (rank.get(right) ?? Infinity));
   const noted = (kind: "finding" | "choice") => work.notes.flatMap(({ body }) => (body.kind === kind ? [body.unitId] : []));
   const pointers = work.notes.filter((note): note is NoteView & { body: { kind: "pointer" } } => note.body.kind === "pointer");
@@ -174,14 +217,14 @@ export function useCascadeGroups(place: ThreadPlace | null, kept: Group | null =
   const { scopeStore, view } = cascades;
   const scopeKey = cascades.scopes.map(({ id }) => id).join("\n");
   const rank = useMemo(() => rankOfUnits(scopeKey.split("\n"), scopeStore), [scopeKey, scopeStore]);
-  const work = place == null ? null : (view.cascades.find(({ scopeId, threadId }) => scopeId === place.scopeId && threadId === place.threadId) ?? null);
+  const work = useCascade(place) ?? NO_WORK;
   const { holds } = view;
-  const held = useMemo(() => (work == null ? [] : Object.entries(holds).flatMap(([unitId, holder]) => (holder.scopeId === work.scopeId && holder.threadId === work.threadId ? [unitId] : []))), [work, holds]);
+  const held = useMemo(() => (place == null ? [] : Object.entries(holds).flatMap(([unitId, holder]) => (holder.scopeId === place.scopeId && holder.threadId === place.threadId ? [unitId] : []))), [place, holds]);
   const signableKey = useSignableNow(cascades, held).join("\n");
   return useMemo(() => {
-    if (work == null) return [];
+    if (place == null) return [];
     return withKept(groupsOf(work, held, signableKey === "" ? [] : signableKey.split("\n"), rank), kept, rank);
-  }, [work, held, signableKey, rank, kept]);
+  }, [place, work, held, signableKey, rank, kept]);
 }
 
 /** The modules and the product level holding any of these units, by id. */
@@ -250,7 +293,7 @@ export function signedAsItIs(state: Pick<UnitState, "signatureCounts" | "reasons
  * units with a finding or a choice, those units; and, for an item outside
  * the cascade, the registers where the cascade waits for its signature.
  */
-const OnUnit = observer(function OnUnit({ work, unitId, changes, through, openReply }: { work: CascadeView; unitId: string; changes: readonly ItemChangesView[]; through: readonly string[]; openReply: (messageId: string) => void }) {
+const OnUnit = observer(function OnUnit({ work, unitId, changes, through, openReply }: { work: WorkGoneThrough; unitId: string; changes: readonly ItemChangesView[]; through: readonly string[]; openReply: (messageId: string) => void }) {
   const cascades = useCascades();
   const where = unitPlace(cascades, unitId);
   const changed = changes.find(({ itemId }) => itemId === unitId);
@@ -279,6 +322,21 @@ const OnUnit = observer(function OnUnit({ work, unitId, changes, through, openRe
   );
 });
 
+/** The panel's title, with the way to end going through beside it. */
+function TitleRow({ children }: { children: ReactNode }) {
+  const { end } = useGoingThrough();
+  return (
+    <Stack direction="row" sx={{ alignItems: "center", gap: 1, flexWrap: "wrap" }}>
+      <Typography variant="subtitle1" sx={{ flexGrow: 1 }}>
+        {children}
+      </Typography>
+      <Button size="small" onClick={end}>
+        End
+      </Button>
+    </Stack>
+  );
+}
+
 /**
  * Going through a cascade while the project is read-only but for the units
  * the cascade holds, which the spec owner can sign and edit, and, in the
@@ -297,7 +355,7 @@ export const GoingThroughPanel = observer(function GoingThroughPanel({ place, gr
   const cascades = useCascades();
   const theme = useTheme();
   const { end, chooseGroup } = useGoingThrough();
-  const work = cascades.view.cascades.find(({ scopeId, threadId }) => scopeId === place.scopeId && threadId === place.threadId) ?? null;
+  const work = useCascade(place) ?? NO_WORK;
   const [index, setIndex] = useState(0);
   const [reasons, setReasons] = useState<CascadeReasons>({ changes: [], heldThrough: {} });
   const [problem, setProblem] = useState<string | null>(null);
@@ -323,7 +381,7 @@ export const GoingThroughPanel = observer(function GoingThroughPanel({ place, gr
     setIndex(at);
   }, [group, startAt, cascades]);
   const unitId = group?.unitIds[Math.min(index, group.unitIds.length - 1)] ?? null;
-  const changeCount = work?.changed.length ?? 0;
+  const changeCount = work.changed.length;
   const heldCount = groups.find(({ id }) => id === "held")?.unitIds.length ?? 0;
   const store = cascades.scopeStore(place.scopeId);
   const thread = store?.threads.find(({ id }) => id === place.threadId) ?? null;
@@ -348,13 +406,7 @@ export const GoingThroughPanel = observer(function GoingThroughPanel({ place, gr
   useEffect(() => {
     if (unitId != null && whereScopeId != null && whereRegister != null) requestPlace({ scopeId: whereScopeId, register: whereRegister, unitId }, { leavePreview: true });
   }, [unitId, whereScopeId, whereRegister]);
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !isEditableTarget(event.target)) end();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [end]);
+  useShortcut(useMemo<ShortcutBinding>(() => ({ id: "end-going-through", key: "Escape", when: (event) => !isEditableTarget(event.target), action: end }), [end]));
   const mark = theme.palette.warning.main;
   /** Scroll a message of the thread in the dock into view and mark it for a moment. */
   const revealMessage = (messageId: string) => {
@@ -365,7 +417,14 @@ export const GoingThroughPanel = observer(function GoingThroughPanel({ place, gr
     revealIn(dock, thread, messageToShow, mark);
     setMessageToShow(null);
   }, [messageToShow, threadShown, dock, thread, mark]);
-  if (work == null || store == null || thread == null) return null;
+  // Only a preview lacks the thread, where it shows the project before the thread was opened: a thread gone from the project now is no longer gone through.
+  if (store == null || thread == null) {
+    return (
+      <Paper square elevation={0} sx={{ flexShrink: 0, borderTop: 1, borderColor: "divider", p: 2 }} aria-label="Going through the cascade">
+        <TitleRow>Going through the cascade of a thread opened after the state in this preview</TitleRow>
+      </Paper>
+    );
+  }
   /** Bring a message of the thread into view in the dock and mark it for a moment, showing the thread first if it is closed. */
   const showMessage = (messageId: string) => {
     if (!threadShown) {
@@ -396,14 +455,9 @@ export const GoingThroughPanel = observer(function GoingThroughPanel({ place, gr
       <ItemPreviewProvider>
         <Paper square elevation={0} sx={{ flexShrink: 0, height: "42vh", minHeight: 280, display: "flex", borderTop: 1, borderColor: "divider" }} aria-label="Going through the cascade">
           <Stack spacing={1.5} sx={{ flexGrow: 1, minWidth: 0, overflowY: "auto", p: 2 }}>
-            <Stack direction="row" sx={{ alignItems: "center", gap: 1, flexWrap: "wrap" }}>
-              <Typography variant="subtitle1" sx={{ flexGrow: 1 }}>
-                Going through the cascade of the thread on {store.registerLabel(work.register)} · read-only but for {group?.id === BLOCKING_GROUP ? "signing what it waits for" : "what it holds"} and messages in its thread
-              </Typography>
-              <Button size="small" onClick={end}>
-                End
-              </Button>
-            </Stack>
+            <TitleRow>
+              Going through the cascade of the thread on {store.registerLabel(thread.register)} · read-only but for {group?.id === BLOCKING_GROUP ? "signing what it waits for" : "what it holds"} and messages in its thread
+            </TitleRow>
             {problem != null && <Alert severity="error">{problem}</Alert>}
             <Box sx={{ display: "grid", gridTemplateColumns: "auto 1fr", columnGap: 2, rowGap: 1, alignItems: "center" }}>
               {SECTIONS.map(({ section, label }) => {

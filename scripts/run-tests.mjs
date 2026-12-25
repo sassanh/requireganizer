@@ -41,7 +41,7 @@ await build({
   // The icons are bundled, as the page's build bundles them, so a test loads
   // only the icons it uses: their index imports every icon there is, which
   // takes a minute to load. What the icons import stays in node_modules.
-  alias: { "@mui/icons-material": "./node_modules/@mui/icons-material/index.mjs" },
+  alias: { "@mui/icons-material": "./node_modules/@mui/icons-material/index.mjs", "next/navigation": "next/navigation.js" },
   tsconfig: "tsconfig.json",
   sourcemap: "inline",
   logLevel: "warning",
