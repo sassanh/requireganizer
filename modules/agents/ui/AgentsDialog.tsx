@@ -227,7 +227,7 @@ export function NameField({ agent }: { agent: AgentView }) {
           input: {
             endAdornment: (
               <InputAdornment position="end">
-                <Button type="submit" size="small" disabled={name.trim().length === 0}>
+                <Button type="submit" size="small">
                   Name
                 </Button>
               </InputAdornment>
@@ -389,7 +389,7 @@ function TemplateForm({ initial, onSave, onClose }: { initial: TemplateView | nu
   );
 }
 
-/** Starts a new internal agent from a template by giving it a name. */
+/** Starts a new internal agent from a template by giving it a name, showing why a name is refused, an empty one too, in place of the browser's own message. */
 function StartAgentForm({ templates }: { templates: readonly TemplateView[] }) {
   const { client } = useAgents();
   const [templateId, setTemplateId] = useState(templates[0]?.id ?? "");
@@ -408,7 +408,7 @@ function StartAgentForm({ templates }: { templates: readonly TemplateView[] }) {
     );
   };
   return (
-    <Stack component="form" direction="row" onSubmit={submit} sx={{ gap: 1, alignItems: "flex-start", flexWrap: "wrap" }}>
+    <Stack component="form" noValidate direction="row" onSubmit={submit} sx={{ gap: 1, alignItems: "flex-start", flexWrap: "wrap" }}>
       <TextField select size="small" label="Template" value={chosen} onChange={(event) => setTemplateId(event.target.value)} sx={{ minWidth: 160 }}>
         {templates.map((template) => (
           <MenuItem key={template.id} value={template.id}>
