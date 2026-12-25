@@ -1,7 +1,7 @@
 import { UserFacingError } from "lib/errors";
 import { newId } from "utilities";
 
-import { AgentEventKind, type AgentId, type ConnectionDetails, type ContextPart, isArchived, parseLetIn, parseStoredAgents, type StoredAgent, storedAgentsRecord } from "./record";
+import { AgentEventKind, type AgentId, type ConnectionDetails, type ContextPart, isArchived, keptSince, lastActivityOf, parseLetIn, parseStoredAgents, type StoredAgent, storedAgentsRecord } from "./record";
 import type { SessionsSource } from "./sessions";
 import { type Template, type TemplatesSource, templateView } from "./templates";
 import { agentLabel, type AgentsView, type AgentView, identifierOf, identityOf, labelOfId, sameName } from "./view";
@@ -24,6 +24,7 @@ export interface Registration {
 /** A connection of a coding agent to the project, while it is open. */
 interface LiveConnection {
   session: string | null;
+  openedAt: string;
   details: ConnectionDetails;
   tell: (notice: AgentNotice) => void;
   /** Ends the connection from the project's side; null for one the project cannot end. */
@@ -72,6 +73,15 @@ export const NAME_YOURSELF_TEXT = `Before anything else, give yourself a name wi
 const WRONG_AGENT_TEXT = "The spec owner may be talking to the wrong agent: tell them so, and do not take another name to carry on.";
 
 const now = () => new Date().toISOString();
+
+/** How long an agent's last activity stands before a later one is kept: keeping one writes to storage, and an agent may read many times a minute. */
+const ACTIVITY_KEPT_EVERY_MS = 60_000;
+
+/** An agent that does something in the project now, as the project keeps it from then on: the same while its last activity still stands. */
+function activeNow(agent: StoredAgent): StoredAgent {
+  const at = now();
+  return Date.parse(at) - Date.parse(lastActivityOf(agent)) < ACTIVITY_KEPT_EVERY_MS ? agent : { ...agent, lastActiveAt: at };
+}
 
 /**
  * Of the coding agents let in, those the project keeps as let in: the
@@ -195,6 +205,23 @@ export class AgentRegistry {
     this.save(this.stored.map((agent) => (agent.id === agentId ? change(agent) : agent)), letIn);
   }
 
+  /**
+   * Note that an agent did something in the project now, by a call that
+   * changes nothing else of it. Storage that cannot keep that is no reason to
+   * refuse the call: the session logs why, and the agent's next call tries
+   * again.
+   */
+  private noteActivity(agentId: AgentId): void {
+    const agent = this.stored.find(({ id }) => id === agentId)!;
+    const active = activeNow(agent);
+    if (active === agent) return;
+    try {
+      this.update(agentId, () => active);
+    } catch {
+      // Its last activity stays as it was, in storage and here.
+    }
+  }
+
   /** The agents let in now, and `agentId` with them. */
   private letInWith(agentId: AgentId): Set<AgentId> {
     return new Set(this.letIn).add(agentId);
@@ -250,9 +277,11 @@ export class AgentRegistry {
     const kept = this.stored.map((agent): AgentView => {
       const identity = identityOf(agent, templates);
       const { archived } = identity;
+      const times = { keptSince: keptSince(agent), lastActiveAt: lastActivityOf(agent) };
       if (agent.kind === "internal") {
         return {
           ...identity,
+          ...times,
           kind: "internal",
           connected: false,
           letIn: true,
@@ -267,6 +296,7 @@ export class AgentRegistry {
       const asker = this.nameRequests.get(agent.id)?.asker;
       return {
         ...identity,
+        ...times,
         kind: "coding",
         connected: live.length > 0,
         letIn: this.letIn.has(agent.id),
@@ -285,6 +315,8 @@ export class AgentRegistry {
         name: null,
         identifier: identifierOf(id),
         archived: false,
+        keptSince: null,
+        lastActiveAt: live[0]!.openedAt,
         timeline: [],
         template: null,
         connected: true,
@@ -359,7 +391,7 @@ export class AgentRegistry {
     const { session, sessionId, details } = registration;
     if (session != null && sessionId != null) this.sessions.remember(session, sessionId);
     const again = session != null && ![...this.connections.values()].some((other) => other.session === session);
-    this.connections.set(connection, { session, details, tell, end, sessionless: new Set() });
+    this.connections.set(connection, { session, openedAt: now(), details, tell, end, sessionless: new Set() });
     if (session != null) {
       const named = this.namedOfSession(session);
       if (named == null) this.unnamedOfSession(session);
@@ -421,6 +453,13 @@ export class AgentRegistry {
     throw new UserFacingError(`You have no name yet, so nothing else is open to you. ${NAME_YOURSELF_TEXT}`);
   }
 
+  /** The agent a call comes from, as `callingAgent` lets it through, whose last activity the call is. */
+  caller(caller: AgentCaller, givenId: unknown): CallingAgent {
+    const calling = this.callingAgent(caller, givenId);
+    this.noteActivity(calling.id);
+    return calling;
+  }
+
   /**
    * The agent a call comes from, refused unless it may call more than
    * `name_yourself`: an internal agent that is not archived, or a coding
@@ -428,7 +467,7 @@ export class AgentRegistry {
    * named itself or its session last connected. A sessionless coding agent
    * passes the id the system gave it with every call.
    */
-  caller(caller: AgentCaller, givenId: unknown): CallingAgent {
+  private callingAgent(caller: AgentCaller, givenId: unknown): CallingAgent {
     if ("internalAgent" in caller) {
       // The run was stopped while its call was on its way, such as for an import, which may bring the same agent.
       if (caller.stopped.aborted) throw new UserFacingError("The spec owner stopped this run.");
@@ -511,7 +550,7 @@ export class AgentRegistry {
       if (sessionless) live.sessionless.add(existing.id);
       const staysLetIn = sessionless && this.letIn.has(existing.id);
       if (!staysLetIn) this.ask(existing.id);
-      this.update(existing.id, (agent) => ({ ...agent, details: live.details }));
+      this.update(existing.id, () => activeNow({ ...existing, details: live.details }));
       return { agentId: existing.id, sessionless, asksForName: false, letIn: staysLetIn };
     }
     if (trimmed.length === 0) throw new UserFacingError("A name cannot be empty.");
@@ -702,13 +741,14 @@ export class AgentRegistry {
     return agent?.kind === "internal" ? agent.context : [];
   }
 
-  /** Keep the part of an internal agent's context its run now holds, replacing that part as it grows. */
+  /** Keep the part of an internal agent's context its run now holds, replacing that part as it grows; each message the run adds is the agent's last activity. */
   keepContextPart(agentId: AgentId, index: number, part: ContextPart): void {
     this.update(agentId, (agent) => {
       if (agent.kind !== "internal") return agent;
+      const added = part.messages.length > (agent.context[index]?.messages.length ?? 0);
       const context = [...agent.context];
       context[index] = part;
-      return { ...agent, context };
+      return added ? activeNow({ ...agent, context }) : { ...agent, context };
     });
   }
 

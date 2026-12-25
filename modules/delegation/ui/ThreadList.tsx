@@ -219,6 +219,14 @@ export const Listed = observer(function Listed({ listed }: { listed: ListedThrea
   );
 });
 
+/** Every open thread of the product level and every module, in the order threads are listed. */
+function useEveryOpenThread(): ListedThread[] {
+  return inListOrder(
+    useEveryThread().filter(({ thread }) => thread.resolution == null),
+    ({ thread }) => thread,
+  );
+}
+
 /**
  * The open threads of a module or the product level: each thread opened in
  * it, and each open thread of another place whose cascade's Hold has a unit
@@ -228,17 +236,24 @@ export const Listed = observer(function Listed({ listed }: { listed: ListedThrea
 export function useScopeOpenThreads(scopeId: string): ListedThread[] {
   const { holds } = useCascades().view;
   const here = useDelegation().scopeStore(scopeId);
-  const own = useEveryThread().filter(({ thread }) => thread.resolution == null);
+  const open = useEveryOpenThread();
   const holding = new Set<string>();
   if (here != null) {
     for (const [unitId, holder] of Object.entries(holds)) {
       if (holder.scopeId !== scopeId && here.unitState(unitId) != null) holding.add(`${holder.scopeId} ${holder.threadId}`);
     }
   }
-  return inListOrder(
-    own.filter((listed) => listed.scopeId === scopeId || holding.has(listed.key)),
-    ({ thread }) => thread,
-  );
+  return open.filter((listed) => listed.scopeId === scopeId || holding.has(listed.key));
+}
+
+/** The open threads an agent has or works on: each assigned to it, and each it is on the list of workers of. In the order threads are listed. */
+export function useAgentOpenThreads(agentId: string): ListedThread[] {
+  const { view } = useDelegation();
+  const keys = new Set([
+    ...view.waiting.flatMap(({ scopeId, thread, holder }) => (holder?.agentId === agentId ? [threadKey({ scopeId, threadId: thread.id })] : [])),
+    ...Object.entries(view.workers).flatMap(([key, workers]) => (workers.includes(agentId) ? [key] : [])),
+  ]);
+  return useEveryOpenThread().filter(({ scopeId, thread }) => keys.has(threadKey({ scopeId, threadId: thread.id })));
 }
 
 /**

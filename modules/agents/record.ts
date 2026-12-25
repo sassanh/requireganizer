@@ -58,6 +58,8 @@ export type StoredAgent =
       /** The template's name when the agent was started, shown should the template be removed once the agent is archived. */
       templateName: string;
       startedAt: string;
+      /** When it last did something in the project since it was started; left out until it did. */
+      lastActiveAt?: string;
       /** Each time it was archived or restored, oldest first. */
       timeline: AgentEvent[];
       context: ContextPart[];
@@ -69,6 +71,8 @@ export type StoredAgent =
       /** The hash of the session its coding tool tells; null for a sessionless coding agent, known by its id. */
       session: string | null;
       namedAt: string;
+      /** When it last did something in the project since it was named; left out until it did. */
+      lastActiveAt?: string;
       /** Each time it was archived or restored, oldest first. */
       timeline: AgentEvent[];
       /** What its connection last told of it. */
@@ -77,6 +81,12 @@ export type StoredAgent =
 
 /** An agent is archived from the time it was last archived until it is restored. */
 export const isArchived = (timeline: readonly AgentEvent[]): boolean => timeline.at(-1)?.kind === AgentEventKind.Archived;
+
+/** Since when the project keeps an agent: from when it was named or, for an internal agent, started. */
+export const keptSince = (agent: StoredAgent): string => (agent.kind === "internal" ? agent.startedAt : agent.namedAt);
+
+/** When an agent was last active: when it last did something in the project, else since when the project keeps it. */
+export const lastActivityOf = (agent: StoredAgent): string => agent.lastActiveAt ?? keptSince(agent);
 
 const text = (value: unknown): value is string => typeof value === "string";
 const textOrNull = (value: unknown): value is string | null => value === null || typeof value === "string";
@@ -109,6 +119,7 @@ function timelineOf(value: unknown): AgentEvent[] | null {
 function agentOf(value: unknown): StoredAgent | null {
   const timeline = isRecord(value) ? timelineOf(value.timeline) : null;
   if (!isRecord(value) || !text(value.id) || timeline == null) return null;
+  const activity = isTime(value.lastActiveAt) ? { lastActiveAt: value.lastActiveAt } : {};
   if (value.kind === "internal") {
     if (!textOrNull(value.name) || !text(value.templateId) || !text(value.templateName) || !isTime(value.startedAt) || !Array.isArray(value.context)) return null;
     return {
@@ -118,13 +129,14 @@ function agentOf(value: unknown): StoredAgent | null {
       templateId: value.templateId,
       templateName: value.templateName,
       startedAt: value.startedAt,
+      ...activity,
       timeline,
       context: value.context.flatMap((part) => partOf(part) ?? []),
     };
   }
   if (value.kind === "coding") {
     if (!text(value.name) || !textOrNull(value.session) || !isTime(value.namedAt)) return null;
-    return { id: value.id, kind: "coding", name: value.name, session: value.session, namedAt: value.namedAt, timeline, details: detailsOf(value.details) };
+    return { id: value.id, kind: "coding", name: value.name, session: value.session, namedAt: value.namedAt, ...activity, timeline, details: detailsOf(value.details) };
   }
   return null;
 }
@@ -159,9 +171,10 @@ export const storedAgentsRecord = (agents: readonly StoredAgent[], letIn: readon
  * What an export holds of the agents a project's record keeps: every agent,
  * archived or not, with the sessionless coding agents the spec owner let in,
  * so the threads, cascades and assignments that name an agent still name one
- * after an import; null when the record keeps none.
+ * after an import; null when the record keeps none. It leaves out when each
+ * was last active, so an agent reading the project changes no export of it.
  */
 export function exportedAgents(value: unknown): unknown {
-  const agents = parseStoredAgents(value);
+  const agents = parseStoredAgents(value).map(({ lastActiveAt: _lastActiveAt, ...agent }) => agent);
   return agents.length === 0 ? null : storedAgentsRecord(agents, parseLetIn(value));
 }

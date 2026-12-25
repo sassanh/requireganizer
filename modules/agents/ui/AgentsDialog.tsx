@@ -25,14 +25,16 @@ import {
   Typography,
 } from "@mui/material";
 import { alpha } from "@mui/material/styles";
-import { type FormEvent, type ReactNode, useState } from "react";
+import { createContext, type FormEvent, type ReactNode, useContext, useState } from "react";
 
 import { notify } from "components/notices";
+import { howLongAgo } from "lib/elapsed";
 import { getUserFacingErrorMessage } from "lib/errors";
+import { LeaveProvider, useLeaving } from "workflow/ui";
 
-import type { ConnectionDetails } from "../record";
+import type { AgentId, ConnectionDetails } from "../record";
 import type { TemplateDraft, TemplateView } from "../templates";
-import { agentLabel, type AgentView, eventLabel } from "../view";
+import { agentLabel, type AgentView, eventLabel, eventTime, keptSinceLabel } from "../view";
 import { useAgents } from "./context";
 import ContextDialog from "./ContextDialog";
 
@@ -51,23 +53,64 @@ export function detailLines(details: ConnectionDetails | null): string[] {
 }
 
 /**
- * What finds a coding agent again: the id of its session, to resume it, or
- * for a sessionless coding agent the id the system gave it, which it gives
- * back when it names itself; null when this computer kept neither.
+ * What tells an agent apart from every other: for a coding agent, the id of
+ * its session, to resume it, or, when it is sessionless, the id the system
+ * gave it, which it gives back when it names itself; for an internal agent,
+ * and for a coding agent whose session this computer has not kept, its id in
+ * the project.
  */
-function findingId(agent: AgentView): { label: string; value: string } | null {
+function tellingId(agent: AgentView): { label: string; value: string } {
   if (agent.details?.sessionless === true) return { label: "Id it names itself with", value: agent.id };
-  return agent.session == null ? null : { label: "Session", value: agent.session };
+  return agent.session == null ? { label: "Id", value: agent.id } : { label: "Session", value: agent.session };
+}
+
+/** What another module shows of an agent in its info box, given the agent by its id, such as its threads. */
+export type AgentSlot = (agentId: AgentId) => ReactNode;
+
+/** What the dialog's parts share: its agents in its order, and what another module shows of each. */
+const dialogContext = createContext<{ agents: readonly AgentView[]; slot: AgentSlot }>({ agents: [], slot: () => null });
+
+/** The group of the dialog an agent shows in. Internal agents count as connected: Requireganizer runs them itself. */
+const groupOf = (agent: AgentView): "connected" | "unconnected" | "archived" => (agent.archived ? "archived" : agent.kind === "internal" || agent.connected ? "connected" : "unconnected");
+
+/**
+ * The agents, in each group the one last active first, as they were when the
+ * dialog opened; one that comes to a group later, or comes back to it, such as
+ * by connecting, goes last there. So no card moves under the pointer while
+ * agents work.
+ */
+function useByLastActivity(agents: readonly AgentView[]): readonly AgentView[] {
+  const placeOf = (agent: AgentView) => `${groupOf(agent)} ${agent.id}`;
+  const [order, setOrder] = useState(() => [...agents].sort((left, right) => right.lastActiveAt.localeCompare(left.lastActiveAt)).map(placeOf));
+  const placed = new Map(agents.map((agent) => [placeOf(agent), agent]));
+  const now = [...order.filter((place) => placed.has(place)), ...[...placed.keys()].filter((place) => !order.includes(place))];
+  if (now.join() !== order.join()) setOrder(now);
+  return now.map((place) => placed.get(place)!);
+}
+
+/** Gives the dialog's parts what they share while it is open. */
+function DialogAgents({ slot, children }: { slot: AgentSlot; children: ReactNode }) {
+  const agents = useByLastActivity(useAgents().view.agents);
+  return <dialogContext.Provider value={{ agents, slot }}>{children}</dialogContext.Provider>;
 }
 
 /**
- * An info icon on an agent that opens, on click, for a coding agent what
- * finds it again, with a way to copy it, and what its connection tells, one
- * fact per line; and for any agent each time it was archived or restored.
+ * An info icon on an agent that opens, on click, what other modules show of
+ * it; what tells it apart, with a way to copy it; for a coding agent what its
+ * connection tells, one fact per line, and for an internal agent its
+ * template's model; when it was last active; and when it was named or
+ * started and each time it was archived or restored.
  */
 function DetailsInfo({ agent }: { agent: AgentView }) {
+  const { view } = useAgents();
+  const { slot } = useContext(dialogContext);
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
-  const found = findingId(agent);
+  const leave = useLeaving(() => setAnchor(null));
+  const id = tellingId(agent);
+  const model = view.templates.find((template) => template.id === agent.template?.id)?.model;
+  const facts = agent.kind === "coding" ? detailLines(agent.details) : model == null ? [] : [`Model: ${model}`];
+  const since = keptSinceLabel(agent);
+  const label = `About “${agentLabel(agent)}”`;
   const copy = (value: string) =>
     navigator.clipboard.writeText(value).then(
       () => notify("Copied"),
@@ -75,56 +118,58 @@ function DetailsInfo({ agent }: { agent: AgentView }) {
     );
   return (
     <>
-      <IconButton size="small" aria-label={`About “${agentLabel(agent)}”`} aria-expanded={anchor != null} onClick={(event) => setAnchor(event.currentTarget)}>
+      <IconButton size="small" aria-label={label} aria-expanded={anchor != null} onClick={(event) => setAnchor(event.currentTarget)}>
         <InfoOutlined fontSize="small" />
       </IconButton>
-      <Popover open={anchor != null} anchorEl={anchor} onClose={() => setAnchor(null)} anchorOrigin={{ vertical: "bottom", horizontal: "right" }} transformOrigin={{ vertical: "top", horizontal: "right" }}>
-        <Stack spacing={1} sx={{ p: 1.5, maxWidth: 380 }}>
-          {agent.kind === "internal" ? null : found == null ? (
-            <Typography variant="body2" color="text.secondary">
-              This computer has not kept its session.
-            </Typography>
-          ) : (
+      <Popover open={anchor != null} anchorEl={anchor} onClose={() => setAnchor(null)} anchorOrigin={{ vertical: "bottom", horizontal: "right" }} transformOrigin={{ vertical: "top", horizontal: "right" }} slotProps={{ paper: { role: "dialog", "aria-label": label } }}>
+        <LeaveProvider value={leave}>
+          <Stack spacing={1} sx={{ p: 1.5, maxWidth: 380, alignItems: "flex-start" }}>
+            {slot(agent.id)}
             <Stack>
               <Typography variant="caption" color="text.secondary">
-                {found.label}
+                {id.label}
               </Typography>
               <Stack direction="row" sx={{ alignItems: "center", gap: 0.5 }}>
                 <Typography variant="body2" sx={{ fontFamily: "monospace", overflowWrap: "anywhere", userSelect: "all" }}>
-                  {found.value}
+                  {id.value}
                 </Typography>
                 <Tooltip title="Copy">
-                  <IconButton size="small" aria-label={`Copy the ${found.label.toLowerCase()}`} onClick={() => void copy(found.value)}>
+                  <IconButton size="small" aria-label={`Copy the ${id.label.toLowerCase()}`} onClick={() => void copy(id.value)}>
                     <ContentCopy fontSize="small" />
                   </IconButton>
                 </Tooltip>
               </Stack>
             </Stack>
-          )}
-          {agent.kind === "coding" && (
-            <Stack component="ul" sx={{ m: 0, pl: 2 }}>
-              {detailLines(agent.details).map((line) => (
-                <Typography key={line} component="li" variant="body2">
-                  {line}
-                </Typography>
-              ))}
-            </Stack>
-          )}
-          {agent.timeline.length > 0 && (
-            <Stack>
-              <Typography variant="caption" color="text.secondary">
-                Timeline
-              </Typography>
-              <Stack component="ol" sx={{ m: 0, pl: 2 }}>
-                {agent.timeline.map((event) => (
-                  <Typography key={`${event.kind} ${event.at}`} component="li" variant="body2" sx={{ "&::first-letter": { textTransform: "uppercase" } }}>
-                    {eventLabel(event)}
+            {facts.length > 0 && (
+              <Stack component="ul" sx={{ m: 0, pl: 2 }}>
+                {facts.map((line) => (
+                  <Typography key={line} component="li" variant="body2">
+                    {line}
                   </Typography>
                 ))}
               </Stack>
-            </Stack>
-          )}
-        </Stack>
+            )}
+            <Tooltip title={eventTime(agent.lastActiveAt)} describeChild>
+              <Typography variant="body2" tabIndex={0}>
+                Last active {howLongAgo(agent.lastActiveAt)}
+              </Typography>
+            </Tooltip>
+            {since != null && (
+              <Stack>
+                <Typography variant="caption" color="text.secondary">
+                  Timeline
+                </Typography>
+                <Stack component="ol" sx={{ m: 0, pl: 2 }}>
+                  {[since, ...agent.timeline.map(eventLabel)].map((line, index) => (
+                    <Typography key={index} component="li" variant="body2" sx={{ "&::first-letter": { textTransform: "uppercase" } }}>
+                      {line}
+                    </Typography>
+                  ))}
+                </Stack>
+              </Stack>
+            )}
+          </Stack>
+        </LeaveProvider>
       </Popover>
     </>
   );
@@ -237,7 +282,7 @@ function AgentCard({ agent, onProblem }: { agent: AgentView; onProblem: (problem
       )}
       {agent.name == null && <NameButton agent={agent} />}
       <Stack direction="row" sx={{ flexShrink: 0 }}>
-        {(agent.kind === "coding" || agent.timeline.length > 0) && <DetailsInfo agent={agent} />}
+        <DetailsInfo agent={agent} />
         {agent.kind === "internal" && (
           <Button size="small" onClick={() => setShowingContext(true)}>
             Context
@@ -397,9 +442,9 @@ function TemplateList() {
 
 /** The archived agents, shown when the spec owner asks, each with a way to restore it. */
 function ArchivedAgents({ onProblem }: { onProblem: (problem: string | null) => void }) {
-  const { client, view } = useAgents();
+  const { client } = useAgents();
   const [shown, setShown] = useState(false);
-  const archived = view.agents.filter((agent) => agent.archived);
+  const archived = useContext(dialogContext).agents.filter((agent) => groupOf(agent) === "archived");
   if (archived.length === 0) return null;
   return (
     <Stack spacing={0.5}>
@@ -469,16 +514,16 @@ function AgentGrid({ label, agents, onProblem }: { label: string; agents: readon
 /**
  * The agents as cards, those connected first and, after a separator, the
  * coding agents not connected; with a way to start an internal agent from
- * a template on request and the archived agents on request.
+ * a template on request and the archived agents on request. Each group shows
+ * the one last active first.
  */
 function AgentsTabContent() {
   const { view } = useAgents();
   const [problem, setProblem] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
-  const agents = listedAgents(view.agents);
-  // Internal agents count as connected: Requireganizer runs them itself.
-  const reachable = agents.filter((agent) => agent.kind === "internal" || agent.connected);
-  const unconnected = agents.filter((agent) => agent.kind === "coding" && !agent.connected);
+  const agents = listedAgents(useContext(dialogContext).agents);
+  const reachable = agents.filter((agent) => groupOf(agent) === "connected");
+  const unconnected = agents.filter((agent) => groupOf(agent) === "unconnected");
   const noTemplate = view.templates.length === 0;
   return (
     <Stack spacing={1.5}>
@@ -521,8 +566,9 @@ function AgentsTabContent() {
  * modules add, such as the agent of each module, and the templates internal
  * agents start from. A fixed height, so switching tabs never resizes it.
  */
-export default function AgentsDialog({ open, onClose, tabs = [] }: { open: boolean; onClose: () => void; tabs?: readonly AgentsTab[] }) {
+export default function AgentsDialog({ open, onClose, tabs = [], agentSlot = () => null }: { open: boolean; onClose: () => void; tabs?: readonly AgentsTab[]; agentSlot?: AgentSlot }) {
   const [shown, setShown] = useState(0);
+  const leave = useLeaving(onClose);
   const all: AgentsTab[] = [{ label: "Agents", content: <AgentsTabContent /> }, ...tabs, { label: "Templates", content: <TemplateList /> }];
   const current = Math.min(shown, all.length - 1);
   return (
@@ -534,7 +580,11 @@ export default function AgentsDialog({ open, onClose, tabs = [] }: { open: boole
         ))}
       </Tabs>
       <DialogContent sx={{ pt: 2 }}>
-        <Box sx={{ pt: 2 }}>{all[current]!.content}</Box>
+        <LeaveProvider value={leave}>
+          <DialogAgents slot={agentSlot}>
+            <Box sx={{ pt: 2 }}>{all[current]!.content}</Box>
+          </DialogAgents>
+        </LeaveProvider>
       </DialogContent>
       <DialogActions>
         <Button onClick={onClose}>Close</Button>

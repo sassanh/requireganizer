@@ -9,7 +9,7 @@ import { ItemPreviewProvider, LeaveProvider, useLeaving, useWaitsForSpecOwner } 
 
 import { threadCountPlaces } from "../threadCounts";
 import { useDelegation } from "./context";
-import { Listed, type ListedThread, useScopeOpenThreads } from "./ThreadList";
+import { Listed, type ListedThread, useAgentOpenThreads, useScopeOpenThreads } from "./ThreadList";
 
 /** The counts a thread badge shows in full: how many wait for the spec owner and how many are open, each only where it shows. */
 export function countText(waiting: number, open: number): string {
@@ -134,6 +134,11 @@ export const ThreadCountBadge = observer(function ThreadCountBadge({ listed }: {
 /** The badge of the open threads of a module or the product level, as `useScopeOpenThreads` lists them, as its card in the list of modules shows it. */
 export const ScopeOpenThreads = observer(function ScopeOpenThreads({ scopeId }: { scopeId: string }) {
   return <ThreadCountBadge listed={useScopeOpenThreads(scopeId)} />;
+});
+
+/** The badge of the open threads an agent has or works on, as `useAgentOpenThreads` lists them, in its info box. */
+export const AgentOpenThreads = observer(function AgentOpenThreads({ agentId }: { agentId: string }) {
+  return <ThreadCountBadge listed={useAgentOpenThreads(agentId)} />;
 });
 
 /**

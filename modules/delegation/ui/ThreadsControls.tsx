@@ -60,6 +60,21 @@ export const ScopeAgentsTab = observer(function ScopeAgentsTab() {
   );
 });
 
+/** In an agent's info box: the names of the product level and the modules it is the agent of; nothing for none. */
+export const AgentScopes = observer(function AgentScopes({ agentId }: { agentId: string }) {
+  const { view, scopes } = useDelegation();
+  const names = scopes.filter(({ id }) => view.scopeAgents[id] === agentId).map(({ name }) => name ?? "The module");
+  if (names.length === 0) return null;
+  return (
+    <Stack>
+      <Typography variant="caption" color="text.secondary">
+        Agent of
+      </Typography>
+      <Typography variant="body2">{names.join(", ")}</Typography>
+    </Stack>
+  );
+});
+
 /** How many agents are available for every thread, as the agents button's badge counts them. */
 export function useAvailableAgents(): number {
   return availableCount(useAgents().view);

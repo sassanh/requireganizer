@@ -21,7 +21,7 @@ import { switchModuleShortcut } from "actions/actions";
 import { AgentsButton, LetInPrompt } from "agents/ui";
 import { PersistentAlert, ProjectActionsMenu } from "components";
 import { notifyFailure } from "components/notices";
-import { ConfirmationHost, ScopeAgentsTab, ScopeNameThreads, ScopeOpenThreads, ScopeWorkingSign, ThreadsControls, useAvailableAgents } from "delegation/ui";
+import { AgentOpenThreads, AgentScopes, ConfirmationHost, ScopeAgentsTab, ScopeNameThreads, ScopeOpenThreads, ScopeWorkingSign, ThreadsControls, useAvailableAgents } from "delegation/ui";
 import { HistoryControls, PreviewControls, RestorePointsControls } from "history/ui";
 import {
   isEditableTarget,
@@ -43,6 +43,14 @@ const cardSlotOf = (scopeId: string) => (
   <>
     <ScopeWorkingSign scopeId={scopeId} />
     <ScopeOpenThreads scopeId={scopeId} />
+  </>
+);
+
+/** Delegation's count of an agent's open threads, and the modules it is the agent of, in the agent's info box. */
+const agentSlotOf = (agentId: string) => (
+  <>
+    <AgentOpenThreads agentId={agentId} />
+    <AgentScopes agentId={agentId} />
   </>
 );
 
@@ -326,7 +334,7 @@ function Home() {
         </Stack>
         <PreviewControls />
         <ThreadsControls />
-        <AgentsButton tabs={[{ label: "Modules", content: <ScopeAgentsTab /> }]} available={availableAgents} />
+        <AgentsButton tabs={[{ label: "Modules", content: <ScopeAgentsTab /> }]} agentSlot={agentSlotOf} available={availableAgents} />
         <HistoryControls />
         <RestorePointsControls />
         </Toolbar>

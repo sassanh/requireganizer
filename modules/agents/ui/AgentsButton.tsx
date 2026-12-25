@@ -7,17 +7,18 @@ import { useMemo, useState } from "react";
 import { ActionTooltip } from "actions/ActionHint";
 import { isEditableTarget, isOverlayTarget, type ShortcutBinding, useShortcut } from "hooks/shortcuts";
 
-import AgentsDialog, { type AgentsTab } from "./AgentsDialog";
+import AgentsDialog, { type AgentSlot, type AgentsTab } from "./AgentsDialog";
 import { useAgents } from "./context";
 import { agentsShortcut } from "./shortcuts";
 
 /**
- * Opens the agents and templates, with the tabs other modules add, from the
- * top bar or with its key. Its badges count, top right in the attention
+ * Opens the agents and templates, with the tabs other modules add and what
+ * another module shows of each agent in its info box, from the top bar or
+ * with its key. Its badges count, top right in the attention
  * colour, the coding agents asking to be let in and, bottom right, when
  * another module gives it, how many agents are available.
  */
-export default function AgentsButton({ tabs, available }: { tabs?: readonly AgentsTab[]; available?: number }) {
+export default function AgentsButton({ tabs, agentSlot, available }: { tabs?: readonly AgentsTab[]; agentSlot?: AgentSlot; available?: number }) {
   const { view } = useAgents();
   const [open, setOpen] = useState(false);
   const asking = view.agents.filter((agent) => agent.askingToLetIn).length;
@@ -42,7 +43,7 @@ export default function AgentsButton({ tabs, available }: { tabs?: readonly Agen
           </Badge>
         </IconButton>
       </ActionTooltip>
-      <AgentsDialog open={open} onClose={() => setOpen(false)} tabs={tabs} />
+      <AgentsDialog open={open} onClose={() => setOpen(false)} tabs={tabs} agentSlot={agentSlot} />
     </>
   );
 }

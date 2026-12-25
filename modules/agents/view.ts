@@ -9,6 +9,10 @@ export interface AgentView {
   /** Tells the agent apart from every other agent, shown while it has no name. */
   identifier: string;
   archived: boolean;
+  /** When it was named or, for an internal agent, started; null for one with no name yet, which the project does not keep. */
+  keptSince: string | null;
+  /** When it last did something in the project, to within a minute; until then when it was named or started, and for one with no name yet when its session connected. */
+  lastActiveAt: string;
   /** Each time it was archived or restored, oldest first. */
   timeline: AgentEvent[];
   /** For an internal agent: the template it was started from. */
@@ -61,6 +65,9 @@ export function eventTime(at: string): string {
 
 /** An event of an agent's timeline as the spec owner reads it, such as "archived 2026-12-06 14:02:03". */
 export const eventLabel = (event: AgentEvent): string => `${event.kind === AgentEventKind.Archived ? "archived" : "restored"} ${eventTime(event.at)}`;
+
+/** How an agent's timeline begins, such as "named 2026-12-06 14:02:03", or "started …" for an internal agent; null for one with no name yet. */
+export const keptSinceLabel = ({ kind, keptSince }: AgentView): string | null => (keptSince == null ? null : `${kind === "internal" ? "started" : "named"} ${eventTime(keptSince)}`);
 
 /** What tells the spec owner which agent one is. */
 export type AgentIdentity = Pick<AgentView, "id" | "name" | "identifier" | "archived" | "timeline" | "template">;

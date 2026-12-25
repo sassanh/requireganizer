@@ -23,7 +23,7 @@ import type { ItemHistory, MessageImage, SignatureFocusMove } from "workflow";
  * different builds checks it before any message is exchanged; change it
  * whenever a message changes shape.
  */
-export const PROTOCOL_VERSION = 37;
+export const PROTOCOL_VERSION = 38;
 
 /**
  * WebSocket close codes a host server ends a connection with when connecting
