@@ -1,10 +1,10 @@
 "use client";
 
 import { FactCheck, PauseCircleOutlined, PlaylistPlay } from "@mui/icons-material";
-import { Alert, Box, Button, ButtonBase, Chip, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, ListItemIcon, ListItemText, MenuItem, Stack, Tooltip, Typography } from "@mui/material";
+import { Alert, Box, Button, ButtonBase, Chip, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Link, ListItemIcon, ListItemText, MenuItem, Stack, Tooltip, Typography, useTheme } from "@mui/material";
 import { observer } from "mobx-react-lite";
 import { usePathname } from "next/navigation";
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 
 import { ActionTooltip, ShortcutLabel } from "actions/ActionHint";
 import { goThroughShortcut, parkShortcut } from "actions/actions";
@@ -15,6 +15,7 @@ import { attempt } from "components/notices";
 import type { MovedFocus } from "history";
 import { matchesShortcut } from "hooks/shortcuts";
 import { howLongAgo } from "lib/elapsed";
+import { giveFocus } from "lib/giveFocus";
 import { requestPlace, shownFocus } from "lib/placeRequests";
 import { useProject } from "projectContext";
 import type { Store } from "store";
@@ -22,13 +23,13 @@ import { inListOrder, type Thread, threadPlace } from "workflow";
 import { canWriteInThread, THREAD_BUTTON, ThreadRow, ThreadView, useLeave, useWorkflowSlots, useWorkflowView, type WorkflowSlots, workflowSlotsContext, writeInThread, WrittenText } from "workflow/ui";
 
 import { frozenText, heldUnitText } from "../cascade";
-import { FrontState, type FrontWork, type RegisterAt, type RegisterWork } from "../desk";
-import type { ThreadPlace } from "../record";
+import { FrontState, type FrontWork, type RegisterWork } from "../desk";
+import type { RegisterAt, ThreadPlace } from "../record";
 import { type CascadesView, type CascadeView, type NamedThread, type NoteView, type ParkRequestView, type ReachedThread, registerKey } from "../view";
 import { AgentNote, CascadeNote } from "./AgentNote";
 import { type CascadesPageValue, useCascade, useCascades } from "./context";
-import { blocked, frontLabel, offFront, openFront, threadFront, toAddress, toSign, toUpdate, unitPlace, updateRequest, waitsFor } from "./front";
-import { ALL_GROUP, BLOCKING_GROUP, type ChosenCascade, GoingThroughPanel, goingThroughContext, type GoingThroughValue, pointerGroupId, sameGroup, scopesHolding, SIGNABLE_GROUP, signableHeld, type StartPlace, TO_SIGN_GROUP, unitShownAt, useCascadeGroups, useGoingThrough, useStillThere } from "./GoingThrough";
+import { behind, blocked, frontLabel, offFront, openFront, registerInSentence, threadFront, toAddress, toSign, toUpdate, unitPlace, updateRequest, waitsFor } from "./front";
+import { ALL_GROUP, BLOCKING_GROUP, type ChosenCascade, GoingThroughPanel, goingThroughContext, type GoingThroughValue, pointerGroupId, reveal, sameGroup, scopesHolding, SIGNABLE_GROUP, signableHeld, type StartPlace, TO_SIGN_GROUP, unitShownAt, useCascadeGroups, useGoingThrough, useStillThere } from "./GoingThrough";
 import { signProposed } from "./signing";
 
 /** What a parked thread says in place of a box for messages. */
@@ -445,7 +446,7 @@ const CascadeSummary = observer(function CascadeSummary({ threadId, parkPrompt, 
   );
 });
 
-/** The group of the registers where the cascade waits only for signatures outside it. */
+/** The group of the registers where the cascade waits for other registers of it, or for signatures outside it. */
 const BLOCKED = "blocked";
 
 /** The groups of the cascade's front, in order, each with its color. */
@@ -460,6 +461,12 @@ const FRONT_GROUPS = [
 /** How tall the list of the cascade's front is, whatever it holds: about five registers, the rest scrolling. */
 const FRONT_HEIGHT = 264;
 
+/** How tall the name of a group of the cascade's front is, which stays in view over the rows of the group. */
+const GROUP_NAME_HEIGHT = 34;
+
+/** On a row of the cascade's front, the register it is of. */
+const FRONT_REGISTER_ATTRIBUTE = "data-front-register";
+
 /** A button of the cascade's front with a tooltip saying what it does; a disabled button shows no tooltip of its own, so the tooltip is on what holds it. The tooltips of the front name nothing to open, so the pointer passes through them and the list keeps scrolling under it. */
 function FrontButton({ title, label, disabled, variant = "outlined", onClick }: { title: string; label: string; disabled: boolean; variant?: "outlined" | "text"; onClick: () => void }) {
   return (
@@ -473,13 +480,62 @@ function FrontButton({ title, label, disabled, variant = "outlined", onClick }: 
   );
 }
 
+/** The frame of a row of the cascade's front. No Tab stops at it, but it can take the focus, which the row of a register that waits for this one gives it. */
+function FrontRowFrame({ at, children }: { at: RegisterAt; children: ReactNode }) {
+  return (
+    <Stack
+      direction="row"
+      tabIndex={-1}
+      {...{ [FRONT_REGISTER_ATTRIBUTE]: registerKey(at.scopeId, at.register) }}
+      sx={{
+        alignItems: "center",
+        gap: 1,
+        px: 1.25,
+        py: 0.75,
+        borderTop: 1,
+        borderColor: "divider",
+        outline: "none",
+        scrollMarginTop: GROUP_NAME_HEIGHT,
+        "&:hover": { bgcolor: "action.hover" },
+        "&:focus-visible": { boxShadow: (theme) => `inset 0 0 0 2px ${theme.vars.palette.primary.main}` },
+      }}
+    >
+      {children}
+    </Stack>
+  );
+}
+
+/** A register that waits for others of the cascade: its name, and under it those to go to first, each of which leads to its own row. */
+function WaitingRow({ at, label, after, onGoTo }: { at: RegisterAt; label: string; after: readonly { at: RegisterAt; name: string }[]; onGoTo: (at: RegisterAt) => void }) {
+  return (
+    <FrontRowFrame at={at}>
+      <Box sx={{ minWidth: 0, color: "text.secondary" }}>
+        <Typography variant="body2" sx={{ fontWeight: 600 }}>
+          {label}
+        </Typography>
+        <Typography variant="caption" sx={{ display: "block", lineHeight: 1.4 }}>
+          Waits for{" "}
+          {after.map((each, index) => (
+            <Fragment key={registerKey(each.at.scopeId, each.at.register)}>
+              {index === 0 ? "" : index === after.length - 1 ? " and " : ", "}
+              <Link component="button" variant="caption" underline="hover" sx={{ lineHeight: "inherit", textAlign: "left", verticalAlign: "baseline" }} onClick={() => onGoTo(each.at)}>
+                {each.name}
+              </Link>
+            </Fragment>
+          ))}
+        </Typography>
+      </Box>
+    </FrontRowFrame>
+  );
+}
+
 /**
  * One register of the cascade's front: its name, which goes through what
  * `goesThrough` says, under it what its one action acts on, and that action.
  */
-function FrontRow({ label, pending, disabled, goesThrough, onGoThrough, action }: { label: string; pending: readonly string[]; disabled: boolean; goesThrough: string; onGoThrough: () => void; action: ReactNode }) {
+function FrontRow({ at, label, pending, disabled, goesThrough, onGoThrough, action }: { at: RegisterAt; label: string; pending: readonly string[]; disabled: boolean; goesThrough: string; onGoThrough: () => void; action: ReactNode }) {
   return (
-    <Stack direction="row" sx={{ alignItems: "center", gap: 1, px: 1.25, py: 0.75, borderTop: 1, borderColor: "divider", "&:hover": { bgcolor: "action.hover" } }}>
+    <FrontRowFrame at={at}>
       <Box sx={{ flexGrow: 1, minWidth: 0 }}>
         <Tooltip title={goesThrough} disableInteractive>
           <Box component="span" sx={{ display: "flex", minWidth: 0 }}>
@@ -501,29 +557,29 @@ function FrontRow({ label, pending, disabled, goesThrough, onGoThrough, action }
         )}
       </Box>
       {action}
-    </Stack>
+    </FrontRowFrame>
   );
 }
 
 /**
- * In an open thread's details: the front of its cascade, for each module or
- * the product level its earliest stage and each other register where it has
- * work on signed ground; in a list of a fixed height that scrolls, grouped
+ * In an open thread's details: the front of its cascade, the registers where
+ * its work can be done now; in a list of a fixed height that scrolls, grouped
  * under Needs addressing, Needs update and Ready for review, as whose turn it
  * is there, each group shown while it has a register; with, under Needs
  * addressing, the registers off the front with a finding or a choice to
  * address, and, under Ready to sign, every register with something reviewed
  * to sign, listed there too while something else is left in it; and, under
- * Blocked, each register with no other row where the cascade waits only for
- * signatures on items outside it, which it goes through. Each says
- * how much its action acts on, and nothing else; going through what can be
- * signed there opens from its name, or moves there while that cascade is
- * gone through. One that needs addressing or an update asks an agent for it,
- * in the thread's message box and with its own choice of agent, one that
- * needs both asks for both, and "Address all" and "Update all" ask for every
- * one in their group; with a choice open there, the choice of agent stays
- * closed until the spec owner has made theirs, or left it to the agent, and
- * sends it. One ready for review opens the thread's own Review panel on it.
+ * Blocked, each register that waits for others of the cascade, with those
+ * to go to first, each leading to its own row, and each register with no
+ * other row where the cascade waits only for signatures on items outside
+ * it, which it goes through. Each other row says how much its action acts
+ * on, and nothing else; going through what can be signed there opens from
+ * its name, or moves there while that cascade is gone through. One that
+ * needs addressing or an update asks an agent for it, in the thread's
+ * message box and with its own choice of agent, one that needs both asks for
+ * both, and "Address all" and "Update all" ask for every one in their group;
+ * with a choice open there, the choice of agent stays closed until the spec
+ * owner has made theirs, or left it to the agent, and sends it. One ready for review opens the thread's own Review panel on it.
  * One ready to sign signs in one act what was reviewed there; what can only
  * be signed one by one is on a line of its own, which goes through it. The
  * asks are off whenever the thread's own Send or Review are, and each
@@ -533,14 +589,17 @@ export const CascadeFront = observer(function CascadeFront({ threadId, locked, g
   const cascades = useCascades();
   const goingThrough = useGoingThrough();
   const leave = useLeave();
+  const theme = useTheme();
+  const list = useRef<HTMLDivElement>(null);
   const scopeId = cascades.scopes.find(({ id }) => cascades.scopeStore(id)?.threads.some((thread) => thread.id === threadId))?.id ?? null;
   if (scopeId == null) return null;
   const place = { scopeId, threadId };
   // What is found off the front is addressed as what is found at it.
   const lines = [...threadFront(cascades, place), ...offFront(cascades, place).map((line): FrontWork => ({ ...line, state: FrontState.NeedsAddressing }))];
   const signs = toSign(cascades, place);
+  const waiting = behind(cascades, place);
   const waits = blocked(cascades, place);
-  if (lines.length === 0 && signs.length === 0 && waits.length === 0) return null;
+  if (lines.length === 0 && signs.length === 0 && waiting.length === 0 && waits.length === 0) return null;
   const writes = canWriteInThread(threadId);
   const reviews = cascades.askToReview?.can(place) === true;
   /** Open the thread's own Review panel on a register, beside the message box the details lie over. */
@@ -566,7 +625,7 @@ export const CascadeFront = observer(function CascadeFront({ threadId, locked, g
   /** A line of the front: its register, how much its action acts on, and the action. */
   const row = (at: RegisterAt, key: string, pending: readonly string[], action: (label: string) => ReactNode, { goesThrough, onGoThrough } = { goesThrough: "Go through what you can sign there", onGoThrough: () => goThrough(at) }) => {
     const label = frontLabel(cascades, at);
-    return <FrontRow key={`${registerKey(at.scopeId, at.register)}:${key}`} label={label} pending={pending} disabled={goThroughClosed} goesThrough={goesThrough} onGoThrough={onGoThrough} action={action(label)} />;
+    return <FrontRow key={`${registerKey(at.scopeId, at.register)}:${key}`} at={at} label={label} pending={pending} disabled={goThroughClosed} goesThrough={goesThrough} onGoThrough={onGoThrough} action={action(label)} />;
   };
   const rowOf = (line: FrontWork): ReactNode[] => {
     const update = toUpdate(line);
@@ -607,10 +666,22 @@ export const CascadeFront = observer(function CascadeFront({ threadId, locked, g
       ? [row(line, "go through", [`${line.oneByOne.length} to sign one by one`], (label) => <FrontButton title={`Go through what was reviewed in ${label}, to sign it one by one`} label="Go through" disabled={goThroughClosed} onClick={() => goThrough(line, TO_SIGN_GROUP)} />)]
       : []),
   ]);
-  const blockedRows = waits.map((line) => {
-    const show = () => goThrough({ unitIds: line.by }, BLOCKING_GROUP);
-    return row(line, "blocked", [waitsFor(cascades, line)], (label) => <FrontButton title={`Show what has to be signed before ${label} can go on`} label="Show" disabled={goThroughClosed} onClick={show} />, { goesThrough: "Go through what has to be signed first", onGoThrough: show });
-  });
+  /** Go to the first row of a register, with the focus on it. */
+  const goToRow = (at: RegisterAt) => {
+    const shown = list.current?.querySelector<HTMLElement>(`[${FRONT_REGISTER_ATTRIBUTE}="${CSS.escape(registerKey(at.scopeId, at.register))}"]`);
+    if (shown == null) return;
+    giveFocus(shown, { preventScroll: true });
+    reveal(shown, theme.palette.warning.main, true);
+  };
+  const blockedRows = [
+    ...waiting.map((line) => (
+      <WaitingRow key={`${registerKey(line.scopeId, line.register)}:behind`} at={line} label={frontLabel(cascades, line)} after={line.after.map((at) => ({ at, name: registerInSentence(cascades, at) }))} onGoTo={goToRow} />
+    )),
+    ...waits.map((line) => {
+      const show = () => goThrough({ unitIds: line.by }, BLOCKING_GROUP);
+      return row(line, "blocked", [waitsFor(cascades, line)], (label) => <FrontButton title={`Show what has to be signed before ${label} can go on`} label="Show" disabled={goThroughClosed} onClick={show} />, { goesThrough: "Go through what has to be signed first", onGoThrough: show });
+    }),
+  ];
   return (
     <Box sx={{ width: "100%", border: 1, borderColor: "divider", borderRadius: 1, overflow: "hidden", bgcolor: "background.paper" }}>
       <Typography variant="subtitle2" sx={{ px: 1.25, py: 0.75, bgcolor: "action.hover" }}>
@@ -618,6 +689,7 @@ export const CascadeFront = observer(function CascadeFront({ threadId, locked, g
       </Typography>
       {/* The scrollbar has a strip of its own: one lying over the list would go under the names that stay in view. */}
       <Box
+        ref={list}
         sx={{
           height: FRONT_HEIGHT,
           overflowY: "auto",
@@ -635,7 +707,7 @@ export const CascadeFront = observer(function CascadeFront({ threadId, locked, g
           return (
             <Box key={state} role="group" aria-label={groupLabel} sx={{ "& + &": { borderTop: 1, borderColor: "divider" } }}>
               {/* The group's name stays in view while its registers scroll under it, a pixel past the top, so that none shows above it where the browser rounds. */}
-              <Stack direction="row" sx={{ position: "sticky", top: "-1px", zIndex: 1, bgcolor: "background.paper", alignItems: "center", gap: 1, px: 1.25, minHeight: 34 }}>
+              <Stack direction="row" sx={{ position: "sticky", top: "-1px", zIndex: 1, bgcolor: "background.paper", alignItems: "center", gap: 1, px: 1.25, minHeight: GROUP_NAME_HEIGHT }}>
                 <Box sx={{ width: 8, height: 8, borderRadius: "50%", bgcolor: color, flexShrink: 0 }} />
                 <Typography variant="caption" sx={{ fontWeight: 700 }}>
                   {groupLabel}
@@ -659,7 +731,7 @@ export const CascadeFront = observer(function CascadeFront({ threadId, locked, g
   );
 });
 
-/** On a register's button in the register panel: a dot while it is at the front of the open cascades in the module, the earliest stage or another register where they have work to sign or to write whose every item it rests on is signed. */
+/** On a register's button in the register panel: a dot while it is at the front of the open cascades in the module, as `openFront` gives it. */
 const StageTurnDot = observer(function StageTurnDot({ register }: { register: string }) {
   const cascades = useCascades();
   const { module, workflow } = useWorkflowView();

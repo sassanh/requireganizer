@@ -2,7 +2,7 @@ import type { AgentId } from "agents/record";
 import type { ItemVersion, ThreadWorkRules } from "workflow";
 
 import type { FrontWork, RegisterToSign, RegisterWork } from "./desk";
-import type { BlockedRegister } from "./front";
+import type { BehindRegister, BlockedRegister } from "./front";
 import type { PointedPlace } from "./notes";
 import type { ChangeAuthor, ParkDecision, ThreadPlace } from "./record";
 
@@ -68,10 +68,12 @@ export interface CascadeView {
   /** Its thread was resolved while it was parked, which dropped its parked changes. */
   resolvedWhileParked: boolean;
   parkRequests: ParkRequestView[];
-  /** Its front, while its thread is open: for each module or the product level, the earliest stage and each other register holding a unit of it that is unsettled while everything it rests on is signed. */
+  /** Its front, while its thread is open: the registers where its work can be done now, each with whose turn it is there, as `CascadeWork` says. */
   front: FrontWork[];
   /** The registers off its front with a finding or a choice of it to address now. */
   offFront: RegisterWork[];
+  /** The registers that would be at its front, or off it, did they not wait for other registers of it, each with those to go to first. */
+  behind: BehindRegister[];
   /** Every register with something reviewed to sign now, whatever else is left there. */
   toSign: RegisterToSign[];
   /** Every register where something it holds waits only for signatures on items outside it, with those items. */

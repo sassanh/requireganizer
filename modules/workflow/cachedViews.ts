@@ -25,9 +25,9 @@ export class OwnedViews {
   }
 
   /** A derivation without a key. */
-  cachedView<Value>(derive: () => Value): () => Value {
+  cachedView<Value>(derive: () => Value, equals?: IEqualsComparer<Value>): () => Value {
     let view: IComputedValue<Value> | null = null;
-    return () => (view == null ? this.firstRead(computed(derive), (kept) => (view = kept), () => (view = null)) : view.get());
+    return () => (view == null ? this.firstRead(computed(derive, { equals }), (kept) => (view = kept), () => (view = null)) : view.get());
   }
 
   /** End every view: each stops observing what it read. */

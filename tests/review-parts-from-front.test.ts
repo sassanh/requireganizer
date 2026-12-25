@@ -76,20 +76,20 @@ function billingWaitsOnCatalog() {
   const delegation = new Desk(() => project, () => {}, cascades);
   const parts = () => delegation.reviewParts(place).parts.map(({ scopeId, register }) => [scopeId, register]);
   const front = () => cascades.desk.front(place).map(({ scopeId, register }) => [scopeId, register]);
-  return { cascades, delegation, catalog, billing, catalogId, billingId, c, first, place, parts, front };
+  return { cascades, delegation, catalog, billing, catalogId, billingId, first, place, parts, front };
 }
 
 describe("what a Review request in a thread with a cascade may cover", () => {
   it("is exactly the cascade's front, so a stage waiting on another module's unsigned items is not offered", () => {
-    const { cascades, delegation, catalog, billingId, c, first, place, parts, front } = billingWaitsOnCatalog();
+    const { cascades, delegation, catalog, billingId, first, place, parts, front } = billingWaitsOnCatalog();
     // The cascade holds Billing's requirements, out of date through Catalog's, which is not signed yet.
     assert.equal(cascades.desk.live().holdOf(place.threadId)?.units.has(first), true);
     assert.deepEqual(parts(), front());
     assert.ok(!parts().some(([scopeId]) => scopeId === billingId));
     assert.equal(delegation.reviewParts(place).held, true);
 
-    // Catalog's requirement signed: Billing's requirements are at the front, and offered.
-    catalog.sign(c, catalog.signingCovers(c)!);
+    // Catalog's requirement and the coverage it left signed: Billing's requirements are at the front, and offered.
+    signAll(catalog, "requirements");
     assert.deepEqual(parts(), front());
     assert.ok(parts().some(([scopeId, register]) => scopeId === billingId && register === "requirements"));
     // Each part still covers every unit the cascade holds there.

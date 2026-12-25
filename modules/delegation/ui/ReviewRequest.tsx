@@ -59,9 +59,9 @@ export function firstCoveredScope(review: ThreadReviewView, of: ReviewOf, shownS
 
 /**
  * What a Review request in a thread whose changes hold a unit covers, chosen
- * in the panel: one module or the product level among those the changes
- * hold a unit in, at first as `firstCoveredScope` chooses, and of it the
- * registers at the front of the thread's cascade, all chosen at first, each
+ * in the panel: one module or the product level among those with a register
+ * at the front of the thread's cascade, at first as `firstCoveredScope`
+ * chooses, and of it the registers at that front, all chosen at first, each
  * with how many units the request carries from it, as `of` asks; a part
  * that carries none is left out, not chosen, saying why, and a choice left
  * with one option is fixed, saying why.
@@ -105,7 +105,7 @@ export function CoverChoice({
   const available = slots.filter(({ part }) => carriesAny(part, of));
   return (
     <Stack spacing={0.5}>
-      <Why why={scopeIds.length === 1 ? `This thread's changes hold work only in ${scopeLabel(chosenScope)}.` : null}>
+      <Why why={scopeIds.length === 1 ? `Only ${scopeLabel(chosenScope)} is at this thread's cascade front.` : null}>
         <TextField select size="small" label="Module" value={chosenScope} disabled={scopeIds.length === 1} onChange={(event) => onScope(event.target.value)} sx={{ width: 328 }}>
           {scopeIds.map((scopeId) => (
             <MenuItem key={scopeId} value={scopeId}>

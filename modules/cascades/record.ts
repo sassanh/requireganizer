@@ -131,8 +131,14 @@ export interface DoneMark {
   answers: string[];
 }
 
+/** A register of a module or of the product level, by the module's or the product level's id. */
+export interface RegisterAt {
+  scopeId: string;
+  register: string;
+}
+
 /** The key of a register of a module or of the product level among every register of the project. */
-export const registerAtKey = ({ scopeId, register }: Pick<DoneMark, "scopeId" | "register">): string => `${scopeId}/${register}`;
+export const registerAtKey = ({ scopeId, register }: RegisterAt): string => `${scopeId}/${register}`;
 
 /** The key a done mark is kept by among a cascade's: its reply and its register, as a reply marks each register once. */
 const doneMarkKey = (mark: DoneMark): string => `${mark.messageId}/${registerAtKey(mark)}`;

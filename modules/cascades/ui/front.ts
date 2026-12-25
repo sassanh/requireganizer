@@ -4,8 +4,8 @@ import type { Store } from "store";
 import { mentionMarkup } from "workflow";
 
 import type { FrontWork, RegisterToSign, RegisterWork } from "../desk";
-import type { BlockedRegister } from "../front";
-import type { ThreadPlace } from "../record";
+import type { BehindRegister, BlockedRegister } from "../front";
+import type { RegisterAt, ThreadPlace } from "../record";
 import { type CascadeView, type NoteView, registerKey } from "../view";
 import type { CascadesPageValue } from "./context";
 
@@ -24,13 +24,7 @@ function cascadeAt(cascades: CascadesPageValue, place: ThreadPlace): CascadeView
   return cascades.view.cascades.find(({ scopeId, threadId }) => scopeId === place.scopeId && threadId === place.threadId);
 }
 
-/**
- * The front of the cascade of the thread at `place`, as the host works it
- * out: for each module or the product level, in the order the page lists
- * them, its earliest stage and each of its other registers holding a unit
- * of the cascade that is unsettled while everything it rests on is signed,
- * each with whose turn it is there.
- */
+/** The front of the cascade of the thread at `place`, as the host works it out, each register with whose turn it is there. */
 export function threadFront(cascades: CascadesPageValue, place: ThreadPlace): FrontWork[] {
   return cascadeAt(cascades, place)?.front ?? [];
 }
@@ -45,11 +39,16 @@ export function toSign(cascades: CascadesPageValue, place: ThreadPlace): Registe
   return cascadeAt(cascades, place)?.toSign ?? [];
 }
 
-/** The registers where the cascade of the thread at `place` waits only for signatures on items outside it, but those its front lists already: at it or off it, or with something reviewed to sign. */
+/** The registers where the work of the cascade of the thread at `place` waits for other registers of it, each with those to go to first. */
+export function behind(cascades: CascadesPageValue, place: ThreadPlace): BehindRegister[] {
+  return cascadeAt(cascades, place)?.behind ?? [];
+}
+
+/** The registers where the cascade of the thread at `place` waits only for signatures on items outside it, but those its front lists already: at it, off it or behind it, or with something reviewed to sign. */
 export function blocked(cascades: CascadesPageValue, place: ThreadPlace): BlockedRegister[] {
   const cascade = cascadeAt(cascades, place);
   if (cascade == null) return [];
-  const listed = new Set([...cascade.front, ...cascade.offFront, ...cascade.toSign].map(({ scopeId, register }) => registerKey(scopeId, register)));
+  const listed = new Set([...cascade.front, ...cascade.offFront, ...cascade.behind, ...cascade.toSign].map(({ scopeId, register }) => registerKey(scopeId, register)));
   return cascade.blocked.filter(({ scopeId, register }) => !listed.has(registerKey(scopeId, register)));
 }
 
@@ -98,9 +97,18 @@ export function openFront(cascades: CascadesPageValue): ReadonlySet<string> {
 }
 
 /** A register at the front, as the page names it: its module's name, where the project has modules, and its label. */
-export function frontLabel(cascades: CascadesPageValue, line: Pick<RegisterWork, "scopeId" | "register">): string {
+export function frontLabel(cascades: CascadesPageValue, line: RegisterAt): string {
   const name = cascades.scopes.find(({ id }) => id === line.scopeId)?.name ?? null;
   return [name, cascades.scopeStore(line.scopeId)?.registerLabel(line.register) ?? line.register].filter((part) => part != null).join(" · ");
+}
+
+/** A register as a sentence names it: after its module's name, such as "Catalog's Features"; by its label alone on the product level, and where the project has no modules. */
+export function registerInSentence({ scopeStore }: CascadesPageValue, { scopeId, register }: RegisterAt): string {
+  const store = scopeStore(scopeId);
+  if (store == null) return register;
+  const moduleName = store.ownName();
+  const label = store.workflow.registerLabelIn(register, moduleName);
+  return moduleName == null || store.workflow.register(register).namedByModule === true ? label : `${moduleName}'s ${label}`;
 }
 
 /** A request written into a thread's message box: its text, and whether it holds a choice for the spec owner to make, or leave to the agent, before it is sent. */

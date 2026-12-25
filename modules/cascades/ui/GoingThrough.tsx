@@ -16,6 +16,7 @@ import { isEditableTarget, type ShortcutBinding, useShortcut } from "hooks/short
 import { howLongAgo } from "lib/elapsed";
 import { getUserFacingErrorMessage } from "lib/errors";
 import { requestPlace } from "lib/placeRequests";
+import { autoScrollBehavior } from "lib/scroll";
 import { useProject } from "projectContext";
 import type { Store } from "store";
 import { NotApprovedReason, parseUnitId, REMOVED_ITEM, threadPlace, unitInPlaceOf, type UnitState } from "workflow";
@@ -267,13 +268,18 @@ export function scopesHolding(cascades: CascadesPageValue, unitIds: readonly str
   return new Set(unitIds.flatMap((unitId) => stores.filter(({ store }) => store.unitState(unitId) != null).map(({ id }) => id)));
 }
 
+/** Scroll an element into view and mark it for a moment with a ring in `color`: around it, or, `inside`, within its edge, for one that fills what it scrolls in, which would cut the ring off. */
+export function reveal(element: HTMLElement, color: string, inside = false): void {
+  const ring = `${inside ? "inset " : ""}0 0 0 3px`;
+  element.scrollIntoView({ block: "nearest", behavior: autoScrollBehavior() });
+  element.animate([{ boxShadow: `${ring} ${color}` }, { boxShadow: `${ring} transparent` }], { duration: 1600, easing: "ease-out" });
+}
+
 /** Scroll a message of a thread shown in `root` into view and mark it for a moment in `color`. */
 function revealIn(root: HTMLElement, thread: { id: string; messages: readonly { id: string }[] }, messageId: string, color: string): void {
   const at = thread.messages.findIndex(({ id }) => id === messageId);
   const element = at < 0 ? null : messageElement(root, { threadId: thread.id, index: at });
-  if (element == null) return;
-  element.scrollIntoView({ block: "nearest", behavior: "smooth" });
-  element.animate([{ boxShadow: `0 0 0 3px ${color}` }, { boxShadow: "0 0 0 3px transparent" }], { duration: 1600, easing: "ease-out" });
+  if (element != null) reveal(element, color);
 }
 
 /** How long the pointer rests on a pointer's chip before the thread shows the message it came with. */

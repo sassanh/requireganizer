@@ -1071,11 +1071,13 @@ export function workflowModuleModel(workflow: Workflow) {
         return referencesOfVersion(item.kind, item);
       }
 
-      /**
-       * The item of this scope by which its items may depend on another
-       * module, for each module other than this one that holds one of `ids`,
-       * as the project's scope dependencies give it.
-       */
+      /** The item of this scope by which its items may depend on the items of `entry`, a module other than this one, and whether it is removed, as the project's scope dependencies give it; null for none, and for any other scope. */
+      function scopeDependencyItem(entry: ProjectScope): { id: string; removed: boolean } | null {
+        if (entry.level !== ScopeLevel.Module || Object.is(entry.scope, self)) return null;
+        return project()?.scopeDependencies.itemOf(thisScope, entry.id) ?? null;
+      }
+
+      /** The item `scopeDependencyItem` gives for each scope that holds one of `ids`. */
       function scopeDependencyItemsFor(ids: readonly string[]): string[] {
         const live = project();
         if (live == null) return [];
@@ -1083,13 +1085,21 @@ export function workflowModuleModel(workflow: Workflow) {
           ...new Set(
             ids.flatMap((id) => {
               const holder = live.scopeOf(id);
-              if (holder == null || holder.level !== ScopeLevel.Module || Object.is(holder.scope, self)) return [];
-              const item = live.scopeDependencies.itemOf(thisScope, holder.id);
+              const item = holder == null ? null : scopeDependencyItem(holder);
               return item == null ? [] : [item.id];
             }),
           ),
         ];
       }
+
+      /** The product level, as rules read it; null while there is none. Kept, since whether an item may depend on another asks for it once for each register of each scope. */
+      const productLevelReader = views.cachedView((): ModuleReader | null => project()?.scopes.find(({ level }) => level === ScopeLevel.Product)?.scope.reader ?? null);
+
+      /** The modules this scope lets its items depend on, as rules read them; kept as `productLevelReader` is. */
+      const dependedOnReaders = views.cachedView(
+        (): ModuleReader[] => otherScopes().flatMap((entry) => (scopeDependencyItem(entry)?.removed === false ? [entry.scope.reader] : [])),
+        comparer.shallow,
+      );
 
       /**
        * The items an item counts as depending on without listing them: those
@@ -1580,7 +1590,7 @@ export function workflowModuleModel(workflow: Workflow) {
           return ownEntry()?.level ?? ScopeLevel.Module;
         },
         get productLevel() {
-          return project()?.scopes.find(({ level }) => level === ScopeLevel.Product)?.scope.reader ?? null;
+          return productLevelReader();
         },
         get id() {
           return ownId();
@@ -1588,13 +1598,7 @@ export function workflowModuleModel(workflow: Workflow) {
         get modules() {
           return (project()?.scopes ?? []).filter(({ level }) => level === ScopeLevel.Module).map(({ scope }) => scope.reader);
         },
-        dependsOn: (module) => {
-          const live = project();
-          const on = live?.scopes.find(({ scope, level }) => level === ScopeLevel.Module && Object.is(scope.reader, module)) ?? null;
-          if (live == null || on == null || Object.is(on.scope, self)) return false;
-          const item = live.scopeDependencies.itemOf(thisScope, on.id);
-          return item != null && !item.removed;
-        },
+        dependsOn: (module) => dependedOnReaders().includes(module),
       };
 
       function readItem(item: Item): ReadItem {
@@ -1719,6 +1723,7 @@ export function workflowModuleModel(workflow: Workflow) {
         /** Every item an item links to now, referencing or depending on it: those a change may keep, whether still there or gone. */
         heldLinks: (item: Item): ReadonlySet<string> => new Set([...referencesOf(item), ...dependenciesOf(item)]),
         derivedDependenciesOf,
+        scopeDependencyItem,
         moduleName,
         linksOfVersion,
         /** The module as a kind's rules and displays read it. */
@@ -1864,6 +1869,27 @@ export function workflowModuleModel(workflow: Workflow) {
           if (registers.size > 0) places.set(scope, registers);
         }
         return places;
+      });
+
+      /**
+       * The registers of each scope holding what a unit of `register` may
+       * rest on directly, by the links its items may have, whether or not one
+       * has such a link now: the stages it builds on, directly or through
+       * other stages, since its impacts are on items of any of them; the
+       * registers its items may depend on an item in; and, where another
+       * module holds one of those, the register of this scope holding the
+       * item by which it may depend on that module, which an item depending
+       * on that module's items counts as depending on too.
+       */
+      const restablePlaces = views.keyedView((register: string): ReadonlyMap<Scope, ReadonlySet<string>> => {
+        const places = new Map(dependablePlaces(register));
+        const stage = workflow.asStage(register);
+        const own = new Set([...(places.get(thisScope) ?? []), ...(stage == null ? [] : workflow.upstreamStages(stage))]);
+        for (const entry of self.otherScopes) {
+          const item = places.has(entry.scope) ? self.scopeDependencyItem(entry) : null;
+          if (item != null) own.add(self.storedIndex.get(item.id)!.register);
+        }
+        return places.set(thisScope, own);
       });
 
       /** Whether an item of `register` may name `id` as a dependency: an item of this module, another or the product level, not removed. */
@@ -2108,6 +2134,7 @@ export function workflowModuleModel(workflow: Workflow) {
         /** Every item of this scope in its register, in page order. */
         listedItems: () => listedItems(),
         mayDependOn,
+        restablePlaces,
         dependableItems,
         choosableItems,
         referenceRefusal,

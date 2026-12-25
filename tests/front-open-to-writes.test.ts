@@ -70,7 +70,11 @@ describe("the front of a cascade in a module that waits for another module", () 
     assert.notEqual(desk.live().closedToWrites(billingId, place.threadId, "acceptance-criteria"), null);
     assert.deepEqual(front(), [[catalogId, "requirements"]]);
 
+    // The coverage of Catalog's story, left without a signature by the change, still holds Billing's requirements back.
     catalog.sign(c, catalog.signingCovers(c)!);
+    assert.deepEqual(front(), [[catalogId, "requirements"]]);
+
+    signAll(catalog, "requirements");
     assert.deepEqual(front().filter(([scopeId]) => scopeId === billingId), [[billingId, "requirements"]]);
   });
 });

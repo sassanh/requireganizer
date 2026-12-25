@@ -6,8 +6,8 @@
 // stage.
 export { type ChangedItem, isParked, parkedAnnotation, parkedChangesOf, parkedReturnOf, resolvedWhileParked } from "./cascade";
 export { type CascadesRequest, CascadesClient, type ConfirmedSend, EXITS_GOING_THROUGH } from "./client";
-export { type CascadeWork, FrontState, type FrontWork, type GivenReply, type OpenNote, type ParkedChangeNow, type RegisterAt, type RegisterToSign, type RegisterWork } from "./desk";
+export { type CascadeWork, FrontState, type FrontWork, type GivenReply, type OpenNote, type ParkedChangeNow, type RegisterToSign, type RegisterWork } from "./desk";
 export { type CascadesHostApi, type CascadesHostEvent, CascadesHost, HoldsReachedError, type ItemSetTo, type ThreadsGuard } from "./host";
 export { notedUnitId, type Choice, type Finding, type NotedUnit, type PointedPlace, type ProposedUnit } from "./notes";
-export { type CascadeNote, type ChangeAuthor, exportedCascades, importedCascades, type MadeChange, type NoteBody, type ParkRequest, parseThreadKey, type Pointer, storedCascadesRecord, type ThreadPlace, threadKey, type UnitThen } from "./record";
+export { type CascadeNote, type ChangeAuthor, exportedCascades, importedCascades, type MadeChange, type NoteBody, type ParkRequest, parseThreadKey, type Pointer, type RegisterAt, storedCascadesRecord, type ThreadPlace, threadKey, type UnitThen } from "./record";
 export { type CascadesView, type CascadeView, EMPTY_CASCADES_VIEW, type NamedThread, type NoteView, type ReachedThread } from "./view";

@@ -1394,15 +1394,15 @@ function parseDone(work: AgentWork, scope: OpenScope, value: unknown): RegisterA
   return [...new Map(marked.map((at) => [`${at.scopeId}/${at.register}`, at])).values()];
 }
 
-/** Why the registers a reply marks done are refused: a reply to a thread assigned for a review, or a register that is not at the cascade's front, holds nothing a finding or a choice is open on, and is not among those `written` names, by `scopeId/register`. */
+/** Why the registers a reply marks done are refused: a reply to a thread assigned for a review, or a register that is neither among those the cascade lets be marked done nor among those `written` names, by `scopeId/register`. */
 function doneProblems(work: AgentWork, place: ThreadPlace, ask: ThreadAsk, done: readonly RegisterAt[], written: ReadonlySet<string> = new Set()): string[] {
   if (done.length === 0) return [];
   if (ask.kind === "review") return [`Thread ${place.threadId} asks for a review, so the reply marks no register done: a Review answer gives no changes.`];
   const { desk } = work.cascades;
-  const open = new Set([...desk.front(place), ...desk.notedRegisters(place)].map(({ scopeId, register }) => `${scopeId}/${register}`));
+  const open = new Set(desk.markableRegisters(place).map(({ scopeId, register }) => `${scopeId}/${register}`));
   return done.flatMap(({ scopeId, register }) => {
     const key = `${scopeId}/${register}`;
-    return open.has(key) || written.has(key) ? [] : [`${register} of ${scopeId} is not at the front of thread ${place.threadId}'s cascade, as get_thread gives it under front, and holds nothing a finding or a choice of the thread is open on, so it is not marked done.`];
+    return open.has(key) || written.has(key) ? [] : [`${register} of ${scopeId} is not marked done: it is not at the front of thread ${place.threadId}'s cascade, as get_thread gives it under front, nor left out of the front because of what the cascade holds unsigned in another register while you can write in it, and it holds nothing a finding or a choice of the thread is open on.`];
   });
 }
 

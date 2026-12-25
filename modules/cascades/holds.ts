@@ -1,10 +1,12 @@
+import { comparer } from "mobx";
+
 import { joinedUnitText, type NamedUnit, unitText, type UnitText } from "lib/errors";
 import type { ProjectStore } from "modules";
 import type { Store } from "store";
 import { type ItemVersion, parseUnitId, type Scope, type Thread, type ThreadWorkRules, unitRestsOn, viewsOf } from "workflow";
 
 import { type ChangedItem, changedItems, isParked, type ParkedChange, parkedChangesOf, sameVersion } from "./cascade";
-import { cascadeIn, type CascadesRecord, type ThreadPlace, threadKey } from "./record";
+import { cascadeIn, type CascadesRecord, registerAtKey, type ThreadPlace, threadKey } from "./record";
 
 /** An open thread of the project, with what its cascade has changed now and, while it is parked, its parked changes. */
 export interface OpenCascade {
@@ -45,15 +47,15 @@ export function namedUnits(units: readonly (string | NamedUnit | UnitText)[]): U
   return list.length <= 1 ? joinedUnitText(list, "") : unitText`${joinedUnitText(list.slice(0, -1), ", ")} and ${list.at(-1)!}`;
 }
 
-/** Every item reached from `roots` through the items that rest on each, directly or through other items, `roots` included, each once; an item `admits` refuses is neither reached nor gone through. */
-export function restingClosure(roots: Iterable<string>, linkersOf: (itemId: string) => readonly string[], admits: (itemId: string) => boolean = () => true): string[] {
+/** Everything reached from `roots` by going on from each to what `next` gives for it, such as from items to every item resting on one of them, directly or through other items; `roots` included, each once. One `admits` refuses is neither reached nor gone through. */
+export function reachedFrom(roots: Iterable<string>, next: (id: string) => readonly string[], admits: (id: string) => boolean = () => true): string[] {
   const reached = new Set<string>();
   const waiting = [...roots];
   while (waiting.length > 0) {
-    const itemId = waiting.pop()!;
-    if (reached.has(itemId) || !admits(itemId)) continue;
-    reached.add(itemId);
-    waiting.push(...linkersOf(itemId));
+    const id = waiting.pop()!;
+    if (reached.has(id) || !admits(id)) continue;
+    reached.add(id);
+    waiting.push(...next(id));
   }
   return [...reached];
 }
@@ -117,6 +119,13 @@ export class ProjectCascades implements ThreadWorkRules {
   /** What each Hold takes once an act signs the items of a set, by the set the act is asked about. */
   private readonly heldAfterAct = new WeakMap<ReadonlySet<string>, Map<string, ReadonlySet<string>>>();
   private readonly overlapsAsIs: () => Map<string, Overlap>;
+  /**
+   * The registers of the project, by key, that a register's items can rest
+   * on, directly or through other registers, by the key of that register: by
+   * the links they may have, not those they have now, since a writer may
+   * give an item another link at any time.
+   */
+  readonly canRestOn: (register: string) => ReadonlySet<string>;
 
   constructor(
     readonly project: ProjectStore,
@@ -160,6 +169,23 @@ export class ProjectCascades implements ThreadWorkRules {
     this.heldUnits = views.cachedView(() => this.workOutHolds());
     this.overlapsAsIs = views.cachedView(() => this.overlaps());
     this.keptByOpen = views.cachedView(() => new Set(this.allOpen().flatMap(({ changed }) => changed.map(({ itemId }) => itemId))));
+    // Compared by content, so what is reached is worked out again only once a module, or what it may depend on, comes or goes.
+    const directly = views.cachedView(
+      () =>
+        new Map(
+          project.allScopes.flatMap((store) =>
+            store.workflow.registerIds.map((register): [string, string[]] => [
+              registerAtKey({ scopeId: project.idOf(store), register }),
+              [...store.restablePlaces(register)].flatMap(([scope, registers]) => {
+                const scopeId = project.scopeIdOf(scope)!;
+                return [...registers].map((each) => registerAtKey({ scopeId, register: each }));
+              }),
+            ]),
+          ),
+        ),
+      comparer.structural,
+    );
+    this.canRestOn = views.keyedView((register: string) => new Set(reachedFrom([register], (each) => directly().get(each) ?? [])));
   }
 
   /** The module or the product level storing an item; null for an item none stores. */
@@ -271,11 +297,11 @@ export class ProjectCascades implements ThreadWorkRules {
    */
   private heldItems(cascade: OpenCascade, linkersOf: (itemId: string) => readonly string[], changing: readonly string[], admits: (itemId: string) => boolean = () => true, signedFirst: ReadonlySet<string> = NONE): string[] {
     const unsigned = new Set([...cascade.unsigned.map(({ itemId }) => itemId), ...changing].filter((itemId) => !signedFirst.has(itemId)));
-    const taken = new Set(restingClosure(unsigned, linkersOf, admits));
+    const taken = new Set(reachedFrom(unsigned, linkersOf, admits));
     // What its signed changes put out of date stays held, with what rests on it, until it is signed again: an item resting on one is released once that one is signed.
     const signedChanges = cascade.changed.flatMap(({ itemId }) => (unsigned.has(itemId) ? [] : [itemId]));
     const outOfDate = signedChanges.flatMap((changed) => linkersOf(changed).filter((itemId) => !taken.has(itemId) && admits(itemId) && !signedFirst.has(itemId) && this.putOutOfDateBy(itemId, changed)));
-    for (const itemId of restingClosure(outOfDate, linkersOf, (itemId) => !taken.has(itemId) && admits(itemId))) taken.add(itemId);
+    for (const itemId of reachedFrom(outOfDate, linkersOf, (itemId) => !taken.has(itemId) && admits(itemId))) taken.add(itemId);
     return [...taken];
   }
 
@@ -408,7 +434,7 @@ export class ProjectCascades implements ThreadWorkRules {
     const everChanged = new Set(hold.cascade.changed.map(({ itemId }) => itemId));
     // Through every item the cascade changed: an unsigned change holds what rests on it, a signed one what it put out of date.
     for (const root of hold.cascade.changed.map(({ itemId }) => itemId)) {
-      for (const itemId of restingClosure([root], linkersOf, (linked) => linked === root || hold.items.has(linked))) {
+      for (const itemId of reachedFrom([root], linkersOf, (linked) => linked === root || hold.items.has(linked))) {
         if (itemId !== root && !changed.has(itemId)) through.set(itemId, new Set([...(through.get(itemId) ?? []), root]));
       }
     }

@@ -7,10 +7,10 @@ import type { Store } from "store";
 import { type ItemHistory, type ItemReturn, type ItemVersion, parseUnitId, type Thread, withTrialCopies } from "workflow";
 
 import { frozenText, heldUnitText, isParked, openNotes, type ParkedChange, parkedAnnotation, removedVersion, resolvedWhileParked, sameVersion, standingReviewAnswers } from "./cascade";
-import { CascadesDesk, type ParkedChangeNow, type ProjectItems, type RegisterAt } from "./desk";
+import { CascadesDesk, type ParkedChangeNow, type ProjectItems } from "./desk";
 import { type Overlap, type ProjectCascades } from "./holds";
 import { notedUnitId } from "./notes";
-import { type ChangeAuthor, type MadeChange, type ParkRequest, type ThreadPlace, threadKey } from "./record";
+import { type ChangeAuthor, type MadeChange, type ParkRequest, type RegisterAt, type ThreadPlace, threadKey } from "./record";
 import { type CascadeReasons, type CascadesView, type CascadeView, EMPTY_CASCADES_VIEW, type ItemChangesView, type NamedThread, type NoteView, type ReachedThread, registerKey } from "./view";
 
 /** What Cascades serves a project host's clients; the project protocol's host API extends it. */
