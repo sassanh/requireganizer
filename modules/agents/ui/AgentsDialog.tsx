@@ -64,11 +64,16 @@ function tellingId(agent: AgentView): { label: string; value: string } {
   return agent.session == null ? { label: "Id", value: agent.id } : { label: "Session", value: agent.session };
 }
 
-/** What another module shows of an agent in its info box, given the agent by its id, such as its threads. */
-export type AgentSlot = (agentId: AgentId) => ReactNode;
+/** What another module shows of an agent, given the agent by its id. */
+export interface AgentSlots {
+  /** Beside when it was last active, such as a badge of its threads. */
+  badge?: (agentId: AgentId) => ReactNode;
+  /** In its info box, such as the modules it is the agent of. */
+  info?: (agentId: AgentId) => ReactNode;
+}
 
 /** What the dialog's parts share: its agents in its order, and what another module shows of each. */
-const dialogContext = createContext<{ agents: readonly AgentView[]; slot: AgentSlot }>({ agents: [], slot: () => null });
+const dialogContext = createContext<{ agents: readonly AgentView[]; slots: AgentSlots }>({ agents: [], slots: {} });
 
 /** The group of the dialog an agent shows in. Internal agents count as connected: Requireganizer runs them itself. */
 const groupOf = (agent: AgentView): "connected" | "unconnected" | "archived" => (agent.archived ? "archived" : agent.kind === "internal" || agent.connected ? "connected" : "unconnected");
@@ -89,21 +94,41 @@ function useByLastActivity(agents: readonly AgentView[]): readonly AgentView[] {
 }
 
 /** Gives the dialog's parts what they share while it is open. */
-function DialogAgents({ slot, children }: { slot: AgentSlot; children: ReactNode }) {
+function DialogAgents({ slots, children }: { slots: AgentSlots; children: ReactNode }) {
   const agents = useByLastActivity(useAgents().view.agents);
-  return <dialogContext.Provider value={{ agents, slot }}>{children}</dialogContext.Provider>;
+  return <dialogContext.Provider value={{ agents, slots }}>{children}</dialogContext.Provider>;
+}
+
+/**
+ * When an agent was last active, its exact time on hover and on focus, with
+ * the badge another module shows of it at the right end of the line, where
+ * the length of the time never moves it.
+ */
+function LastActive({ agent }: { agent: AgentView }) {
+  const { slots } = useContext(dialogContext);
+  return (
+    <Stack direction="row" sx={{ alignSelf: "stretch", alignItems: "center", justifyContent: "space-between", gap: 1 }}>
+      <Tooltip title={eventTime(agent.lastActiveAt)} describeChild>
+        <Typography variant="caption" color="text.secondary" noWrap tabIndex={0}>
+          Last active {howLongAgo(agent.lastActiveAt)}
+        </Typography>
+      </Tooltip>
+      {slots.badge?.(agent.id)}
+    </Stack>
+  );
 }
 
 /**
  * An info icon on an agent that opens, on click, what other modules show of
  * it; what tells it apart, with a way to copy it; for a coding agent what its
  * connection tells, one fact per line, and for an internal agent its
- * template's model; when it was last active; and when it was named or
- * started and each time it was archived or restored.
+ * template's model; and when it was named or started and each time it was
+ * archived or restored. For an archived agent, which has no card, it begins
+ * with when it was last active.
  */
 function DetailsInfo({ agent }: { agent: AgentView }) {
   const { view } = useAgents();
-  const { slot } = useContext(dialogContext);
+  const { slots } = useContext(dialogContext);
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const leave = useLeaving(() => setAnchor(null));
   const id = tellingId(agent);
@@ -123,8 +148,10 @@ function DetailsInfo({ agent }: { agent: AgentView }) {
       </IconButton>
       <Popover open={anchor != null} anchorEl={anchor} onClose={() => setAnchor(null)} anchorOrigin={{ vertical: "bottom", horizontal: "right" }} transformOrigin={{ vertical: "top", horizontal: "right" }} slotProps={{ paper: { role: "dialog", "aria-label": label } }}>
         <LeaveProvider value={leave}>
-          <Stack spacing={1} sx={{ p: 1.5, maxWidth: 380, alignItems: "flex-start" }}>
-            {slot(agent.id)}
+          {/* At its narrowest it still holds the badge's counts in full, so it never widens under the pointer. */}
+          <Stack spacing={1} sx={{ p: 1.5, minWidth: 292, maxWidth: 380, alignItems: "flex-start" }}>
+            {agent.archived && <LastActive agent={agent} />}
+            {slots.info?.(agent.id)}
             <Stack>
               <Typography variant="caption" color="text.secondary">
                 {id.label}
@@ -149,11 +176,6 @@ function DetailsInfo({ agent }: { agent: AgentView }) {
                 ))}
               </Stack>
             )}
-            <Tooltip title={eventTime(agent.lastActiveAt)} describeChild>
-              <Typography variant="body2" tabIndex={0}>
-                Last active {howLongAgo(agent.lastActiveAt)}
-              </Typography>
-            </Tooltip>
             {since != null && (
               <Stack>
                 <Typography variant="caption" color="text.secondary">
@@ -249,14 +271,19 @@ function NameButton({ agent }: { agent: AgentView }) {
   );
 }
 
-/** The size every agent's card has, so the grid stays even. */
-const CARD_WIDTH = 280;
-const CARD_HEIGHT = 64;
+/**
+ * The size every agent's card has, so the grid stays even: wide enough for
+ * its last line with the badge's counts in full and for an unnamed agent's
+ * label beside its button, and narrower only in a narrow dialog.
+ */
+const CARD_WIDTH = "clamp(280px, 100%, 368px)";
+const CARD_HEIGHT = 84;
 
 /**
  * One agent as a card marked with its kind's avatar: by its name, or as
  * unnamed with a way to name it; for an internal agent, its template; a way to let in a connected coding agent
- * that is not let in; and its actions, among them disconnecting a connected coding agent that has a name.
+ * that is not let in; its actions, among them disconnecting a connected coding agent that has a name; and when it
+ * was last active.
  */
 function AgentCard({ agent, onProblem }: { agent: AgentView; onProblem: (problem: string | null) => void }) {
   const { client } = useAgents();
@@ -264,44 +291,49 @@ function AgentCard({ agent, onProblem }: { agent: AgentView; onProblem: (problem
   const canLetIn = agent.kind === "coding" && agent.connected && agent.name != null && !agent.letIn;
   const detail = agent.kind === "internal" ? `internal agent on ${agent.template?.name ?? "no template"}` : agent.connected ? "coding agent, connected" : "coding agent, not connected";
   return (
-    <Card variant="outlined" role="group" aria-label={`${agentLabel(agent)}: ${detail}`} sx={{ width: CARD_WIDTH, height: CARD_HEIGHT, display: "flex", alignItems: "center", gap: 1.25, px: 1.5 }}>
+    <Card variant="outlined" role="group" aria-label={`${agentLabel(agent)}: ${detail}`} sx={{ height: CARD_HEIGHT, display: "flex", alignItems: "center", gap: 1.25, px: 1.5 }}>
       <KindAvatar kind={agent.kind} />
       <Stack sx={{ flexGrow: 1, minWidth: 0 }}>
-        <Typography variant="body2" noWrap title={agentLabel(agent)} sx={{ fontWeight: 500 }}>
-          {agentLabel(agent)}
-        </Typography>
-        <Typography variant="caption" color="text.secondary" noWrap>
-          {agent.kind === "internal" ? `Internal agent · ${agent.template?.name ?? "no template"}` : "Coding agent"}
-          {agent.timeline.length > 0 && ` · ${eventLabel(agent.timeline.at(-1)!)}`}
-        </Typography>
-      </Stack>
-      {canLetIn && (
-        <Button size="small" variant="contained" onClick={() => client.answerLetIn(agent.id, true).then(() => onProblem(null), (error: unknown) => onProblem(errorText(error)))}>
-          Let in
-        </Button>
-      )}
-      {agent.name == null && <NameButton agent={agent} />}
-      <Stack direction="row" sx={{ flexShrink: 0 }}>
-        <DetailsInfo agent={agent} />
-        {agent.kind === "internal" && (
-          <Button size="small" onClick={() => setShowingContext(true)}>
-            Context
-          </Button>
-        )}
-        {agent.kind === "coding" && agent.connected && agent.name != null && (
-          <Tooltip title={`Disconnect “${agent.name}”`}>
-            <IconButton size="small" aria-label={`Disconnect “${agent.name}”`} onClick={() => client.disconnectAgent(agent.id).then(() => onProblem(null), (error: unknown) => onProblem(errorText(error)))}>
-              <LinkOff fontSize="small" />
-            </IconButton>
-          </Tooltip>
-        )}
-        {agent.name != null && (
-          <Tooltip title={`Archive “${agent.name}”`}>
-            <IconButton size="small" aria-label={`Archive “${agent.name}”`} onClick={() => client.archiveAgent(agent.id).then(() => onProblem(null), (error: unknown) => onProblem(errorText(error)))}>
-              <ArchiveOutlined fontSize="small" />
-            </IconButton>
-          </Tooltip>
-        )}
+        <Stack direction="row" sx={{ alignItems: "center", gap: 1.25 }}>
+          <Stack sx={{ flexGrow: 1, minWidth: 0 }}>
+            <Typography variant="body2" noWrap title={agentLabel(agent)} sx={{ fontWeight: 500 }}>
+              {agentLabel(agent)}
+            </Typography>
+            <Typography variant="caption" color="text.secondary" noWrap>
+              {agent.kind === "internal" ? `Internal agent · ${agent.template?.name ?? "no template"}` : "Coding agent"}
+              {agent.timeline.length > 0 && ` · ${eventLabel(agent.timeline.at(-1)!)}`}
+            </Typography>
+          </Stack>
+          {canLetIn && (
+            <Button size="small" variant="contained" onClick={() => client.answerLetIn(agent.id, true).then(() => onProblem(null), (error: unknown) => onProblem(errorText(error)))}>
+              Let in
+            </Button>
+          )}
+          {agent.name == null && <NameButton agent={agent} />}
+          <Stack direction="row" sx={{ flexShrink: 0 }}>
+            <DetailsInfo agent={agent} />
+            {agent.kind === "internal" && (
+              <Button size="small" onClick={() => setShowingContext(true)}>
+                Context
+              </Button>
+            )}
+            {agent.kind === "coding" && agent.connected && agent.name != null && (
+              <Tooltip title={`Disconnect “${agent.name}”`}>
+                <IconButton size="small" aria-label={`Disconnect “${agent.name}”`} onClick={() => client.disconnectAgent(agent.id).then(() => onProblem(null), (error: unknown) => onProblem(errorText(error)))}>
+                  <LinkOff fontSize="small" />
+                </IconButton>
+              </Tooltip>
+            )}
+            {agent.name != null && (
+              <Tooltip title={`Archive “${agent.name}”`}>
+                <IconButton size="small" aria-label={`Archive “${agent.name}”`} onClick={() => client.archiveAgent(agent.id).then(() => onProblem(null), (error: unknown) => onProblem(errorText(error)))}>
+                  <ArchiveOutlined fontSize="small" />
+                </IconButton>
+              </Tooltip>
+            )}
+          </Stack>
+        </Stack>
+        <LastActive agent={agent} />
       </Stack>
       {showingContext && <ContextDialog agentId={agent.id} topic={null} onClose={() => setShowingContext(false)} />}
     </Card>
@@ -501,7 +533,7 @@ function GroupLabel({ text }: { text: string }) {
 function AgentGrid({ label, agents, onProblem }: { label: string; agents: readonly AgentView[]; onProblem: (problem: string | null) => void }) {
   if (agents.length === 0) return null;
   return (
-    <Box sx={{ display: "grid", gap: 1.5, gridTemplateColumns: `repeat(auto-fill, ${CARD_WIDTH}px)` }} aria-label={label} role="list">
+    <Box sx={{ display: "grid", gap: 1.5, gridTemplateColumns: `repeat(auto-fill, ${CARD_WIDTH})` }} aria-label={label} role="list">
       {agents.map((agent) => (
         <Box key={agent.id} role="listitem">
           <AgentCard agent={agent} onProblem={onProblem} />
@@ -566,7 +598,7 @@ function AgentsTabContent() {
  * modules add, such as the agent of each module, and the templates internal
  * agents start from. A fixed height, so switching tabs never resizes it.
  */
-export default function AgentsDialog({ open, onClose, tabs = [], agentSlot = () => null }: { open: boolean; onClose: () => void; tabs?: readonly AgentsTab[]; agentSlot?: AgentSlot }) {
+export default function AgentsDialog({ open, onClose, tabs = [], agentSlots = {} }: { open: boolean; onClose: () => void; tabs?: readonly AgentsTab[]; agentSlots?: AgentSlots }) {
   const [shown, setShown] = useState(0);
   const leave = useLeaving(onClose);
   const all: AgentsTab[] = [{ label: "Agents", content: <AgentsTabContent /> }, ...tabs, { label: "Templates", content: <TemplateList /> }];
@@ -581,7 +613,7 @@ export default function AgentsDialog({ open, onClose, tabs = [], agentSlot = () 
       </Tabs>
       <DialogContent sx={{ pt: 2 }}>
         <LeaveProvider value={leave}>
-          <DialogAgents slot={agentSlot}>
+          <DialogAgents slots={agentSlots}>
             <Box sx={{ pt: 2 }}>{all[current]!.content}</Box>
           </DialogAgents>
         </LeaveProvider>

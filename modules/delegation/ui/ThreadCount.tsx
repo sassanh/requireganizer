@@ -136,7 +136,7 @@ export const ScopeOpenThreads = observer(function ScopeOpenThreads({ scopeId }: 
   return <ThreadCountBadge listed={useScopeOpenThreads(scopeId)} />;
 });
 
-/** The badge of the open threads an agent has or works on, as `useAgentOpenThreads` lists them, in its info box. */
+/** The badge of the open threads an agent has or works on, as `useAgentOpenThreads` lists them, beside when the agent was last active. */
 export const AgentOpenThreads = observer(function AgentOpenThreads({ agentId }: { agentId: string }) {
   return <ThreadCountBadge listed={useAgentOpenThreads(agentId)} />;
 });

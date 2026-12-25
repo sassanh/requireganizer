@@ -18,7 +18,7 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "rea
 
 import { ActionTooltip } from "actions/ActionHint";
 import { switchModuleShortcut } from "actions/actions";
-import { AgentsButton, LetInPrompt } from "agents/ui";
+import { type AgentSlots, AgentsButton, LetInPrompt } from "agents/ui";
 import { PersistentAlert, ProjectActionsMenu } from "components";
 import { notifyFailure } from "components/notices";
 import { AgentOpenThreads, AgentScopes, ConfirmationHost, ScopeAgentsTab, ScopeNameThreads, ScopeOpenThreads, ScopeWorkingSign, ThreadsControls, useAvailableAgents } from "delegation/ui";
@@ -46,13 +46,11 @@ const cardSlotOf = (scopeId: string) => (
   </>
 );
 
-/** Delegation's count of an agent's open threads, and the modules it is the agent of, in the agent's info box. */
-const agentSlotOf = (agentId: string) => (
-  <>
-    <AgentOpenThreads agentId={agentId} />
-    <AgentScopes agentId={agentId} />
-  </>
-);
+/** Delegation's count of an agent's open threads, and the modules it is the agent of. */
+const agentSlots: AgentSlots = {
+  badge: (agentId) => <AgentOpenThreads agentId={agentId} />,
+  info: (agentId) => <AgentScopes agentId={agentId} />,
+};
 
 /** A bar across the top of the page while what it shows is on its way. */
 function LoadingBar({ label }: { label: string }) {
@@ -334,7 +332,7 @@ function Home() {
         </Stack>
         <PreviewControls />
         <ThreadsControls />
-        <AgentsButton tabs={[{ label: "Modules", content: <ScopeAgentsTab /> }]} agentSlot={agentSlotOf} available={availableAgents} />
+        <AgentsButton tabs={[{ label: "Modules", content: <ScopeAgentsTab /> }]} agentSlots={agentSlots} available={availableAgents} />
         <HistoryControls />
         <RestorePointsControls />
         </Toolbar>
