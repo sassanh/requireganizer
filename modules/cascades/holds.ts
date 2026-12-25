@@ -280,9 +280,9 @@ export class ProjectCascades implements ThreadWorkRules {
   }
 
   /**
-   * Whether an item is out of date through a change of `changed`: unchanged
-   * since it was signed, its signature resting on another version of
-   * `changed` than the one there is. Read from the versions alone, since
+   * Whether an item, signed or not, is out of date through a change of
+   * `changed`: `changed` differs from the version of it the item was last
+   * written or signed against. Read from the versions alone, since
    * whether a thread on the item keeps it from being approved depends on
    * what cascades hold.
    */
@@ -290,7 +290,7 @@ export class ProjectCascades implements ThreadWorkRules {
     return this.storeOfItem(itemId)?.outOfDateThrough(itemId, changed) === true;
   }
 
-  /** The items a change of an item put out of date, as the project is now: each linking to it whose signature is out of date through it. */
+  /** The items a change of an item put out of date, as the project is now: each linking to it that is out of date through it. */
   outOfDateThrough(itemId: string): string[] {
     return this.linkersOf()(itemId).filter((linker) => this.putOutOfDateBy(linker, itemId));
   }

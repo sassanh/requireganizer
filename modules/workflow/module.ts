@@ -242,10 +242,10 @@ export interface Scope {
    */
   leftUnsignedThrough(register: string): ReadonlyMap<string, readonly string[]>;
   /**
-   * Whether an item of it is out of date through `linkId`: its signature
-   * covers its version now, and rests on another version of that item than
-   * the one there is, or the item is removed or gone. It reads no unit's
-   * standing, as `coverageUnits` reads none.
+   * Whether an item of it, signed or not, is out of date through `linkId`:
+   * it links to that item, which differs from the version it was last written
+   * or signed against. It reads no unit's standing, as `coverageUnits` reads
+   * none.
    */
   outOfDateThrough(itemId: string, linkId: string): boolean;
   /** Its items out of date because of `id`, which may be another scope's. */
@@ -779,6 +779,11 @@ function sameBasis(left: Basis, right: Basis): boolean {
   return Object.keys(left).length === entries.length && entries.every(([id, version]) => left[id] != null && revisionOf(left[id]) === revisionOf(version));
 }
 
+/** Whether an item linked to differs from the version of it the item linking to it was last written or signed against; undefined where there is none. */
+function linkedDiffers(restedOn: ItemVersion | undefined, now: ItemVersion | undefined): boolean {
+  return (restedOn == null ? null : revisionOf(restedOn)) !== (now == null ? null : revisionOf(now));
+}
+
 /** The revision of each version of a basis, by item: what a signature shown records of it. */
 function basisRevisions(basis: Basis): [string, string][] {
   return Object.entries(basis)
@@ -1166,7 +1171,7 @@ export function workflowModuleModel(workflow: Workflow) {
             reasons.push(LinkReason.Removed);
           } else {
             const restedOn = item.basis[linkId];
-            if (restedOn == null || revisionOf(restedOn) !== revisionOf(linked.version)) {
+            if (linkedDiffers(restedOn, linked.version)) {
               reasons.push(LinkReason.Changed);
               change = restedOn == null ? null : { from: restedOn, to: linked.version };
             }
@@ -1212,11 +1217,8 @@ export function workflowModuleModel(workflow: Workflow) {
       }
 
       function outOfDateThrough(itemId: string, linkId: string): boolean {
-        const located = locate(itemId);
-        if (located == null || located.item.signature?.covers !== revisionById(itemId) || sameBasis(located.item.basis, currentBasisOf(located.item)) || !linksOf(located.item).includes(linkId)) return false;
-        const linked = findLinked(linkId);
-        const restedOn = located.item.basis[linkId];
-        return linked == null || linked.version.removed || restedOn == null || revisionOf(restedOn) !== revisionOf(linked.version);
+        const item = locate(itemId)?.item;
+        return item != null && linksOf(item).includes(linkId) && linkedDiffers(item.basis[linkId], findLinked(linkId)?.version);
       }
 
       /** A register's items that are not removed. */
