@@ -281,8 +281,8 @@ export class ProjectCascades implements ThreadWorkRules {
 
   /**
    * Whether an item, signed or not, is out of date through a change of
-   * `changed`: `changed` differs from the version of it the item was last
-   * written or signed against. Read from the versions alone, since
+   * `changed`: `changed` differs from the version of it the item rests on.
+   * Read from the versions alone, since
    * whether a thread on the item keeps it from being approved depends on
    * what cascades hold.
    */

@@ -46,7 +46,7 @@ A module depends on another module through a module dependency, an item of its o
 
 ## Out of date
 
-An item is out of date while an item it references or depends on has changed since it was written or signed, is removed, is not approved, or is out of date itself. The same holds for a dependency on an item of another module. An out-of-date item that still holds can be signed as it is.
+An item is out of date while an item it references or depends on has changed, is removed, is not approved, or is out of date itself. A change counts if it was made since the item was signed, while the item is exactly as it was signed, or since the item was last edited, while it is not. The same holds for a dependency on an item of another module. An out-of-date item that still holds can be signed as it is.
 
 ## Coverage and impact
 

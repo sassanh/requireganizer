@@ -86,7 +86,7 @@ export const ItemModel = types.model("Item", {
   references: types.optional(ItemIds, []),
   /** Items it relies on, of its own scope, another or the product level, by id. */
   dependencies: types.optional(ItemIds, []),
-  /** The version of each item it references or depends on, as it was last written or signed against. */
+  /** The version of each item it references or depends on, as it was last written or signed against; what it rests on is read through `versionsRestedOn` alone. */
   basis: types.optional(types.frozen<Basis>(), {}),
   /** The last signature on the item; it counts only while it covers the item's current version. */
   signature: types.optional(types.maybeNull(types.frozen<ItemSignature>()), null),
@@ -243,9 +243,8 @@ export interface Scope {
   leftUnsignedThrough(register: string): ReadonlyMap<string, readonly string[]>;
   /**
    * Whether an item of it, signed or not, is out of date through `linkId`:
-   * it links to that item, which differs from the version it was last written
-   * or signed against. It reads no unit's standing, as `coverageUnits` reads
-   * none.
+   * it links to that item, which differs from the version it rests on. It
+   * reads no unit's standing, as `coverageUnits` reads none.
    */
   outOfDateThrough(itemId: string, linkId: string): boolean;
   /** Its items out of date because of `id`, which may be another scope's. */
@@ -779,7 +778,7 @@ function sameBasis(left: Basis, right: Basis): boolean {
   return Object.keys(left).length === entries.length && entries.every(([id, version]) => left[id] != null && revisionOf(left[id]) === revisionOf(version));
 }
 
-/** Whether an item linked to differs from the version of it the item linking to it was last written or signed against; undefined where there is none. */
+/** Whether an item linked to differs from the version of it the item linking to it rests on; undefined where there is none. */
 function linkedDiffers(restedOn: ItemVersion | undefined, now: ItemVersion | undefined): boolean {
   return (restedOn == null ? null : revisionOf(restedOn)) !== (now == null ? null : revisionOf(now));
 }
@@ -1126,6 +1125,15 @@ export function workflowModuleModel(workflow: Workflow) {
       }
 
       /**
+       * The version of each item an item links to that it rests on: while it
+       * is as it was signed, the one it was signed against, however it came to
+       * be so again; else the one it was last written against.
+       */
+      function versionsRestedOn(item: Item): Basis {
+        return item.signature != null && item.signature.covers === revisionById(item.id) ? item.signature.basis : item.basis;
+      }
+
+      /**
        * Every item this scope's items in their registers, threads and stages
        * name: by a link, a basis, a signature's basis, an impact a stage asks
        * for, or a marked mention in a thread message.
@@ -1162,6 +1170,7 @@ export function workflowModuleModel(workflow: Workflow) {
         const version = versionById(id)!;
         const revision = revisionById(id)!;
         const signatureCounts = item.signature?.covers === revision;
+        const basis = versionsRestedOn(item);
         const outOfDateCauses: OutOfDateCause[] = [];
         for (const linkId of linksOf(item)) {
           const linked = findLinked(linkId);
@@ -1170,7 +1179,7 @@ export function workflowModuleModel(workflow: Workflow) {
           if (linked == null || linked.version.removed) {
             reasons.push(LinkReason.Removed);
           } else {
-            const restedOn = item.basis[linkId];
+            const restedOn = basis[linkId];
             if (linkedDiffers(restedOn, linked.version)) {
               reasons.push(LinkReason.Changed);
               change = restedOn == null ? null : { from: restedOn, to: linked.version };
@@ -1189,7 +1198,7 @@ export function workflowModuleModel(workflow: Workflow) {
         if (outOfDate) reasons.push(NotApprovedReason.OutOfDate);
         const currentBasis = currentBasisOf(item);
         const signsAs: SignableCategory | null =
-          item.signature == null ? SignableCategory.New : !signatureCounts ? SignableCategory.Changed : !sameBasis(item.basis, currentBasis) ? SignableCategory.OutOfDate : null;
+          item.signature == null ? SignableCategory.New : !signatureCounts ? SignableCategory.Changed : !sameBasis(basis, currentBasis) ? SignableCategory.OutOfDate : null;
         return finish<ItemState>({
           kind: "item",
           unitId: id,
@@ -1218,7 +1227,7 @@ export function workflowModuleModel(workflow: Workflow) {
 
       function outOfDateThrough(itemId: string, linkId: string): boolean {
         const item = locate(itemId)?.item;
-        return item != null && linksOf(item).includes(linkId) && linkedDiffers(item.basis[linkId], findLinked(linkId)?.version);
+        return item != null && linksOf(item).includes(linkId) && linkedDiffers(versionsRestedOn(item)[linkId], findLinked(linkId)?.version);
       }
 
       /** A register's items that are not removed. */
@@ -3052,10 +3061,9 @@ export function workflowModuleModel(workflow: Workflow) {
         },
         /**
          * Return an item changed since its last signature to the version that
-         * signature covers: its content, links and removal, and the versions
-         * it rested on when signed. One signed in another scope moves back
-         * first, to the register of that scope that holds its kind, as any
-         * move does.
+         * signature covers: its content, links and removal. One signed in
+         * another scope moves back first, to the register of that scope that
+         * holds its kind, as any move does.
          */
         restoreSigned(itemId: string) {
           const state = self.itemState(itemId);
@@ -3076,7 +3084,6 @@ export function workflowModuleModel(workflow: Workflow) {
           item.removed = signed.removed;
           item.content = signed.content;
           setLinks(item, signed.references, signed.dependencies);
-          item.basis = state.signature.basis;
           // Refused before anything reads the state of an item resting on itself; the action is taken back whole.
           const cycles = self.dependencyCycleProblems([itemId]);
           if (cycles.length > 0) throw new UserFacingError(joinedUnitText(cycles, "\n"));
@@ -3143,14 +3150,13 @@ export function workflowModuleModel(workflow: Workflow) {
          * changes a thread set aside, with no stage rule, as moving in the
          * history does: each to its version, an item it no longer stores
          * made again under its id, and an item with no version taken out and
-         * forgotten by the stages that took it in. A returned item rests on
-         * the versions its signature rested on when the signature covers the
-         * version it returns to, else on the current versions of what it
-         * links to. Its signature stays as it is. It touches this scope
-         * alone, so a trial copy can try it: a removed item it leaves unnamed
-         * is let go of by the next change that lets go. Throws, naming each
-         * cycle, when a returned item would close a dependency cycle, having
-         * set what it set: the caller takes it back.
+         * forgotten by the stages that took it in. A returned item is written
+         * against the current versions of what it links to. Its signature
+         * stays as it is. It touches this scope alone, so a trial copy can try
+         * it: a removed item it leaves unnamed is let go of by the next change
+         * that lets go. Throws, naming each cycle, when a returned item would
+         * close a dependency cycle, having set what it set: the caller takes
+         * it back.
          */
         returnItems(returns: readonly ItemReturn[]) {
           const returned: Item[] = [];
@@ -3176,8 +3182,7 @@ export function workflowModuleModel(workflow: Workflow) {
             returned.push(item);
           }
           for (const item of returned) {
-            const signed = item.signature != null && item.signature.covers === self.revisionOf(item.id);
-            item.basis = signed ? item.signature!.basis : self.currentBasisOf(item);
+            item.basis = self.currentBasisOf(item);
           }
           // Refused before anything reads the state of an item resting on itself; the caller takes back what it set.
           const cycles = self.dependencyCycleProblems(returned.map(({ id }) => id));
