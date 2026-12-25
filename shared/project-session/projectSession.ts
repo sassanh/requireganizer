@@ -4,10 +4,12 @@ import { exportedAgents } from "agents/record";
 import { exportedCascades, type PointedPlace } from "cascades";
 import { exportedDelegation } from "delegation/record";
 import {
+  type AskedMove,
   type ChangeKind,
   changesWholeProject,
   EMPTY_HISTORY,
   type FocusPlace,
+  type HistoryAction,
   HistoryKeeper,
   isFocusPlace,
   type HistoryMove,
@@ -17,12 +19,15 @@ import {
   type ListedSteps,
   type LiveStoreOf,
   type ModelNowOf,
+  type MovedFocus,
   type ScopeRank,
   scopeRankOf,
   parseHistory,
   type PreviewTarget,
   type ProjectHistory,
+  type StateChanges,
   type StateDifference,
+  type StepAuthor,
   type StepListTarget,
 } from "history";
 import { getUserFacingErrorMessage, UserFacingError } from "lib/errors";
@@ -1560,16 +1565,16 @@ export class ProjectSession {
   }
 
   /**
-   * Undo the current step, bringing back the project as it was before it.
-   * Undo is not itself a step. Resolves to where the focus goes, or null to
-   * leave it where it is.
+   * Undo the current step, or the one `step` names, wherever the project is,
+   * bringing back the project as it was before it. Undo is not itself a
+   * step. Resolves to where the focus goes, or null to leave it where it is.
    */
-  undo = (): FocusPlace | null => this.move(this.keeper.undo());
+  undo = (step: string | null = null): MovedFocus | null => this.move(this.keeper.undo(step));
 
-  /** Redo the step after the current one the project was most recently at, bringing back the project as it was after it; resolves as undo does. */
-  redo = (): FocusPlace | null => this.move(this.keeper.redo());
+  /** Redo the step after the current one the project was most recently at, or the one `step` names, bringing back the project as it was after it; resolves as undo does. */
+  redo = (step: string | null = null): MovedFocus | null => this.move(this.keeper.redo(step));
 
-  private move(move: HistoryMove | null): FocusPlace | null {
+  private move(move: HistoryMove | null): MovedFocus | null {
     const state = this.changeableState();
     if (move == null) return null;
     const shown = this.keptState(move.state);
@@ -1578,7 +1583,7 @@ export class ProjectSession {
     this.keeper.prepareMove(move, this.liveStores());
     this.showState(state, shown);
     const focus = this.keeper.commitMove(move, this.liveStores(), this.scopeRank());
-    this.focus = focus ?? this.focus;
+    this.focus = focus?.place ?? this.focus;
     this.scheduleWrite();
     this.publish();
     return focus;
@@ -1791,24 +1796,14 @@ export class ProjectSession {
    * would show nothing else, such as with nothing to undo; an action that
    * cannot be carried out throws as it would.
    */
-  stateAfter = async (
-    action:
-      | { kind: "undo" }
-      | { kind: "redo" }
-      | { kind: "go to"; target: StepListTarget }
-      | { kind: "import"; text: string; fileName: string }
-      | { kind: "restore"; restorePointId: string }
-      | { kind: "open changed" },
-  ): Promise<ProjectState | null> => {
+  stateAfter = async (action: HistoryAction | { kind: "import"; text: string; fileName: string } | { kind: "open changed" }): Promise<ProjectState | null> => {
     const state = this.readyState();
     if (state == null) return null;
     switch (action.kind) {
       case "undo":
       case "redo":
-      case "go to": {
-        const found = action.kind === "undo" ? this.keeper.undo() : action.kind === "redo" ? this.keeper.redo() : this.keeper.goTo(action.target);
-        return found == null ? null : this.keptState(found.state);
-      }
+      case "go to":
+        return this.stateAfterMove(action);
       case "import":
         return importedInPlace(action.text, action.fileName).state;
       case "restore": {
@@ -1822,6 +1817,27 @@ export class ProjectSession {
       }
     }
   };
+
+  /** `stateAfter` for undo, redo and going to a step, whose states are at hand, so that nothing comes between finding one and moving there. */
+  stateAfterMove = (action: Extract<HistoryAction, { kind: "undo" | "redo" | "go to" }>): ProjectState | null => {
+    if (this.readyState() == null) return null;
+    const found = action.kind === "undo" ? this.keeper.undo(action.step) : action.kind === "redo" ? this.keeper.redo(action.step) : this.keeper.goTo(action.target);
+    return found == null ? null : this.keptState(found.state);
+  };
+
+  /** A move in the history as the spec owner is asked about it now, with who made the step it takes back or makes again, if it does either. */
+  askedMove = (action: HistoryAction): { asked: AskedMove; by: StepAuthor | null } => {
+    const found = action.kind === "undo" ? this.keeper.undo(action.step) : action.kind === "redo" ? this.keeper.redo(action.step) : null;
+    const step = found == null || found.direction === "go to" ? null : found.step;
+    return { asked: { step: step?.id ?? null, from: this.keeper.position.currentStep }, by: step?.by ?? null };
+  };
+
+  /** What showing `state`, one the history keeps, in place of the project changes. */
+  changesTo = (state: ProjectState): StateChanges => this.keeper.changesTo(this.pieces.addressOf(state));
+
+  /** What changed since the project was at the step `from`, or at the start for null, that showing `state` changes too, and who changed it; null for nothing. Throws when that step is no longer kept. */
+  changedSince = (from: string | null, state: ProjectState): { by: StepAuthor[]; changes: StateChanges } | null =>
+    this.keeper.changedSince(from, this.pieces.addressOf(state));
 
   /** Throws when the name is empty, invalid, or another module has it. */
   renameModule = (id: string, name: string): void => {

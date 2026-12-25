@@ -5,7 +5,7 @@
 // and unparking, going through a cascade, and signing what it holds stage by
 // stage.
 export { type ChangedItem, isParked, parkedAnnotation, parkedChangesOf, parkedReturnOf, resolvedWhileParked } from "./cascade";
-export { type CascadesRequest, CascadesClient, type ConfirmedSend } from "./client";
+export { type CascadesRequest, CascadesClient, type ConfirmedSend, EXITS_GOING_THROUGH } from "./client";
 export { type CascadeWork, FrontState, type FrontWork, type GivenReply, type OpenNote, type ParkedChangeNow, type RegisterAt, type RegisterToSign, type RegisterWork } from "./desk";
 export { type CascadesHostApi, type CascadesHostEvent, CascadesHost, HoldsReachedError, type ItemSetTo, type ThreadsGuard } from "./host";
 export { notedUnitId, type Choice, type Finding, type NotedUnit, type PointedPlace, type ProposedUnit } from "./notes";

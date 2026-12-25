@@ -35,7 +35,6 @@ import { isEditableTarget, isOverlayTarget, type ShortcutBinding, useShortcut } 
 import { previewHref } from "lib/routes";
 import { useProject } from "projectContext";
 import { ExportDialog } from "storage/ui";
-import { useWorkflowSlots } from "workflow/ui";
 
 import { DifferenceFromNowOverlay } from "./DifferenceList";
 
@@ -77,7 +76,6 @@ function RestorePointsPanel({ onClose }: { onClose: () => void }) {
     unpinRestorePoint,
     deleteRestorePoint,
   } = useProject();
-  const locked = useWorkflowSlots().lock != null;
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -167,7 +165,6 @@ function RestorePointsPanel({ onClose }: { onClose: () => void }) {
                 <DifferenceFromNowOverlay target={{ kind: "restore point", id: point.id }}>
                   <Button
                     size="small"
-                    disabled={locked}
                     onClick={() => void attempt(() => restoreToRestorePoint(point.id), "Could not restore it.")}
                   >
                     Restore

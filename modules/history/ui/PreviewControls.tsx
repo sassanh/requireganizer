@@ -2,8 +2,8 @@
 
 import { Close, KeyboardArrowDown, KeyboardArrowUp } from "@mui/icons-material";
 import { Button, Chip, IconButton, Stack } from "@mui/material";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useMemo } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 
 import { ActionTooltip } from "actions/ActionHint";
 import { closePreviewShortcut, nextMarkShortcut, previousMarkShortcut } from "actions/actions";
@@ -14,7 +14,6 @@ import { requestPlace, shownFocus } from "lib/placeRequests";
 import { previewHref } from "lib/routes";
 import { scopeIdsInPageOrder } from "modules";
 import { useProject } from "projectContext";
-import { useWorkflowSlots } from "workflow/ui";
 
 import { DifferenceFromNowOverlay } from "./DifferenceList";
 import { adjacentMark, previewMarksOf, shownWithRemoved } from "./previewMarks";
@@ -32,11 +31,9 @@ const PREVIEW_LABELS: Record<PreviewTarget["kind"], string> = {
  * restore the restore point, and to close the preview, by keyboard as well as by pointer.
  */
 export default function PreviewControls() {
-  const { preview, modules, moduleStore, closePreview, goTo, restoreToRestorePoint } = useProject();
-  const locked = useWorkflowSlots().lock != null;
+  const { preview, modules, moduleStore, goTo, restoreToRestorePoint } = useProject();
   const router = useRouter();
   const pathname = usePathname();
-  const searchParams = useSearchParams();
 
   const close = useCallback(() => {
     router.push(previewHref(pathname, window.location.search, null), { scroll: false });
@@ -78,15 +75,23 @@ export default function PreviewControls() {
   useShortcut(bindings[1]!);
   useShortcut(bindings[2]!);
 
-  if (preview == null) return null;
-  const { target, difference } = preview;
-  const bringBack = () => {
-    closePreview();
-    router.push(previewHref(pathname, searchParams.toString(), null), { scroll: false });
+  /** The previewed state to bring back once the page shows the project now, since nothing changes the project while an earlier state shows in its place. */
+  const toBringBack = useRef<PreviewTarget | null>(null);
+  useEffect(() => {
+    const target = toBringBack.current;
+    if (target == null || preview != null) return;
+    toBringBack.current = null;
     const request = target.kind === "restore point" ? restoreToRestorePoint(target.id) : goTo(target);
     request.catch((error: unknown) =>
       notifyFailure(error, target.kind === "restore point" ? "Could not restore it." : "Could not go to it."),
     );
+  }, [preview, goTo, restoreToRestorePoint]);
+
+  if (preview == null) return null;
+  const { target, difference } = preview;
+  const bringBack = () => {
+    toBringBack.current = target;
+    close();
   };
   const marks = difference.units.length + difference.threads.length;
   const markCount = difference.same ? "Same as now" : marks === 0 ? "Differs from now only in its modules" : `${marks} ${marks === 1 ? "difference" : "differences"}`;
@@ -110,7 +115,7 @@ export default function PreviewControls() {
           </IconButton>
         </span>
       </ActionTooltip>
-      <Button size="small" variant="contained" color="warning" disabled={locked} onClick={bringBack}>
+      <Button size="small" variant="contained" color="warning" onClick={bringBack}>
         {target.kind === "restore point" ? "Restore" : "Go to"}
       </Button>
       <ActionTooltip name="Close the preview" shortcut={closePreviewShortcut}>

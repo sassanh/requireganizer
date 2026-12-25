@@ -1,15 +1,16 @@
 import { observable, runInAction } from "mobx";
 
 import type { AgentId } from "agents/record";
-import { joinedUnitText, unitText, type UnitText, UserFacingError } from "lib/errors";
+import type { StateChanges } from "history";
+import { joinedUnitText, type NamedUnit, unitText, type UnitText, UserFacingError } from "lib/errors";
 import { type ProjectStore, scopeDisplayName } from "modules";
 import type { Store } from "store";
 import { newId } from "utilities";
-import { type ItemVersion, parseUnitId, revisionOf, signableInOneAct, type Thread, unitRestsOn } from "workflow";
+import { type ItemVersion, parseUnitId, REMOVED_ITEM, revisionOf, signableInOneAct, type Thread, unitRestsOn } from "workflow";
 
 import { type ChangedItem, changedItems, changedSince, isParked, latestChecks, openNotes, type ParkedChange, parkedChangesOf, type Proposed, proposalCandidates, removedVersion, sameVersion, standingReviewAnswers, stands } from "./cascade";
 import { type BlockedRegister, blockedOutside, cascadeFront, type FrontRegister, type HeldUnitPlace, isOutOfDate, isUncovered } from "./front";
-import { type Hold, type Overlap, ProjectCascades, unitSigned } from "./holds";
+import { type Hold, namedUnits, type Overlap, ProjectCascades, unitSigned } from "./holds";
 import { notedUnitId, type NotedUnit } from "./notes";
 import {
   type CascadeNote,
@@ -232,10 +233,9 @@ export class CascadesDesk {
     return String(this.namedThreadLabel(place));
   }
 
-  /** A thread named as `threadLabel` names it, with the unit it is on as the page shows it, as its chip. */
-  namedThreadLabel(place: ThreadPlace): UnitText {
-    const project = this.project();
-    const store = project == null ? null : this.live().storeWithId(place.scopeId);
+  /** A thread named as `threadLabel` names it, with the unit it is on as the page shows it, as its chip; read in `project`, the open one unless another state of it is given. */
+  namedThreadLabel(place: ThreadPlace, project = this.project()): UnitText {
+    const store = project == null ? null : this.cascadesOf(project).storeWithId(place.scopeId);
     const thread = store?.threads.find(({ id }) => id === place.threadId);
     if (project == null || store == null || thread == null) return unitText`a thread no longer there`;
     const scope = scopeDisplayName(project, place.scopeId);
@@ -244,8 +244,36 @@ export class CascadesDesk {
         ? store.registerLabel(thread.register)
         : thread.removedUnit != null
           ? `${thread.removedUnit.name} (removed)`
-          : { ...store.namedUnit(thread.unitId), scopeId: place.scopeId };
+          : this.namedUnitIn(project, place.scopeId, thread.unitId);
     return unitText`${scope == null ? "" : `${scope}: `}thread on ${on}`;
+  }
+
+  /** A unit as the open project names it, shown as its chip, or, on an item that only `project`, another state of it, holds, by what that item says there. */
+  private namedUnitIn(project: ProjectStore, scopeId: string, unitId: string): NamedUnit | string {
+    const { itemId } = parseUnitId(unitId);
+    const holder = this.live().storeWithId(scopeId);
+    if (holder?.itemNameOf(itemId) != null) return { ...holder.namedUnit(unitId), scopeId };
+    return this.cascadesOf(project).storeOfItem(itemId)?.textOf(itemId) ?? REMOVED_ITEM;
+  }
+
+  /**
+   * What `changes` names, in one text, the first few and the rest counted:
+   * modules, then units and threads, but those of a module that comes or
+   * goes itself. Each is named as the open project names it, or, for what
+   * that one lacks, as `project`, the state the changes lead to, gives it: an
+   * item by what it says, which names the coverages and impacts on it too.
+   */
+  namedChanges({ modulesEnabled, modules, units, threads }: StateChanges, project: ProjectStore): UnitText {
+    const projects = [this.live().project, project];
+    const whole = new Set(modules.flatMap(({ scopeId, change }) => (change === "rename" ? [] : [scopeId])));
+    const inShown = <Change extends { scopeId: string }>(changed: readonly Change[]) => changed.filter(({ scopeId }) => !whole.has(scopeId));
+    const namedOfUnits = inShown(units).map(({ scopeId, unitId }) => this.namedUnitIn(project, scopeId, unitId));
+    return namedUnits([
+      ...(modulesEnabled == null ? [] : ["turning modules on"]),
+      ...modules.map(({ scopeId }) => `“${projects.map((each) => scopeDisplayName(each, scopeId)).find((name) => name != null)}”`),
+      ...new Set(namedOfUnits.map((unit) => (typeof unit === "string" ? `“${unit}”` : unit))),
+      ...inShown(threads).map((place) => unitText`“${this.namedThreadLabel(place, projects.find((each) => this.cascadesOf(each).storeWithId(place.scopeId)?.threads.some(({ id }) => id === place.threadId)))}”`),
+    ]);
   }
 
   // What a cascade's writes and replies record.
@@ -354,14 +382,31 @@ export class CascadesDesk {
     return cascadeFront(...this.heldPlaces(place));
   }
 
-  /** What a thread's cascade holds, each unit with its place, and what reading its front from it takes: the store of an item, whether the thread can write in a register, and the order of the modules and the product level. */
-  private heldPlaces(place: ThreadPlace): [held: HeldUnitPlace[], storeOfItem: (itemId: string) => Store | null, openToWrites: (scopeId: string, register: string) => boolean, scopeOrder: string[]] {
-    const live = this.live();
-    const held = [...(live.holdOf(place.threadId)?.units ?? [])].flatMap(([unitId, store]) => {
+  /** What a thread's cascade holds in the open project, or in another state of it given by its cascades, each unit with its place, and what reading its front from it takes: the store of an item, whether the thread can write in a register, and the order of the modules and the product level. */
+  private heldPlaces(place: ThreadPlace, cascades = this.live()): [held: HeldUnitPlace[], storeOfItem: (itemId: string) => Store | null, openToWrites: (scopeId: string, register: string) => boolean, scopeOrder: string[]] {
+    const { project } = cascades;
+    const held = [...(cascades.holdOf(place.threadId)?.units ?? [])].flatMap(([unitId, store]) => {
       const register = store.unitState(unitId)?.register;
-      return register == null ? [] : [{ unitId, scopeId: live.project.idOf(store), store, register }];
+      return register == null ? [] : [{ unitId, scopeId: project.idOf(store), store, register }];
     });
-    return [held, (itemId) => live.storeOfItem(itemId), (scopeId, register) => live.closedToWrites(scopeId, place.threadId, register) == null, live.project.allScopes.map((store) => live.project.idOf(store))];
+    return [held, (itemId) => cascades.storeOfItem(itemId), (scopeId, register) => cascades.closedToWrites(scopeId, place.threadId, register) == null, project.allScopes.map((store) => project.idOf(store))];
+  }
+
+  /**
+   * Of `units`, each as a move in the history changes it, those that do not
+   * belong to a thread's cascade as `cascades`, those of the project before
+   * or after the move, give it. A unit it holds there belongs to it. So does
+   * an item outside it that it waits for there, when all the move changes is
+   * that item's signature, or whether its signed removal took it out.
+   */
+  outsideOf(place: ThreadPlace, units: StateChanges["units"], cascades: ProjectCascades): StateChanges["units"] {
+    const held = cascades.holdOf(place.threadId)?.units;
+    const left = units.filter(({ unitId }) => held?.has(unitId) !== true);
+    if (left.length === 0) return left;
+    const awaited = new Set(blockedOutside(...this.heldPlaces(place, cascades)).flatMap(({ by }) => by));
+    const signsOnly = (unit: StateChanges["units"][number]) =>
+      unit.change === "change" ? !unit.content && unit.scope == null && unit.place == null : cascades.versionOf(unit.unitId)?.removed === true;
+    return left.filter((unit) => !awaited.has(unit.unitId) || !signsOnly(unit));
   }
 
   /** The register holding a unit now; null for a unit gone. */

@@ -1,10 +1,12 @@
 export { isTimeZone, ownTimeZone } from "./calendar";
 export {
+  changesNothing,
   type LiveStoreOf,
   type ModelNowOf,
   type ModuleChange,
   type ModuleDifference,
   type ScopePieces,
+  type StateChanges,
   StateComparer,
   type StateDifference,
   type ThreadDifference,
@@ -17,6 +19,7 @@ export {
   inPageOrder,
   isFocusPlace,
   isUnitPlace,
+  type MovedFocus,
   type ScopeRank,
   scopeRankOf,
   placeKey,
@@ -24,9 +27,11 @@ export {
   type UnitPlace,
 } from "./focus";
 export {
+  type AskedMove,
   type ChangeKind,
   changesWholeProject,
   EMPTY_HISTORY,
+  type HistoryAction,
   type HistoryMove,
   type HistoryPosition,
   type ListedStep,

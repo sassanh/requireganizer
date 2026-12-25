@@ -32,6 +32,7 @@ import { createPortal } from "react-dom";
 
 import { ActionTooltip } from "actions/ActionHint";
 import { returnShortcut, signShortcut, registerThreadShortcut, threadShortcut } from "actions/actions";
+import { giveFocus } from "lib/giveFocus";
 import { autoScrollBehavior } from "lib/scroll";
 
 import { type FieldDefinition, itemsFields, nestedFields, ownFieldValues, referenceRuleCondition } from "../definition";
@@ -703,7 +704,7 @@ const RegisterView = observer(function RegisterView({ register }: { register: st
   const reveal = (card: HTMLElement | undefined, actionsAt?: number) => {
     const container = containerRef.current;
     if (card == null || container == null) return;
-    card.focus({ preventScroll: true });
+    giveFocus(card, { preventScroll: true });
     landing.current?.();
     landing.current = null;
     /** How far the items' area is to scroll for the card to be where it should be. */
@@ -823,7 +824,7 @@ const RegisterView = observer(function RegisterView({ register }: { register: st
       place == null
         ? newThreadButton.current
         : (cards().find((card) => card.dataset.unitCard === place) ?? threadRow(place)?.querySelector<HTMLElement>('[role="button"]'));
-    opener?.focus({ preventScroll: true });
+    giveFocus(opener, { preventScroll: true });
   };
 
   /** The unit with the focus, as the register last saw it, so the focus can go to the one in its place should it go. */
@@ -932,7 +933,7 @@ const RegisterView = observer(function RegisterView({ register }: { register: st
   useEffect(() => {
     if (registerFocusRequest == null) return;
     registerFocused(registerFocusRequest);
-    containerRef.current?.focus({ preventScroll: true });
+    giveFocus(containerRef.current, { preventScroll: true });
   }, [registerFocusRequest, registerFocused]);
 
   // The focus is on the register until a unit takes it.
@@ -953,7 +954,7 @@ const RegisterView = observer(function RegisterView({ register }: { register: st
     focusedUnitRef.current = null;
     const next = unitInPlaceOf(unitId, previous.units, (candidate) => module.unitState(candidate) != null);
     if (next == null) {
-      containerRef.current?.focus({ preventScroll: true });
+      giveFocus(containerRef.current, { preventScroll: true });
       focused(null);
     } else {
       showUnit(next);
@@ -982,7 +983,7 @@ const RegisterView = observer(function RegisterView({ register }: { register: st
       handledRequest.current = revealRequest;
       if (message == null) {
         revealed(revealRequest);
-        row.querySelector<HTMLElement>('[role="button"]')?.focus();
+        giveFocus(row.querySelector<HTMLElement>('[role="button"]'));
       } else if (thread?.place !== unitId) {
         openThread(unitId, row, false);
       }

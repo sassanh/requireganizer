@@ -18,7 +18,7 @@ import { getUserFacingErrorMessage } from "lib/errors";
 import { requestPlace } from "lib/placeRequests";
 import { useProject } from "projectContext";
 import type { Store } from "store";
-import { NotApprovedReason, parseUnitId, REMOVED_ITEM, threadPlace, type UnitState } from "workflow";
+import { NotApprovedReason, parseUnitId, REMOVED_ITEM, threadPlace, unitInPlaceOf, type UnitState } from "workflow";
 import { ItemPreviewProvider, messageElement, ThreadView, useThreadDock, WrittenText } from "workflow/ui";
 
 import { isParked } from "../cascade";
@@ -38,6 +38,8 @@ export interface GoingThroughValue {
   chooseGroup(groupId: string): void;
   /** While going through, choose the group `groupId` and go to its first unit `at` names. */
   goTo(groupId: string, at: StartPlace): void;
+  /** While going through, go to a unit of the group. */
+  show(unitId: string): void;
   end(): void;
 }
 
@@ -50,7 +52,12 @@ export interface RegisterPlace {
 /** Where in a group going through it starts: at its first unit in a register, or at the first of some units of it. */
 export type StartPlace = RegisterPlace | { unitIds: readonly string[] };
 
-export const goingThroughContext = createContext<GoingThroughValue>({ place: null, groupId: null, start: () => {}, chooseGroup: () => {}, goTo: () => {}, end: () => {} });
+/** The unit of a group going through it shows; another one each time the spec owner is sent to a unit, if only to the same again. */
+export interface UnitShown {
+  unitId: string;
+}
+
+export const goingThroughContext = createContext<GoingThroughValue>({ place: null, groupId: null, start: () => {}, chooseGroup: () => {}, goTo: () => {}, show: () => {}, end: () => {} });
 
 export const useGoingThrough = (): GoingThroughValue => useContext(goingThroughContext);
 
@@ -64,8 +71,8 @@ export interface ChosenCascade {
   from: FocusPlace | null;
   /** The group chosen, by its id; null for the first one. */
   groupId: string | null;
-  /** Where in the group to start; null for its first unit. */
-  at: StartPlace | null;
+  /** The unit it shows, as `unitShownAt` gives it; until the group shows, where in it to start, null for its first unit. */
+  at: UnitShown | StartPlace | null;
   /** The group gone through as it was last shown, kept in place until another is chosen. */
   kept: Group | null;
 }
@@ -135,6 +142,9 @@ export const TO_SIGN_GROUP = "to-sign";
 /** The id of the group of the items outside a cascade whose signatures it waits for. */
 export const BLOCKING_GROUP = "blocking";
 
+/** The id of the group of every unit of a cascade's other groups, but for the items outside it. */
+export const ALL_GROUP = "all";
+
 /** The groups of a cascade: the items changed for its thread, every unit it holds, those of them the spec owner can sign now, `signable`, those of these that were reviewed, the units with an open finding, those with an open choice, each open pointer with its text, the units it proposes, those it leaves out only because they rest on units with a finding or a choice, all of them, and, apart from these, the items outside it whose signatures it waits for; none for a group that holds nothing. */
 function groupsOf(work: WorkGoneThrough, held: readonly string[], signable: readonly string[], rank: ReadonlyMap<string, number>): Group[] {
   const ordered = (unitIds: Iterable<string>) => [...new Set(unitIds)].sort((left, right) => (rank.get(left) ?? Infinity) - (rank.get(right) ?? Infinity));
@@ -151,7 +161,7 @@ function groupsOf(work: WorkGoneThrough, held: readonly string[], signable: read
     { id: "choices", label: "Choices", section: "open", unitIds: ordered(noted("choice")) },
     ...pointers.map((note): Group => ({ id: pointerGroupId(note.id), label: note.body.text, section: "pointers", unitIds: ordered(note.body.places.map(({ unitId }) => unitId)) })),
   ];
-  const all: Group = { id: "all", label: "All", section: "units", unitIds: ordered(groups.flatMap(({ unitIds }) => unitIds)) };
+  const all: Group = { id: ALL_GROUP, label: "All", section: "units", unitIds: ordered(groups.flatMap(({ unitIds }) => unitIds)) };
   const blocking: Group = { id: BLOCKING_GROUP, label: "Blocking", section: "units", unitIds: ordered(work.blocked.flatMap(({ by }) => by)) };
   return [...groups, all, blocking].filter(({ unitIds }) => unitIds.length > 0);
 }
@@ -175,9 +185,30 @@ export function withKept(groups: readonly Group[], kept: Group | null, rank: Rea
   const shown: Group = { ...(now ?? kept), unitIds };
   if (now != null) return groups.map((each) => (each === now ? shown : each));
   // A group that would count none stays among the others: before the All group, or last.
-  const all = groups.findIndex(({ id }) => id === "all");
-  const at = kept.id === "all" || all < 0 ? groups.length : all;
+  const all = groups.findIndex(({ id }) => id === ALL_GROUP);
+  const at = kept.id === ALL_GROUP || all < 0 ? groups.length : all;
   return [...groups.slice(0, at), shown, ...groups.slice(at)];
+}
+
+/**
+ * The unit of `group` going through it shows: the one it is at, while the
+ * group has it or no other; once that left the group since it was `kept`,
+ * the one now in its place; where it is only to start, the first unit there;
+ * else the group's first. Null for a group without units.
+ */
+export function unitShownAt(cascades: CascadesPageValue, group: Group, { at, kept }: Pick<ChosenCascade, "at" | "kept">): UnitShown | null {
+  const { unitIds } = group;
+  const inGroup = (unitId: string) => unitIds.includes(unitId);
+  if (at != null && "unitId" in at && (unitIds.length === 0 || inGroup(at.unitId))) return at;
+  const isAt = (unitId: string) => {
+    if (at == null || "unitId" in at) return false;
+    if ("unitIds" in at) return at.unitIds.includes(unitId);
+    const where = unitPlace(cascades, unitId);
+    return where?.scopeId === at.scopeId && where.register === at.register;
+  };
+  const named = at != null && "unitId" in at ? unitInPlaceOf(at.unitId, kept?.unitIds ?? [], inGroup) : unitIds.find(isAt);
+  const unitId = named ?? unitIds[0];
+  return unitId == null ? null : { unitId };
 }
 
 /** Whether two groups are the same group showing the same units in the same order; no group, null, is the same only as none. */
@@ -351,12 +382,11 @@ function TitleRow({ children }: { children: ReactNode }) {
  * leaves once signed; and, in a column of its own, its thread as
  * a thread shows, open to the spec owner's messages.
  */
-export const GoingThroughPanel = observer(function GoingThroughPanel({ place, groups, group, startAt = null }: { place: ThreadPlace; groups: readonly Group[]; group: Group | null; startAt?: StartPlace | null }) {
+export const GoingThroughPanel = observer(function GoingThroughPanel({ place, groups, group, at }: { place: ThreadPlace; groups: readonly Group[]; group: Group | null; at: UnitShown | null }) {
   const cascades = useCascades();
   const theme = useTheme();
-  const { end, chooseGroup } = useGoingThrough();
+  const { end, chooseGroup, show } = useGoingThrough();
   const work = useCascade(place) ?? NO_WORK;
-  const [index, setIndex] = useState(0);
   const [reasons, setReasons] = useState<CascadeReasons>({ changes: [], heldThrough: {} });
   const [problem, setProblem] = useState<string | null>(null);
   const dock = useThreadDock();
@@ -367,20 +397,8 @@ export const GoingThroughPanel = observer(function GoingThroughPanel({ place, gr
   useEffect(() => () => {
     if (resting.current != null) clearTimeout(resting.current);
   }, []);
-  // Started at, or sent to, a place in the group: its first unit there, once the group shows one; each request is followed once.
-  const followed = useRef<StartPlace | null>(null);
-  useEffect(() => {
-    if (startAt == null || startAt === followed.current || group == null) return;
-    const at = group.unitIds.findIndex((each) => {
-      if ("unitIds" in startAt) return startAt.unitIds.includes(each);
-      const where = unitPlace(cascades, each);
-      return where?.scopeId === startAt.scopeId && where.register === startAt.register;
-    });
-    if (at < 0) return;
-    followed.current = startAt;
-    setIndex(at);
-  }, [group, startAt, cascades]);
-  const unitId = group?.unitIds[Math.min(index, group.unitIds.length - 1)] ?? null;
+  const index = group == null || at == null ? -1 : group.unitIds.indexOf(at.unitId);
+  const unitId = group?.unitIds[index] ?? null;
   const changeCount = work.changed.length;
   const heldCount = groups.find(({ id }) => id === "held")?.unitIds.length ?? 0;
   const store = cascades.scopeStore(place.scopeId);
@@ -403,9 +421,10 @@ export const GoingThroughPanel = observer(function GoingThroughPanel({ place, gr
   const where = unitId == null ? null : unitPlace(cascades, unitId);
   const whereScopeId = where?.scopeId ?? null;
   const whereRegister = where?.register ?? null;
+  // Sent to the unit it shows already, it gives that the focus again.
   useEffect(() => {
     if (unitId != null && whereScopeId != null && whereRegister != null) requestPlace({ scopeId: whereScopeId, register: whereRegister, unitId }, { leavePreview: true });
-  }, [unitId, whereScopeId, whereRegister]);
+  }, [unitId, whereScopeId, whereRegister, at]);
   useShortcut(useMemo<ShortcutBinding>(() => ({ id: "end-going-through", key: "Escape", when: (event) => !isEditableTarget(event.target), action: end }), [end]));
   const mark = theme.palette.warning.main;
   /** Scroll a message of the thread in the dock into view and mark it for a moment. */
@@ -447,7 +466,7 @@ export const GoingThroughPanel = observer(function GoingThroughPanel({ place, gr
   const pointerMessage = (each: Group) => (each.section === "pointers" ? (work.notes.find(({ id }) => `pointer:${id}` === each.id)?.messageId ?? null) : null);
   const go = (step: number) => {
     if (group == null) return;
-    setIndex((Math.min(index, group.unitIds.length - 1) + step + group.unitIds.length) % group.unitIds.length);
+    show(group.unitIds[(index + step + group.unitIds.length) % group.unitIds.length]!);
   };
   return (
     // The panel shows units and messages away from the register view, so they read their mentions in the thread's module or product level, with previews of their own.
@@ -483,7 +502,6 @@ export const GoingThroughPanel = observer(function GoingThroughPanel({ place, gr
                               onMouseLeave={leave}
                               onClick={() => {
                                 chooseGroup(each.id);
-                                setIndex(0);
                                 if (messageId != null) showMessage(messageId);
                               }}
                             />
@@ -502,7 +520,7 @@ export const GoingThroughPanel = observer(function GoingThroughPanel({ place, gr
                     Previous
                   </Button>
                   <Typography variant="body2">
-                    {Math.min(index, group.unitIds.length - 1) + 1} of {group.unitIds.length}
+                    {index + 1} of {group.unitIds.length}
                   </Typography>
                   <Button size="small" onClick={() => go(1)}>
                     Next

@@ -6,6 +6,8 @@ Every change is one step: an edit, a signature, a thread message, a resolved thr
 
 Undo goes back one step at a time along the steps that led to the project as it is now. Redo goes forward, oldest first, along the steps after the current one that the project was most recently at, so after going to an earlier step it follows the branch the project was last on. The list of steps goes to any kept step, on any branch, or to how the project was before the oldest of them, and shows each step newest first with who made it, what kind of change it was and whether it led to the project as it is now, and which of them, or the state before them, the project is at. Going to a step leaves the focus where it is.
 
+A move you are asked to confirm goes where it did when you were asked, whatever changed since, and the question names what else that takes back. While you go through a cascade, a move that changes anything outside it asks first, and carrying it out exits going through.
+
 ## Focus after undo and redo
 
 Each step records where your focus was when it was made, where the change moved it, and, for a change of the coding agent, every unit it pointed you to. Undo puts the focus on the first item, coverage or impact the change was made on that still exists, else where it was when the change was made. Redo puts it where the change moved it, else on the first unit the change was made on; for the coding agent's change, on the first unit it pointed you to in the order the page shows them, else it leaves the focus where it is. A unit that no longer exists gives way to the next of its register, else the previous, else the register. Its module and register show, with it in view.

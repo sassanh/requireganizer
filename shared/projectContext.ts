@@ -65,6 +65,8 @@ export interface ProjectContextValue {
   withFocusMove: (move: SignatureFocusMove, run: () => unknown) => Promise<string | null>;
   /** The model of a module, or of the product level by `PRODUCT_LEVEL_ID`, of what the page shows; null for one it holds none of. */
   moduleStore: (scopeId: string) => Store | null;
+  /** The model `moduleStore` gives while no preview is shown: that of the project now. */
+  moduleStoreNow: (scopeId: string) => Store | null;
   /** Rejects when the name is empty. */
   makeRestorePoint: (name: string) => Promise<void>;
   /** Restore the project to a restore point; itself a step undo takes back. */

@@ -11,6 +11,7 @@ import { resolveShortcut } from "actions/actions";
 import { SEND_SHORTCUT_SPEC } from "actions/shortcutText";
 import { isEditableTarget } from "hooks/shortcuts";
 import { howLongAgo } from "lib/elapsed";
+import { giveFocus } from "lib/giveFocus";
 import { autoScrollBehavior } from "lib/scroll";
 
 import { inListOrder, type Thread } from "../threads";
@@ -239,8 +240,7 @@ const ThreadPanel = observer(function ThreadPanel({
   useEffect(() => {
     if (messageToFocus == null) return;
     if (focusInResolved) setShowResolved(true);
-    const element = history.current == null ? null : messageElement(history.current, messageToFocus);
-    element?.focus();
+    giveFocus(history.current == null ? null : messageElement(history.current, messageToFocus));
     onMessageFocused?.();
   }, [messageToFocus, focusInResolved, onMessageFocused]);
 

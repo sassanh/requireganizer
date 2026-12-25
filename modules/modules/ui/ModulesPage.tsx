@@ -24,6 +24,7 @@ import { ActionTooltip } from "actions/ActionHint";
 import { NameField, RenameButton } from "components/RenameableName";
 import { VISUALLY_HIDDEN } from "components/visuallyHidden";
 import { isEditableTarget, isOverlayTarget, type ShortcutBinding, useShortcut } from "hooks/shortcuts";
+import { giveFocus } from "lib/giveFocus";
 import { type ModuleSummary, PRODUCT_LEVEL_ID, PRODUCT_LEVEL_LABEL } from "modules";
 import { useProject } from "projectContext";
 import type { Store } from "store";
@@ -718,7 +719,7 @@ export default function ModulesPage({ onOpen, onAdded, cardSlot }: { onOpen: (id
 
   // The list opens with the focus on what is open, the product level or the module it was opened from.
   useEffect(() => {
-    if (page.current != null) cellFocus(page.current, shownId === PRODUCT_LEVEL_ID ? "product" : "modules", shownId)?.focus();
+    if (page.current != null) giveFocus(cellFocus(page.current, shownId === PRODUCT_LEVEL_ID ? "product" : "modules", shownId));
     // Only as the page opens: later the focus is the spec owner's.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

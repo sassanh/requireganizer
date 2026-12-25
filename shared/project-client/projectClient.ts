@@ -28,8 +28,8 @@ import {
   type WireError,
   wireArguments,
 } from "connection";
-import { type AssignTarget, ConfirmationNeededError, DelegationClient, type DelegationHostApi, type DelegationRequest, storeActionName } from "delegation";
-import type { FocusPlace, ListedRestorePoint, ListedSteps, PreviewTarget, StateDifference, StepListTarget } from "history";
+import { type AssignTarget, ConfirmationNeededError, DelegationClient, type DelegationHostApi, type DelegationRequest, type MoveRequest, storeActionName } from "delegation";
+import type { FocusPlace, HistoryAction, ListedRestorePoint, ListedSteps, PreviewTarget, StateDifference, StepListTarget } from "history";
 import { UnitText, UserFacingError } from "lib/errors";
 import { type DeleteOptions, type ImportProgress, type ProjectIdentity, ProjectOpenError } from "lib/projectStorage";
 import { blankProjectState, createProjectStore, type ProjectStore } from "modules";
@@ -60,7 +60,7 @@ const FIRST_RECONNECT_DELAY_MS = 500;
 const MAX_RECONNECT_DELAY_MS = 8000;
 
 function errorFromWire(error: WireError): Error {
-  if (error.confirmation != null) return new ConfirmationNeededError(error.confirmation.threads, error.confirmation.notes);
+  if (error.confirmation != null) return new ConfirmationNeededError(error.confirmation.threads, error.confirmation.notes, error.confirmation.asked);
   if (error.reached != null) return new HoldsReachedError(error.reached);
   if (error.name === "UserFacingError") return new UserFacingError(error.text == null ? error.message : new UnitText(error.text));
   if (error.name === "ProjectOpenError") return new ProjectOpenError(error.message);
@@ -768,14 +768,36 @@ export class ProjectClient extends HostClient {
   leaveProjectRemoved = (): Promise<void> => this.request("leaveProjectRemoved");
 
   /** Resolves to where the focus goes, or null to leave it where it is. */
-  undo = (): Promise<FocusPlace | null> => this.delegation.confirmed("undo", (confirmed) => this.request("undo", confirmed));
+  undo = async (): Promise<FocusPlace | null> => this.cascades.placeOfFocus(await this.move("undo", { kind: "undo", step: null }, (request) => this.request("undo", request)));
 
-  redo = (): Promise<FocusPlace | null> => this.delegation.confirmed("redo", (confirmed) => this.request("redo", confirmed));
+  redo = async (): Promise<FocusPlace | null> => this.cascades.placeOfFocus(await this.move("redo", { kind: "redo", step: null }, (request) => this.request("redo", request)));
+
+  /** Carry out a move in the history, `name` as a confirmation names it, once the spec owner confirms what it concerns; `action` is the same move, for the host to say what it concerns while they are asked. */
+  private move<Value>(name: string, action: HistoryAction, send: (request: MoveRequest) => Promise<Value>): Promise<Value> {
+    const { goneThrough } = this.cascades;
+    return this.delegation.confirmed(
+      name,
+      (confirmed, asked) => this.cascades.sendMove(confirmed, () => send({ goneThrough, confirmed, asked })),
+      {
+        check: (asked) => this.request("checkMove", action, { goneThrough, asked }),
+        whenMoved: (listener) => {
+          const step = () => (this.view.status === "ready" ? this.view.history.currentStep : null);
+          let at = step();
+          return this.subscribe(() => {
+            const now = step();
+            if (now === at) return;
+            at = now;
+            listener();
+          });
+        },
+      },
+    );
+  }
 
   listSteps = (): Promise<ListedSteps> => this.request("listSteps");
 
   goTo = (target: StepListTarget): Promise<void> =>
-    this.bringing(this.delegation.confirmed("go to that step", (confirmed) => this.request("goTo", target, confirmed)));
+    this.bringing(this.move("go to that step", { kind: "go to", target }, (request) => this.request("goTo", target, request)));
 
   listRestorePoints = (): Promise<ListedRestorePoint[]> => this.request("listRestorePoints");
 
@@ -873,10 +895,13 @@ export class ProjectClient extends HostClient {
   /** The model of a module, or of the product level by `PRODUCT_LEVEL_ID`, of what the client shows, the shown one included; null for one it holds none of. */
   moduleStore = (scopeId: string): Store | null => (this.preview?.store ?? this.replica).scopeWithId(scopeId);
 
+  /** The model of a module, or of the product level by `PRODUCT_LEVEL_ID`, of the project now, whether or not a preview is shown in its place; null for one it holds none of. */
+  moduleStoreNow = (scopeId: string): Store | null => this.replica.scopeWithId(scopeId);
+
   makeRestorePoint = (name: string): Promise<void> => this.request("makeRestorePoint", name);
 
   restoreToRestorePoint = (restorePointId: string): Promise<void> =>
-    this.bringing(this.delegation.confirmed("restore the restore point", (confirmed) => this.request("restoreToRestorePoint", restorePointId, confirmed)));
+    this.bringing(this.move("restore the restore point", { kind: "restore", restorePointId }, (request) => this.request("restoreToRestorePoint", restorePointId, request)));
 
   pinRestorePoint = (restorePointId: string): Promise<void> => this.request("pinRestorePoint", restorePointId);
 

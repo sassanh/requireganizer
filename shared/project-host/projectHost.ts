@@ -26,7 +26,7 @@ import {
   type StoreImage,
   type WireError,
 } from "connection";
-import { ConfirmationNeededError, DelegationHost } from "delegation";
+import { ConfirmationNeededError, DelegationHost, type MoveRequest, type ReplacingAction } from "delegation";
 import { DOMAIN_MODEL_AGENT_ADDITION } from "domain-model";
 import type { ChangeKind, FocusPlace } from "history";
 import { UserFacingError } from "lib/errors";
@@ -39,12 +39,17 @@ import { newId } from "utilities";
 import { pagePatches, withoutItemHistory } from "./withoutItemHistory";
 
 function wireError(error: unknown): WireError {
-  if (error instanceof ConfirmationNeededError) return { name: error.name, message: error.message, confirmation: { threads: error.threads, notes: error.notes } };
+  if (error instanceof ConfirmationNeededError) return { name: error.name, message: error.message, confirmation: { threads: error.threads, notes: error.notes, asked: error.asked } };
   if (error instanceof HoldsReachedError) return { name: error.name, message: error.message, reached: error.threads };
   if (error instanceof UserFacingError && error.text != null) return { name: error.name, message: error.message, text: error.text.parts };
   return error instanceof Error
     ? { name: error.name, message: error.message }
     : { name: "Error", message: String(error) };
+}
+
+/** Undo or redo as the page asks for it: of the step the spec owner was asked about, once they were. */
+function asAsked<Kind extends "undo" | "redo">(kind: Kind, { asked }: MoveRequest): { kind: Kind; step: string | null } {
+  return { kind, step: asked?.step ?? null };
 }
 
 function hostInfo(storage: StorageTraits, projectLinks: ProjectLinks | null): HostInfo {
@@ -159,7 +164,9 @@ export class ProjectHost implements HostEndpoint {
       },
       [DOMAIN_MODEL_AGENT_ADDITION],
     );
-    const replacing = this.delegation.clearReplacing.bind(this.delegation);
+    const replacing = async (action: ReplacingAction, request: Partial<MoveRequest>): Promise<void> => this.delegation.clearReplacing(action, await session.stateAfter(action), request);
+    /** Clear undo, redo or going to a step at once, so that the move made next is the one that was checked, with nothing between them, such as another undo sent in the same instant. */
+    const moving = (action: Parameters<typeof session.stateAfterMove>[0], request: MoveRequest): void => this.delegation.clearReplacing(action, session.stateAfterMove(action), request);
     const moduleChange = <Result>(run: () => Result): Result => session.change("module change", run);
     this.api = {
       selectProject: (id, name, options) =>
@@ -184,27 +191,33 @@ export class ProjectHost implements HostEndpoint {
       importNewProject: (text, fileName, name) => session.importNewProject(text, fileName, name),
       takeOverProject: () => session.takeOverProject(),
       importProjectFile: async (text, fileName, confirmed) => {
-        await replacing({ kind: "import", text, fileName }, confirmed);
+        await replacing({ kind: "import", text, fileName }, { confirmed });
         session.change("import", () => session.importProjectFile(text, fileName));
       },
       exportProject: (options, restorePointId) => session.exportProject(options, restorePointId),
       openChangedProject: async (confirmed) => {
-        await replacing({ kind: "open changed" }, confirmed);
+        await replacing({ kind: "open changed" }, { confirmed });
         await session.openChangedProject();
       },
       keepShownProject: () => session.keepShownProject(),
       leaveProjectRemoved: () => session.leaveProjectRemoved(),
-      undo: async (confirmed) => {
-        await replacing({ kind: "undo" }, confirmed);
-        return session.undo();
+      undo: async (request) => {
+        const action = asAsked("undo", request);
+        moving(action, request);
+        return session.undo(action.step);
       },
-      redo: async (confirmed) => {
-        await replacing({ kind: "redo" }, confirmed);
-        return session.redo();
+      redo: async (request) => {
+        const action = asAsked("redo", request);
+        moving(action, request);
+        return session.redo(action.step);
+      },
+      checkMove: async (action, request) => {
+        const move = action.kind === "undo" || action.kind === "redo" ? asAsked(action.kind, request) : action;
+        this.delegation.checkReplacing(move, await session.stateAfter(move), { ...request, confirmed: [] });
       },
       listSteps: () => session.listSteps(),
-      goTo: async (target, confirmed) => {
-        await replacing({ kind: "go to", target }, confirmed);
+      goTo: async (target, request) => {
+        moving({ kind: "go to", target }, request);
         session.goTo(target);
       },
       listRestorePoints: () => session.listRestorePoints(),
@@ -223,8 +236,8 @@ export class ProjectHost implements HostEndpoint {
       itemHistory: (scopeId, itemId) => session.itemHistory(scopeId, itemId),
       reportFocus: (place) => session.reportFocus(place),
       makeRestorePoint: (name) => session.makeRestorePoint(name),
-      restoreToRestorePoint: async (restorePointId, confirmed) => {
-        await replacing({ kind: "restore", restorePointId }, confirmed);
+      restoreToRestorePoint: async (restorePointId, request) => {
+        await replacing({ kind: "restore", restorePointId }, request);
         await session.restoreToRestorePoint(restorePointId);
       },
       pinRestorePoint: (restorePointId) => session.pinRestorePoint(restorePointId),

@@ -8,6 +8,16 @@ export interface FocusPlace {
   unitId: string | null;
 }
 
+/**
+ * Where a move in the history puts the focus: on something the step it made
+ * or took back changed, or moved the focus to; or, with none of that there
+ * after it, `standsIn`, on what is in its place or where the focus was.
+ */
+export interface MovedFocus {
+  place: FocusPlace;
+  standsIn: boolean;
+}
+
 /** A place that is a unit, not a register itself. */
 export type UnitPlace = FocusPlace & { unitId: string };
 

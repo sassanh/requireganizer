@@ -223,52 +223,82 @@ export type HistoryMove = { history: ProjectHistory; state: Address } & (
 export type StepListTarget = { kind: "step"; id: string } | { kind: "start"; id: string };
 
 /**
- * The history once the project was at a step: each step before it, and the
- * start, lead redo toward it, as the steps after them the project was most
- * recently at. The same history for none.
+ * A state the history keeps shown in place of the project: undo or redo, of
+ * the step named, or of the one next for null; a state the list of steps
+ * goes to; or a restore point restored.
  */
-function withVisited(history: ProjectHistory, id: string | null): ProjectHistory {
-  const byId = new Map(history.steps.map((step) => [step.id, step]));
-  const redoChildren = new Map<string, string>();
-  let redoFromStart = history.redoFromStart;
-  for (let step = id == null ? undefined : byId.get(id); step != null; step = step.parent == null ? undefined : byId.get(step.parent)) {
-    if (step.parent == null) redoFromStart = step.id;
-    else redoChildren.set(step.parent, step.id);
-  }
-  if (redoChildren.size === 0 && redoFromStart === history.redoFromStart) return history;
-  return {
-    ...history,
-    steps: history.steps.map((step) => (redoChildren.has(step.id) ? { ...step, redoChild: redoChildren.get(step.id)! } : step)),
-    redoFromStart,
-  };
+export type HistoryAction =
+  | { kind: "undo"; step: string | null }
+  | { kind: "redo"; step: string | null }
+  | { kind: "go to"; target: StepListTarget }
+  | { kind: "restore"; restorePointId: string };
+
+/**
+ * A move in the history as the spec owner is asked about it: the step undo
+ * takes back or redo makes again, null for a move whose target names where
+ * it goes; and the step the project was at when they were asked, null for
+ * the start.
+ */
+export interface AskedMove {
+  step: string | null;
+  from: string | null;
 }
 
-/** Undo the current step: back to its `before`, at its parent. Null with nothing to undo. */
-export function undoMove(history: ProjectHistory): HistoryMove | null {
-  const step = stepNamed(history, history.current);
-  if (step == null) return null;
+/** The steps that lead from the start to a step, itself included; none for the start. */
+function pathTo(history: ProjectHistory, id: string | null): HistoryStep[] {
+  const byId = new Map(history.steps.map((step) => [step.id, step]));
+  const path: HistoryStep[] = [];
+  for (let step = id == null ? undefined : byId.get(id); step != null; step = step.parent == null ? undefined : byId.get(step.parent)) path.unshift(step);
+  return path;
+}
+
+/**
+ * The history once the project was at a step: each step before it, and the
+ * start, lead redo toward it, as the steps after them the project was most
+ * recently at. The same history for none. A step that led there already is
+ * kept as it is.
+ */
+function withVisited(history: ProjectHistory, id: string | null): ProjectHistory {
+  const path = pathTo(history, id);
+  if (path.length === 0) return history;
+  const redoChildren = new Map(path.slice(1).map((step) => [step.parent!, step.id]));
   return {
-    direction: "undo",
-    step,
-    history: { ...withVisited(history, step.id), current: step.parent, currentState: step.before },
-    state: step.before,
+    ...history,
+    steps: history.steps.map((step) => {
+      const redoChild = redoChildren.get(step.id) ?? step.redoChild;
+      return redoChild === step.redoChild ? step : { ...step, redoChild };
+    }),
+    redoFromStart: path[0]!.id,
   };
 }
 
 /**
+ * The history once the project moves to `state`, at the step `at`, or at the
+ * start for null. Redo then leads from each step before it toward it, and
+ * from it toward where the project was before the move.
+ */
+function movedTo(history: ProjectHistory, at: string | null, state: Address): ProjectHistory {
+  return { ...withVisited(withVisited(history, history.current), at), current: at, currentState: state };
+}
+
+/** Undo a step: back to its `before`, at its parent, wherever the project is. The step is the current one, or the one `id` names; throws when that is no longer kept. Null with nothing to undo. */
+export function undoMove(history: ProjectHistory, id: string | null = null): HistoryMove | null {
+  const step = id == null ? stepNamed(history, history.current) : keptStep(history, id);
+  return step == null ? null : { direction: "undo", step, history: movedTo(history, step.parent, step.before), state: step.before };
+}
+
+/**
  * Go to a kept step, on any branch, to its `after`, at it; or to the start,
- * before the oldest kept step, at none. Redo then leads from each step
- * before it toward it, and from it toward where the project was before
- * going. Throws when that state is no longer kept.
+ * before the oldest kept step, at none. Throws when that state is no longer
+ * kept.
  */
 export function goToMove(history: ProjectHistory, target: StepListTarget): HistoryMove {
-  const left = withVisited(history, history.current);
   if (target.kind === "start") {
     const state = startState(history, target.id);
-    return { direction: "go to", history: { ...left, current: null, currentState: state }, state };
+    return { direction: "go to", history: movedTo(history, null, state), state };
   }
   const step = keptStep(history, target.id);
-  return { direction: "go to", history: { ...withVisited(left, step.id), current: step.id, currentState: step.after }, state: step.after };
+  return { direction: "go to", history: movedTo(history, step.id, step.after), state: step.after };
 }
 
 /** The state before the oldest kept step, while `oldestStep` names it; throws once that step gave way. */
@@ -285,12 +315,26 @@ function redoTarget(history: ProjectHistory): HistoryStep | null {
   return step != null && step.parent === history.current ? step : null;
 }
 
-/** Redo the step after the current one the project was most recently at: forward to its `after`. Null with nothing to redo. */
-export function redoMove(history: ProjectHistory): HistoryMove | null {
-  const step = redoTarget(history);
-  return step == null
-    ? null
-    : { direction: "redo", step, history: { ...history, current: step.id, currentState: step.after }, state: step.after };
+/** Redo a step: to its `after`, at it, wherever the project is. The step is the one after the current one the project was most recently at, or the one `id` names; throws when that is no longer kept. Null with nothing to redo. */
+export function redoMove(history: ProjectHistory, id: string | null = null): HistoryMove | null {
+  const step = id == null ? redoTarget(history) : keptStep(history, id);
+  return step == null ? null : { direction: "redo", step, history: movedTo(history, step.id, step.after), state: step.after };
+}
+
+/**
+ * What the project was at the step `from`, or at the start for null, and who
+ * changed it since: who made each step that led it on, and the spec owner
+ * for moving back from that one. Null while it is there still. Throws when
+ * that step is no longer kept.
+ */
+export function movedSince(history: ProjectHistory, from: string | null): { state: Address; by: StepAuthor[] } | null {
+  if (history.current === from) return null;
+  const now = pathTo(history, history.current);
+  const then = pathTo(history, from);
+  const state = from == null ? now[0]!.before : keptStep(history, from).after;
+  const without = (steps: readonly HistoryStep[], others: readonly HistoryStep[]) => steps.filter(({ id }) => !others.some((other) => other.id === id));
+  const movedBack = without(then, now).length > 0;
+  return { state, by: [...(movedBack ? [{ kind: "spec owner", movedFocusTo: null } as const] : []), ...without(now, then).map(({ by }) => by)] };
 }
 
 /** What the interface shows of where the project is in its history. */
@@ -345,12 +389,7 @@ export function listedSteps(history: ProjectHistory, changeOf: (step: HistorySte
   for (let step = stepNamed(history, history.current); step != null; step = stepNamed(history, step.parent)) {
     places.set(step.id, step.id === history.current ? "current" : "done");
   }
-  for (let moved = history; ; ) {
-    const redo = redoMove(moved);
-    if (redo == null) break;
-    places.set(redo.history.current!, "undone");
-    moved = redo.history;
-  }
+  for (let step = redoTarget(history); step != null; step = redoTarget({ ...history, current: step.id })) places.set(step.id, "undone");
   const oldest = history.steps[0];
   return {
     steps: [...history.steps]

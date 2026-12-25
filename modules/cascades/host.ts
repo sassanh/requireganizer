@@ -1,6 +1,7 @@
 import { runInAction } from "mobx";
 
 import type { AgentId } from "agents/record";
+import { changesNothing, type StateChanges } from "history";
 import { joinedUnitText, unitText, type UnitText, UserFacingError } from "lib/errors";
 import type { ProjectStore } from "modules";
 import type { ProjectSession } from "project-session";
@@ -301,6 +302,31 @@ export class CascadesHost {
   /** The threads that showing `project`, another state of the open project such as undo brings back, would leave frozen, by id. */
   frozenByShowing(project: ProjectStore): ReadonlySet<string> {
     return this.newlyFrozen(this.frozenNow, this.desk.cascadesOf(project));
+  }
+
+  /** Whether the spec owner can go through the cascade of a thread: it is open and not parked. */
+  canGoThrough(place: ThreadPlace): boolean {
+    const open = this.live().open(place.threadId);
+    return open != null && open.parked == null;
+  }
+
+  /**
+   * What of `changes`, all that showing `project`, another state of the open
+   * project, changes, is outside the cascade of the thread at `place`, which
+   * the spec owner goes through, named; null for nothing. The thread is the
+   * cascade's, and a unit is where it belongs to it before or after the
+   * move, so that undoing a change and redoing it are told alike.
+   */
+  changedOutside(place: ThreadPlace, project: ProjectStore, changes: StateChanges): UnitText | null {
+    const { desk } = this;
+    const outsideNow = desk.outsideOf(place, changes.units, this.live());
+    const outside = {
+      ...changes,
+      // What the cascade holds after the move is worked out only for what it does not hold now, since that takes as long as the rest of the move.
+      units: outsideNow.length === 0 ? outsideNow : desk.outsideOf(place, outsideNow, desk.cascadesOf(project)),
+      threads: changes.threads.filter(({ threadId }) => threadId !== place.threadId),
+    };
+    return changesNothing(outside) ? null : desk.namedChanges(outside, project);
   }
 
   /** The threads of the overlaps in `after` that `before` does not have, apart from the thread with key `acting`, named, with whether each can be parked. */

@@ -13,7 +13,7 @@ import { isEditableTarget, isOverlayTarget, type ShortcutBinding, useShortcut } 
 import { LeaveProvider, useKeptFocus, useLeaving } from "workflow/ui";
 
 import { availableForEveryThread } from "../availability";
-import type { ConfirmationRequest } from "../client";
+import type { Concerned, ConfirmationRequest } from "../client";
 import { availableCount } from "./choices";
 import Confirmation from "./Confirmation";
 import { useDelegation } from "./context";
@@ -148,23 +148,39 @@ export default ThreadsControls;
  */
 export function ConfirmationHost() {
   const { client, view } = useDelegation();
-  const [asked, setAsked] = useState<{ request: ConfirmationRequest; answer: (keys: string[] | null) => void } | null>(null);
+  /** The question shown, and what the action it asks about concerns now. */
+  const [asked, setAsked] = useState<{ request: ConfirmationRequest; answer: (keys: string[] | null) => void; now: Concerned } | null>(null);
   useEffect(() => {
-    client.setConfirmer((request) => new Promise<string[] | null>((answer) => setAsked({ request, answer })));
-    return () => client.setConfirmer(null);
+    /** Gives up the question asked last, while it has no answer. */
+    let giveUp: (() => void) | null = null;
+    // A question another one takes the place of is given up, and each is followed until it has its answer.
+    client.setConfirmer((request) => {
+      giveUp?.();
+      const stop = request.follow?.((now) => setAsked((shown) => (shown?.request === request ? { ...shown, now } : shown)));
+      return new Promise<string[] | null>((answer) => {
+        giveUp = () => answer(null);
+        setAsked({ request, answer, now: request });
+      }).finally(stop);
+    });
+    return () => {
+      giveUp?.();
+      client.setConfirmer(null);
+    };
   }, [client]);
   if (asked == null) return null;
-  const keys = asked.request.threads.map(({ key }) => key);
+  const { threads, notes } = asked.now;
+  const keys = threads.map(({ key }) => key);
   const finish = (confirmed: string[] | null) => {
-    setAsked(null);
     asked.answer(confirmed);
+    setAsked(null);
   };
   return (
     <Confirmation
       action={asked.request.action}
       threads={view.waiting.filter(({ key }) => keys.includes(key))}
-      freezing={asked.request.threads.flatMap(({ key, freezes }) => (freezes ? [key] : []))}
-      notes={asked.request.notes}
+      asksToStop={asked.request.threads.length > 0 || threads.length > 0}
+      freezing={threads.flatMap(({ key, freezes }) => (freezes ? [key] : []))}
+      notes={notes}
       onGiveUp={() => finish(null)}
       onCarryOut={finish}
     />

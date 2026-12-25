@@ -1,5 +1,6 @@
 import type { AgentId } from "agents/record";
 import { type CascadesHost, notedUnitId, parseThreadKey, type ThreadPlace, threadKey } from "cascades";
+import type { AskedMove } from "history";
 import { unitText, type UnitTextPart, UserFacingError } from "lib/errors";
 import { PRODUCT_LEVEL_ID, type ProjectStore, scopeDisplayName } from "modules";
 import type { ProjectSession } from "project-session";
@@ -40,12 +41,15 @@ export interface ConfirmationNote {
 
 /**
  * An action of the spec owner's refused until they confirm what it
- * concerns: stopping the agents on the threads it names, and each note.
+ * concerns: stopping the agents on the threads it names, and each note;
+ * for a move in the history, with the move as it is asked about, which
+ * confirming it names, so that it goes where they were told.
  */
 export class ConfirmationNeededError extends UserFacingError {
   constructor(
     readonly threads: readonly ConcernedThread[],
     readonly notes: readonly ConfirmationNote[],
+    readonly asked: AskedMove | null = null,
   ) {
     super(
       [
@@ -83,8 +87,8 @@ export type SpecOwnerAction =
   | { kind: "remove worker"; place: ThreadPlace; agentId: AgentId }
   /** Cancelling a thread's Review request, which ends the assignment of the agent that has the thread, if any. */
   | { kind: "cancel review request"; place: ThreadPlace }
-  /** Showing another state in place of the project, with the action that does: the modules as it would leave them; null across an import in place of the project, made, taken back or redone, which brings agents and threads of its own. */
-  | { kind: "show another state"; by: ReplacingAction["kind"]; after: readonly OpenScope[] | null }
+  /** Showing another state in place of the project, with the action that does: the modules as it would leave them; null across an import in place of the project, made, taken back or redone, which brings agents and threads of its own. A move in the history comes with what else is asked of it, and with the move as it is asked about. */
+  | { kind: "show another state"; by: ReplacingAction["kind"]; after: readonly OpenScope[] | null; asks: readonly ConfirmationNote[]; asked: AskedMove | null }
   /** Archiving an agent, with what the Agents module asks the spec owner to confirm of it. */
   | { kind: "archive"; agentId: AgentId; asks: readonly ConfirmationNote[] };
 
@@ -586,7 +590,7 @@ export class Desk {
    * archives or whose Review request it cancels; an agent it assigns a review
    * of its own work; and what is still open in a thread it resolves.
    */
-  private concernedBy(action: SpecOwnerAction, labelOf: (agentId: AgentId) => string): { threads: HeldThread[]; notes: ConfirmationNote[] } {
+  private concernedBy(action: SpecOwnerAction, labelOf: (agentId: AgentId) => string): { threads: HeldThread[]; notes: readonly ConfirmationNote[]; asked?: AskedMove | null } {
     const held = this.held();
     switch (action.kind) {
       case "resolve thread": {
@@ -620,10 +624,11 @@ export class Desk {
             const thread = action.after?.find(({ id }) => id === waiting.scopeId)?.store.threads.find(({ id }) => id === waiting.thread.id);
             return thread == null || !thread.messages.some(({ id }) => id === waiting.thread.messageId);
           }),
-          notes: [],
+          notes: action.asks,
+          asked: action.asked,
         };
       case "archive":
-        return { threads: held.filter((waiting) => waiting.holder.agentId === action.agentId), notes: [...action.asks] };
+        return { threads: held.filter((waiting) => waiting.holder.agentId === action.agentId), notes: action.asks };
       case "remove worker":
         return { threads: held.filter((waiting) => waiting.scopeId === action.place.scopeId && waiting.thread.id === action.place.threadId && waiting.holder.agentId === action.agentId), notes: [] };
       case "cancel review request":
@@ -643,10 +648,10 @@ export class Desk {
    * threads whose agents are to be stopped for it.
    */
   check(action: SpecOwnerAction, confirmed: readonly string[], labelOf: (agentId: AgentId) => string, frozen: ReadonlySet<string> = NONE): HeldThread[] {
-    const { threads: concerned, notes } = this.concernedBy(action, labelOf);
+    const { threads: concerned, notes, asked } = this.concernedBy(action, labelOf);
     const threads = [...concerned, ...this.heldAmong(frozen).filter(({ key }) => !concerned.some((each) => each.key === key))];
     if (threads.some(({ key }) => !confirmed.includes(key)) || notes.some(({ key }) => !confirmed.includes(key))) {
-      throw new ConfirmationNeededError(threads.map((waiting) => ({ ...this.state(waiting), freezes: frozen.has(waiting.thread.id) })), notes);
+      throw new ConfirmationNeededError(threads.map((waiting) => ({ ...this.state(waiting), freezes: frozen.has(waiting.thread.id) })), notes, asked);
     }
     return threads;
   }

@@ -66,11 +66,11 @@ export interface WorkflowSlots {
   /**
    * Another module's lock of the page, such as while the spec owner goes
    * through what a thread brought: the page offers no way to change the
-   * project, undoing, redoing, going to a step and resolving included, but
-   * a signature where `signable` says, editing, removing or returning to its
-   * signed version an item where `edits` says, and what `allows` says of a
-   * thread, such as a message in it. It keeps editing out of the spec
-   * owner's way and refuses nothing the project is asked.
+   * project, resolving a thread included, but moves in the project's
+   * history, a signature where `signable` says, editing, removing or
+   * returning to its signed version an item where `edits` says, and what
+   * `allows` says of a thread, such as a message in it. It keeps editing out
+   * of the spec owner's way and refuses nothing the project is asked.
    */
   lock?: { signable(unitId: string): boolean; edits(itemId: string): boolean; allows(threadId: string): boolean } | null;
   /**

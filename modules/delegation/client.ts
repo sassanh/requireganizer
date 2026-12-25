@@ -1,3 +1,4 @@
+import type { AskedMove } from "history";
 import { UserFacingError } from "lib/errors";
 
 import { type ConcernedThread, type ConfirmationNote, ConfirmationNeededError } from "./desk";
@@ -9,15 +10,53 @@ export type DelegationRequest = <Name extends keyof DelegationHostApi>(
   ...args: Parameters<DelegationHostApi[Name]>
 ) => Promise<Awaited<ReturnType<DelegationHostApi[Name]>>>;
 
-/** What the spec owner is asked to confirm before an action: the threads whose agents it stops, and each note. */
-export interface ConfirmationRequest {
-  action: string;
+/** What an action concerns that the spec owner is asked to confirm: the threads whose agents it stops, and each note. */
+export interface Concerned {
   threads: readonly ConcernedThread[];
   notes: readonly ConfirmationNote[];
 }
 
+/** What the spec owner is asked to confirm before an action. */
+export interface ConfirmationRequest extends Concerned {
+  action: string;
+  /** Show what the action concerns each time that may have changed while they are asked; returns a function that stops. Null for an action nothing follows. */
+  follow: ((show: (now: Concerned) => void) => () => void) | null;
+}
+
 /** Asks the spec owner to confirm; resolves to the keys of what they confirmed, or null to give the action up. */
 export type Confirmer = (request: ConfirmationRequest) => Promise<string[] | null>;
+
+/** How a move in the history, which can come to concern more while the spec owner is asked about it, is followed until they answer. */
+export interface MoveFollowed {
+  /** Have the host refuse the move, as the spec owner was first asked about it, as it would with nothing confirmed; changes nothing. */
+  check(asked: AskedMove): Promise<void>;
+  /** Run `listener` each time the project is at another step; returns a function that stops. */
+  whenMoved(listener: () => void): () => void;
+}
+
+/** Show what a move concerns each time the project moved: one check at a time, and one more after it for all that moved meanwhile. Returns a function that stops. */
+function follow({ check, whenMoved }: MoveFollowed, asked: AskedMove, show: (now: Concerned) => void): () => void {
+  let following = true;
+  let moved = false;
+  let checking = false;
+  const checkMoved = async () => {
+    moved = true;
+    if (checking) return;
+    checking = true;
+    while (moved && following) {
+      moved = false;
+      // A move that can't be made any more leaves the question as it is; confirming says why.
+      const now = await check(asked).then((): Concerned => ({ threads: [], notes: [] }), (error: unknown) => (error instanceof ConfirmationNeededError ? error : null));
+      if (now != null && following) show(now);
+    }
+    checking = false;
+  };
+  const unsubscribe = whenMoved(() => void checkMoved());
+  return () => {
+    following = false;
+    unsubscribe();
+  };
+}
 
 /** What a store action by the spec owner does, as a confirmation names it. */
 const STORE_ACTION_NAMES: Partial<Record<string, string>> = {
@@ -67,18 +106,27 @@ export class DelegationClient {
    * it concerns: ask them, then send it again with what they confirmed. What
    * it concerns may change while they are asked, so they are asked again, with
    * what it concerns then, until the host takes what they confirmed. Rejects
-   * when they give it up, which changes nothing.
+   * when they give it up, which changes nothing. A move in the history, which
+   * `followed` follows while they are asked, is sent with the move as they
+   * were first asked about it.
    */
-  confirmed = async <Value>(action: string, send: (confirmed?: string[]) => Promise<Value>): Promise<Value> => {
+  confirmed = async <Value>(
+    action: string,
+    send: (confirmed?: string[], asked?: AskedMove) => Promise<Value>,
+    followed?: MoveFollowed,
+  ): Promise<Value> => {
     let confirmed: string[] | undefined;
+    let asked: AskedMove | undefined;
     for (;;) {
       try {
-        return await send(confirmed);
+        return await send(confirmed, asked);
       } catch (error) {
         if (!(error instanceof ConfirmationNeededError) || this.confirmer == null) throw error;
-        const answer = await this.confirmer({ action, threads: error.threads, notes: error.notes });
+        const { threads, notes, asked: move } = error;
+        const answer = await this.confirmer({ action, threads, notes, follow: move == null || followed == null ? null : (show) => follow(followed, move, show) });
         if (answer == null) throw new UserFacingError(`Gave up: ${action}.`);
         confirmed = answer;
+        asked = move ?? undefined;
       }
     }
   };

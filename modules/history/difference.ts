@@ -186,6 +186,34 @@ export interface StoredDifference {
   threads: StoredThreadDifference[];
 }
 
+/**
+ * What going from one state of the project to another changes of what each
+ * holds: its modules, each unit but for threads on it, and each thread whose
+ * messages, resolution or anything else kept with it differs, but for the
+ * name it keeps of a unit that left, which goes with the unit.
+ */
+export interface StateChanges extends Omit<StoredDifference, "threads"> {
+  threads: { scopeId: string; threadId: string }[];
+}
+
+/** Of what `changes` names, what `other` names too. */
+export function changesInBoth(changes: StateChanges, other: StateChanges): StateChanges {
+  const units = new Set(other.units.map(({ unitId }) => unitId));
+  const threads = new Set(other.threads.map(({ threadId }) => threadId));
+  const modules = new Set(other.modules.map(({ scopeId }) => scopeId));
+  return {
+    modulesEnabled: other.modulesEnabled == null ? null : changes.modulesEnabled,
+    modules: changes.modules.filter(({ scopeId }) => modules.has(scopeId)),
+    units: changes.units.filter(({ unitId }) => units.has(unitId)),
+    threads: changes.threads.filter(({ threadId }) => threads.has(threadId)),
+  };
+}
+
+/** Whether a move changes nothing, going by what `changes` names. */
+export function changesNothing({ modulesEnabled, modules, units, threads }: StateChanges): boolean {
+  return modulesEnabled == null && modules.length === 0 && units.length === 0 && threads.length === 0;
+}
+
 function textOrNull(value: unknown, label: string): string | null {
   return value === null ? null : readText(value, label);
 }
@@ -606,6 +634,36 @@ export class StateComparer {
       units: this.withMoves(here, there, pairs.flatMap((pair) => this.registerDifference(pair))),
       threads: pairs.flatMap((pair) => this.threadDifferences(pair)),
     };
+  }
+
+  /** What going from `here` to `there` changes. */
+  changes(here: Address, there: Address): StateChanges {
+    const { units, ...rest } = this.stored(here, there);
+    return {
+      ...rest,
+      units: units.filter((unit) => unit.change !== "change" || unit.content || unit.signature || unit.scope != null || unit.place != null),
+      threads: this.threadsChanged(here, there),
+    };
+  }
+
+  /** The threads that differ, of the product level and the modules the page shows, each where it is at `there`, or at `here` for one `there` lacks; one that only went along with its item to another module does not differ. */
+  private threadsChanged(here: Address, there: Address): StateChanges["threads"] {
+    /** The threads of one state, by id, whose pieces the other does not have in the same module, each with its module and what it holds itself, which the register of one on a unit, its unit's, is not. */
+    const only = (scopes: readonly ScopePieces[], others: readonly ScopePieces[]) =>
+      new Map(
+        scopes.flatMap(({ id: scopeId, address, threads }) => {
+          const other = others.find(({ id }) => id === scopeId);
+          if (other?.address === address) return [];
+          const shared = new Set(other?.threads);
+          return threads.filter((each) => !shared.has(each)).map((each) => {
+            const thread = this.pieces.threadAt(each);
+            return [thread.id, { scopeId, holds: serializeCompact({ ...thread, register: thread.unitId == null ? thread.register : null, removedUnit: null }) }] as const;
+          });
+        }),
+      );
+    const [now, then] = [this.scopesAt(here), this.scopesAt(there)];
+    const [onlyNow, onlyThen] = [only(now, then), only(then, now)];
+    return [...new Map([...onlyNow, ...onlyThen])].flatMap(([threadId, { scopeId }]) => (onlyNow.get(threadId)?.holds === onlyThen.get(threadId)?.holds ? [] : [{ scopeId, threadId }]));
   }
 
   /**

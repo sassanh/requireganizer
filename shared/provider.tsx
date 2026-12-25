@@ -244,6 +244,7 @@ export default observer(function Providers({ children }: { children: React.React
     reportFocus: client.reportFocus,
     withFocusMove: client.withFocusMove,
     moduleStore: client.moduleStore,
+    moduleStoreNow: client.moduleStoreNow,
     makeRestorePoint: client.makeRestorePoint,
     restoreToRestorePoint: client.restoreToRestorePoint,
     pinRestorePoint: client.pinRestorePoint,

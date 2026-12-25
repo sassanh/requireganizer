@@ -12,6 +12,7 @@ import { labelOfId } from "agents";
 import { useAgents } from "agents/ui";
 import InModule from "components/InModule";
 import { attempt } from "components/notices";
+import type { MovedFocus } from "history";
 import { matchesShortcut } from "hooks/shortcuts";
 import { howLongAgo } from "lib/elapsed";
 import { requestPlace, shownFocus } from "lib/placeRequests";
@@ -27,15 +28,15 @@ import { type CascadesView, type CascadeView, type NamedThread, type NoteView, t
 import { AgentNote, CascadeNote } from "./AgentNote";
 import { type CascadesPageValue, useCascade, useCascades } from "./context";
 import { blocked, frontLabel, offFront, openFront, threadFront, toAddress, toSign, toUpdate, unitPlace, updateRequest, waitsFor } from "./front";
-import { BLOCKING_GROUP, type ChosenCascade, GoingThroughPanel, goingThroughContext, type GoingThroughValue, pointerGroupId, sameGroup, scopesHolding, SIGNABLE_GROUP, signableHeld, type StartPlace, TO_SIGN_GROUP, useCascadeGroups, useGoingThrough, useStillThere } from "./GoingThrough";
+import { ALL_GROUP, BLOCKING_GROUP, type ChosenCascade, GoingThroughPanel, goingThroughContext, type GoingThroughValue, pointerGroupId, sameGroup, scopesHolding, SIGNABLE_GROUP, signableHeld, type StartPlace, TO_SIGN_GROUP, unitShownAt, useCascadeGroups, useGoingThrough, useStillThere } from "./GoingThrough";
 import { signProposed } from "./signing";
 
 /** What a parked thread says in place of a box for messages. */
 const PARKED = "The thread is parked: it takes nothing but a request to unpark it.";
 
 /** Open a thread, with the focus on one of its messages when `messageId` names one. */
-function openThread(cascades: CascadesPageValue, place: { scopeId: string; threadId: string; messageId?: string | null }): void {
-  const thread = cascades.scopeStore(place.scopeId)?.threads.find(({ id }) => id === place.threadId);
+function openThread({ scopeStore }: Pick<CascadesPageValue, "scopeStore">, place: { scopeId: string; threadId: string; messageId?: string | null }): void {
+  const thread = scopeStore(place.scopeId)?.threads.find(({ id }) => id === place.threadId);
   if (thread == null) return;
   const index = place.messageId == null ? thread.messages.length - 1 : thread.messages.findIndex(({ id }) => id === place.messageId);
   requestPlace({ scopeId: place.scopeId, register: thread.register, unitId: threadPlace(thread) }, { leavePreview: true, message: { threadId: thread.id, index } });
@@ -697,17 +698,18 @@ export function lockFor(place: ThreadPlace | null, holds: () => CascadesView["ho
 }
 
 /**
- * Go back to where going through a cascade started, as the project is now:
- * to its thread, open again, while it is not resolved and that was on its
+ * Go back to where going through a cascade started, in the project now,
+ * which `scopeStore` gives, leaving a preview shown in its place: to its
+ * thread, open again, while it is not resolved and that was on its
  * register or in a module gone since; else with the focus where it was, on
  * the register itself once the card that had it is gone. Nothing moves once
  * neither the thread nor that module is left to go to.
  */
-function backToStart(cascades: CascadesPageValue, { place, from }: ChosenCascade): void {
-  const thread = cascades.scopeStore(place.scopeId)?.threads.find(({ id }) => id === place.threadId);
-  const store = from == null ? null : cascades.scopeStore(from.scopeId);
+function backToStart(scopeStore: CascadesPageValue["scopeStore"], { place, from }: ChosenCascade): void {
+  const thread = scopeStore(place.scopeId)?.threads.find(({ id }) => id === place.threadId);
+  const store = from == null ? null : scopeStore(from.scopeId);
   if (thread != null && thread.resolution == null && (from == null || store == null || (from.scopeId === place.scopeId && from.register === thread.register))) {
-    openThread(cascades, place);
+    openThread({ scopeStore }, place);
     return;
   }
   if (from == null || store == null) return;
@@ -728,7 +730,7 @@ function backToStart(cascades: CascadesPageValue, { place, from }: ChosenCascade
  */
 export default observer(function CascadesWorkflowSlots({ children }: { children: ReactNode }) {
   const cascades = useCascades();
-  const { activeProject, closePreview } = useProject();
+  const { activeProject, moduleStoreNow, reportFocus } = useProject();
   const projectId = activeProject?.id ?? null;
   const page = usePathname();
   const outer = useWorkflowSlots();
@@ -736,36 +738,63 @@ export default observer(function CascadesWorkflowSlots({ children }: { children:
   // What is gone through, which the panel, the lock, the units shown alone and everything else read: what was chosen, while it is still there.
   const going = useStillThere(chosen) ? chosen : null;
   const goingThroughPlace = going?.place ?? null;
-  const goingThroughAt = going?.at ?? null;
   const [parking, setParking] = useState<ParkAsk | null>(null);
   const groups = useCascadeGroups(goingThroughPlace, going?.kept ?? null);
   const chosenId = going?.kept?.id ?? going?.groupId ?? null;
   const group = going == null ? null : (groups.find(({ id }) => id === chosenId) ?? groups[0] ?? null);
-  // The group gone through keeps each unit it shows in place, such as one signed meanwhile, until the spec owner chooses another group or ends.
-  if (going != null && group != null && !sameGroup(going.kept, group)) setChosen({ ...going, kept: group });
+  // The group gone through keeps each unit it shows in place, such as one signed meanwhile, until the spec owner chooses another group or ends; and going through it is at the unit it shows, however it came to that one.
+  const goingThroughAt = going == null || group == null ? null : unitShownAt(cascades, group, going);
+  if (going != null && group != null && (!sameGroup(going.kept, group) || going.at !== goingThroughAt)) setChosen({ ...going, kept: group, at: goingThroughAt });
   const goingThrough = useMemo<GoingThroughValue>(
     () => ({
       place: goingThroughPlace,
       groupId: going?.groupId ?? null,
       start: (place, groupId, at) => setChosen({ projectId, page, place, from: shownFocus(), groupId: groupId ?? null, at: at ?? null, kept: null }),
-      chooseGroup: (groupId) => setChosen((current) => (current == null ? null : { ...current, groupId, kept: null })),
-      goTo: (groupId, at) => setChosen((current) => (current == null ? null : { ...current, groupId, at: { ...at }, kept: null })),
+      chooseGroup: (groupId) => setChosen((current) => (current == null ? null : { ...current, groupId, at: null, kept: null })),
+      goTo: (groupId, at) => setChosen((current) => (current == null ? null : { ...current, groupId, at, kept: null })),
+      show: (unitId) => setChosen((current) => (current == null ? null : { ...current, at: { unitId } })),
       end: () => {
         setChosen(null);
         // Having left the page it started on, the spec owner stays where they went.
         if (chosen == null || chosen.projectId !== projectId || chosen.page !== page) return;
-        // Where it started is a place of the project now, which the page's stores hold once no preview is shown.
-        closePreview();
-        backToStart(cascades, chosen);
+        backToStart(moduleStoreNow, chosen);
       },
     }),
-    [chosen, going, goingThroughPlace, cascades, projectId, page, closePreview],
+    [chosen, going, goingThroughPlace, moduleStoreNow, projectId, page],
   );
   // Once what was chosen is no longer there, going through it ends as with its End button, so it stays ended should the thread come back.
   const { end } = goingThrough;
   useEffect(() => {
     if (chosen != null && going == null) end();
   }, [chosen, going, end]);
+  /** Where a move in the history just put the focus, until the page shows it. */
+  const [movedFocus, setMovedFocus] = useState<MovedFocus | null>(null);
+  useEffect(() => {
+    cascades.client.setGoingThrough({
+      place: goingThroughPlace,
+      exit: () => setChosen(null),
+      show: setMovedFocus,
+    });
+    return () => cascades.client.setGoingThrough(null);
+  }, [cascades.client, goingThroughPlace]);
+  // It shows in the group gone through, or else in the first other one that has it, All before Blocking, which is then gone through. Once the move ended going through, it shows as anywhere else, after what `end` asked for.
+  useEffect(() => {
+    if (movedFocus == null) return;
+    setMovedFocus(null);
+    const { place, standsIn } = movedFocus;
+    if (going == null) {
+      requestPlace(place);
+      return;
+    }
+    const { unitId } = place;
+    const having = unitId == null || standsIn ? null : [group, ...[ALL_GROUP, BLOCKING_GROUP].map((id) => groups.find((each) => each.id === id))].find((each) => each?.unitIds.includes(unitId) === true);
+    if (unitId == null || having == null) {
+      // The focus stays where it is, so the project, which has it where the move put it, is told so.
+      reportFocus(shownFocus());
+      return;
+    }
+    setChosen({ ...going, groupId: having.id, at: { unitId }, kept: having === group ? going.kept : null });
+  }, [movedFocus, going, group, groups, reportFocus]);
   const shownAlone = useMemo(() => (group == null ? null : { units: new Set(group.unitIds), scopes: scopesHolding(cascades, group.unitIds) }), [group, cascades]);
   const parkPrompt = useMemo<ParkPromptValue>(() => ({ ask: setParking }), []);
   // A change of the spec owner's that would make cascades' Holds overlap is refused; the page offers to park them in one step.
@@ -847,7 +876,7 @@ export default observer(function CascadesWorkflowSlots({ children }: { children:
           {!props.preview && <MessageNote threadId={props.threadId} messageId={props.messageId} />}
         </>
       ),
-      // While the spec owner goes through a cascade, the page offers nothing but messages in its thread, signing and editing what it holds, and signing what it waits for while that is gone through.
+      // While the spec owner goes through a cascade, the page offers nothing but messages in its thread, signing and editing what it holds, signing what it waits for while that is gone through, and moves in the history.
       lock: lockFor(goingThroughPlace, () => cascades.view.holds, group?.id === BLOCKING_GROUP ? group.unitIds : []),
       threadKey: (threadId, event, leave) => {
         if (outer.threadKey?.(threadId, event, leave) === true) return true;
@@ -858,7 +887,7 @@ export default observer(function CascadesWorkflowSlots({ children }: { children:
         return act != null;
       },
       shownAlone,
-      dock: () => (goingThroughPlace == null ? (outer.dock?.() ?? null) : <GoingThroughPanel place={goingThroughPlace} groups={groups} group={group} startAt={goingThroughAt} />),
+      dock: () => (goingThroughPlace == null ? (outer.dock?.() ?? null) : <GoingThroughPanel place={goingThroughPlace} groups={groups} group={group} at={goingThroughAt} />),
       threadClosed: (threadId) => {
         if (parked.has(threadId)) return PARKED;
         const holder = cascades.view.frozen[threadId];

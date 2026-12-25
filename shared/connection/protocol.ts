@@ -2,8 +2,8 @@ import type { IJsonPatch } from "mobx-state-tree";
 
 import type { AgentsHostApi, AgentsHostEvent } from "agents";
 import type { CascadesHostApi, CascadesHostEvent, ReachedThread } from "cascades";
-import type { AssignTarget, ConcernedThread, ConfirmationNote, DelegationHostApi, DelegationHostEvent } from "delegation";
-import type { FocusPlace, ListedRestorePoint, ListedSteps, PreviewTarget, StateDifference, StepListTarget } from "history";
+import type { AssignTarget, ConcernedThread, ConfirmationNote, DelegationHostApi, DelegationHostEvent, MoveRequest } from "delegation";
+import type { AskedMove, FocusPlace, HistoryAction, ListedRestorePoint, ListedSteps, MovedFocus, PreviewTarget, StateDifference, StepListTarget } from "history";
 import type { UnitTextPart } from "lib/errors";
 import type { DeleteOptions, ProjectIdentity } from "lib/projectStorage";
 import type { ProjectSessionSnapshot } from "project-session";
@@ -23,7 +23,7 @@ import type { ItemHistory, SignatureFocusMove } from "workflow";
  * different builds checks it before any message is exchanged; change it
  * whenever a message changes shape.
  */
-export const PROTOCOL_VERSION = 40;
+export const PROTOCOL_VERSION = 41;
 
 /**
  * WebSocket close codes a host server ends a connection with when connecting
@@ -141,16 +141,22 @@ export interface HostApi extends AgentsHostApi, CascadesHostApi, DelegationHostA
   leaveProjectRemoved(): Promise<void>;
   /**
    * Undo the current step; not itself a step. Resolves to where the focus
-   * goes, or null to leave it. Refused while it concerns threads agents
-   * have that `confirmed` does not name; this holds for redo and goTo too.
+   * goes, or null to leave it. Refused while it concerns what `confirmed`
+   * does not name: threads agents have; what is outside the cascade gone
+   * through; and, once the spec owner was asked about it, what changed since
+   * that it takes back too. With `asked`, it undoes the step they were asked
+   * about, wherever the project is now. This holds for redo, goTo and
+   * restoreToRestorePoint too.
    */
-  undo(confirmed?: string[]): Promise<FocusPlace | null>;
+  undo(request: MoveRequest): Promise<MovedFocus | null>;
   /** Redo the step undo last left; resolves as undo does. */
-  redo(confirmed?: string[]): Promise<FocusPlace | null>;
+  redo(request: MoveRequest): Promise<MovedFocus | null>;
+  /** Refused as undo, redo, goTo or restoreToRestorePoint would be with nothing confirmed, to say what it concerns now; changes nothing. */
+  checkMove(action: HistoryAction, request: MoveRequest): Promise<void>;
   /** Every kept step, newest first, with what it added, changed or removed, then the start, before the oldest of them. */
   listSteps(): ListedSteps;
   /** Go to how the project was after a kept step or before the oldest of them, as undo and redo move, recording no step. */
-  goTo(target: StepListTarget, confirmed?: string[]): Promise<void>;
+  goTo(target: StepListTarget, request: MoveRequest): Promise<void>;
   /** The kept restore points, newest first. */
   listRestorePoints(): ListedRestorePoint[];
   /** What bringing back the project as it was after a kept step or at a restore point would add, change or remove; changes nothing. */
@@ -164,7 +170,7 @@ export interface HostApi extends AgentsHostApi, CascadesHostApi, DelegationHostA
   /** Make a restore point of the shown project under a name. */
   makeRestorePoint(name: string): void;
   /** Restore the project to a restore point, as a step of kind restore. */
-  restoreToRestorePoint(restorePointId: string, confirmed?: string[]): Promise<void>;
+  restoreToRestorePoint(restorePointId: string, request: MoveRequest): Promise<void>;
   pinRestorePoint(restorePointId: string): void;
   unpinRestorePoint(restorePointId: string): void;
   deleteRestorePoint(restorePointId: string): void;
@@ -189,8 +195,8 @@ export interface RequestMessage {
 export interface WireError {
   name: string;
   message: string;
-  /** For an action refused until the spec owner confirms what it concerns: what that is. */
-  confirmation?: { threads: readonly ConcernedThread[]; notes: readonly ConfirmationNote[] };
+  /** For an action refused until the spec owner confirms what it concerns: what that is, and, for a move in the history, the move as they are asked about it. */
+  confirmation?: { threads: readonly ConcernedThread[]; notes: readonly ConfirmationNote[]; asked: AskedMove | null };
   /** For a change of the spec owner's refused because it would make cascades' Holds overlap: the threads of those cascades. */
   reached?: readonly ReachedThread[];
   /** For a user-facing failure whose message names units: the message with them. */

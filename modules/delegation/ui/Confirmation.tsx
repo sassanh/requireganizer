@@ -18,11 +18,12 @@ import type { ConfirmationNote, WaitingThreadState } from "../desk";
  * the agent has it and whether the action would freeze it; and each note,
  * such as an agent reviewing its own work. `threads` is read live, so a
  * thread no agent has any more drops out, and once none is left the action
- * is offered without stopping any agent.
+ * is offered without stopping any agent, saying so where it asked to stop some.
  */
 export default function Confirmation({
   action,
   threads,
+  asksToStop = true,
   freezing = [],
   notes = [],
   onGiveUp,
@@ -32,6 +33,8 @@ export default function Confirmation({
   action: string | null;
   /** The threads it concerns that an agent still has. */
   threads: readonly WaitingThreadState[];
+  /** Whether it asks to stop any agent, or did before those it named were done. */
+  asksToStop?: boolean;
   /** Those of the threads the action would freeze, by their keys. */
   freezing?: readonly string[];
   notes?: readonly ConfirmationNote[];
@@ -47,7 +50,7 @@ export default function Confirmation({
     held.length === 0
       ? action == null
         ? "No agent works on these threads any more."
-        : notes.length > 0
+        : notes.length > 0 || !asksToStop
           ? `${verb}?`
           : `No agent works on a thread it concerns now. ${verb} without stopping any agent?`
       : action == null

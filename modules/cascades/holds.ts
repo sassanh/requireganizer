@@ -34,11 +34,11 @@ export interface Overlap {
 
 const NONE: ReadonlySet<string> = new Set();
 
-/** How many unit labels a refusal names before it counts the rest. */
+/** How many units a text names before it counts the rest. */
 const NAMED_UNITS = 3;
 
-/** Units named in a sentence, the first few each by itself and the rest counted. */
-function namedUnits(units: readonly NamedUnit[]): UnitText {
+/** Units, or what else is named among them, in a sentence, the first few each by itself and the rest counted. */
+export function namedUnits(units: readonly (string | NamedUnit | UnitText)[]): UnitText {
   const named = units.slice(0, NAMED_UNITS);
   const rest = units.length - named.length;
   const list = rest > 0 ? [...named, `${rest} more`] : named;

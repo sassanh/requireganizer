@@ -4,8 +4,8 @@ import { newId } from "utilities";
 import { unitInPlaceOf } from "workflow";
 
 import { ownTimeZone } from "./calendar";
-import { type LiveStoreOf, type ModelNowOf, StateComparer, type StateDifference } from "./difference";
-import { type FocusPlace, inPageOrder, type ScopeRank, type UnitPlace } from "./focus";
+import { changesInBoth, changesNothing, type LiveStoreOf, type ModelNowOf, type StateChanges, StateComparer, type StateDifference } from "./difference";
+import { type FocusPlace, inPageOrder, type MovedFocus, type ScopeRank, type UnitPlace } from "./focus";
 import {
   automaticRestorePointDue,
   changesWholeProject,
@@ -20,6 +20,7 @@ import {
   keptStep,
   listedSteps,
   type ListedSteps,
+  movedSince,
   type ProjectHistory,
   redoMove,
   startState,
@@ -164,12 +165,14 @@ export class HistoryKeeper {
     if (this.current.steps.length <= steps) this.gaveWay = true;
   }
 
-  undo(): HistoryMove | null {
-    return undoMove(this.current);
+  /** Undo the current step, or the one `step` names, wherever the project is; throws when that is no longer kept. */
+  undo(step: string | null = null): HistoryMove | null {
+    return undoMove(this.current, step);
   }
 
-  redo(): HistoryMove | null {
-    return redoMove(this.current);
+  /** Redo the step after the current one the project was most recently at, or the one `step` names, wherever the project is; throws when that is no longer kept. */
+  redo(step: string | null = null): HistoryMove | null {
+    return redoMove(this.current, step);
   }
 
   /** Go to a kept step, on any branch, or to the start; throws when that state is no longer kept. */
@@ -199,12 +202,13 @@ export class HistoryKeeper {
    *   first unit it was made on, else the focus stays;
    * - redo of an agent's change: the first unit it pointed to, else the focus stays.
    * A unit that does not exist after the move gives way to the one in its
-   * place, else to its register. Null leaves the focus where it is. "First"
+   * place, else to its register, which stands in for it, as where the focus
+   * was does. Null leaves the focus where it is. "First"
    * is in the order the page shows units once the move is made, the product
    * level and the modules as `rankOf` orders them.
    */
-  commitMove(move: HistoryMove, live: LiveStoreOf, rankOf: ScopeRank): FocusPlace | null {
-    const left = this.current.currentState;
+  commitMove(move: HistoryMove, live: LiveStoreOf, rankOf: ScopeRank): MovedFocus | null {
+    const before = this.current.currentState;
     this.current = move.history;
     if (move.direction === "go to") return null;
     const { step } = move;
@@ -212,8 +216,11 @@ export class HistoryKeeper {
     const exists = (place: FocusPlace) =>
       place.unitId == null || this.comparer.shownUnits(move.state, place.scopeId, place.register, live)?.includes(place.unitId) === true;
     let target: FocusPlace | null;
+    let standsIn = false;
     if (move.direction === "undo") {
-      target = madeOn().find(exists) ?? step.focus;
+      const left = madeOn().find(exists);
+      target = left ?? step.focus;
+      standsIn = left == null;
     } else if (step.by.kind === "spec owner") {
       target = step.by.movedFocusTo ?? madeOn()[0] ?? null;
     } else {
@@ -221,10 +228,29 @@ export class HistoryKeeper {
       const positionOf = (place: UnitPlace) => this.comparer.shownUnits(move.state, place.scopeId, place.register, live)!.indexOf(place.unitId);
       target = inPageOrder(step.by.pointed, rankOf, positionOf)[0] ?? null;
     }
-    if (target == null || target.unitId == null || exists(target)) return target;
-    const shownBefore = left == null ? null : this.comparer.shownUnits(left, target.scopeId, target.register, live);
+    if (target == null) return null;
+    if (target.unitId == null || exists(target)) return { place: target, standsIn };
+    const shownBefore = before == null ? null : this.comparer.shownUnits(before, target.scopeId, target.register, live);
     if (this.comparer.shownUnits(move.state, target.scopeId, target.register, live) == null) return null;
-    return { ...target, unitId: unitInPlaceOf(target.unitId, shownBefore ?? [], (unitId) => exists({ ...target, unitId })) };
+    return { place: { ...target, unitId: unitInPlaceOf(target.unitId, shownBefore ?? [], (unitId) => exists({ ...target, unitId })) }, standsIn: true };
+  }
+
+  /** What going to `state`, a kept one, changes from the project now. */
+  changesTo(state: Address): StateChanges {
+    return this.comparer.changes(this.current.currentState!, state);
+  }
+
+  /**
+   * What changed since the project was at the step `from`, or at the start
+   * for null, that going to `state` changes too, as undoing an earlier step
+   * takes back what came after it, and who changed it; null for nothing.
+   * Throws when that step is no longer kept.
+   */
+  changedSince(from: string | null, state: Address): { by: StepAuthor[]; changes: StateChanges } | null {
+    const since = movedSince(this.current, from);
+    if (since == null) return null;
+    const changes = changesInBoth(this.changesTo(state), this.comparer.changes(since.state, this.current.currentState!));
+    return changesNothing(changes) ? null : { by: since.by, changes };
   }
 
   /** Every kept step, newest first, with where each stands and what it changed, named as `now` names it, then the start. */
