@@ -29,7 +29,7 @@ export function subscribePlaceRequests(listener: (request: PlaceRequest) => void
 
 let shown: FocusPlace | null = null;
 
-/** Where the page shows the focus now, in the project now or in a preview, as the register shown last said. */
+/** Where the page shows the focus now, in the project now or in a preview, as the register shown says; null while the list of modules shows. */
 export function shownFocus(): FocusPlace | null {
   return shown;
 }

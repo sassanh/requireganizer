@@ -1,5 +1,7 @@
 import type { PreviewTarget } from "history";
 
+import type { PlaceRequest } from "./placeRequests";
+
 /**
  * The addresses of the project pages. Projects are named in the query, not
  * the path, so one static export of the interface serves every project.
@@ -46,6 +48,21 @@ export function unitHref(
     query.set("message", String(place.message.index));
   }
   return `${pathname}?${query.toString()}`;
+}
+
+/**
+ * The page at `pathname` showing a place asked for, in place of the list of
+ * modules: its register with its unit or the thread message focused, or, with
+ * no unit, the register itself; in its module while modules are enabled.
+ */
+export function placeHref(pathname: string, search: string, { place, leavePreview, message }: PlaceRequest, modulesEnabled: boolean): string {
+  const query = new URLSearchParams(search);
+  query.delete("view");
+  if (leavePreview) query.delete("preview");
+  if (modulesEnabled) query.set("module", place.scopeId);
+  return place.unitId == null
+    ? stepHref(pathname, query.toString(), place.register)
+    : unitHref(pathname, query.toString(), { step: place.register, unit: place.unitId, message });
 }
 
 const PREVIEW_PREFIXES = { step: "step:", start: "start:", "restore point": "restore-point:" } as const;

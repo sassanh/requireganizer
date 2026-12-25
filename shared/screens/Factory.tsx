@@ -6,7 +6,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { previewMarksOf } from "history/ui";
-import { noteShownFocus, subscribePlaceRequests } from "lib/placeRequests";
+import { noteShownFocus } from "lib/placeRequests";
 import { stepHref, unitHref } from "lib/routes";
 import { useProject } from "projectContext";
 import { useStore } from "store";
@@ -22,10 +22,14 @@ function revealRequestOf(search: URLSearchParams): RevealRequest | null {
   return { unitId, message: threadId == null || !Number.isInteger(index) ? null : { threadId, index } };
 }
 
-/** What is open, a module or the product level: its registers beside the one the page shows. */
-const Factory = observer(function Factory() {
+/**
+ * What is open, a module or the product level: its registers beside the one
+ * the page shows. `asked`, while not null, says that the place the address
+ * names was asked for, until `onAskedTaken` is told it is taken.
+ */
+const Factory = observer(function Factory({ asked, onAskedTaken }: { asked: object | null; onAskedTaken: (asked: object) => void }) {
   const store = useStore();
-  const { modulesEnabled, shownId, preview, reportFocus, withFocusMove } = useProject();
+  const { shownId, preview, reportFocus, withFocusMove } = useProject();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const router = useRouter();
@@ -43,25 +47,17 @@ const Factory = observer(function Factory() {
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
 
-  // A place asked for from elsewhere on the page, such as after undo, shows in its module and register, focused.
+  // A place asked for, such as after undo, takes the focus each time, also when the address named it already; with no unit, the register itself does.
   const [registerFocusRequest, setRegisterFocusRequest] = useState<object | null>(null);
-  useEffect(
-    () =>
-      subscribePlaceRequests(({ place, leavePreview, message }) => {
-        const query = new URLSearchParams(window.location.search);
-        if (leavePreview) query.delete("preview");
-        if (modulesEnabled) query.set("module", place.scopeId);
-        if (place.unitId == null) {
-          router.push(stepHref(pathname, query.toString(), place.register), { scroll: false });
-          setRevealRequest(null);
-          setRegisterFocusRequest({});
-        } else {
-          router.push(unitHref(pathname, query.toString(), { step: place.register, unit: place.unitId, message }), { scroll: false });
-          setRevealRequest({ unitId: place.unitId, message });
-        }
-      }),
-    [modulesEnabled, pathname, router],
-  );
+  const openedFor = useRef(asked);
+  useEffect(() => {
+    if (asked == null) return;
+    const request = revealRequestOf(searchParams);
+    // What the page opened on is being revealed already.
+    if (asked !== openedFor.current) setRevealRequest(request);
+    if (request == null) setRegisterFocusRequest({});
+    onAskedTaken(asked);
+  }, [asked, searchParams, onAskedTaken]);
 
   // Where the focus is, told to the project once each time it moves.
   const reported = useRef<string | null>(null);

@@ -14,7 +14,7 @@ import {
 import { observer } from "mobx-react-lite";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { startTransition, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { ActionTooltip } from "actions/ActionHint";
 import { switchModuleShortcut } from "actions/actions";
@@ -29,7 +29,8 @@ import {
   useShortcut,
   type ShortcutBinding,
 } from "hooks/shortcuts";
-import { previewHref, previewOf } from "lib/routes";
+import { noteShownFocus, subscribePlaceRequests } from "lib/placeRequests";
+import { placeHref, previewHref, previewOf } from "lib/routes";
 import { scopeDisplayName } from "modules";
 import { EnableModulesDialog, ModulesPage } from "modules/ui";
 import { usePersistence, useProject } from "projectContext";
@@ -77,6 +78,7 @@ function Home() {
     bringingState,
     openPreview,
     closePreview,
+    reportFocus,
   } = useProject();
   const shownName = scopeDisplayName({ modulesEnabled, modules }, shownId);
   const availableAgents = useAvailableAgents();
@@ -156,6 +158,31 @@ function Home() {
     },
     [pathname, router],
   );
+
+  // A place asked for from anywhere on the page, the list of modules
+  // included, such as after undo, shows by its address. `asked` changes with
+  // the address, in one transition: it says only that the place was asked
+  // for, so it takes the focus again when the address names it already.
+  const [asked, setAsked] = useState<object | null>(null);
+  const askedTaken = useCallback((taken: object) => setAsked((current) => (current === taken ? null : current)), []);
+  useEffect(
+    () =>
+      subscribePlaceRequests((request) =>
+        startTransition(() => {
+          router.push(placeHref(pathname, window.location.search, request, modulesEnabled), { scroll: false });
+          setAsked({});
+        }),
+      ),
+    [modulesEnabled, pathname, router],
+  );
+
+  // While the list of modules shows, the focus is in no module. A preview's
+  // focus is not the project's, so it is said again once the preview closes.
+  useEffect(() => {
+    if (status !== "ready" || !showingModules) return;
+    noteShownFocus(null);
+    reportFocus(null);
+  }, [status, showingModules, preview, reportFocus]);
 
   // The shortcut and the module's name in the header go to the list of modules, and from it back to the open module.
   const toggleModules = useCallback(
@@ -368,7 +395,7 @@ function Home() {
               <LoadingBar label="Opening the module" />
             ) : (
               <Suspense fallback={null}>
-                <Factory />
+                <Factory asked={asked} onAskedTaken={askedTaken} />
               </Suspense>
             )}
           </Box>
