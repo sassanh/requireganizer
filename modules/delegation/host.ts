@@ -65,6 +65,8 @@ export interface DelegationHostApi {
   setScopeAgent(scopeId: string, agentId: AgentId | null): void;
   /** Take an agent off a thread's list of workers, by the thread's key; taking off the agent the thread is assigned to ends that assignment, refused while that is not in `confirmed`. */
   removeWorker(key: string, agentId: AgentId, confirmed?: string[]): void;
+  /** The spec owner answered the question they were asked about a move in the history, or gave it up, by its id; nothing for one that is not open. */
+  moveQuestionEnded(question: string): void;
 }
 
 /**
@@ -352,6 +354,7 @@ export class DelegationHost {
         this.stop(desk.check({ kind: "remove worker", place, agentId }, confirmed, this.labelOf));
         desk.removeWorker(place, agentId);
       },
+      moveQuestionEnded: (question) => session.moveQuestionEnded(question),
     };
   }
 
@@ -773,9 +776,10 @@ export class DelegationHost {
    * it is. An import in place of the project, made, taken back or redone,
    * leaves behind every agent and thread the project has now: all work of
    * agents stops, and which agent has which thread stays with them for the
-   * way back.
+   * way back. A move refused until they confirm is given to `whenAsked`, as
+   * they are asked about it, in the same turn, so no step comes between.
    */
-  checkReplacing(move: HistoryAction | null, { confirmed = [], goneThrough = null, asked }: Partial<MoveRequest>): StateCheck {
+  checkReplacing(move: HistoryAction | null, { confirmed = [], goneThrough = null, asked }: Partial<MoveRequest>, whenAsked: ((asked: AskedMove) => void) | null = null): StateCheck {
     return (after) => {
       const { session, cascades, desk } = this;
       const acrossImport = importKey(after) !== importKey(session.getSnapshot().store.state);
@@ -795,7 +799,8 @@ export class DelegationHost {
           const asks: { key: string; text: () => UnitText }[] = [];
           if (since != null) {
             const state = cascades.desk.shownState(after, since.changes);
-            asks.push({ key: `changed since, up to ${now!.asked.from ?? "the start"}`, text: () => unitText`Since you were asked, ${this.authorsText(since.by)} changed ${cascades.desk.namedChanges(since.changes, state)}. If you go on, that is taken back too.` });
+            const at = now!.asked.from;
+            asks.push({ key: `changed since, up to ${at == null ? "no step" : `${at.kind} ${at.id}`}`, text: () => unitText`Since you were asked, ${this.authorsText(since.by)} changed ${cascades.desk.namedChanges(since.changes, state)}. If you go on, that is taken back too.` });
           }
           const outside = shown.outside();
           if (exits && (acrossImport || outside != null)) asks.push({ key: EXITS_GOING_THROUGH, text: () => this.exitsText(move, since == null ? now!.by : null, outside) });
@@ -805,7 +810,9 @@ export class DelegationHost {
               const said = text();
               return { key, text: String(said), parts: said.parts };
             });
-            return desk.confirmationNeeded(stopped, frozen, notes, asked ?? now?.asked ?? null);
+            const question = asked ?? now?.asked ?? null;
+            if (question != null) whenAsked?.(question);
+            return desk.confirmationNeeded(stopped, frozen, notes, question);
           };
         },
         kept: () => {

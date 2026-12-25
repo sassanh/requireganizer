@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { EMPTY_HISTORY, KEPT_STEPS, type ProjectHistory, withStep } from "../modules/history/history";
+import { EMPTY_HISTORY, KEPT_STEPS, type ProjectHistory, pruned, withStep } from "../modules/history/history";
 
 const address = (n: number): string => n.toString(16).padStart(64, "0");
 
 function stepped(history: ProjectHistory, n: number): ProjectHistory {
-  return withStep(history, {
+  return pruned(withStep(history, {
     id: `step-${n}`,
     sequence: n,
     before: address(n),
@@ -17,7 +17,7 @@ function stepped(history: ProjectHistory, n: number): ProjectHistory {
     by: { kind: "spec owner", movedFocusTo: null },
     focus: null,
     change: null,
-  });
+  }));
 }
 
 describe("history pruning", () => {

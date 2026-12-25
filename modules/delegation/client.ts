@@ -45,7 +45,7 @@ function follow({ check, whenMoved }: MoveFollowed, asked: AskedMove, show: (now
     checking = true;
     while (moved && following) {
       moved = false;
-      // A move that can't be made any more leaves the question as it is; confirming says why.
+      // A move refused for anything else, such as a restore point deleted meanwhile, leaves the question as it is; confirming says why.
       const now = await check(asked).then((): Concerned => ({ threads: [], notes: [] }), (error: unknown) => (error instanceof ConfirmationNeededError ? error : null));
       if (now != null && following) show(now);
     }
@@ -82,6 +82,8 @@ export function storeActionName(name: string): string {
 export class DelegationClient {
   private view: DelegationView = EMPTY_DELEGATION_VIEW;
   private confirmer: Confirmer | null = null;
+  /** How many actions under way were asked each question about a move in the history, by its id: two that share one request, as a double click makes, are asked the same one. */
+  private readonly askedBy = new Map<string, number>();
 
   constructor(
     private readonly request: DelegationRequest,
@@ -108,7 +110,8 @@ export class DelegationClient {
    * what it concerns then, until the host takes what they confirmed. Rejects
    * when they give it up, which changes nothing. A move in the history, which
    * `followed` follows while they are asked, is sent with the move as they
-   * were first asked about it.
+   * were first asked about it, and the host hears once that question ended
+   * for every action asked it, however it did.
    */
   confirmed = async <Value>(
     action: string,
@@ -117,19 +120,39 @@ export class DelegationClient {
   ): Promise<Value> => {
     let confirmed: string[] | undefined;
     let asked: AskedMove | undefined;
-    for (;;) {
-      try {
-        return await send(confirmed, asked);
-      } catch (error) {
-        if (!(error instanceof ConfirmationNeededError) || this.confirmer == null) throw error;
-        const { threads, notes, asked: move } = error;
-        const answer = await this.confirmer({ action, threads, notes, follow: move == null || followed == null ? null : (show) => follow(followed, move, show) });
-        if (answer == null) throw new UserFacingError(`Gave up: ${action}.`);
-        confirmed = answer;
-        asked = move ?? undefined;
+    try {
+      for (;;) {
+        try {
+          return await send(confirmed, asked);
+        } catch (error) {
+          if (!(error instanceof ConfirmationNeededError)) throw error;
+          const { threads, notes, asked: move } = error;
+          // The host gives the move back as they were first asked about it, however often they are asked again.
+          if (asked == null && move != null) {
+            asked = move;
+            this.askedBy.set(asked.question, (this.askedBy.get(asked.question) ?? 0) + 1);
+          }
+          if (this.confirmer == null) throw error;
+          const answer = await this.confirmer({ action, threads, notes, follow: move == null || followed == null ? null : (show) => follow(followed, move, show) });
+          if (answer == null) throw new UserFacingError(`Gave up: ${action}.`);
+          confirmed = answer;
+        }
       }
+    } finally {
+      if (asked != null) this.leaveQuestion(asked.question);
     }
   };
+
+  /** An action asked a question about a move in the history is done or given up; the host hears that the question ended once no other is asked it. */
+  private leaveQuestion(question: string): void {
+    const others = this.askedBy.get(question)! - 1;
+    if (others > 0) {
+      this.askedBy.set(question, others);
+      return;
+    }
+    this.askedBy.delete(question);
+    this.request("moveQuestionEnded", question).catch((error: unknown) => console.error("Could not tell the project host that a question ended.", error));
+  }
 
   assignThread = (key: string, target: AssignTarget): Promise<void> => this.confirmed("assign the thread", (confirmed) => this.request("assignThread", key, target, confirmed));
 

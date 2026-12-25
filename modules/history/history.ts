@@ -110,7 +110,7 @@ export interface ProjectHistory {
   timeZone: string | null;
 }
 
-/** The newest steps kept; older ones give way. */
+/** The newest steps kept; older ones give way as a step is recorded, but none while a question about a move in the history is open. */
 export const KEPT_STEPS = 200;
 
 export const EMPTY_HISTORY: ProjectHistory = {
@@ -169,7 +169,7 @@ function stepNamed(history: ProjectHistory, id: string | null): HistoryStep | nu
 }
 
 /** Keep the newest steps; a step whose parent or redo child gave way names none. */
-function pruned(history: ProjectHistory): ProjectHistory {
+export function pruned(history: ProjectHistory): ProjectHistory {
   if (history.steps.length <= KEPT_STEPS) return history;
   const kept = history.steps.slice(-KEPT_STEPS);
   const keptIds = new Set(kept.map(({ id }) => id));
@@ -192,17 +192,17 @@ function pruned(history: ProjectHistory): ProjectHistory {
   };
 }
 
-/** The history with a new step made at the current one, which it becomes. Older steps give way past the kept number. */
+/** The history with a new step made at the current one, which it becomes. */
 export function withStep(
   history: ProjectHistory,
   step: Omit<HistoryStep, "parent" | "redoChild">,
 ): ProjectHistory {
-  return pruned({
+  return {
     ...history,
     steps: [...history.steps, { ...step, parent: history.current, redoChild: null }],
     current: step.id,
     currentState: step.after,
-  });
+  };
 }
 
 /**
@@ -234,14 +234,24 @@ export type HistoryAction =
   | { kind: "restore"; restorePointId: string };
 
 /**
- * A move in the history as the spec owner is asked about it: the step undo
- * takes back or redo makes again, null for a move whose target names where
- * it goes; and the step the project was at when they were asked, null for
- * the start.
+ * A move in the history as the spec owner is asked about it: the id of the
+ * question, which stays open until they answer it or their connection ends;
+ * the step undo takes back or redo makes again, null for a move whose target
+ * names where it goes; and where the project was when they were asked, null
+ * while no step was kept. No step gives way while the question is open, so
+ * both steps, the start and who made each step since stay as they were then.
  */
 export interface AskedMove {
+  question: string;
   step: string | null;
-  from: string | null;
+  from: StepListTarget | null;
+}
+
+/** Where the project is in the list of steps: at a step, or else at the start; null while no step is kept. */
+export function currentTarget({ current, steps }: ProjectHistory): StepListTarget | null {
+  if (current != null) return { kind: "step", id: current };
+  const oldest = steps[0];
+  return oldest == null ? null : { kind: "start", id: oldest.id };
 }
 
 /** The steps that lead from the start to a step, itself included; none for the start. */
@@ -322,16 +332,19 @@ export function redoMove(history: ProjectHistory, id: string | null = null): His
 }
 
 /**
- * What the project was at the step `from`, or at the start for null, and who
- * changed it since: who made each step that led it on, and the spec owner
- * for moving back from that one. Null while it is there still. Throws when
- * that step is no longer kept.
+ * What the project was at `from`, a step or the start, null for before any
+ * step was kept, and who changed it since: who made each step that led it
+ * on, and the spec owner for moving back from that step. Null while it is
+ * there still. Throws when that step or that start is no longer kept, as
+ * when the connection they were asked through ended meanwhile.
  */
-export function movedSince(history: ProjectHistory, from: string | null): { state: Address; by: StepAuthor[] } | null {
-  if (history.current === from) return null;
+export function movedSince(history: ProjectHistory, from: StepListTarget | null): { state: Address; by: StepAuthor[] } | null {
+  if (from?.kind === "start") startState(history, from.id);
+  const step = from?.kind === "step" ? from.id : null;
+  if (history.current === step) return null;
   const now = pathTo(history, history.current);
-  const then = pathTo(history, from);
-  const state = from == null ? now[0]!.before : keptStep(history, from).after;
+  const then = pathTo(history, step);
+  const state = step == null ? now[0]!.before : keptStep(history, step).after;
   const without = (steps: readonly HistoryStep[], others: readonly HistoryStep[]) => steps.filter(({ id }) => !others.some((other) => other.id === id));
   const movedBack = without(then, now).length > 0;
   return { state, by: [...(movedBack ? [{ kind: "spec owner", movedFocusTo: null } as const] : []), ...without(now, then).map(({ by }) => by)] };

@@ -1850,14 +1850,23 @@ export class ProjectSession {
   askedMove = (action: HistoryAction): { asked: AskedMove; by: StepAuthor | null } => {
     const found = this.moveOf(action);
     const step = found == null || found.direction === "go to" ? null : found.step;
-    return { asked: { step: step?.id ?? null, from: this.keeper.position.currentStep }, by: step?.by ?? null };
+    return { asked: { question: newId(), step: step?.id ?? null, from: this.keeper.currentTarget }, by: step?.by ?? null };
   };
+
+  /** The spec owner is asked about a move in the history through a connection: no step gives way until that question ends or its connection does. */
+  moveQuestionAsked = ({ question }: AskedMove, connection: string): void => this.keeper.questionAsked(question, connection);
+
+  /** The spec owner answered a question about a move in the history, or gave it up. */
+  moveQuestionEnded = (question: string): void => this.keeper.questionEnded(question);
+
+  /** A connection ended, and with it every question about a move in the history asked through it. */
+  connectionEnded = (connection: string): void => this.keeper.connectionEnded(connection);
 
   /** What showing `state`, one the history keeps, in place of the project changes. */
   changesTo = (state: ProjectState): StateChanges => this.keeper.changesTo(this.pieces.addressOf(state));
 
-  /** What changed since the project was at the step `from`, or at the start for null, that showing `state` changes too, and who changed it; null for nothing. Throws when that step is no longer kept. */
-  changedSince = (from: string | null, state: ProjectState): { by: StepAuthor[]; changes: StateChanges } | null =>
+  /** What changed since the project was at `from`, a step or the start, null for before any step was kept, that showing `state` changes too, and who changed it; null for nothing. Throws when that step or that start is no longer kept. */
+  changedSince = (from: StepListTarget | null, state: ProjectState): { by: StepAuthor[]; changes: StateChanges } | null =>
     this.keeper.changedSince(from, this.pieces.addressOf(state));
 
   /** Throws when the name is empty, invalid, or another module has it. */

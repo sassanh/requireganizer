@@ -10,6 +10,7 @@ import {
   automaticRestorePointDue,
   changesWholeProject,
   type ChangeKind,
+  currentTarget,
   EMPTY_HISTORY,
   heldStates,
   type HistoryMove,
@@ -22,6 +23,7 @@ import {
   type ListedSteps,
   movedSince,
   type ProjectHistory,
+  pruned,
   redoMove,
   startState,
   type StepAuthor,
@@ -60,6 +62,12 @@ export class HistoryKeeper {
   private current: ProjectHistory;
   private nextSequence: number;
   private gaveWay = false;
+  /**
+   * The questions about a move in the history the spec owner has not
+   * answered yet, by id, each with the connection it was asked through. No
+   * step gives way while there is one. They are not stored.
+   */
+  private readonly openQuestions = new Map<string, string>();
   private readonly comparer: StateComparer;
 
   constructor(
@@ -78,6 +86,11 @@ export class HistoryKeeper {
 
   get position(): HistoryPosition {
     return historyPosition(this.current);
+  }
+
+  /** Where the project is in the list of steps; null while no step is kept. */
+  get currentTarget(): StepListTarget | null {
+    return currentTarget(this.current);
   }
 
   /** The state the project is at; null before it was first opened. */
@@ -148,8 +161,7 @@ export class HistoryKeeper {
       });
       this.applyKeepingRule();
     }
-    const steps = this.current.steps.length;
-    this.current = withStep(this.current, {
+    const grown = withStep(this.current, {
       id: newId(),
       sequence: this.nextSequence,
       before: change.before,
@@ -162,7 +174,23 @@ export class HistoryKeeper {
       change: this.readable(change.before, change.after, () => this.comparer.stored(change.before, change.after)),
     });
     this.nextSequence += 1;
-    if (this.current.steps.length <= steps) this.gaveWay = true;
+    this.current = this.openQuestions.size > 0 ? grown : pruned(grown);
+    if (this.current !== grown) this.gaveWay = true;
+  }
+
+  /** The spec owner is asked, or asked again, about a move in the history through a connection. */
+  questionAsked(question: string, connection: string): void {
+    this.openQuestions.set(question, connection);
+  }
+
+  /** The spec owner answered a question or gave it up; nothing for one that is not open. */
+  questionEnded(question: string): void {
+    this.openQuestions.delete(question);
+  }
+
+  /** A connection ended, and with it every question asked through it. */
+  connectionEnded(connection: string): void {
+    for (const [question, askedThrough] of this.openQuestions) if (askedThrough === connection) this.openQuestions.delete(question);
   }
 
   /** Undo the current step, or the one `step` names, wherever the project is; throws when that is no longer kept. */
@@ -241,12 +269,13 @@ export class HistoryKeeper {
   }
 
   /**
-   * What changed since the project was at the step `from`, or at the start
-   * for null, that going to `state` changes too, as undoing an earlier step
-   * takes back what came after it, and who changed it; null for nothing.
-   * Throws when that step is no longer kept.
+   * What changed since the project was at `from`, a step or the start, null
+   * for before any step was kept, that going to `state` changes too, as
+   * undoing an earlier step takes back what came after it, and who changed
+   * it; null for nothing. Throws when that step or that start is no longer
+   * kept.
    */
-  changedSince(from: string | null, state: Address): { by: StepAuthor[]; changes: StateChanges } | null {
+  changedSince(from: StepListTarget | null, state: Address): { by: StepAuthor[]; changes: StateChanges } | null {
     const since = movedSince(this.current, from);
     if (since == null) return null;
     const changes = changesInBoth(this.changesTo(state), this.comparer.changes(since.state, this.current.currentState!));

@@ -20,6 +20,7 @@ import {
   type PersistenceCall,
   type ProjectLinks,
   type RequestMessage,
+  type RequestName,
   resolveAddress,
   type ResponseMessage,
   type StoreActionCall,
@@ -28,10 +29,10 @@ import {
 } from "connection";
 import { ConfirmationNeededError, DelegationHost, type MoveRequest } from "delegation";
 import { DOMAIN_MODEL_AGENT_ADDITION } from "domain-model";
-import type { ChangeKind, FocusPlace } from "history";
+import type { ChangeKind, FocusPlace, HistoryAction } from "history";
 import { UserFacingError } from "lib/errors";
 import type { ProjectStore } from "modules";
-import type { ProjectSession, ProjectSessionSnapshot } from "project-session";
+import type { ProjectSession, ProjectSessionSnapshot, StateCheck } from "project-session";
 import { sharedWith } from "storage";
 import type { StorageTraits } from "storage/persistence";
 import type { Store } from "store";
@@ -81,6 +82,20 @@ function isPageAction(name: string): name is PageAction {
   return Object.hasOwn(PAGE_ACTION_KINDS, name);
 }
 
+/** A connected client as its requests are answered: the name of its connection, which what it takes up ends with, how it hears the host, and what ends its link, null for one the host cannot end. */
+interface ConnectedClient {
+  connection: string;
+  send: (message: HostMessage) => void;
+  end: (() => void) | null;
+}
+
+/** The requests answered for the client they come from. */
+type ClientRequestName = "registerAgent" | "listAgentTools" | "callAgentTool" | "undo" | "redo" | "goTo" | "restoreToRestorePoint";
+
+type ClientApi = {
+  readonly [Name in ClientRequestName]: (client: ConnectedClient, ...args: Parameters<HostApi[Name]>) => ReturnType<HostApi[Name]>;
+};
+
 function sessionView(snapshot: ProjectSessionSnapshot) {
   const { store: _store, ...view } = snapshot;
   return view;
@@ -111,7 +126,8 @@ function withoutStore(event: HostEvent): HostEvent | null {
  */
 export class ProjectHost implements HostEndpoint {
   readonly session: ProjectSession;
-  private readonly api: HostApi;
+  private readonly api: Omit<HostApi, ClientRequestName>;
+  private readonly clientApi: ClientApi;
   /** Each client's way of hearing the host, and whether it takes the project's store. */
   private readonly links = new Map<(message: HostMessage) => void, { store: boolean }>();
   private readonly disposers: (() => void)[] = [];
@@ -195,20 +211,12 @@ export class ProjectHost implements HostEndpoint {
       openChangedProject: (confirmed) => session.openChangedProject(this.delegation.checkReplacing(null, { confirmed })),
       keepShownProject: () => session.keepShownProject(),
       leaveProjectRemoved: () => session.leaveProjectRemoved(),
-      undo: async (request) => {
-        const action = asAsked("undo", request);
-        return session.undo(action.step, this.delegation.checkReplacing(action, request));
-      },
-      redo: async (request) => {
-        const action = asAsked("redo", request);
-        return session.redo(action.step, this.delegation.checkReplacing(action, request));
-      },
       checkMove: async (action, request) => {
         const move = action.kind === "undo" || action.kind === "redo" ? asAsked(action.kind, request) : action;
+        // It asks nothing itself, so it opens no question.
         await session.checkMove(move, this.delegation.checkReplacing(move, { ...request, confirmed: [] }));
       },
       listSteps: () => session.listSteps(),
-      goTo: async (target, request) => session.goTo(target, this.delegation.checkReplacing({ kind: "go to", target }, request)),
       listRestorePoints: () => session.listRestorePoints(),
       differenceFromNow: (target) => session.differenceFromNow(target),
       preview: async (target) => {
@@ -225,7 +233,6 @@ export class ProjectHost implements HostEndpoint {
       itemHistory: (scopeId, itemId) => session.itemHistory(scopeId, itemId),
       reportFocus: (place) => session.reportFocus(place),
       makeRestorePoint: (name) => session.makeRestorePoint(name),
-      restoreToRestorePoint: (restorePointId, request) => session.restoreToRestorePoint(restorePointId, this.delegation.checkReplacing({ kind: "restore", restorePointId }, request)),
       pinRestorePoint: (restorePointId) => session.pinRestorePoint(restorePointId),
       unpinRestorePoint: (restorePointId) => session.unpinRestorePoint(restorePointId),
       deleteRestorePoint: (restorePointId) => session.deleteRestorePoint(restorePointId),
@@ -254,16 +261,32 @@ export class ProjectHost implements HostEndpoint {
         return { result, focusMovedTo };
       },
       runPersistence: (call) => this.runPersistence(call),
-      // Answered for the connection they come through.
-      listAgentTools: () => Promise.reject(new Error("listAgentTools is answered for its connection.")),
-      callAgentTool: () => Promise.reject(new Error("callAgentTool is answered for its connection.")),
-      registerAgent: () => {
-        throw new Error("registerAgent is answered for its connection.");
-      },
       ...this.agents.api,
       ...this.cascades.api,
       ...this.delegation.api,
     };
+    this.clientApi = {
+      registerAgent: ({ connection, send, end }, registration) => this.agents.register(connection, registration, (notice) => send({ type: "event", event: { type: "agent-notice", notice } }), end),
+      listAgentTools: async ({ connection }) => this.agents.listTools(connection),
+      callAgentTool: ({ connection }, name, args) => this.agents.callTool(name, args, { connection }),
+      undo: async (client, request) => {
+        const action = asAsked("undo", request);
+        return session.undo(action.step, this.moveCheck(client, action, request));
+      },
+      redo: async (client, request) => {
+        const action = asAsked("redo", request);
+        return session.redo(action.step, this.moveCheck(client, action, request));
+      },
+      goTo: async (client, target, request) => session.goTo(target, this.moveCheck(client, { kind: "go to", target }, request)),
+      restoreToRestorePoint: (client, restorePointId, request) => session.restoreToRestorePoint(restorePointId, this.moveCheck(client, { kind: "restore", restorePointId }, request)),
+    };
+  }
+
+  /** What checks a move in the history a client asks for; the question it is refused with, if any, is open for that client, unless its connection ended meanwhile. */
+  private moveCheck({ connection, send }: ConnectedClient, move: HistoryAction, request: MoveRequest): StateCheck {
+    return this.delegation.checkReplacing(move, request, (asked) => {
+      if (this.links.has(send)) this.session.moveQuestionAsked(asked, connection);
+    });
   }
 
   /**
@@ -316,6 +339,7 @@ export class ProjectHost implements HostEndpoint {
       if (!this.links.delete(send)) return;
       if (!this.takesStore()) this.stopCollectingPatches();
       this.agents.connectionEnded(connection);
+      this.session.connectionEnded(connection);
       if (this.links.size === 0) this.stopObserving();
     };
     // The host ends a link only when it was given a way to: the link is let go
@@ -329,9 +353,10 @@ export class ProjectHost implements HostEndpoint {
             close();
             options.end!();
           };
+    const client: ConnectedClient = { connection, send, end };
     return {
       receive: (message: ClientMessage) => {
-        if (this.links.has(send)) this.receive(send, message, connection, end);
+        if (this.links.has(send)) this.receive(client, message);
       },
       close,
     };
@@ -344,20 +369,16 @@ export class ProjectHost implements HostEndpoint {
     }
   }
 
-  private receive(send: (message: HostMessage) => void, message: ClientMessage, connection: string, end: (() => void) | null): void {
+  private receive(client: ConnectedClient, message: ClientMessage): void {
     if (message.type !== "request") return;
-    void this.respond(send, message, connection, end);
+    void this.respond(client, message);
   }
 
-  private async respond(
-    send: (message: HostMessage) => void,
-    message: RequestMessage,
-    connection: string,
-    end: (() => void) | null,
-  ): Promise<void> {
+  private async respond(client: ConnectedClient, message: RequestMessage): Promise<void> {
+    const { send } = client;
     let response: ResponseMessage;
     try {
-      const value = await this.dispatch(send, message, connection, end);
+      const value = await this.dispatch(client, message);
       response = { type: "response", id: message.id, ok: true, value };
     } catch (error) {
       response = { type: "response", id: message.id, ok: false, error: wireError(error) };
@@ -373,21 +394,16 @@ export class ProjectHost implements HostEndpoint {
     }
   }
 
-  private dispatch(send: (message: HostMessage) => void, message: RequestMessage, connection: string, end: (() => void) | null): unknown {
-    if (!Object.hasOwn(this.api, message.name)) {
-      throw new Error(`The project host has no request named ${String(message.name)}.`);
+  private dispatch(client: ConnectedClient, { name, args }: RequestMessage): unknown {
+    if (Object.hasOwn(this.clientApi, name)) {
+      const handler = this.clientApi[name as ClientRequestName] as (client: ConnectedClient, ...args: unknown[]) => unknown;
+      return handler(client, ...args);
     }
-    if (message.name === "registerAgent") {
-      const [registration] = message.args as Parameters<HostApi["registerAgent"]>;
-      return this.agents.register(connection, registration, (notice) => send({ type: "event", event: { type: "agent-notice", notice } }), end);
+    if (!Object.hasOwn(this.api, name)) {
+      throw new Error(`The project host has no request named ${String(name)}.`);
     }
-    if (message.name === "listAgentTools") return this.agents.listTools(connection);
-    if (message.name === "callAgentTool") {
-      const [name, args] = message.args as Parameters<HostApi["callAgentTool"]>;
-      return this.agents.callTool(name, args, { connection });
-    }
-    const handler = this.api[message.name] as (...args: unknown[]) => unknown;
-    return handler(...message.args);
+    const handler = this.api[name as Exclude<RequestName, ClientRequestName>] as (...args: unknown[]) => unknown;
+    return handler(...args);
   }
 
   /** The product level or the module a store action is addressed to, with its id. */
