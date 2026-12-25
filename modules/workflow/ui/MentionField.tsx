@@ -673,7 +673,8 @@ const MentionField = observer(function MentionField({
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => acceptRow(index)}
                 >
-                  <ItemOption itemId={item.id} />
+                  {/* The chip shows an item without a name by its code already. */}
+                  <ItemOption itemId={item.id} code={item.name == null ? null : item.code} />
                 </ListItemButton>
               ))}
             </List>

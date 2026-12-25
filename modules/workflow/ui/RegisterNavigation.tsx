@@ -3,6 +3,7 @@
 import { CheckCircle, Lock, RadioButtonUnchecked, Timelapse } from "@mui/icons-material";
 import { Box, Divider, LinearProgress, List, ListItemButton, ListSubheader, Stack, Tooltip, Typography } from "@mui/material";
 import { observer } from "mobx-react-lite";
+import type { ReactElement } from "react";
 
 import { VISUALLY_HIDDEN } from "components/visuallyHidden";
 
@@ -13,6 +14,7 @@ import { useWorkflowView } from "./context";
 import { useIdleSince } from "./frameSchedule";
 import { type SignatureState, registerSignatureState } from "./signatureState";
 import { useWorkflowSlots } from "./slots";
+import { useTooltipOpen } from "./tooltip";
 
 const PROGRESS_ICONS: Record<RegisterProgress, typeof CheckCircle> = {
   empty: RadioButtonUnchecked,
@@ -47,8 +49,11 @@ function RegisterButton({
   const { registerBadge } = useWorkflowSlots();
   const isSelected = register === selected;
   const marked = preview?.count(register) ?? 0;
-  // Only a stage shows its state as a mark: the registers before the stages have no state to show.
-  const ProgressIcon = summary == null || !workflow.isStage(register) ? null : PROGRESS_ICONS[summary.progress];
+  /** What shows the state of a stage, in its icons, the color of its bar and the words read out; null for any other register, which shows none. */
+  const state =
+    summary == null || !workflow.isStage(register)
+      ? null
+      : { open: summary.open === true, complete: summary.progress === "complete", label: REGISTER_PROGRESS_LABELS[summary.progress], Icon: PROGRESS_ICONS[summary.progress], color: STATE_ICON_COLORS[registerSignatureState(summary)] };
   return (
     <ListItemButton
       selected={isSelected}
@@ -75,14 +80,14 @@ function RegisterButton({
             </Box>
           </Tooltip>
         )}
-        {summary?.open === false && (
+        {state?.open === false && (
           <Tooltip title="Closed until the stages it builds on are complete">
             <Lock fontSize="small" color="disabled" />
           </Tooltip>
         )}
-        {summary != null && ProgressIcon != null && (
-          <Tooltip title={REGISTER_PROGRESS_LABELS[summary.progress]}>
-            <ProgressIcon fontSize="small" color={STATE_ICON_COLORS[registerSignatureState(summary)]} />
+        {state != null && (
+          <Tooltip title={state.label}>
+            <state.Icon fontSize="small" color={state.color} />
           </Tooltip>
         )}
       </Stack>
@@ -92,7 +97,7 @@ function RegisterButton({
             <LinearProgress
               variant="determinate"
               value={summary.total === 0 ? 0 : (summary.approved / summary.total) * 100}
-              color={summary.progress === "complete" ? "success" : "primary"}
+              color={state?.complete === true ? "success" : "primary"}
               sx={{ flexGrow: 1, height: 6, borderRadius: 3 }}
               aria-label={`${summary.approved} of ${summary.total} approved`}
             />
@@ -100,19 +105,30 @@ function RegisterButton({
               {summary.approved}/{summary.total}
             </Typography>
           </Stack>
-          <Box component="span" sx={VISUALLY_HIDDEN}>
-            {summary.open == null ? "" : `${summary.open ? "Open" : "Closed"} · `}{REGISTER_PROGRESS_LABELS[summary.progress]}
-          </Box>
+          {state != null && (
+            <Box component="span" sx={VISUALLY_HIDDEN}>
+              {state.open ? "Open" : "Closed"} · {state.label}
+            </Box>
+          )}
         </>
       )}
     </ListItemButton>
   );
 }
 
+/** Names the registers that are not complete while its child, which says that some are not, is pointed at or focused by keyboard. */
+function IncompleteRegisters({ labels, children }: { labels: readonly string[]; children: ReactElement }) {
+  return (
+    <Tooltip {...useTooltipOpen()} describeChild placement="bottom-start" title={`Not complete: ${labels.join(", ")}`}>
+      {children}
+    </Tooltip>
+  );
+}
+
 /**
  * Every register with its approvals, for a stage also its state, open or
- * closed, and whether the module is complete, naming on hover the registers
- * that are not: first the registers that are
+ * closed, and whether the module is complete, naming on hover and on
+ * keyboard focus the registers that are not: first the registers that are
  * not stages, such as the domain model, then, under a heading, the stages.
  * A preview shows its registers first and their state once the page is
  * idle: working it out derives every unit of every register.
@@ -135,21 +151,31 @@ const RegisterNavigation = observer(function RegisterNavigation({
   const shown = workflow.registerIds.filter((register) => alone == null || register === selected || module.registerUnits(register).some(({ unitId }) => alone.has(unitId)));
   const others = shown.filter((register) => !workflow.isStage(register));
   const stages = shown.filter((register) => workflow.isStage(register));
+  const completeness = (
+    <Stack
+      direction="row"
+      // With no register to name there is nothing to ask, so it takes no focus.
+      tabIndex={needsAttention.length === 0 ? undefined : 0}
+      sx={{
+        alignItems: "center",
+        gap: 1,
+        p: 1,
+        borderRadius: 1,
+        bgcolor: (theme) => (module.isComplete ? theme.alpha(theme.vars.palette.success.main, 0.16) : theme.vars.palette.action.hover),
+        outline: "none",
+        "&:focus-visible": { boxShadow: (theme) => `0 0 0 2px ${theme.vars.palette.primary.main}` },
+      }}
+    >
+      {module.isComplete ? <CheckCircle color="success" /> : <Timelapse color={holdsSignable ? "warning" : "action"} />}
+      <Typography variant="subtitle2">{module.isComplete ? "Every register is complete" : "Not every register is complete"}</Typography>
+    </Stack>
+  );
   const button = (register: string) => <RegisterButton key={register} register={register} selected={selected} onSelect={onSelect} summary={summaryOf.get(register) ?? null} />;
   return (
     <Stack sx={{ width: 280, flexShrink: 0, gap: 1, p: 1.5, overflowY: "auto" }}>
-      {summaries != null && (
-        // Which registers are not complete shows on hover: their own marks below show it already, but one may be scrolled out of sight.
-        <Tooltip describeChild placement="bottom-start" title={needsAttention.length === 0 ? "" : `Not complete: ${needsAttention.map(({ register }) => workflow.register(register).label).join(", ")}`}>
-          <Stack
-            direction="row"
-            sx={{ alignItems: "center", gap: 1, p: 1, borderRadius: 1, bgcolor: (theme) => (module.isComplete ? theme.alpha(theme.vars.palette.success.main, 0.16) : theme.vars.palette.action.hover) }}
-          >
-            {module.isComplete ? <CheckCircle color="success" /> : <Timelapse color={holdsSignable ? "warning" : "action"} />}
-            <Typography variant="subtitle2">{module.isComplete ? "Every register is complete" : "Not every register is complete"}</Typography>
-          </Stack>
-        </Tooltip>
-      )}
+      {/* Below, only a stage shows its state by a mark, and any register may be scrolled out of sight. */}
+      {summaries != null &&
+        (needsAttention.length === 0 ? completeness : <IncompleteRegisters labels={needsAttention.map(({ register }) => workflow.register(register).label)}>{completeness}</IncompleteRegisters>)}
       {others.length > 0 && <List disablePadding>{others.map(button)}</List>}
       {others.length > 0 && stages.length > 0 && <Divider />}
       {stages.length > 0 && (

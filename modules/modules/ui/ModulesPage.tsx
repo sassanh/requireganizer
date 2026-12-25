@@ -763,8 +763,9 @@ export default function ModulesPage({ onOpen, onAdded, cardSlot }: { onOpen: (id
     setArranging((shown) => !shown);
   }, [activeId]);
 
-  // The page hears each key before the rest of the app, so its own keys
-  // act here and nowhere else: a held tile's keys first; then the arrows,
+  // The page hears each key before the rest of the app, on the document, so
+  // that only an open tooltip, which Escape closes alone, hears it earlier;
+  // its own keys then act here and nowhere else: a held tile's keys first; then the arrows,
   // h, j, k, l, g and G, which move the focus between the cards or the
   // tiles, and from the product level down to the first card and from the
   // first row up to the product level; and Escape, which ends arranging,
@@ -812,8 +813,8 @@ export default function ModulesPage({ onOpen, onAdded, cardSlot }: { onOpen: (id
       const cell = toOpenModule ? cells.find((candidate) => candidate.dataset.moduleId === activeId) : cells[place];
       (cell?.matches("[data-cell-focus]") ? cell : cell?.querySelector<HTMLElement>("[data-cell-focus]"))?.focus();
     };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => document.removeEventListener("keydown", onKeyDown, true);
   }, [activeId, shownId, arranging, toggleArranging, onOpen]);
 
   const arrangeBinding = useMemo<ShortcutBinding>(

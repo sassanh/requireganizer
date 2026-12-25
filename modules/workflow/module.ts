@@ -17,6 +17,7 @@ import {
   referenceRuleApplies,
   referenceRuleCondition,
   ScopeLevel,
+  SELF_DEPENDENCY_LIMIT,
   type ShownParts,
   type StageDefinition,
   type Workflow,
@@ -2257,7 +2258,7 @@ export function workflowModuleModel(workflow: Workflow) {
           const named = cycle.map((id) => self.namedLink(id));
           if (named.length === 1) return unitText`${named[0]!} depends on itself.`;
           const steps = named.map((name, at) => unitText`${name} depends on ${named[(at + 1) % named.length]!}`);
-          return unitText`${joinedUnitText(steps.slice(0, -1), ", ")}, and ${steps.at(-1)!}: dependencies may not form a cycle.`;
+          return unitText`${joinedUnitText(steps.slice(0, -1), ", ")}, and ${steps.at(-1)!}: ${SELF_DEPENDENCY_LIMIT}.`;
         });
       },
     }))

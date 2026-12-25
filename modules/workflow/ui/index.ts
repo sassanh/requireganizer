@@ -34,6 +34,7 @@ export { default as ThreadPanel } from "./ThreadPanel";
 export { canWriteInThread, writeInThread } from "./threadWriting";
 export { threadDockContext, useThreadDock } from "./threadDock";
 export { type ThreadFiles, threadFilesContext } from "./threadFiles";
+export { useTooltipOpen } from "./tooltip";
 export { type ThreadUploads, threadUploadsContext, type UploadState } from "./uploads";
 export { default as WrittenText } from "./WrittenText";
 export { type ThreadSendProps, useAuthorLabel, threadAllowed, useCanSign, useThreadAllowed, useWaitsForSpecOwner, useWorkflowSlots, type WorkflowSlots, workflowSlotsContext } from "./slots";

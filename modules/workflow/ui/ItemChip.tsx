@@ -407,14 +407,19 @@ export const ItemMention = observer(function ItemMention({
   );
 });
 
-/** An item offered in a list to choose from: its chip, then its whole text, wrapped rather than cut. */
-export const ItemOption = observer(function ItemOption({ itemId }: { itemId: string }) {
+/** An item offered in a list to choose from: its chip, with `code` beside it where the list gives one, then its whole text, wrapped rather than cut. */
+export const ItemOption = observer(function ItemOption({ itemId, code = null }: { itemId: string; code?: string | null }) {
   const { module } = useWorkflowView();
   const named = module.namedItem(itemId);
   return (
     <Stack direction="row" sx={{ gap: 1, alignItems: "baseline", minWidth: 0 }}>
       <ItemChip itemId={itemId} opens={false} />
-      {named != null && <Box sx={{ minWidth: 0 }}><WrittenText text={named.text} /></Box>}
+      {named != null && (
+        <Box sx={{ minWidth: 0 }}>
+          {code != null && <Typography variant="caption" color="text.secondary">{code}</Typography>}
+          <WrittenText text={named.text} />
+        </Box>
+      )}
     </Stack>
   );
 });

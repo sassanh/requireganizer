@@ -13,7 +13,7 @@ import { isEditableTarget } from "hooks/shortcuts";
 import { howLongAgo } from "lib/elapsed";
 import { autoScrollBehavior } from "lib/scroll";
 
-import type { Thread } from "../threads";
+import { inListOrder, type Thread } from "../threads";
 import { threadPlace } from "../units";
 import { type MessagePlace, messageAttributes, messageElement, perform, useWorkflowView } from "./context";
 import { useMentionName } from "./ItemChip";
@@ -152,11 +152,8 @@ const ThreadPanel = observer(function ThreadPanel({
   const slots = useWorkflowSlots();
   const leave = useLeave();
   const open = threads.find(({ resolution }) => resolution == null) ?? null;
-  // The unit's own resolved threads and those another module shows with them, in the order they were resolved.
-  const resolved = [...threads.filter(({ resolution }) => resolution != null), ...(unitId == null ? [] : (slots.resolvedThreads?.(unitId) ?? []))]
-    .map((thread, index) => ({ thread, index }))
-    .sort((left, right) => (left.thread.resolution?.at ?? "").localeCompare(right.thread.resolution?.at ?? "") || left.index - right.index)
-    .map(({ thread }) => thread);
+  // The unit's own resolved threads and those another module shows with them, in the order threads are listed.
+  const resolved = inListOrder([...threads.filter(({ resolution }) => resolution != null), ...(unitId == null ? [] : (slots.resolvedThreads?.(unitId) ?? []))], (thread) => thread);
   const draftKey = unitId ?? open?.id ?? (opensOnRegister ? `register:${register}` : "");
   const draft = drafts.get(draftKey) ?? null;
   const setDraft = (value: MessageDraft | null) => runInAction(() => drafts.set(draftKey, value));

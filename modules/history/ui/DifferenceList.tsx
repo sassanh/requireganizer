@@ -8,7 +8,7 @@ import type { ModuleChange, ModuleDifference, PreviewTarget, StateDifference, Th
 import { getUserFacingErrorMessage } from "lib/errors";
 import { workflowOf } from "modules";
 import { useProject } from "projectContext";
-import { ItemPreviewProvider, ThreadOwner } from "workflow/ui";
+import { ItemPreviewProvider, ThreadOwner, useTooltipOpen } from "workflow/ui";
 
 
 /** What a list reads: what a step changed, or what bringing an earlier state back would change. */
@@ -187,30 +187,15 @@ function viewportModifiers() {
  * remove, read when shown. Escape closes the overlay alone.
  */
 export function DifferenceFromNowOverlay({ target, children }: { target: PreviewTarget; children: ReactElement }) {
-  const [open, setOpen] = useState(false);
-
-  useEffect(() => {
-    if (!open) return;
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.stopPropagation();
-      event.preventDefault();
-      setOpen(false);
-    };
-    window.addEventListener("keydown", closeOnEscape, true);
-    return () => window.removeEventListener("keydown", closeOnEscape, true);
-  }, [open]);
-
+  const opening = useTooltipOpen();
   return (
     <Tooltip
-      open={open}
-      onOpen={() => setOpen(true)}
-      onClose={() => setOpen(false)}
+      {...opening}
       describeChild
       placement="left"
       title={<DifferenceFromNow target={target} />}
       slotProps={{
-        popper: { modifiers: open ? viewportModifiers() : [] },
+        popper: { modifiers: opening.open ? viewportModifiers() : [] },
         tooltip: { sx: { maxWidth: "min(440px, calc(100vw - 32px))", maxHeight: "min(480px, calc(100vh - 32px))", overflowY: "auto" } },
       }}
     >

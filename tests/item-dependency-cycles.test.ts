@@ -16,7 +16,7 @@ const noTemplates = (): TemplatesSource => ({ read: () => [], subscribe: () => (
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 
 const thing = (name: string) => ({ name, lowercaseName: name.toLowerCase(), plural: `${name}s`, lowercasePlural: `${name.toLowerCase()}s`, description: `A ${name.toLowerCase()}.` });
-const CYCLE = "THG-01 depends on THG-02, and THG-02 depends on THG-01: dependencies may not form a cycle.";
+const CYCLE = "THG-01 depends on THG-02, and THG-02 depends on THG-01: no item may depend on itself, directly or through the items it depends on.";
 
 /** A project with two signed things, Car (THG-01) and Boat (THG-02), Car depending on Boat when `carOnBoat`, and an agent, Bob, let in. */
 async function project({ carOnBoat = false }: { carOnBoat?: boolean } = {}) {
@@ -70,7 +70,7 @@ describe("a dependency cycle between items", () => {
     // A mention counts as a dependency, so Boat's text mentioning Car closes the cycle too, named from Boat, which the write changes.
     await assert.rejects(
       call("write_items", { scope, thread: work, changes: [{ action: "change", item: await fingerprint("THG-02"), fields: { description: `A boat, never a [car](item:${await fingerprint("THG-01")}#lowercase-singular).` } }] }),
-      (error: Error) => error.message === "THG-02 depends on THG-01, and THG-01 depends on THG-02: dependencies may not form a cycle.",
+      (error: Error) => error.message === "THG-02 depends on THG-01, and THG-01 depends on THG-02: no item may depend on itself, directly or through the items it depends on.",
     );
     assert.match(await call("write_items", { scope, thread: work, changes: [{ action: "add", register: "domain-model", kind: "thing", fields: thing("Kite") }] }), /Added: THG-03/);
   });
@@ -78,7 +78,7 @@ describe("a dependency cycle between items", () => {
   it("is refused for the spec owner's write and for bringing back a signed version", async () => {
     const { shown, car, boat } = await project({ carOnBoat: true });
     // The cycle is named from the item the write changes.
-    await assert.rejects(Promise.resolve(shown().writeItems([{ type: "change", item: boat, dependencies: [car] }])), (error: Error) => error.message === "THG-02 depends on THG-01, and THG-01 depends on THG-02: dependencies may not form a cycle.");
+    await assert.rejects(Promise.resolve(shown().writeItems([{ type: "change", item: boat, dependencies: [car] }])), (error: Error) => error.message === "THG-02 depends on THG-01, and THG-01 depends on THG-02: no item may depend on itself, directly or through the items it depends on.");
     // Car's signed version depends on Boat; once Car no longer does and Boat depends on Car, bringing Car's signed version back would close the cycle.
     await Promise.resolve(shown().writeItems([{ type: "change", item: car, dependencies: [] }]));
     await settle();
@@ -126,7 +126,7 @@ describe("a dependency cycle between items", () => {
     dependOnBoat(edited);
     assert.throws(
       () => importedProject(exported(edited as typeof store.state), "cycle.json"),
-      (error: Error) => error.message === "cycle.json was not imported, and nothing changed. Its items depend on each other in a cycle:\nLending: THG-01 depends on THG-02, and THG-02 depends on THG-01: dependencies may not form a cycle.",
+      (error: Error) => error.message === "cycle.json was not imported, and nothing changed. Its items depend on each other in a cycle:\nLending: THG-01 depends on THG-02, and THG-02 depends on THG-01: no item may depend on itself, directly or through the items it depends on.",
     );
   });
 });

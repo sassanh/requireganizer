@@ -1,3 +1,5 @@
+import { capitalized } from "utilities";
+
 import { formatCode } from "./fragmentCodes";
 import type { NameForms } from "./nameForms";
 import { chosenItems, type FieldValue, type ItemContent, type RecordContent, recordsValue, recordValue, textValue } from "./records";
@@ -514,6 +516,9 @@ export function isStageDefinition(register: RegisterDefinition): register is Sta
 /** How a published rule names a scope another scope lets its items depend on, when the workflow's definition gives no words of its own. */
 const SCOPE_IT_MAY_DEPEND_ON_WORDS = "a scope its own scope lets it depend on";
 
+/** The limit that keeps dependencies from closing a cycle, as one clause: what a refused dependency and the published rules say. */
+export const SELF_DEPENDENCY_LIMIT = "no item may depend on itself, directly or through the items it depends on";
+
 /** A list of words joined as a sentence lists them: "a", "a or b", "a, b or c". */
 function listed(words: readonly string[], separator: string, last: string): string {
   return words.length <= 1 ? (words[0] ?? "") : `${words.slice(0, -1).join(separator)}${last}${words.at(-1)}`;
@@ -792,6 +797,7 @@ export class Workflow {
       "An item serves each item it references: if the item were removed, each item it references would be less delivered.",
       "An item names no way of building the product, unless its kind's question asks for limits set from outside the product, or an item it references, directly or through other items, names that way.",
       `A reference links an item to an item of a stage its own stage builds on, and a dependency links it to an item it relies on: ${this.dependencyLimit(register)}.`,
+      `${capitalized(SELF_DEPENDENCY_LIMIT)}.`,
       "An item is signed as it is shown. Write each item so that it can be judged on its own.",
     ];
   }
