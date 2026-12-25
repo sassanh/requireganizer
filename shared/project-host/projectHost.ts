@@ -240,17 +240,14 @@ export class ProjectHost implements HostEndpoint {
         let focusMovedTo: FocusPlace | null = null;
         // The arguments come as the page sent them; the action refuses what it cannot take.
         // Refused, and taken back, when it would make the Holds of cascades overlap.
-        const result: unknown = session.withImages(call.images ?? [], () =>
-          session.change(PAGE_ACTION_KINDS[name], () => this.cascades.heldApart(before, () => Reflect.apply(scope[name], scope, call.args)), "spec owner", () => {
-            focusMovedTo = this.focusAfter(call, scope, scopeId, register);
-            return focusMovedTo;
-          }),
-        );
+        const result: unknown = session.change(PAGE_ACTION_KINDS[name], () => this.cascades.heldApart(before, () => Reflect.apply(scope[name], scope, call.args)), "spec owner", () => {
+          focusMovedTo = this.focusAfter(call, scope, scopeId, register);
+          return focusMovedTo;
+        });
         this.cascades.storeActionDone(before);
         this.delegation.storeActionDone(scope, scopeId, name, call.args, result, assignTo);
         return { result, focusMovedTo };
       },
-      readImage: (address) => session.image(address),
       runPersistence: (call) => this.runPersistence(call),
       // Answered for the connection they come through.
       listAgentTools: () => Promise.reject(new Error("listAgentTools is answered for its connection.")),

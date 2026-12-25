@@ -28,6 +28,14 @@
             }
         ]
     },
+    // The files messages name, such as images. The name stays the same from one deployment to the next, so the files stay;
+    // another Worker, with objects of its own, names a bucket of its own here.
+    "r2_buckets": [
+        {
+            "binding": "FILES",
+            "bucket_name": "requireganizer-files"
+        }
+    ],
     "migrations": [
         {
             "tag": "v1",

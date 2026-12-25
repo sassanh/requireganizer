@@ -30,7 +30,7 @@ import { hasProjectName, isProjectOpenError, type ProjectMeta } from "lib/projec
 import { projectHref } from "lib/routes";
 import { useProject } from "projectContext";
 
-import ImportProgressDialog, { type ImportProgress } from "./ImportProgressDialog";
+import ImportProgressDialog, { type StartedImport } from "./ImportProgressDialog";
 import ProjectNameDialog from "./ProjectNameDialog";
 
 interface ProjectSelectorProps {
@@ -42,7 +42,7 @@ interface PendingImport {
   text: string;
   fileName: string;
   name: string;
-  progress: ImportProgress | null;
+  started: StartedImport | null;
 }
 
 /** The project the spec owner asked to delete; `openMessage` says where it is open once deleting it was refused for that, so deleting it now closes it first. */
@@ -165,55 +165,37 @@ export default function ProjectSelector({ onSelect }: ProjectSelectorProps) {
     if (!file) return;
     try {
       const text = await file.text();
-      setPendingImport({ text, fileName: file.name, name: file.name.replace(/\.json$/i, "").trim(), progress: null });
+      setPendingImport({ text, fileName: file.name, name: file.name.replace(/\.json$/i, "").trim(), started: null });
     } catch (readError) {
       console.error("Could not read the file.", readError);
       setError(`${file.name} could not be read, and nothing changed. Try again.`);
     }
   };
 
-  /** Change the import under way, for the file it is of. */
-  const updateImport = (text: string, change: (progress: ImportProgress) => ImportProgress) =>
-    setPendingImport((current) =>
-      current?.text === text && current.progress != null ? { ...current, progress: change(current.progress) } : current,
-    );
-
-  // The file goes to the host, then the host builds the project from it; the
-  // dialog shows each step, and the spec owner closes it or opens the project.
+  // The host builds the project from the file, then the page uploads the
+  // file's images to it; the dialog shows each step, and the spec owner
+  // closes it or opens the project.
   const handleImport = async () => {
-    if (pendingImport == null || pendingImport.progress != null || savingRef.current) return;
+    if (pendingImport == null || pendingImport.started != null || savingRef.current) return;
     const { text, fileName, name } = pendingImport;
     savingRef.current = true;
+    const show = (change: Partial<StartedImport>) =>
+      setPendingImport((current) => (current?.text === text && current.started != null ? { ...current, started: { ...current.started, ...change } } : current));
     setPendingImport({
       ...pendingImport,
-      progress: { upload: "running", uploaded: 0, build: "waiting", error: null, created: null },
+      started: { progress: { fileSent: 0, built: false, imagesSent: null }, error: null, created: null },
     });
-    let uploaded = false;
-    const onUploaded = (fraction: number) => {
-      if (uploaded) return;
-      uploaded = fraction >= 1;
-      updateImport(text, (progress) => ({
-        ...progress,
-        uploaded: Math.max(progress.uploaded, fraction),
-        ...(uploaded ? { upload: "done" as const, build: "running" as const } : {}),
-      }));
-    };
     try {
-      const created = await importNewProject(text, fileName, name, onUploaded);
-      setProjects(await persistence.projects.list());
+      const created = await importNewProject(text, fileName, name, (progress) => show({ progress }));
       setError(null);
-      updateImport(text, (progress) => ({ ...progress, upload: "done", uploaded: 1, build: "done", created }));
+      show({ created });
     } catch (importError) {
       console.error(`${fileName} was not imported.`, importError);
-      const message = getUserFacingErrorMessage(importError, `${fileName} was not imported, and nothing changed. Try again.`);
-      updateImport(text, (progress) =>
-        uploaded
-          ? { ...progress, build: "failed", error: message }
-          : { ...progress, upload: "failed", build: "waiting", error: message },
-      );
-    } finally {
-      savingRef.current = false;
+      show({ error: getUserFacingErrorMessage(importError, `${fileName} was not imported, and nothing changed. Try again.`) });
     }
+    // A project imported without its images may be left to delete, so the list is read after a failure too.
+    await persistence.projects.list().then(setProjects, (listError: unknown) => console.error("Could not list the projects.", listError));
+    savingRef.current = false;
   };
 
   /** Copy where a coding agent reaches the project over MCP, for a host that serves each project at an address of its own. */
@@ -360,10 +342,10 @@ export default function ProjectSelector({ onSelect }: ProjectSelectorProps) {
         onSubmit={() => void handleCreate()}
       />
 
-      {pendingImport?.progress != null && (
+      {pendingImport?.started != null && (
         <ImportProgressDialog
           name={pendingImport.name.trim()}
-          progress={pendingImport.progress}
+          started={pendingImport.started}
           onClose={() => setPendingImport(null)}
           onOpen={(project) => {
             setPendingImport(null);
@@ -373,7 +355,7 @@ export default function ProjectSelector({ onSelect }: ProjectSelectorProps) {
       )}
 
       <ProjectNameDialog
-        open={pendingImport !== null && pendingImport.progress == null}
+        open={pendingImport !== null && pendingImport.started == null}
         title="Import Project"
         action="Import"
         name={pendingImport?.name ?? ""}

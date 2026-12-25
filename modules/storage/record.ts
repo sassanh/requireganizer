@@ -1,6 +1,6 @@
 import { InvalidJsonError, isRecord } from "lib/json";
 
-import { type Address, isAddress } from "./pieces";
+import { type Address, isAddress } from "./address";
 import type { ProjectState } from "./projectState";
 
 /**

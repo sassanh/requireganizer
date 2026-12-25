@@ -1,29 +1,15 @@
-/** An image thread messages hold: its bytes in base64, and the type those bytes are. */
-export interface MessageImage {
-  mimeType: string;
-  data: string;
-}
-
 /**
- * The longest base64 text an image is kept as: a row of a Durable Object's
- * storage, which holds one image, takes at most 2 MB.
+ * The most bytes an image of a thread has: an agent is shown it in base64,
+ * several to an answer, which a Durable Object holds whole.
  */
-export const MAX_IMAGE_LENGTH = 1_500_000;
+export const MAX_IMAGE_SIZE = 1_125_000;
 
-/** How many images one message takes: a Durable Object, whose memory is 128 MB, holds them all at once as it takes the message. */
-export const MOST_MESSAGE_IMAGES = 10;
-
-/** How the base64 text of each type of image starts, for the types both pages and AI models read. */
-const IMAGE_STARTS: readonly (readonly [string, RegExp])[] = [
-  ["image/png", /^iVBORw0KGgo/],
-  ["image/jpeg", /^\/9j\//],
-  ["image/gif", /^R0lGOD[dl]/],
-  ["image/webp", /^UklGR.{6}XRUJQ/],
-];
-
-/** The image a base64 text holds, its type told by its bytes; null for any other text, or one too long to keep. */
-export function parseImage(text: unknown): MessageImage | null {
-  if (typeof text !== "string" || text.length > MAX_IMAGE_LENGTH || !/^[A-Za-z0-9+/]+={0,2}$/.test(text)) return null;
-  const type = IMAGE_STARTS.find(([, start]) => start.test(text));
-  return type == null ? null : { mimeType: type[0], data: text };
+/** The type of the image a file's bytes are, told by how they start, for the types both pages and AI models read; null for any other file. */
+export function imageTypeOf(bytes: Uint8Array): string | null {
+  const start = String.fromCharCode(...bytes.subarray(0, 12));
+  if (start.startsWith("\x89PNG\r\n\x1a\n")) return "image/png";
+  if (start.startsWith("\xff\xd8\xff")) return "image/jpeg";
+  if (start.startsWith("GIF87a") || start.startsWith("GIF89a")) return "image/gif";
+  if (start.startsWith("RIFF") && start.slice(8) === "WEBP") return "image/webp";
+  return null;
 }

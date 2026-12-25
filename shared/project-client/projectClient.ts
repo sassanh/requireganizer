@@ -31,15 +31,16 @@ import {
 import { type AssignTarget, ConfirmationNeededError, DelegationClient, type DelegationHostApi, type DelegationRequest, storeActionName } from "delegation";
 import type { FocusPlace, ListedRestorePoint, ListedSteps, PreviewTarget, StateDifference, StepListTarget } from "history";
 import { UnitText, UserFacingError } from "lib/errors";
-import { type DeleteOptions, type ProjectIdentity, ProjectOpenError } from "lib/projectStorage";
+import { type DeleteOptions, type ImportProgress, type ProjectIdentity, ProjectOpenError } from "lib/projectStorage";
 import { blankProjectState, createProjectStore, type ProjectStore } from "modules";
 import type { ProjectSessionSnapshot } from "project-session";
-import { type ExportOptions, type ModuleContent, moduleContentOf, type ModuleState, type ProjectState, sharedWith } from "storage";
-import type { ClientPersistence } from "storage/persistence";
+import { type ExportApart, exportApart, type ExportOptions, exportWithFiles, type ModuleContent, moduleContentOf, type ModuleState, type ProjectState, sharedWith } from "storage";
+import type { ClientPersistence, PageFiles } from "storage/persistence";
 import type { Store } from "store";
 import type { ItemHistory, SignatureFocusMove } from "workflow";
 
 import { PageImages } from "./pageImages";
+import { PageUploads } from "./pageUploads";
 
 type Result<Name extends RequestName> = Awaited<ReturnType<HostApi[Name]>>;
 
@@ -50,7 +51,7 @@ interface PendingRequest {
 
 interface QueuedRequest extends PendingRequest {
   message: RequestMessage;
-  /** Hears the share of the request that has left the page, as it goes. */
+  /** Hears the share of the request that has left the page, as it goes, and nothing once it is answered. */
   onSent?: (fraction: number) => void;
 }
 
@@ -115,7 +116,16 @@ interface Preview extends ShownPreview {
 
 const PREVIEW_REFUSAL = "This is a preview of an earlier state. Close it to change the project.";
 
+const imagesNotImported = (fileName: string): string =>
+  `${fileName} was not imported, and nothing changed. Its images could not be uploaded. Try again, or reload the page.`;
+
 const NOT_OPEN_REFUSAL = "The project is still opening. Try again once it shows.";
+
+/** The files of a client given none. */
+const UNREACHED_FILES: PageFiles = {
+  read: () => Promise.reject(new Error("This client reaches no files.")),
+  write: () => Promise.reject(new Error("This client reaches no files.")),
+};
 
 /** A root action called on a replica, as its middleware sees it. */
 interface RootActionCall {
@@ -412,7 +422,9 @@ export class HostClient {
     const { message, resolve, reject, onSent } = request;
     this.pending.set(message.id, { resolve, reject });
     try {
-      connection.send(message, onSent);
+      connection.send(message, onSent == null ? undefined : (fraction) => {
+        if (this.pending.has(message.id)) onSent(fraction);
+      });
     } catch (error) {
       this.pending.delete(message.id);
       reject(error);
@@ -475,8 +487,12 @@ export class ProjectClient extends HostClient {
   readonly cascades: CascadesClient;
   /** The threads waiting for an agent, the spec owner's actions on them, and their confirmations. */
   readonly delegation: DelegationClient;
+  /** The files messages name, which this client reaches itself, not through the host. */
+  private readonly files: PageFiles;
+  /** The uploads of the files this page adds to thread messages. */
+  readonly uploads: PageUploads;
   /** The images of thread messages this page shows and adds. */
-  readonly images = new PageImages((address) => this.request("readImage", address));
+  readonly images: PageImages;
   private replica: ProjectStore;
   /** The earlier state shown in place of the project now; null while the project now is shown. */
   private preview: Preview | null = null;
@@ -511,15 +527,19 @@ export class ProjectClient extends HostClient {
    * `connect` makes a link to the host, to the link of the project it is
    * given, or the project list's for null; a host that serves all its
    * projects at one link reads nothing of it. `linkedProject` is the project
-   * the page opens on, such as the one its address names.
+   * the page opens on, such as the one its address names. `files` are the
+   * host's files, for a client that shows, exports or imports them.
    */
   constructor(
     connect: (projectId: string | null) => ClientConnection,
-    options: { timeZone?: string; linkedProject?: string | null } = {},
+    options: { timeZone?: string; linkedProject?: string | null; files?: PageFiles } = {},
   ) {
     const linked = { projectId: options.linkedProject ?? null };
     super(() => connect(linked.projectId), options);
     this.linked = linked;
+    this.files = options.files ?? UNREACHED_FILES;
+    this.uploads = new PageUploads(this.files, () => this.view.activeProject?.id ?? null);
+    this.images = new PageImages(this.files, this.uploads, this.openProjectId);
     this.cascades = new CascadesClient(
       ((name: keyof CascadesHostApi, ...args: unknown[]) => this.request(name, ...(args as never))) as CascadesRequest,
       () => this.notify(),
@@ -537,6 +557,13 @@ export class ProjectClient extends HostClient {
     this.snapshot = snapshotFrom(this.view, this.replica, null);
     this.persistence = this.remotePersistence();
   }
+
+  /** The open project's id; throws while none is open. */
+  private readonly openProjectId = (): string => {
+    const projectId = this.view.activeProject?.id;
+    if (projectId == null) throw new UserFacingError(NOT_OPEN_REFUSAL);
+    return projectId;
+  };
 
   /** What the page shows: the host's session and the replica, with the preview in place of the project while one is open. */
   getSnapshot = (): ShownSnapshot => this.snapshot;
@@ -660,21 +687,78 @@ export class ProjectClient extends HostClient {
 
   createProject = (name: string): Promise<ProjectIdentity> => this.request("createProject", name);
 
-  /** `onUploaded` hears the share of the file that has left the page, as it goes to the host. */
-  importNewProject = (
+  /** The files the import holds follow once the project they go to is there; one that cannot be stored takes the project back. */
+  importNewProject = async (
     text: string,
     fileName: string,
     name?: string,
-    onUploaded?: (fraction: number) => void,
-  ): Promise<ProjectIdentity> => this.requestSending("importNewProject", onUploaded, text, fileName, name);
+    onProgress?: (progress: ImportProgress) => void,
+  ): Promise<ProjectIdentity> => {
+    const exported = await exportApart(text, fileName);
+    const imagesSent = exported.files.size === 0 ? null : 0;
+    onProgress?.({ fileSent: 0, built: false, imagesSent });
+    const project = await this.requestSending(
+      "importNewProject",
+      (fileSent) => onProgress?.({ fileSent, built: false, imagesSent }),
+      exported.text,
+      fileName,
+      name,
+    );
+    onProgress?.({ fileSent: 1, built: true, imagesSent });
+    try {
+      await this.storeFiles(project.id, exported, (sent) => onProgress?.({ fileSent: 1, built: true, imagesSent: sent }));
+    } catch (error) {
+      await this.deleteProject(project.id).catch((deletionError: unknown) => {
+        console.error("The project imported without its images could not be deleted.", deletionError);
+        throw new UserFacingError(`“${project.name}” was imported without all of its images. To add them, open it and import ${fileName} in its place.`, error);
+      });
+      throw new UserFacingError(imagesNotImported(fileName), error);
+    }
+    return project;
+  };
+
+  /**
+   * Store every file an export holds; rejects once every one is stored or
+   * failed, so none is stored after. `onSent` hears the share of them that
+   * has left the page.
+   */
+  private async storeFiles(projectId: string, { files }: ExportApart, onSent?: (fraction: number) => void): Promise<void> {
+    const size = [...files.values()].reduce((sum, bytes) => sum + bytes.length, 0);
+    const sent = new Map<string, number>();
+    const stored = await Promise.allSettled(
+      [...files].map(([address, bytes]) =>
+        this.files.write(projectId, address, bytes, (fraction) => {
+          sent.set(address, fraction * bytes.length);
+          onSent?.([...sent.values()].reduce((sum, each) => sum + each, 0) / size);
+        }),
+      ),
+    );
+    const failed = stored.find((outcome) => outcome.status === "rejected");
+    if (failed != null) throw failed.reason;
+  }
 
   takeOverProject = (): Promise<void> => this.request("takeOverProject");
 
-  importProjectFile = (text: string, fileName: string): Promise<void> =>
-    this.delegation.confirmed("import the project", (confirmed) => this.request("importProjectFile", text, fileName, confirmed));
+  importProjectFile = async (text: string, fileName: string): Promise<void> => {
+    const projectId = this.openProjectId();
+    const exported = await exportApart(text, fileName);
+    await this.storeFiles(projectId, exported).catch((error: unknown) => {
+      throw new UserFacingError(imagesNotImported(fileName), error);
+    });
+    return this.delegation.confirmed("import the project", (confirmed) => this.request("importProjectFile", exported.text, fileName, confirmed));
+  };
 
-  exportProject = (options: ExportOptions, restorePointId?: string): Promise<string> =>
-    this.request("exportProject", options, restorePointId);
+  exportProject = async (options: ExportOptions, restorePointId?: string): Promise<string> => {
+    const projectId = this.view.activeProject?.id;
+    const text = await this.request("exportProject", options, restorePointId);
+    return exportWithFiles(text, async (address) => {
+      try {
+        return projectId == null ? null : await this.files.read(projectId, address);
+      } catch (error) {
+        throw new UserFacingError("Nothing was exported, as the project's images could not be read. Try again, or reload the page.", error);
+      }
+    });
+  };
 
   openChangedProject = (): Promise<void> =>
     this.delegation.confirmed("open the changed project", (confirmed) => this.request("openChangedProject", confirmed));
@@ -841,27 +925,30 @@ export class ProjectClient extends HostClient {
     call: RootActionCall,
   ): Promise<unknown> {
     let args: unknown[];
-    let images: string[];
+    let uploaded: Promise<void> | null;
     try {
       args = wireArguments(call.name, call.args);
-      images = this.images.namedIn(args);
+      uploaded = this.images.uploadNamedIn(args);
     } catch (error) {
       return Promise.reject(error);
     }
     const focusMove = this.focusMove?.move;
     const assignTo = this.assignTo;
-    const outcome = this.delegation.confirmed(storeActionName(call.name), (confirmed) =>
-      this.request("runStoreAction", {
-        store,
-        address: addressOf(call.context),
-        name: call.name,
-        args,
-        ...(focusMove == null ? {} : { focusMove }),
-        ...(assignTo == null ? {} : { assignTo }),
-        ...(confirmed == null ? {} : { confirmed }),
-        ...(images.length === 0 ? {} : { images }),
-      }),
-    );
+    const address = addressOf(call.context);
+    const send = () =>
+      this.delegation.confirmed(storeActionName(call.name), (confirmed) =>
+        this.request("runStoreAction", {
+          store,
+          address,
+          name: call.name,
+          args,
+          ...(focusMove == null ? {} : { focusMove }),
+          ...(assignTo == null ? {} : { assignTo }),
+          ...(confirmed == null ? {} : { confirmed }),
+        }),
+      );
+    // The images a message names are stored before it.
+    const outcome = uploaded == null ? send() : uploaded.then(send);
     this.focusMove?.movedTo.push(outcome.then(({ focusMovedTo }) => focusMovedTo));
     return outcome.then(
       ({ result }) => result,

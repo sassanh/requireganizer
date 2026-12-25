@@ -16,6 +16,8 @@ export const INTERNAL = {
   rename: "/internal/rename",
   /** Delete a project, in the object that keeps it. */
   delete: "/internal/delete",
+  /** Whether the object keeps the project: 204, else 404. */
+  holds: "/internal/holds",
 } as const;
 
 /** The signed-in spec owner, as a hash of their identity, which the Worker puts on every request it passes an object. */

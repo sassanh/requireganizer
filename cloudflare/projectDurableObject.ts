@@ -1,6 +1,7 @@
 import type { DurableObjectState, WebSocket as HostedWebSocket } from "@cloudflare/workers-types/index";
 
 import { hostedSessions } from "agents/internal/hostedSessions";
+import { bucketFiles } from "cloudflare/bucketFiles";
 import type { Env } from "cloudflare/env";
 import { HostedMcp } from "cloudflare/hostedMcp";
 import type { CreateRequest, ProjectTouch } from "cloudflare/indexPersistence";
@@ -133,7 +134,7 @@ export class ProjectDurableObject {
   /** The project's host, made with the first request that names the project. */
   private serve(account: string, projectId: string): Promise<Served> {
     this.served ??= this.ctx.blockConcurrencyWhile(async () => {
-      const persistence = new SqlPersistenceAdapter(this.ctx.storage);
+      const persistence = new SqlPersistenceAdapter(this.ctx.storage, { files: bucketFiles(this.env.FILES, account) });
       const settings = new SettingsStore(this.ctx.storage.sql);
       let held: unknown = [];
       try {
@@ -148,6 +149,7 @@ export class ProjectDurableObject {
       const touching: PersistenceAdapter = {
         traits: persistence.traits,
         record: persistence.record,
+        files: persistence.files,
         projects: {
           ...persistence.projects,
           write: async (write) => {
@@ -181,6 +183,7 @@ export class ProjectDurableObject {
     if (url.pathname === INTERNAL.create) return this.create(account, projectId, request);
 
     const missing = this.served == null && !this.holds(projectId);
+    if (url.pathname === INTERNAL.holds) return new Response(null, { status: missing ? 404 : 204 });
     if (url.pathname === LINK_PATH) {
       if (missing) return missingProjectLink();
       const served = await this.serve(account, projectId);

@@ -2,6 +2,7 @@
 
 import { Send } from "@mui/icons-material";
 import { Box, Button, Chip, IconButton, Link, Stack, Tooltip, Typography } from "@mui/material";
+import { observable, runInAction } from "mobx";
 import { observer } from "mobx-react-lite";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
@@ -106,7 +107,10 @@ const Messages = observer(function Messages({ thread, preview }: { thread: Threa
 });
 
 /** Unsent messages by unit or thread, kept while the page is open so closing a thread by accident loses nothing. */
-const drafts = new Map<string, MessageDraft | null>();
+const drafts = observable.map<string, MessageDraft | null>({}, { deep: false });
+
+/** The units and threads whose message is being sent, which may wait for its images: it stays in its box, as it is, until it is sent. */
+const beingSent = observable.set<string>();
 
 /**
  * The threads on one unit, or one thread on a register itself: the resolved
@@ -154,11 +158,9 @@ const ThreadPanel = observer(function ThreadPanel({
     .sort((left, right) => (left.thread.resolution?.at ?? "").localeCompare(right.thread.resolution?.at ?? "") || left.index - right.index)
     .map(({ thread }) => thread);
   const draftKey = unitId ?? open?.id ?? (opensOnRegister ? `register:${register}` : "");
-  const [draft, setDraftState] = useState(() => drafts.get(draftKey) ?? null);
-  const setDraft = (value: MessageDraft | null) => {
-    drafts.set(draftKey, value);
-    setDraftState(value);
-  };
+  const draft = drafts.get(draftKey) ?? null;
+  const setDraft = (value: MessageDraft | null) => runInAction(() => drafts.set(draftKey, value));
+  const sending = beingSent.has(draftKey);
   const [showResolved, setShowResolved] = useState(false);
   const sendLabel = "Send";
   /** Why the open thread takes no message now: as another module says of it, or as the thread rules or the stage rule say of its register; with no open thread, why none opens on the unit, as another module says; null while it takes them. */
@@ -166,11 +168,16 @@ const ThreadPanel = observer(function ThreadPanel({
   /** Whether a message can be written here: in the open thread while it takes messages, or opening one. */
   const writes = editable && closed == null && (unitId != null || open != null || opensOnRegister);
 
+  const sendable = !sending && messageText(draft, nameOf).trim().length > 0;
+  /** The whole thread, where an image can be dropped into the message being written. */
+  const panel = useRef<HTMLDivElement>(null);
+
   // Each marked mention is sent by its item's code now, which the store checks against its id.
   const send = async (): Promise<string | null> => {
     const message = messageText(draft, nameOf).trim();
-    if (message.length === 0) return null;
+    if (message.length === 0 || beingSent.has(draftKey)) return null;
     let threadId: string | null = null;
+    runInAction(() => beingSent.add(draftKey));
     const sent = await perform(async () => {
       if (unitId != null) {
         threadId = (await module.messageUnit(unitId, message)) as string;
@@ -180,12 +187,15 @@ const ThreadPanel = observer(function ThreadPanel({
       } else {
         const started = (await module.openRegisterThread(register, message)) as string;
         threadId = started;
-        onThreadStarted?.(started);
+        // The spec owner may have closed the box while the message waited for its images.
+        if (panel.current != null) onThreadStarted?.(started);
       }
     }, "The message could not be sent.");
-    if (!sent) return null;
-    setDraft(null);
-    return threadId;
+    runInAction(() => {
+      beingSent.delete(draftKey);
+      if (sent) drafts.set(draftKey, null);
+    });
+    return sent ? threadId : null;
   };
 
   // Text another module writes into the box goes below what is typed, and the choice of whom to send it to opens once the box shows it.
@@ -198,7 +208,7 @@ const ThreadPanel = observer(function ThreadPanel({
     setDraft({ type: "doc", content: [...kept, ...(draftOf(text, { inItemText: false }).content ?? [])] });
     if (openPicker) setSendAsked(true);
   };
-  useEffect(() => (openId == null || !writes ? undefined : provideThreadWriter(openId, (text, openPicker) => writeBelow.current(text, openPicker))), [openId, writes]);
+  useEffect(() => (openId == null || !writes || sending ? undefined : provideThreadWriter(openId, (text, openPicker) => writeBelow.current(text, openPicker))), [openId, writes, sending]);
   const askSend = useRef(() => {});
   askSend.current = () => {
     if (openId != null && slots.send != null) void slots.send.submit({ register, unitId, threadId: openId, send });
@@ -213,9 +223,6 @@ const ThreadPanel = observer(function ThreadPanel({
   const resolve = async () => {
     if (open != null && editable) await resolveThread(module, open.id);
   };
-
-  /** The whole thread, where an image can be dropped into the message being written. */
-  const panel = useRef<HTMLDivElement>(null);
 
   // The latest message shows first: the history opens at its end, then follows new messages there smoothly.
   const history = useRef<HTMLDivElement>(null);
@@ -276,6 +283,7 @@ const ThreadPanel = observer(function ThreadPanel({
               // A long draft scrolls inside the field, so the messages above keep most of the thread.
               maxHeight="30vh"
               dropArea={panel}
+              fixed={sending}
               label={open != null ? "Reply" : "Message"}
               value={draft}
               onChange={setDraft}
@@ -302,11 +310,11 @@ const ThreadPanel = observer(function ThreadPanel({
             )}
             {open != null && slots.sendActions?.({ threadId: open.id, preview: preview != null })}
             {!writes ? null : slots.send != null ? (
-              slots.send.render({ label: sendLabel, disabled: messageText(draft, nameOf).trim().length === 0, register, unitId, threadId: open?.id ?? null, send })
+              slots.send.render({ label: sendLabel, disabled: !sendable, register, unitId, threadId: open?.id ?? null, send })
             ) : (
               <ActionTooltip name={sendLabel} shortcut={SEND_SHORTCUT_SPEC}>
                 <span>
-                  <IconButton size="small" color="primary" aria-label={sendLabel} disabled={messageText(draft, nameOf).trim().length === 0} onClick={() => void send()}>
+                  <IconButton size="small" color="primary" aria-label={sendLabel} disabled={!sendable} onClick={() => void send()}>
                     <Send fontSize="small" />
                   </IconButton>
                 </span>

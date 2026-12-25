@@ -7,7 +7,7 @@
 // by server entry points only.
 export { type ActionGate, AgentsClient, type AgentsRequest } from "./client";
 export { type AgentsHostApi, type AgentsHostEvent, AgentsHost, type AgentsSession, type ArchiveGuard } from "./host";
-export { type AgentToolDescription, type WorkInterface } from "./interface";
+export { type AgentToolDescription, type ShownImage, type WorkInterface } from "./interface";
 export { type RunOutcome, type RunRequest } from "./internal/runner";
 export { type AgentId, type ConnectionDetails, type ContextPart, type ContextTopic, exportedAgents } from "./record";
 export { type AgentCaller, type AgentNotice, type CallingAgent, NAME_TOOL, type Registration } from "./registry";

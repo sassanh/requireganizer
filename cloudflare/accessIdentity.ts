@@ -1,3 +1,5 @@
+import { bytesOfBase64 } from "lib/base64";
+
 /**
  * Which Access application signs people in to this host: its team's domain,
  * such as `myteam.cloudflareaccess.com`, and the application's audience tag.
@@ -40,11 +42,7 @@ export function issuerOf(teamDomain: string): string {
 function base64UrlBytes(text: string): Uint8Array<ArrayBuffer> | null {
   if (!/^[A-Za-z0-9_-]*$/.test(text)) return null;
   const base64 = text.replace(/-/g, "+").replace(/_/g, "/");
-  try {
-    return Uint8Array.from(atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, "=")), (character) => character.charCodeAt(0));
-  } catch {
-    return null;
-  }
+  return bytesOfBase64(base64.padEnd(Math.ceil(base64.length / 4) * 4, "="));
 }
 
 /** The JSON object a base64url part of an assertion holds; null for anything else. */

@@ -11,20 +11,17 @@ import {
   Typography,
 } from "@mui/material";
 
-import type { ProjectIdentity } from "lib/projectStorage";
+import type { ImportProgress, ProjectIdentity } from "lib/projectStorage";
 
 /** Where one step of an import stands. */
-export type StepState = "waiting" | "running" | "done" | "failed";
+type StepState = "waiting" | "running" | "done" | "failed";
 
-/** An import under way or ended: the upload of the file to the host, then the host building the project from it. */
-export interface ImportProgress {
-  upload: StepState;
-  /** The share of the file that has left the page. */
-  uploaded: number;
-  build: StepState;
-  /** Why the step that failed failed. */
+/** An import under way or ended. */
+export interface StartedImport {
+  progress: ImportProgress;
+  /** Why it failed; null while it has not. */
   error: string | null;
-  /** The project made, once the host built it. */
+  /** The project made, once every step is done. */
   created: ProjectIdentity | null;
 }
 
@@ -39,6 +36,7 @@ function ImportStep({
   state: StepState;
   /** The share done, for a step that can tell it; an indicator that turns, for one that cannot. */
   fraction?: number;
+  /** Why it failed, shown on the step that did. */
   error: string | null;
 }) {
   const percent = fraction == null ? null : Math.round(fraction * 100);
@@ -74,43 +72,44 @@ function ImportStep({
   );
 }
 
-/** The dialog an import shows once it started: its two steps, then the project to open once both are done. */
+/** The dialog an import shows once it started: its steps, then the project to open once all are done. */
 export default function ImportProgressDialog({
   name,
-  progress,
+  started: { progress, error, created },
   onClose,
   onOpen,
 }: {
   name: string;
-  progress: ImportProgress;
+  started: StartedImport;
   onClose: () => void;
   onOpen: (project: ProjectIdentity) => void;
 }) {
-  const running = progress.upload === "running" || progress.build === "running";
+  const running = error == null && created == null;
+  const { fileSent, built, imagesSent } = progress;
+  const steps: { label: string; done: boolean; fraction?: number }[] = [
+    { label: "Uploading the file", done: fileSent >= 1, fraction: fileSent },
+    { label: "Building the project", done: built },
+    ...(imagesSent == null ? [] : [{ label: "Uploading the images", done: created != null, fraction: imagesSent }]),
+  ];
+  // The steps run one after another, so the first one not done is under way, or failed.
+  const current = steps.findIndex(({ done }) => !done);
+  const stateOf = (index: number): StepState => (steps[index]!.done ? "done" : index !== current ? "waiting" : error == null ? "running" : "failed");
   return (
     <Dialog open onClose={running ? undefined : onClose} fullWidth maxWidth="sm">
       <DialogTitle>{`Importing “${name}”`}</DialogTitle>
       <DialogContent>
         <Stack sx={{ gap: 2, mt: 1 }}>
-          <ImportStep
-            label="Uploading the file"
-            state={progress.upload}
-            fraction={progress.uploaded}
-            error={progress.upload === "failed" ? progress.error : null}
-          />
-          <ImportStep
-            label="Building the project"
-            state={progress.build}
-            error={progress.build === "failed" ? progress.error : null}
-          />
+          {steps.map(({ label, fraction }, index) => (
+            <ImportStep key={label} label={label} state={stateOf(index)} fraction={fraction} error={error} />
+          ))}
         </Stack>
       </DialogContent>
       <DialogActions>
         <Button onClick={onClose} disabled={running}>
           Close
         </Button>
-        {progress.created != null && (
-          <Button variant="contained" onClick={() => onOpen(progress.created!)}>
+        {created != null && (
+          <Button variant="contained" onClick={() => onOpen(created)}>
             Open Project
           </Button>
         )}

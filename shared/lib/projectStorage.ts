@@ -11,6 +11,16 @@ export interface ProjectMeta extends ProjectIdentity {
   updatedAt: string;
 }
 
+/** What of an import as a new project is done so far. */
+export interface ImportProgress {
+  /** The share of the file, without its images, that has left the page. */
+  fileSent: number;
+  /** Whether the host built the project from it. */
+  built: boolean;
+  /** The share of the file's images that has left the page; null when it holds none. */
+  imagesSent: number | null;
+}
+
 export class ProjectStorageError extends Error {
   constructor(message: string, cause?: unknown) {
     super(message, cause === undefined ? undefined : { cause });

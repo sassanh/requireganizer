@@ -1,10 +1,9 @@
-import { sha256 } from "@noble/hashes/sha2.js";
-import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
-
 import { isRecord, parseJson } from "lib/json";
-import { type CoverageSignature, imagesIn, type ImpactSignature, type ItemVersion, type Thread } from "workflow";
+import type { CoverageSignature, ImpactSignature, ItemVersion, Thread } from "workflow";
 
+import { type Address, addressOfBytes, isAddress } from "./address";
 import { serializeCompact } from "./canonicalJson";
+import { filesNamedIn } from "./files";
 import { parseModuleEntry, parseProject } from "./parseProject";
 import {
   PROJECT_SCHEMA_VERSION,
@@ -16,27 +15,23 @@ import {
   type StoredItem,
 } from "./projectState";
 
-/** The SHA-256 of a piece's bytes, in hex: what names it. */
-export type Address = string;
-
 /**
  * Where a piece sits in a state: the project without the product level and
  * its modules, the product level or a module without its registers and
- * threads, a register without its items, an item, a thread, an item
- * version, or an image. A version is held once however many signatures,
- * bases, intakes, coverages and impacts hold it: an item's or a register's
- * piece names it by its address in its place. An image is its bytes in
- * base64, named by its address in the texts of a thread's messages; it is
- * kept with the states that name it but is no part of them, so a state is
- * whole without it, and it is read only when it is shown.
+ * threads, a register without its items, an item, a thread, or an item
+ * version. A version is held once however many signatures, bases, intakes,
+ * coverages and impacts hold it: an item's or a register's piece names it
+ * by its address in its place.
  */
-export type PieceLevel = "project" | "product level" | "module" | "register" | "item" | "thread" | "version" | "image";
+export type PieceLevel = "project" | "product level" | "module" | "register" | "item" | "thread" | "version";
 
 export interface Piece {
   bytes: string;
   level: PieceLevel;
   /** The pieces this one names, with their levels. */
   children: readonly (readonly [Address, PieceLevel])[];
+  /** The files the messages of a thread's piece name, which storage keeps apart from the pieces. */
+  files: readonly Address[];
 }
 
 /** A piece as a store holds it: its bytes, or null while storage holds them for it. */
@@ -47,26 +42,16 @@ interface HeldPiece extends Omit<Piece, "bytes"> {
 /** Reads a stored piece's bytes before it returns; null when storage does not hold it. */
 export type ReadStoredPiece = (address: Address) => string | null;
 
-export function addressOfBytes(bytes: string): Address {
-  return bytesToHex(sha256(utf8ToBytes(bytes)));
-}
-
-export function isAddress(value: unknown): value is Address {
-  return typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
-}
-
 function textsOf(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [];
 }
 
 /** The pieces a piece names, read from its bytes. */
 export function childrenOf(level: PieceLevel, bytes: string): (readonly [Address, PieceLevel])[] {
-  if (level === "version" || level === "image") return [];
+  if (level === "thread" || level === "version") return [];
   const node = parseJson(bytes, "A stored piece");
   if (!isRecord(node)) return [];
   switch (level) {
-    case "thread":
-      return imageChildren(Array.isArray(node.messages) ? textsOf(node.messages.map((message: unknown) => (isRecord(message) ? message.text : null))) : []);
     case "item":
       return versionChildren(found((version) => withItemVersions(node, version)));
     case "project":
@@ -93,9 +78,12 @@ function versionChildren(addresses: Iterable<unknown>): (readonly [Address, Piec
   return [...new Set([...addresses].filter(isAddress))].map((address) => [address, "version"] as const);
 }
 
-/** Each image the texts of a thread's messages name, once, as its piece's children. */
-function imageChildren(texts: readonly string[]): (readonly [Address, PieceLevel])[] {
-  return [...new Set(texts.flatMap((text) => imagesIn(text).map(({ address }) => address)))].filter(isAddress).map((address) => [address, "image"] as const);
+/** The files a piece names, read from its bytes. */
+export function filesOf(level: PieceLevel, bytes: string): Address[] {
+  if (level !== "thread") return [];
+  const node = parseJson(bytes, "A stored piece");
+  if (!isRecord(node) || !Array.isArray(node.messages)) return [];
+  return filesNamedIn(textsOf(node.messages.map((message: unknown) => (isRecord(message) ? message.text : null))));
 }
 
 /** Each value `walk` hands the function it is given. */
@@ -241,23 +229,18 @@ export class PieceStore {
     return this.pieces.get(address)?.children;
   }
 
-  /** Storage holds these pieces now: an image is let go of, and with `readStored` the other pieces' bytes are read from storage from now on, rather than held. */
+  /** The files a held piece names, without reading its bytes; none when it is not held. */
+  filesAt(address: Address): readonly Address[] {
+    return this.pieces.get(address)?.files ?? [];
+  }
+
+  /** Storage holds these pieces now: with `readStored`, their bytes are read from it from now on, rather than held. */
   stored(addresses: Iterable<Address>): void {
+    if (this.readStored == null) return;
     for (const address of addresses) {
       const piece = this.pieces.get(address);
-      if (piece?.level === "image") this.pieces.delete(address);
-      else if (piece != null && this.readStored != null) piece.bytes = null;
+      if (piece != null) piece.bytes = null;
     }
-  }
-
-  /** Hold an image, by its base64 text, until storage has it, and return its address. */
-  holdImage(bytes: string): Address {
-    return this.holdBytes("image", bytes, []);
-  }
-
-  /** Let go of a held image no state came to name. */
-  dropImage(address: Address): void {
-    if (this.pieces.get(address)?.level === "image") this.pieces.delete(address);
   }
 
   /** A held piece's bytes, read from storage when it holds them, checked to be the ones its address names; throws when they are not. */
@@ -291,7 +274,7 @@ export class PieceStore {
   adopt(address: Address, bytes: string, level: PieceLevel): boolean {
     if (this.pieces.has(address)) return true;
     if (addressOfBytes(bytes) !== address) return false;
-    this.pieces.set(address, { bytes: this.readStored == null ? bytes : null, level, children: childrenOf(level, bytes) });
+    this.pieces.set(address, { bytes: this.readStored == null ? bytes : null, level, children: childrenOf(level, bytes), files: filesOf(level, bytes) });
     return true;
   }
 
@@ -311,18 +294,18 @@ export class PieceStore {
         if (bytes == null || addressOfBytes(bytes) !== pieceAddress) {
           throw new Error(`The project's stored data is missing or damaged: piece ${pieceAddress}.`);
         }
-        this.pieces.set(pieceAddress, { bytes, level, children: childrenOf(level, bytes) });
+        this.pieces.set(pieceAddress, { bytes, level, children: childrenOf(level, bytes), files: filesOf(level, bytes) });
       }
-      pending.push(...this.pieces.get(pieceAddress)!.children.filter(([, childLevel]) => childLevel !== "image"));
+      pending.push(...this.pieces.get(pieceAddress)!.children);
     }
   }
 
-  /** Every held piece the given states consist of, and every image they name, held or not. */
+  /** Every held piece the given states consist of. */
   reachable(roots: Iterable<Address>): Set<Address> {
     return this.walk(roots).reached;
   }
 
-  /** The held pieces the given states consist of, and the held images they name, each with its bytes, but for those `stored` already, to be written to storage. */
+  /** The held pieces the given states consist of, each with its bytes, but for those `stored` already, to be written to storage. */
   unstored(roots: Iterable<Address>, stored: ReadonlySet<Address> = new Set()): (readonly [Address, string])[] {
     return [...this.reachable(roots)].flatMap((address) => {
       const piece = stored.has(address) ? undefined : this.get(address);
@@ -335,7 +318,7 @@ export class PieceStore {
     return this.walk([address]).whole;
   }
 
-  /** The held pieces the given states consist of, with every image they name, and whether none of their pieces is missing. */
+  /** The held pieces the given states consist of, and whether none of their pieces is missing. */
   private walk(roots: Iterable<Address>): { reached: Set<Address>; whole: boolean } {
     const reached = new Set<Address>();
     const pending = [...roots];
@@ -349,10 +332,7 @@ export class PieceStore {
         continue;
       }
       reached.add(address);
-      for (const [child, level] of piece.children) {
-        if (level === "image") reached.add(child);
-        else pending.push(child);
-      }
+      for (const [child] of piece.children) pending.push(child);
     }
     return { reached, whole };
   }
@@ -602,13 +582,10 @@ export class PieceStore {
     this.recognise(live, known.address);
   }
 
-  private hold(level: PieceLevel, node: unknown, children: (readonly [Address, PieceLevel])[]): Address {
-    return this.holdBytes(level, serializeCompact(node), children);
-  }
-
-  private holdBytes(level: PieceLevel, bytes: string, children: (readonly [Address, PieceLevel])[]): Address {
+  private hold(level: PieceLevel, node: unknown, children: (readonly [Address, PieceLevel])[], files: Address[] = []): Address {
+    const bytes = serializeCompact(node);
     const address = addressOfBytes(bytes);
-    if (!this.pieces.has(address)) this.pieces.set(address, { bytes, level, children });
+    if (!this.pieces.has(address)) this.pieces.set(address, { bytes, level, children, files });
     return address;
   }
 
@@ -632,7 +609,7 @@ export class PieceStore {
   }
 
   private threadAddress(thread: Thread): Address {
-    const address = this.cached(thread, () => this.hold("thread", thread, imageChildren(thread.messages.map(({ text }) => text))));
+    const address = this.cached(thread, () => this.hold("thread", thread, [], filesNamedIn(thread.messages.map(({ text }) => text))));
     this.holdLeaf(thread, address);
     return address;
   }

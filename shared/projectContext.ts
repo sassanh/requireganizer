@@ -11,7 +11,7 @@ import type {
   StateDifference,
   StepListTarget,
 } from "history";
-import type { DeleteOptions, ProjectIdentity } from "lib/projectStorage";
+import type { DeleteOptions, ImportProgress, ProjectIdentity } from "lib/projectStorage";
 import type { ModuleSummary } from "modules";
 import type { ShownPreview } from "project-client";
 import type { ProjectSessionStatus } from "project-session";
@@ -116,14 +116,13 @@ export interface ProjectContextValue {
   createProject: (name: string) => Promise<ProjectIdentity>;
   /**
    * Import a file's text as a new project; rejects with what is wrong with
-   * the file. `onUploaded` hears the share of the file that has reached the
-   * host's link, as it goes; the host builds the project once it has it all.
+   * the file. `onProgress` hears what of it is done, as it goes.
    */
   importNewProject: (
     text: string,
     fileName: string,
     name?: string,
-    onUploaded?: (fraction: number) => void,
+    onProgress?: (progress: ImportProgress) => void,
   ) => Promise<ProjectIdentity>;
   /** Import a file's text in place of the open project; rejects with what is wrong with the file, changing nothing. */
   importProjectFile: (text: string, fileName: string) => Promise<void>;

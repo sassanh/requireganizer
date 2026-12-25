@@ -9,7 +9,7 @@ Requireganizer is a Next.js application with a MobX State Tree project model. Th
 | Screens and components | Show the registers, their items and threads, and the project's history. |
 | Project host (`shared/project-host/`) | The single writer of a project: owns the open session and the only writable store. It runs in the page or in the project server. |
 | Project client (`shared/project-client/`) | The replica the interface renders. Store actions called on it are forwarded to the host. |
-| Connection (`shared/connection/`) | The versioned JSON messages between host and client, and the in-process and WebSocket links that carry them. |
+| Connection (`shared/connection/`) | The versioned JSON messages between host and client, the in-process and WebSocket links that carry them, and the path a server gives its pages a project's files at. |
 | Project session (`shared/project-session/`) | The open project: its modules, saving, outside changes, the spec owner's focus and what the coding agent points them to. |
 | History (`modules/history/`) | Steps, undo and redo with where they put the focus, restore points, and how each kept state differs from the project now. It depends on storage, never the reverse. |
 | Storage (`modules/storage/`) | The project's stored shape, its parser, export and import, the record kept beside it, and the content-addressed pieces its states share. |

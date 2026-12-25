@@ -4,12 +4,12 @@ import {
   type ProjectMeta,
   ProjectStorageError,
 } from "lib/projectStorage";
-import { parseProjectRecord, projectDocument, serializeCompact } from "storage";
+import { type FileBytes, parseProjectRecord, projectDocument, serializeCompact } from "storage";
 
-import type { PersistenceAdapter, ProjectPersistence, ProjectWrite, RecordPersistence } from "./adapter";
+import type { FilePersistence, PersistenceAdapter, ProjectPersistence, ProjectWrite, RecordPersistence, StoredFile } from "./adapter";
 
 const DATABASE_NAME = "requireganizer-projects";
-const DATABASE_VERSION = 1;
+const DATABASE_VERSION = 2;
 /** Each project's identity and times, keyed by its id. */
 const PROJECTS = "projects";
 /** Each project's bytes, keyed by its id. */
@@ -18,7 +18,15 @@ const DOCUMENTS = "documents";
 const RECORDS = "histories";
 /** Each project's pieces, keyed by its id and the piece's address. */
 const PIECES = "pieces";
-const ALL_STORES = [PROJECTS, DOCUMENTS, RECORDS, PIECES];
+/** Each project's files, keyed by its id and the file's address. */
+const FILES = "files";
+const WRITTEN_STORES = [PROJECTS, DOCUMENTS, RECORDS, PIECES];
+const ALL_STORES = [...WRITTEN_STORES, FILES];
+
+interface FileRecord {
+  bytes: FileBytes;
+  writtenAt: number;
+}
 
 interface ProjectRecord extends ProjectMeta {
   createdAt: string;
@@ -39,8 +47,8 @@ function transactionComplete(transaction: IDBTransaction): Promise<void> {
   });
 }
 
-/** Every piece key of one project. */
-function piecesOf(projectId: string): IDBKeyRange {
+/** Every key of one project's pieces, or of its files. */
+function keysOf(projectId: string): IDBKeyRange {
   return IDBKeyRange.bound([projectId], [projectId, []]);
 }
 
@@ -101,7 +109,7 @@ export class WebPersistenceAdapter implements PersistenceAdapter {
   }
 
   private store(write: ProjectWrite, creating: boolean): Promise<void> {
-    return this.transact(ALL_STORES, "readwrite", (transaction) => {
+    return this.transact(WRITTEN_STORES, "readwrite", (transaction) => {
       const projects = transaction.objectStore(PROJECTS);
       const now = new Date().toISOString();
       const lookup = projects.get(write.project.id);
@@ -175,7 +183,8 @@ export class WebPersistenceAdapter implements PersistenceAdapter {
           transaction.objectStore(PROJECTS).delete(projectId);
           transaction.objectStore(DOCUMENTS).delete(projectId);
           transaction.objectStore(RECORDS).delete(projectId);
-          transaction.objectStore(PIECES).delete(piecesOf(projectId));
+          transaction.objectStore(PIECES).delete(keysOf(projectId));
+          transaction.objectStore(FILES).delete(keysOf(projectId));
         });
       } catch (error) {
         throw new ProjectStorageError(PROJECT_DELETE_ERROR_MESSAGE, error);
@@ -192,7 +201,7 @@ export class WebPersistenceAdapter implements PersistenceAdapter {
     },
     pieceAddresses: async (projectId) => {
       const keys = await this.transact([PIECES], "readonly", (transaction) =>
-        requestResult(transaction.objectStore(PIECES).getAllKeys(piecesOf(projectId))),
+        requestResult(transaction.objectStore(PIECES).getAllKeys(keysOf(projectId))),
       );
       return keys.map((key) => (key as [string, string])[1]);
     },
@@ -208,6 +217,43 @@ export class WebPersistenceAdapter implements PersistenceAdapter {
         for (const address of addresses) pieces.delete([projectId, address]);
       });
     },
+  };
+
+  readonly files: FilePersistence = {
+    read: async (projectId, address) => {
+      const file = await this.transact([FILES], "readonly", (transaction) =>
+        requestResult(transaction.objectStore(FILES).get([projectId, address]) as IDBRequest<FileRecord | undefined>),
+      );
+      return file?.bytes ?? null;
+    },
+    write: (projectId, address, bytes) =>
+      this.transact([FILES], "readwrite", (transaction) => {
+        const file: FileRecord = { bytes, writtenAt: Date.now() };
+        transaction.objectStore(FILES).put(file, [projectId, address]);
+      }),
+    list: (projectId) =>
+      this.transact([FILES], "readonly", (transaction) => {
+        // One at a time, so that their bytes are never all held at once.
+        const request = transaction.objectStore(FILES).openCursor(keysOf(projectId));
+        const files: StoredFile[] = [];
+        return new Promise((resolve, reject) => {
+          request.onsuccess = () => {
+            const cursor = request.result;
+            if (cursor == null) {
+              resolve(files);
+              return;
+            }
+            files.push({ address: (cursor.key as [string, string])[1], writtenAt: (cursor.value as FileRecord).writtenAt });
+            cursor.continue();
+          };
+          request.onerror = () => reject(request.error ?? new Error("IndexedDB request failed."));
+        });
+      }),
+    delete: (projectId, addresses) =>
+      this.transact([FILES], "readwrite", (transaction) => {
+        const files = transaction.objectStore(FILES);
+        for (const address of addresses) files.delete([projectId, address]);
+      }),
   };
 }
 

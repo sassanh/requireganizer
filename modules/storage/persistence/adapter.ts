@@ -1,6 +1,5 @@
 import type { DeleteOptions, ProjectIdentity, ProjectMeta } from "lib/projectStorage";
-import type { Address, BesideProjectKey, OutsideChange, ProjectRecord, ProjectState } from "storage";
-
+import type { Address, BesideProjectKey, FileBytes, OutsideChange, ProjectRecord, ProjectState } from "storage";
 
 /**
  * Everything one write of a project stores: the project, the pieces its
@@ -70,10 +69,10 @@ export interface ProjectPersistence {
   rename(projectId: string, name: string): Promise<void>;
 
   /**
-   * Remove everything stored for the project: itself, its record and its
-   * pieces. A storage whose project is a file a person keeps, such as one in
-   * a repository, never removes that file: it rejects while the file is
-   * there, and once the file is gone it removes the record and pieces.
+   * Remove everything stored for the project: itself, its record, its
+   * pieces and its files. A storage whose project is a file a person keeps,
+   * such as one in a repository, never removes that file: it rejects while
+   * the file is there, and once the file is gone it removes the rest.
    * `options` are for a storage that keeps each project where another
    * session serves it: it passes them to that session.
    */
@@ -110,6 +109,34 @@ export interface RecordPersistence {
    */
   readsAtOnce?: PiecesReadAtOnce;
   deletePieces(projectId: string, addresses: readonly Address[]): Promise<void>;
+}
+
+/** A file as its storage lists it. */
+export interface StoredFile {
+  address: Address;
+  /** When it was last written, in milliseconds since the epoch. */
+  writtenAt: number;
+}
+
+/**
+ * The files messages name, such as images, each project's own: the same file
+ * in two projects is kept twice, so a project's files go with it. The page
+ * reads and writes them itself, not through the project's host.
+ */
+export interface FilePersistence {
+  /** A file's bytes; null when the project keeps none at the address. */
+  read(projectId: string, address: Address): Promise<FileBytes | null>;
+  /** Keep a file. One kept already is written again, so it counts as written now. */
+  write(projectId: string, address: Address, bytes: FileBytes): Promise<void>;
+  /** Every file kept for the project. */
+  list(projectId: string): Promise<StoredFile[]>;
+  delete(projectId: string, addresses: readonly Address[]): Promise<void>;
+}
+
+/** The files as a page reaches them. */
+export interface PageFiles extends Pick<FilePersistence, "read"> {
+  /** Keep a file, as `FilePersistence` does; `onSent` hears the share of it that has left the page, as a long one goes. */
+  write(projectId: string, address: Address, bytes: FileBytes, onSent?: (fraction: number) => void): Promise<void>;
 }
 
 /** A project and its pieces as a storage that reads them at once reads them. */
@@ -162,6 +189,7 @@ export interface PersistenceAdapter {
   readonly traits: StorageTraits;
   readonly projects: ProjectPersistence;
   readonly record: RecordPersistence;
+  readonly files: FilePersistence;
 }
 
 /** The storage operations a client may ask the host for. */

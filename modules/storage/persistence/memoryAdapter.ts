@@ -1,7 +1,8 @@
 import { type ProjectMeta, ProjectStorageError } from "lib/projectStorage";
 import { type Address, parseProjectRecord, projectDocument, type ProjectRecord, serializeCompact } from "storage";
 
-import type { PersistenceAdapter, ProjectPersistence, ProjectWrite, RecordPersistence } from "./adapter";
+import type { FilePersistence, PersistenceAdapter, ProjectPersistence, ProjectWrite, RecordPersistence } from "./adapter";
+import { memoryFiles } from "./memoryFiles";
 
 interface MemoryProject {
   meta: ProjectMeta;
@@ -21,9 +22,11 @@ export class MemoryPersistenceAdapter implements PersistenceAdapter {
   readonly traits = { singleProject: false, name: "memory" };
   private readonly stored = new Map<string, MemoryProject>();
   private readonly now: () => Date;
+  readonly files: FilePersistence;
 
   constructor(options: { now?: () => Date } = {}) {
     this.now = options.now ?? (() => new Date());
+    this.files = memoryFiles(this.now);
   }
 
   private store(write: ProjectWrite, existing: MemoryProject | undefined): void {
@@ -57,6 +60,7 @@ export class MemoryPersistenceAdapter implements PersistenceAdapter {
     },
     delete: async (projectId) => {
       this.stored.delete(projectId);
+      await this.files.delete(projectId, (await this.files.list(projectId)).map(({ address }) => address));
     },
   };
 

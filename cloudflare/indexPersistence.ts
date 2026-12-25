@@ -9,7 +9,7 @@ import {
   ProjectOpenError,
   ProjectStorageError,
 } from "lib/projectStorage";
-import type { PersistenceAdapter, ProjectPersistence, ProjectWrite, RecordPersistence, StorageTraits } from "storage/persistence/adapter";
+import type { FilePersistence, PersistenceAdapter, ProjectPersistence, ProjectWrite, RecordPersistence, StorageTraits } from "storage/persistence/adapter";
 
 /** A new project as the index hands it to the object that is to keep it: the write, less the state its pieces make. */
 export type CreateRequest = Omit<ProjectWrite, "state">;
@@ -146,5 +146,12 @@ export class IndexPersistence implements PersistenceAdapter {
     pieceAddresses: async () => [],
     readPiece: async () => null,
     deletePieces: async () => {},
+  };
+
+  readonly files: FilePersistence = {
+    read: async () => null,
+    write: async () => this.refuse(),
+    list: async () => [],
+    delete: async () => {},
   };
 }

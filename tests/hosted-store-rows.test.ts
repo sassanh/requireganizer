@@ -3,6 +3,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { describe, it } from "node:test";
 
 import { memorySessions, type TemplatesSource } from "../modules/agents";
+import { memoryFiles } from "../modules/storage/persistence/memoryFiles";
 import { type HostedSqlStorage, SqlPersistenceAdapter } from "../modules/storage/persistence/sqlAdapter";
 import { linkInProcess } from "../shared/connection";
 import { HostClient, ProjectClient } from "../shared/project-client";
@@ -72,7 +73,7 @@ async function connectedAgent(host: ProjectHost, agentId?: string): Promise<{ ag
 
 /** A host on a host's SQL with its project open: the one by `projectId`, or one it makes. */
 async function openHost(storage: HostedSqlStorage, projectId?: string): Promise<{ host: ProjectHost; page: ProjectClient; projectId: string }> {
-  const session = new ProjectSession(new SqlPersistenceAdapter(storage));
+  const session = new ProjectSession(new SqlPersistenceAdapter(storage, { files: memoryFiles() }));
   session.start();
   const host = new ProjectHost(session, noTemplates(), memorySessions());
   const page = new ProjectClient(() => linkInProcess(host));

@@ -14,7 +14,7 @@ import { cascadesContext, type CascadesPageValue, CascadesWorkflowSlots } from "
 import Link from "components/Link";
 import { NoticeHost } from "components/NoticeHost";
 import PersistentAlert from "components/PersistentAlert";
-import { connectWebSocket, linkInProcess, linkUrlFor } from "connection";
+import { connectWebSocket, linkInProcess, linkUrlFor, servedFiles } from "connection";
 import { AskToUnpark, canReviewThread, delegationContext, type DelegationPageValue, DelegationWorkflowSlots, openThreadReview, SendInThread, threadReviewCount } from "delegation/ui";
 import { PROJECT_HOST_LOCATION } from "deployment";
 import { DomainModelWorkflowSlots } from "domain-model/ui";
@@ -26,7 +26,7 @@ import { ProjectSession } from "project-session";
 import { type ExportOptions, webProjectAuthority } from "storage";
 import { webPersistence } from "storage/persistence";
 import { storeContext } from "store";
-import { threadImagesContext } from "workflow/ui";
+import { threadImagesContext, threadUploadsContext } from "workflow/ui";
 
 import { projectContext, type ProjectContextValue } from "./projectContext";
 import { theme } from "./theme";
@@ -67,13 +67,14 @@ function connectProject(): ProjectConnection {
       client: new ProjectClient((projectId) => connectWebSocket(linkUrlFor(window.location.href, projectId)), {
         timeZone: pageTimeZone(),
         linkedProject: projectOfAddress(),
+        files: servedFiles,
       }),
     };
   }
   // Every tab builds its own host; the lock makes one of them the project's writer.
   const session = new ProjectSession(webPersistence, { authority: webProjectAuthority });
   const host = new ProjectHost(session, browserTemplates(), memorySessions());
-  return { session, client: new ProjectClient(() => linkInProcess(host), { timeZone: pageTimeZone() }) };
+  return { session, client: new ProjectClient(() => linkInProcess(host), { timeZone: pageTimeZone(), files: webPersistence.files }) };
 }
 
 /** The name of an export's file: the project's, and for a restore point its name or that it was automatic, and when it was made. */
@@ -315,13 +316,15 @@ export default observer(function Providers({ children }: { children: React.React
             {/* The shell's theme reaches what the modules' slots show beside the page too, such as going through a cascade. */}
             <PageShell connection={connection}>
               <threadImagesContext.Provider value={client.images}>
-                <DelegationWorkflowSlots>
-                  <CascadesWorkflowSlots>
-                    <DomainModelWorkflowSlots>
-                      <storeContext.Provider value={shown}>{children}</storeContext.Provider>
-                    </DomainModelWorkflowSlots>
-                  </CascadesWorkflowSlots>
-                </DelegationWorkflowSlots>
+                <threadUploadsContext.Provider value={client.uploads}>
+                  <DelegationWorkflowSlots>
+                    <CascadesWorkflowSlots>
+                      <DomainModelWorkflowSlots>
+                        <storeContext.Provider value={shown}>{children}</storeContext.Provider>
+                      </DomainModelWorkflowSlots>
+                    </CascadesWorkflowSlots>
+                  </DelegationWorkflowSlots>
+                </threadUploadsContext.Provider>
               </threadImagesContext.Provider>
             </PageShell>
           </cascadesContext.Provider>

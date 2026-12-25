@@ -1,3 +1,4 @@
+export { answerFileRequest, fileOfPath, servedFiles } from "./files";
 export { linkInProcess } from "./inProcess";
 export { parseClientMessage } from "./messages";
 export { FrameJoiner, framesOf, framesOfParts, jsonStringParts, PIECE_LENGTH } from "./pieces";

@@ -9,6 +9,7 @@ import { ProjectHost } from "project-host";
 import { ProjectSession } from "project-session";
 import { FilePersistenceAdapter } from "storage/persistence/fileAdapter";
 
+import { serveFile } from "./projectFiles";
 import { type ProjectSocket, projectSocket, tokenCookie } from "./projectSocket";
 import { ownHosts } from "./requestTarget";
 import {
@@ -32,7 +33,7 @@ export interface ProjectServerOptions {
    * on, else the default; the first free one from there.
    */
   port?: number;
-  /** Answers every request that is not the project link: the interface. */
+  /** Answers every request that is neither the project link nor a project's file: the interface. */
   serveInterface: (request: IncomingMessage, response: ServerResponse) => void;
   /** Takes the upgrade requests the project link does not, such as hot reload. */
   forwardUpgrade?: (request: IncomingMessage, socket: Duplex, head: Buffer) => void;
@@ -170,6 +171,7 @@ async function serveClaimed(
         .end(`Open http://127.0.0.1:${port}/ instead.`);
       return;
     }
+    if (serveFile(request, response, { files: adapter.files, port, token })) return;
     response.setHeader("set-cookie", tokenCookie(port, token));
     options.serveInterface(request, response);
   });

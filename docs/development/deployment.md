@@ -44,12 +44,15 @@ The quality workflow builds the docs through `pnpm run check`, but it does not p
 
 Each signed-in spec owner gets an index of their own, a Durable Object that lists their projects and keeps the agent templates and providers' keys every project of theirs shares. Each project is kept in a Durable Object of its own: its identity, its record, a row for each content-addressed piece, and the coding agents' sessions on it. The projects overview links to the index, which creates, renames and deletes each project through the project's own object; a project's page links to that object. Opening the address again as the same person returns to the same projects.
 
+The images thread messages name are kept in an R2 bucket, bound to the Worker as `FILES`, each under its spec owner, its project and the hash of its bytes. Pages read and write them through the Worker at `/files/`. `wrangler.jsonc` names the bucket, so every deployment of this Worker uses the same one. To run a second Worker with objects of its own, give it a name and a bucket of its own there.
+
 The same host serves each project to a coding agent over MCP at `https://<host>/mcp/<project id>`, using the Streamable HTTP transport; **Copy MCP address** on the project's card in the projects overview copies it. A tool call reaches the same project the page shows, and the page hears of the change through its own link. The endpoint sits behind the same Access application as the page, so it serves only the signed-in spec owner's projects, and an id they hold no project by is answered 404: give the connector the endpoint's full URL, such as `https://requireganizer.sassanh.com/mcp/<project id>`, and let it sign in through Access.
 
 Points that decide whether it opens:
 
 - The Worker answers on its custom domain, `requireganizer.sassanh.com`, attached to it in the Cloudflare dashboard, with `workers_dev` off in `wrangler.jsonc` so no other address reaches it.
-- The Access application covers the whole hostname, `/connect` and `/mcp/` included.
+- The Access application covers the whole hostname, `/connect`, `/files/` and `/mcp/` included.
+- The bucket `wrangler.jsonc` names exists. Create it once, with `wrangler r2 bucket create requireganizer-files`.
 - Only the emails the Access policy admits reach the deployment, and each of them starts with an empty project.
 
 The Worker checks the token Access puts on a request in `Cf-Access-Jwt-Assertion`: its signature against the team's public keys, which it reads from `https://<team>.cloudflareaccess.com/cdn-cgi/access/certs`, its issuer, its audience and its expiry. So a request that reaches the Worker some other way opens no project, even carrying a token Access gave for another application. The Worker needs two values for that, both shown in the Cloudflare dashboard:

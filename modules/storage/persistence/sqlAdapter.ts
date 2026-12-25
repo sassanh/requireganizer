@@ -16,6 +16,7 @@ import {
 } from "storage";
 
 import type {
+  FilePersistence,
   PersistenceAdapter,
   ProjectPersistence,
   ProjectWrite,
@@ -141,8 +142,12 @@ export class SqlPersistenceAdapter implements PersistenceAdapter {
    */
   private readonly storedParts = new Map<keyof ProjectRecord, StoredParts>();
 
-  constructor(storage: HostedSqlStorage, options: { now?: () => Date } = {}) {
+  readonly files: FilePersistence;
+
+  /** `files` keeps the project's files, which are too large for the SQL. */
+  constructor(storage: HostedSqlStorage, options: { files: FilePersistence; now?: () => Date }) {
     this.storage = storage;
+    this.files = options.files;
     this.now = options.now ?? (() => new Date());
     this.storage.sql.exec(SCHEMA);
   }
@@ -357,8 +362,10 @@ export class SqlPersistenceAdapter implements PersistenceAdapter {
         throw new ProjectStorageError(PROJECT_SAVE_ERROR_MESSAGE, error);
       }
     },
-    delete: async () => {
+    delete: async (projectId) => {
       try {
+        // The files first: a failure leaves the project, whose deletion can be asked for again.
+        await this.files.delete(projectId, (await this.files.list(projectId)).map(({ address }) => address));
         this.storage.transactionSync(() => {
           for (const table of ["project", "record", "record_value", "record_part", "piece"]) this.storage.sql.exec(`DELETE FROM ${table}`);
         });

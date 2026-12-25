@@ -201,8 +201,8 @@ export function mentionedItem(href: string): { itemId: string; form: string | nu
 
 /**
  * An image in a thread message's text: a marked link of the `image` scheme,
- * naming the image by the address its base64 text is kept at, so the text
- * stays plain and holds where in it the image goes. The link's text is what
+ * naming the image by the address its file is kept at, so the text stays
+ * plain and holds where in it the image goes. The link's text is what
  * the image is called.
  */
 export interface NamedImage {

@@ -23,6 +23,8 @@ import {
 } from "lib/projectStorage";
 import {
   type Address,
+  type FileBytes,
+  isAddress,
   type OutsideChange,
   parseProject,
   parseProjectRecord,
@@ -35,6 +37,7 @@ import {
   storedProjectChange,
 } from "storage";
 import type {
+  FilePersistence,
   OutsideChanges,
   PersistenceAdapter,
   ProjectPersistence,
@@ -71,7 +74,10 @@ export interface FilePersistenceAdapterOptions {
  * changes nothing a version control system would see.
  */
 function writeAtomically(path: string, contents: string): void {
-  if (readIfPresent(path) === contents) return;
+  if (readIfPresent(path) !== contents) replaceAtomically(path, contents);
+}
+
+function replaceAtomically(path: string, contents: string | FileBytes): void {
   mkdirSync(dirname(path), { recursive: true });
   const temporary = `${path}.${process.pid}.tmp`;
   writeFileSync(temporary, contents);
@@ -93,13 +99,17 @@ function fingerprintOf(path: string): string | null {
   }
 }
 
-function readIfPresent(path: string): string | null {
+function bytesIfPresent(path: string): Buffer<ArrayBuffer> | null {
   try {
-    return readFileSync(path, "utf8");
+    return readFileSync(path);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw error;
   }
+}
+
+function readIfPresent(path: string): string | null {
+  return bytesIfPresent(path)?.toString("utf8") ?? null;
 }
 
 /** Edits to the project file are gathered this long before it is read, so one save is one change. */
@@ -120,7 +130,7 @@ function messageOf(error: unknown): string {
  * project file removed outside Requireganizer still opens, from its
  * history, for the spec owner to write back or leave removed. What the state
  * directory holds is written compact, with no whitespace, since no one
- * reads or diffs it.
+ * reads or diffs it. The files messages name are kept there too.
  *
  * Reads and writes run one after another, in the order they were issued, so
  * a read observes every write issued before it. A write first turns the
@@ -272,6 +282,14 @@ export class FilePersistenceAdapter implements PersistenceAdapter {
       // Unreadable: the fallback names it.
     }
     return fallback;
+  }
+
+  private filesPath(): string {
+    return join(this.stateDirectory, "files");
+  }
+
+  private filePath(address: Address): string {
+    return join(this.filesPath(), address);
   }
 
   private piecePath(address: Address): string {
@@ -468,6 +486,7 @@ export class FilePersistenceAdapter implements PersistenceAdapter {
           rmSync(this.recordPath(), { force: true });
           rmSync(this.identityPath(), { force: true });
           rmSync(this.objectsPath(), { recursive: true, force: true });
+          rmSync(this.filesPath(), { recursive: true, force: true });
         } catch (error) {
           throw new ProjectStorageError(PROJECT_DELETE_ERROR_MESSAGE, error);
         } finally {
@@ -494,6 +513,29 @@ export class FilePersistenceAdapter implements PersistenceAdapter {
     deletePieces: (_projectId, addresses) =>
       this.queued(() => {
         for (const address of addresses) rmSync(this.piecePath(address), { force: true });
+      }),
+  };
+
+  readonly files: FilePersistence = {
+    read: (_projectId, address) => this.queued(() => bytesIfPresent(this.filePath(address))),
+    write: (_projectId, address, bytes) =>
+      this.queued(() => {
+        try {
+          replaceAtomically(this.filePath(address), bytes);
+        } catch (error) {
+          throw new ProjectStorageError(PROJECT_SAVE_ERROR_MESSAGE, error);
+        }
+      }),
+    list: () =>
+      this.queued(() => {
+        if (!existsSync(this.filesPath())) return [];
+        return readdirSync(this.filesPath())
+          .filter(isAddress)
+          .map((address) => ({ address, writtenAt: statSync(this.filePath(address)).mtimeMs }));
+      }),
+    delete: (_projectId, addresses) =>
+      this.queued(() => {
+        for (const address of addresses) rmSync(this.filePath(address), { force: true });
       }),
   };
 }

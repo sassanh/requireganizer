@@ -1,14 +1,15 @@
 import { destroy } from "mobx-state-tree";
 
-import type { AgentId, AgentsHost, AgentView, CallingAgent } from "agents";
+import type { AgentId, AgentsHost, AgentView, CallingAgent, ShownImage } from "agents";
 import type { CascadesHost, NamedThread, ParkRequest, ThreadPlace } from "cascades";
 import { isParked, parseThreadKey, threadKey } from "cascades";
+import { base64Of } from "lib/base64";
 import { joinedUnitText, unitText, UserFacingError } from "lib/errors";
 import { createProjectStore, type ProjectStore } from "modules";
 import type { ProjectSession } from "project-session";
 import { importKey, type ProjectState } from "storage";
 import type { Store } from "store";
-import type { MessageImage, Thread } from "workflow";
+import { imageTypeOf, type Thread } from "workflow";
 
 import { type Ask, asksAnnotation, messageAsks, type ReviewCovers } from "./annotations";
 import { type TakeContext, whyCannotTake } from "./availability";
@@ -515,8 +516,14 @@ export class DelegationHost {
   }
 
   /** The images at the addresses a tool answers with; refused, naming each, when the project does not keep one. */
-  private async shownImages(addresses: readonly string[]): Promise<MessageImage[]> {
-    const read = await Promise.all(addresses.map(async (address) => ({ address, image: await this.session.image(address) })));
+  private async shownImages(addresses: readonly string[]): Promise<ShownImage[]> {
+    const read = await Promise.all(
+      addresses.map(async (address) => {
+        const bytes = await this.session.file(address);
+        const mimeType = bytes == null ? null : imageTypeOf(bytes);
+        return { address, image: bytes == null || mimeType == null ? null : { mimeType, data: base64Of(bytes) } };
+      }),
+    );
     const missing = read.filter(({ image }) => image == null).map(({ address }) => address);
     if (missing.length > 0) throw new UserFacingError(`The project keeps no image ${missing.join(" and no image ")}. Pass the address a message gives after image:, and leave out an image that is no longer kept.`);
     return read.map(({ image }) => image!);

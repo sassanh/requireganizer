@@ -50,6 +50,8 @@ import {
   buildExport,
   childrenOf,
   type ExportOptions,
+  type FileBytes,
+  filesOf,
   importIdOf,
   importKey,
   isAddress,
@@ -71,7 +73,7 @@ import {
 } from "storage";
 import type { OutsideChanges, PersistenceAdapter, PiecesReadAtOnce } from "storage/persistence";
 import { newId } from "utilities";
-import { type ItemHistory, type MessageImage, parseImage, recordCompletions } from "workflow";
+import { type ItemHistory, recordCompletions } from "workflow";
 
 
 /**
@@ -81,6 +83,8 @@ import { type ItemHistory, type MessageImage, parseImage, recordCompletions } fr
  */
 export const PROJECT_SAVE_DEBOUNCE_MS = 800;
 
+/** How long a file no state names is kept after it was written, for the message that is to name it. */
+const UNNAMED_FILE_KEPT_MS = 24 * 60 * 60 * 1000;
 
 export type ProjectSessionStatus = "idle" | "loading" | "failed" | "elsewhere" | "ready";
 
@@ -325,6 +329,8 @@ interface Pointed {
 interface RestorePointPieces {
   states: ReadonlySet<Address>;
   pieces: ReadonlySet<Address>;
+  /** The files the pieces name. */
+  files: ReadonlySet<Address>;
   imports: ReadonlySet<string>;
 }
 
@@ -377,6 +383,8 @@ export class ProjectSession {
   private written: WrittenStates = NOTHING_WRITTEN;
   /** Steps or restore points gave way since storage was last cleaned up. */
   private cleanUpDue = false;
+  /** The files the project named when its files were last cleaned up; null before that. */
+  private namedFiles: ReadonlySet<Address> | null = null;
   /** The time zone the page last reported, which the history of every project opened takes. */
   private reportedTimeZone: string | null = null;
   /** A change is running in the gate; writes it asks for wait until its step is recorded. */
@@ -869,17 +877,18 @@ export class ProjectSession {
   /**
    * Walk the pieces of the given states, reading from storage those not
    * held. With `hold`, every piece read is held from then on. Resolves to
-   * the pieces reached, with every image they name, which is never read here,
-   * and whether none was missing or damaged; stops early once `wanted` turns
-   * false. Throws when storage cannot be read, so a clean-up never mistakes
-   * an unreadable piece for one nothing needs.
+   * the pieces reached, the files they name, and whether no piece was missing
+   * or damaged; stops early once `wanted` turns false. Throws when storage
+   * cannot be read, so a clean-up never mistakes an unreadable piece for one
+   * nothing needs.
    */
   private async walkPieces(
     projectId: string,
     roots: readonly Address[],
     options: { hold: boolean; wanted: () => boolean },
-  ): Promise<{ reached: Set<Address>; whole: boolean }> {
+  ): Promise<{ reached: Set<Address>; files: Set<Address>; whole: boolean }> {
     const reached = new Set<Address>();
+    const files = new Set<Address>();
     let whole = true;
     let pending: (readonly [Address, PieceLevel])[] = roots.map((root) => [root, "project"] as const);
     while (pending.length > 0 && options.wanted()) {
@@ -888,10 +897,10 @@ export class ProjectSession {
       for (const address of batch.keys()) reached.add(address);
       await Promise.all(
         [...batch].map(async ([address, level]) => {
-          if (level === "image") return;
           const held = this.pieces.childrenAt(address);
           if (held != null) {
             pending.push(...held);
+            for (const file of this.pieces.filesAt(address)) files.add(file);
             return;
           }
           const bytes = await this.persistence.record.readPiece(projectId, address);
@@ -902,10 +911,11 @@ export class ProjectSession {
             return;
           }
           pending.push(...childrenOf(level, bytes));
+          for (const file of filesOf(level, bytes)) files.add(file);
         }),
       );
     }
-    return { reached, whole };
+    return { reached, files, whole };
   }
 
   /**
@@ -920,17 +930,22 @@ export class ProjectSession {
     const found =
       known != null && [...known.states].every((state) => states.has(state))
         ? known
-        : { states: new Set<Address>(), pieces: new Set<Address>(), imports: new Set<string>() };
+        : { states: new Set<Address>(), pieces: new Set<Address>(), files: new Set<Address>(), imports: new Set<string>() };
     const added = [...states].filter((state) => !found.states.has(state));
     if (added.length === 0) return found;
-    const { reached } = await this.walkPieces(projectId, added, { hold: false, wanted });
+    const { reached, files } = await this.walkPieces(projectId, added, { hold: false, wanted });
     const imports = await Promise.all(
       added.map(async (state) => {
         const bytes = this.pieces.get(state)?.bytes ?? (await this.persistence.record.readPiece(projectId, state));
         return bytes == null ? [] : [importKey({ importId: importIdOf(bytes) })];
       }),
     );
-    const now = { states: new Set([...found.states, ...added]), pieces: new Set([...found.pieces, ...reached]), imports: new Set([...found.imports, ...imports.flat()]) };
+    const now = {
+      states: new Set([...found.states, ...added]),
+      pieces: new Set([...found.pieces, ...reached]),
+      files: new Set([...found.files, ...files]),
+      imports: new Set([...found.imports, ...imports.flat()]),
+    };
     if (wanted()) this.restorePointPieces = now;
     return now;
   }
@@ -951,7 +966,8 @@ export class ProjectSession {
   /**
    * Mark and sweep: keep the pieces of every held state, of every restore
    * point and of the open project, and what modules keep for the imports
-   * they came from, and delete every other, in memory and in storage.
+   * they came from, and delete every other, in memory and in storage; then
+   * delete the files none of those pieces names.
    * Pieces only restore points keep are let go of in memory once storage
    * has them. One session is the project's authority, so nothing else adds
    * pieces meanwhile.
@@ -961,22 +977,41 @@ export class ProjectSession {
     const wanted = (): boolean => this.isOperationCurrent(generation);
     try {
       await this.walkPieces(projectId, this.heldStates(), { hold: true, wanted });
-      const { pieces: stored, imports } = await this.storedRestorePointPieces(projectId, wanted);
+      const { pieces: stored, files, imports } = await this.storedRestorePointPieces(projectId, wanted);
       const state = this.readyState();
       if (!wanted() || state == null || state.project.id !== projectId) return;
       this.letGoOfOtherImports(imports);
       const held = this.pieces.reachable([this.addressOf(state), ...this.heldStates()]);
       // Restore points made since the walk are held whole.
       const restorePoints = new Set([...stored, ...this.pieces.reachable(this.keeper.restorePointStates())]);
+      const named = new Set([...files, ...[...held, ...restorePoints].flatMap((address) => this.pieces.filesAt(address))]);
       const unneeded = [...this.storedPieces].filter((address) => !held.has(address) && !restorePoints.has(address));
       this.pieces.retainOnly(
         new Set([...held, ...[...restorePoints].filter((address) => this.pieces.has(address) && !this.storedPieces.has(address))]),
       );
       for (const address of unneeded) this.storedPieces.delete(address);
       if (unneeded.length > 0) await this.persistence.record.deletePieces(projectId, unneeded);
+      await this.cleanUpFiles(projectId, named);
     } catch (error) {
       console.error("Could not clean up the project's history.", error);
     }
+  }
+
+  /**
+   * Delete the project's files but those `named`. One written lately stays,
+   * as the page stores a file before the message that names it. They are
+   * listed at the first clean-up after the project opens, and again once one
+   * named then no longer is.
+   */
+  private async cleanUpFiles(projectId: string, named: ReadonlySet<Address>): Promise<void> {
+    if (this.namedFiles != null && [...this.namedFiles].every((address) => named.has(address))) {
+      this.namedFiles = named;
+      return;
+    }
+    const before = Date.now() - UNNAMED_FILE_KEPT_MS;
+    const unneeded = (await this.persistence.files.list(projectId)).filter(({ address, writtenAt }) => !named.has(address) && writtenAt < before);
+    if (unneeded.length > 0) await this.persistence.files.delete(projectId, unneeded.map(({ address }) => address));
+    this.namedFiles = named;
   }
 
   /** The states whose pieces the session holds: those the history moves between, and those storage holds or is being given. */
@@ -984,34 +1019,10 @@ export class ProjectSession {
     return [...this.keeper.heldStates(), ...[this.written.lastWritten, this.written.writing].filter((address) => address != null)];
   }
 
-  /**
-   * Make a change whose messages name `images`, given by their base64 text,
-   * holding them so that they are stored with the state that names them, and
-   * letting go of each the project does not name after it, such as when the
-   * change is refused. Throws, changing nothing, for a text that is no image
-   * a thread keeps.
-   */
-  withImages = <Result>(images: readonly unknown[], change: () => Result): Result => {
-    const read = images.map((image) => parseImage(image));
-    if (!read.every((image) => image != null)) throw new Error("What came with the message is no image a thread keeps.");
-    const { pieces } = this;
-    const added = read.map(({ data }) => ({ address: addressOfBytes(data), data })).filter(({ address }) => !this.storedPieces.has(address) && !pieces.has(address));
-    for (const { data } of added) pieces.holdImage(data);
-    try {
-      return change();
-    } finally {
-      const state = this.readyState();
-      const named = added.length === 0 || state == null ? new Set<Address>() : pieces.reachable([this.addressOf(state)]);
-      for (const { address } of added) if (!named.has(address)) pieces.dropImage(address);
-    }
-  };
-
-  /** The image at an address, as the open project keeps it; null for one it does not. */
-  image = async (address: string): Promise<MessageImage | null> => {
+  /** A file messages name, as the open project keeps it; null for one it does not. */
+  file = async (address: string): Promise<FileBytes | null> => {
     const state = this.readyState();
-    if (state == null || !isAddress(address)) return null;
-    const bytes = this.pieces.get(address)?.bytes ?? (await this.persistence.record.readPiece(state.project.id, address));
-    return bytes == null || addressOfBytes(bytes) !== address ? null : parseImage(bytes);
+    return state == null || !isAddress(address) ? null : this.persistence.files.read(state.project.id, address);
   };
 
   /** Hold the project for this session, when sessions share its storage. False while another holds it. */
@@ -1330,6 +1341,7 @@ export class ProjectSession {
       }
       this.pieces = this.pieceStoreFor(project.id);
       this.restorePointPieces = null;
+      this.namedFiles = null;
       const stored = await this.readStoredProject(project);
       const record = await this.persistence.record.load(project.id).catch((error: unknown) => {
         console.error("The project's record could not be read; its history starts again.", error);

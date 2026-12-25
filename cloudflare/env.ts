@@ -9,6 +9,15 @@ export interface ObjectStub {
   fetch(request: Request): Promise<Response>;
 }
 
+/** The bucket that keeps files, by the parts the Worker and the objects call. */
+export interface FileBucket {
+  get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer> } | null>;
+  put(key: string, bytes: Uint8Array): Promise<unknown>;
+  /** The files whose keys start with `prefix`, a part of them at a time. */
+  list(options: { prefix: string; cursor?: string }): Promise<{ objects: readonly { key: string; uploaded: Date }[]; truncated: boolean; cursor?: string }>;
+  delete(keys: string[]): Promise<void>;
+}
+
 /**
  * The bindings the deployment gives the Worker and its objects. The Workers
  * types describe these objects as their own runtime describes them, with
@@ -20,6 +29,8 @@ export interface Env {
   PROJECT: ObjectNamespace;
   /** The Durable Objects that each keep one signed-in spec owner's list of projects, agent templates and providers' keys. */
   INDEX: ObjectNamespace;
+  /** The files messages name, such as images, of every project the deployment keeps. */
+  FILES: FileBucket;
   /** The interface's files, from the server build. */
   ASSETS: { fetch(request: Request): Promise<Response> };
   /**

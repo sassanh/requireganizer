@@ -6,6 +6,7 @@ import Mention, { type MentionNodeAttrs } from "@tiptap/extension-mention";
 import Paragraph from "@tiptap/extension-paragraph";
 import Text from "@tiptap/extension-text";
 import { UndoRedo } from "@tiptap/extensions";
+import { Plugin } from "@tiptap/pm/state";
 import { type Editor, EditorContent, Extension, type JSONContent, Node as EditorNode, NodeViewWrapper, ReactNodeViewRenderer, type ReactNodeViewProps, useEditor } from "@tiptap/react";
 import type { SuggestionOptions, SuggestionProps } from "@tiptap/suggestion";
 import { observer } from "mobx-react-lite";
@@ -24,6 +25,7 @@ import {
 } from "react";
 
 import { notifyFailure } from "components/notices";
+import { UserFacingError } from "lib/errors";
 
 import type { MentionCandidate } from "../module";
 import { NAME_FORM_LABELS, NAME_FORMS, NameForm, type NameForms } from "../nameForms";
@@ -32,6 +34,7 @@ import { useNamingModule } from "./context";
 import ItemChip, { ItemMention, ItemOption, useMentionName } from "./ItemChip";
 import ThreadImage from "./ThreadImage";
 import { messageImageOf, threadImagesContext } from "./threadImages";
+import UploadedFile from "./UploadedFile";
 
 /** A message or an item's text being written, as its editor holds it: paragraphs of plain text, marked mentions and, in a message, images. */
 export type MessageDraft = JSONContent;
@@ -232,6 +235,8 @@ interface OpenList {
 interface ListControls {
   items: () => readonly MentionCandidate[];
   inItemText: boolean;
+  /** Whether the text stays as it is for now. */
+  fixed: boolean;
   nameOf: (itemId: string) => string;
   keyDown: (event: globalThis.KeyboardEvent) => boolean;
   /** Takes Esc while the list shows the forms of an item's name, going back to the items; false otherwise. */
@@ -285,10 +290,13 @@ function MentionView({ node }: ReactNodeViewProps) {
 /** How tall an image shows in the message being written. */
 const WRITTEN_IMAGE_HEIGHT = 64;
 
-function ImageView({ node }: ReactNodeViewProps) {
+function ImageView({ node, editor }: ReactNodeViewProps) {
+  const { address, name } = imageAttributesOf(node);
   return (
     <NodeViewWrapper as="span">
-      <ThreadImage {...imageAttributesOf(node)} height={WRITTEN_IMAGE_HEIGHT} opens={false} />
+      <UploadedFile address={address} name={name} onRetry={() => editor.commands.focus()}>
+        <ThreadImage address={address} name={name} height={WRITTEN_IMAGE_HEIGHT} opens={false} />
+      </UploadedFile>
     </NodeViewWrapper>
   );
 }
@@ -389,6 +397,7 @@ const MentionField = observer(function MentionField({
   autoFocus = false,
   maxHeight,
   dropArea,
+  fixed = false,
   value,
   onChange,
   onKeyDown,
@@ -404,6 +413,8 @@ const MentionField = observer(function MentionField({
   maxHeight?: string;
   /** For a thread message: where an image can be dropped to go into it, the field included, such as the thread it is written in. */
   dropArea?: RefObject<HTMLElement | null>;
+  /** Whether the text stays as it is for now, such as while it is being sent; the field keeps the focus. */
+  fixed?: boolean;
   value: MessageDraft | null;
   onChange: (value: MessageDraft) => void;
   onKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
@@ -429,6 +440,11 @@ const MentionField = observer(function MentionField({
   const [extensions] = useState(() => [
     // Esc while the list shows an item's forms goes back to the items, before the suggestion closes the list.
     Extension.create({ name: "formsEscape", priority: 1000, addKeyboardShortcuts: () => ({ Escape: () => controls.current?.escape() ?? false }) }),
+    // The text only changes while it may, however the change is made.
+    Extension.create({
+      name: "fixedText",
+      addProseMirrorPlugins: () => [new Plugin({ filterTransaction: (transaction) => !transaction.docChanged || controls.current?.fixed !== true })],
+    }),
     Document,
     Paragraph.extend({ addKeyboardShortcuts: () => ({ "Shift-Enter": ({ editor }) => editor.commands.splitBlock() }) }),
     Text,
@@ -493,6 +509,7 @@ const MentionField = observer(function MentionField({
         "aria-labelledby": `${fieldId}-label`,
         "aria-autocomplete": "list",
         "aria-expanded": String(open),
+        "aria-readonly": String(fixed),
         ...(open ? { "aria-controls": listId } : {}),
         ...(open && highlighted >= 0 ? { "aria-activedescendant": `${listId}-${highlighted}` } : {}),
       },
@@ -537,13 +554,15 @@ const MentionField = observer(function MentionField({
   };
 
   useLayoutEffect(() => {
-    controls.current = { items: () => candidates, inItemText: itemText != null, nameOf, keyDown, escape };
+    controls.current = { items: () => candidates, inItemText: itemText != null, fixed, nameOf, keyDown, escape };
     addImages.current = async (files) => {
       for (const file of files) {
         try {
           const image = await messageImageOf(file);
-          if (editor == null || editor.isDestroyed || images == null) return;
-          const attrs: ImageAttributes = { address: images.add(image), name: file.name.replace(/\.[^.]+$/, "") };
+          if (images == null) return;
+          const attrs: ImageAttributes = { address: await images.add(image), name: file.name.replace(/\.[^.]+$/, "") };
+          if (editor == null || editor.isDestroyed) return;
+          if (controls.current?.fixed === true) throw new UserFacingError(`“${file.name}” was not added, as the message is being sent. Add it to the next one.`);
           editor.chain().focus().insertContent({ type: IMAGE, attrs }).run();
         } catch (error) {
           notifyFailure(error, "The image could not be added.");
@@ -607,6 +626,8 @@ const MentionField = observer(function MentionField({
         slotProps={{ input: { inputComponent: EditorInput }, htmlInput: { editor, prefix } }}
         sx={{
           borderRadius: 1,
+          opacity: fixed ? 0.7 : 1,
+          transition: "opacity 200ms",
           ...(draggedOver ? { outline: "2px dashed", outlineColor: "primary.main", outlineOffset: 2 } : {}),
           "& .ProseMirror": { minHeight: "2.875em", outline: "none", ...(maxHeight == null ? {} : { maxHeight, overflowY: "auto" }) },
           "& .ProseMirror p": { m: 0 },

@@ -1,8 +1,9 @@
 import { accessIdentityOf, type AccessApplication } from "cloudflare/accessIdentity";
+import { bucketFiles } from "cloudflare/bucketFiles";
 import type { Env } from "cloudflare/env";
-import { ACCOUNT_HEADER, indexOf, PROJECT_HEADER, projectObjectOf } from "cloudflare/internal";
+import { ACCOUNT_HEADER, indexOf, INTERNAL, internalRequest, PROJECT_HEADER, projectObjectOf } from "cloudflare/internal";
 import { projectOfMcpPath } from "cloudflare/mcpPath";
-import { LINK_PATH, LINK_PROJECT_PARAMETER } from "connection";
+import { answerFileRequest, fileOfPath, LINK_PATH, LINK_PROJECT_PARAMETER } from "connection";
 
 export type { Env } from "cloudflare/env";
 
@@ -75,12 +76,13 @@ function refusedRequest(): Response {
 }
 
 /**
- * The hosted project: the interface's files and the project's link, behind the
- * sign-in of the layer in front of the Worker, which authenticates every page
- * before it arrives. The Worker signs no one in; it checks the identity the
- * layer signed against the layer's keys and keeps that spec owner's project
- * apart from every other's, in an object of its own, so a request that reached
- * it some other way carries no identity it accepts.
+ * The hosted project: the interface's files, the project's link and the files
+ * its messages name, behind the sign-in of the layer in front of the Worker,
+ * which authenticates every page before it arrives. The Worker signs no one
+ * in; it checks the identity the layer signed against the layer's keys and
+ * keeps that spec owner's project apart from every other's, in an object of
+ * its own, so a request that reached it some other way carries no identity it
+ * accepts.
  *
  * A request the layer did not authenticate reaches no project and no interface.
  * The local development server has no such layer, so it stands in for it under
@@ -92,11 +94,20 @@ const hostedProject = {
     const identity = (await signedInIdentity(request, env)) ?? developmentIdentity(env);
     if (identity == null) return unauthorized();
     const mcpProject = projectOfMcpPath(url.pathname);
-    if (url.pathname === LINK_PATH || mcpProject != null) {
+    const file = fileOfPath(url.pathname);
+    if (url.pathname === LINK_PATH || mcpProject != null || file != null) {
       // Another site's page never reaches a project, even carrying the sign-in.
       const origin = request.headers.get("origin");
       if (origin != null && origin !== url.origin) return refusedRequest();
       const account = await accountOf(identity);
+      if (file != null) {
+        // A file is kept only for a project that is there, since it goes with its project.
+        if (request.method === "PUT") {
+          const held = await projectObjectOf(env, account, file.projectId).fetch(internalRequest(INTERNAL.holds, account, { projectId: file.projectId }));
+          if (!held.ok) return new Response("There is no such project.", { status: 404, headers: TEXT });
+        }
+        return answerFileRequest(bucketFiles(env.FILES, account), file, request);
+      }
       // The projects overview links to the account's index; a project's page and its MCP address, to that project's object.
       const projectId = mcpProject ?? url.searchParams.get(LINK_PROJECT_PARAMETER);
       if (projectId == null || projectId === "") return indexOf(env, account).fetch(forwarded(request, account, null));

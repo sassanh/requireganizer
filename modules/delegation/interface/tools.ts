@@ -1244,7 +1244,7 @@ const threadTool: AgentTool = {
   },
 };
 
-/** How many images one call shows at most: each may be `MAX_IMAGE_LENGTH` long, and a Durable Object holds an answer whole. */
+/** How many images one call shows at most: each may be `MAX_IMAGE_SIZE` large, and a Durable Object holds an answer whole. */
 const MOST_IMAGES = 5;
 
 const imagesTool: AgentTool = {

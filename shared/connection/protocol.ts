@@ -9,7 +9,7 @@ import type { DeleteOptions, ProjectIdentity } from "lib/projectStorage";
 import type { ProjectSessionSnapshot } from "project-session";
 import type { ExportOptions, ModuleContent, ModuleState, ProjectState } from "storage";
 import type { ClientPersistence, StorageTraits } from "storage/persistence";
-import type { ItemHistory, MessageImage, SignatureFocusMove } from "workflow";
+import type { ItemHistory, SignatureFocusMove } from "workflow";
 
 /**
  * The messages between a project host (the authority) and its clients
@@ -23,7 +23,7 @@ import type { ItemHistory, MessageImage, SignatureFocusMove } from "workflow";
  * different builds checks it before any message is exchanged; change it
  * whenever a message changes shape.
  */
-export const PROTOCOL_VERSION = 38;
+export const PROTOCOL_VERSION = 39;
 
 /**
  * WebSocket close codes a host server ends a connection with when connecting
@@ -72,8 +72,6 @@ export interface StoreActionCall {
   confirmed?: string[];
   /** For a message from the spec owner in a thread: whom the thread is assigned to as it is sent. */
   assignTo?: AssignTarget;
-  /** For a message that names images: those the page holds, each as its base64 text, stored with the message. */
-  images?: string[];
 }
 
 /** What a store action returned, and where it moved the spec owner's focus, as the step records it. */
@@ -175,8 +173,6 @@ export interface HostApi extends AgentsHostApi, CascadesHostApi, DelegationHostA
   /** Remove a project; refused while it is open unless `closeOpen`, and while another tab holds it. */
   deleteProject(projectId: string, options?: DeleteOptions): Promise<void>;
   runStoreAction(call: StoreActionCall): StoreActionOutcome;
-  /** The image a thread message names by its address; null for one the open project does not keep. */
-  readImage(address: string): Promise<MessageImage | null>;
   runPersistence(call: PersistenceCall): unknown;
 }
 

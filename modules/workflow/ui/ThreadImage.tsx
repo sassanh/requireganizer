@@ -3,49 +3,54 @@
 import { Box, ButtonBase, Dialog, Skeleton, Typography } from "@mui/material";
 import { useContext, useEffect, useState } from "react";
 
-import type { MessageImage } from "../images";
-import { imageSource, threadImagesContext } from "./threadImages";
+import { threadImagesContext } from "./threadImages";
 
 /** How tall an image shows in a message, whatever its own height, so that nothing below it moves once it is read. */
 const SHOWN_HEIGHT = 160;
 
-/** The image at an address: undefined while it is read, null when the project does not keep it. */
-function useThreadImage(address: string): MessageImage | null | undefined {
+/** Where the image at an address shows from; until it does, whether it is being read, could not be, or is not kept by the project. */
+type ShownImage = { source: string } | "reading" | "failed" | "missing";
+
+function useThreadImage(address: string): ShownImage {
   const images = useContext(threadImagesContext);
   if (images == null) throw new Error("An image of a thread message must show inside the images of the page.");
-  const [read, setRead] = useState<{ address: string; image: MessageImage | null } | null>(null);
-  const held = images.heldAt(address);
+  const [read, setRead] = useState<{ address: string; image: ShownImage } | null>(null);
+  const held = images.sourceOf(address);
   const isHeld = held != null;
   useEffect(() => {
     if (isHeld) return;
     let current = true;
-    const show = (image: MessageImage | null) => {
+    const show = (image: ShownImage) => {
       if (current) setRead({ address, image });
     };
-    images.read(address).then(show, (error: unknown) => {
-      console.error("An image of a thread message could not be read.", error);
-      show(null);
-    });
+    images.read(address).then(
+      (source) => show(source == null ? "missing" : { source }),
+      (error: unknown) => {
+        console.error("An image of a thread message could not be read.", error);
+        show("failed");
+      },
+    );
     return () => {
       current = false;
     };
   }, [images, address, isHeld]);
-  return held ?? (read?.address === address ? read.image : undefined);
+  if (held != null) return { source: held };
+  return read?.address === address ? read.image : "reading";
 }
 
 /** An image a thread message names, at `height`; with `opens`, clicking it shows it as large as the page allows. */
 export default function ThreadImage({ address, name, height = SHOWN_HEIGHT, opens = true }: { address: string; name: string; height?: number; opens?: boolean }) {
   const image = useThreadImage(address);
   const [open, setOpen] = useState(false);
-  if (image === undefined) return <Skeleton component="span" variant="rounded" width={height * 1.5} height={height} sx={{ display: "inline-block", verticalAlign: "bottom" }} />;
-  if (image === null) {
+  if (image === "reading") return <Skeleton component="span" variant="rounded" width={height * 1.5} height={height} sx={{ display: "inline-block", verticalAlign: "bottom" }} />;
+  if (image === "missing" || image === "failed") {
     return (
       <Typography component="span" variant="body2" color="text.secondary">
-        The image “{name}” is not stored here.
+        {image === "missing" ? `The image “${name}” is not stored here.` : `The image “${name}” could not be loaded. Reload the page.`}
       </Typography>
     );
   }
-  const source = imageSource(image);
+  const { source } = image;
   const shown = (
     <Box
       component="img"

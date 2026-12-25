@@ -1,4 +1,4 @@
-import type { Address } from "./pieces";
+import type { Address } from "./address";
 import type { ProjectRecord } from "./record";
 
 /** The stored project as read: missing, unreadable with the reason, or a state with its address. */
