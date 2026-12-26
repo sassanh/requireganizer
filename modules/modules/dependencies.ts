@@ -114,6 +114,11 @@ function dependencyItemsOf(scope: Scope): readonly Item[] {
   return items;
 }
 
+/** The modules a module depends on, by id, one for each of its module dependencies that is not removed, signed or not. */
+export function modulesDependedOn(scope: Scope): string[] {
+  return dependencyItemsOf(scope).flatMap((item) => (item.removed ? [] : [namedModule(item.content)]));
+}
+
 /** How a published rule names a module another module's items may depend on: what Modules gives Workflow's rules in place of its generic words. */
 export const MODULE_DEPENDED_ON_WORDS = "a module its own module depends on";
 

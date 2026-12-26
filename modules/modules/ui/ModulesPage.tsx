@@ -13,6 +13,8 @@ import {
   Paper,
   Stack,
   TextField,
+  ToggleButton,
+  ToggleButtonGroup,
   Tooltip,
   type Theme,
   Typography,
@@ -24,6 +26,7 @@ import { ActionTooltip } from "actions/ActionHint";
 import { NameField, RenameButton } from "components/RenameableName";
 import { VISUALLY_HIDDEN } from "components/visuallyHidden";
 import { isEditableTarget, isOverlayTarget, type ShortcutBinding, useShortcut } from "hooks/shortcuts";
+import { useStoredChoice } from "hooks/storedChoice";
 import { giveFocus } from "lib/giveFocus";
 import { type ModuleSummary, PRODUCT_LEVEL_ID, PRODUCT_LEVEL_LABEL } from "modules";
 import { useProject } from "projectContext";
@@ -31,7 +34,9 @@ import type { Store } from "store";
 import { unitInPlaceOf } from "workflow";
 import { useWorkflowSlots } from "workflow/ui";
 
-import { arrangeShortcut } from "./shortcuts";
+import { modulesDependedOn } from "../dependencies";
+import ModuleGraph, { CARD_WIDTH } from "./ModuleGraph";
+import { arrangeShortcut, viewShortcut } from "./shortcuts";
 
 /**
  * The lists of the page a focus can be in, each cell marked with
@@ -47,9 +52,13 @@ function cellFocus(root: HTMLElement, list: CellList, id: string): HTMLElement |
   return cell.matches("[data-cell-focus]") ? cell : cell.querySelector<HTMLElement>("[data-cell-focus]");
 }
 
+/** The cells the keys move between, the modules and then "New module", in the order the page holds them. */
+function movableCells(root: HTMLElement): HTMLElement[] {
+  return Array.from(root.querySelectorAll<HTMLElement>('[data-module-cell="modules"], [data-module-cell="new"]'));
+}
 
 /** The grid module cards show in, as many columns as fit. */
-const MODULE_GRID = { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gridAutoRows: "1fr", gap: 2, alignItems: "stretch" } as const;
+const MODULE_GRID = { display: "grid", gridTemplateColumns: `repeat(auto-fill, minmax(${CARD_WIDTH}px, 1fr))`, gridAutoRows: "1fr", gap: 2, alignItems: "stretch" } as const;
 
 /** A module card's surface: filled and rounder, unlike the outlined cards inside a register. */
 const MODULE_SURFACE = {
@@ -159,8 +168,25 @@ function CardFooter({ store, slot, scopeId }: { store: Store | null; slot: CardS
   );
 }
 
-/** A module of the list: its name, how far its spec has come and what waits; it opens the module, and the open one is framed. */
-function ModuleCard({ module, onOpen, onError, slot }: { module: ModuleSummary; onOpen: (id: string, register?: string) => void; onError: (message: string | null) => void; slot: CardSlot | undefined }) {
+/**
+ * A module of the list or the graph: its name, how far its spec has come and
+ * what waits; it opens the module, and the open one is framed. The modules
+ * named in `dependsOn`, which the graph shows by its arrows, are read out
+ * with its name.
+ */
+function ModuleCard({
+  module,
+  dependsOn = [],
+  onOpen,
+  onError,
+  slot,
+}: {
+  module: ModuleSummary;
+  dependsOn?: readonly string[];
+  onOpen: (id: string, register?: string) => void;
+  onError: (message: string | null) => void;
+  slot: CardSlot | undefined;
+}) {
   const { moduleStore, renameModule, archiveModule, modules } = useProject();
   // The project keeps at least one module.
   const only = modules.length <= 1;
@@ -169,6 +195,7 @@ function ModuleCard({ module, onOpen, onError, slot }: { module: ModuleSummary; 
   /** Rename waits for the menu to close: the menu gives the focus back to its button as it closes, which would close the name field. */
   const renameOnClose = useRef(false);
   const store = moduleStore(module.id);
+  const label = module.active ? `${module.name}, the open module` : `Open ${module.name}`;
   const archive = () => {
     setMenuAnchor(null);
     onError(null);
@@ -182,7 +209,7 @@ function ModuleCard({ module, onOpen, onError, slot }: { module: ModuleSummary; 
       data-module-cell="modules"
       data-module-id={module.id}
       data-cell-focus
-      aria-label={module.active ? `${module.name}, the open module` : `Open ${module.name}`}
+      aria-label={dependsOn.length === 0 ? label : `${label}, depends on ${dependsOn.join(", ")}`}
       aria-current={module.active ? "true" : undefined}
       onClick={() => {
         if (!renaming) onOpen(module.id);
@@ -377,14 +404,13 @@ interface Held {
   droppedIn: readonly ModuleSummary[] | null;
 }
 
-/** How many tiles the grid's first row holds: how far one row up or down moves. */
-function columnsOf(grid: HTMLElement): number {
-  const tiles = Array.from(grid.children).filter((child): child is HTMLElement => child instanceof HTMLElement);
-  const firstRow = tiles[0]?.offsetTop;
-  return Math.max(1, tiles.filter((tile) => tile.offsetTop === firstRow).length);
+/** How many of a grid's cells its first row holds: how far one row up or down moves. */
+function columnsOf(cells: readonly HTMLElement[]): number {
+  const firstRow = cells[0]?.offsetTop;
+  return Math.max(1, cells.filter((cell) => cell.offsetTop === firstRow).length);
 }
 
-/** h, j, k and l, which move through the grid as the arrow keys do. */
+/** h, j, k and l, which move between the cells as the arrow keys do. */
 const LETTER_ARROWS: Readonly<Record<string, string>> = { h: "ArrowLeft", j: "ArrowDown", k: "ArrowUp", l: "ArrowRight" };
 
 /**
@@ -412,6 +438,29 @@ function placeAfterKey(pressed: string, place: number, count: number, columns: n
     default:
       return null;
   }
+}
+
+/**
+ * The place of the cell a key moves to from the one at `place`, by where the
+ * cells stand on the page, for cells in rows of any length; null for a key
+ * that does not move. Left and right go to the next cell of the row, up and
+ * down to the nearest cell of the next row, and each stays where nothing is
+ * that way; the other keys move as in a grid.
+ */
+function placeAfterKeyByPosition(pressed: string, place: number, cells: readonly HTMLElement[]): number | null {
+  const key = LETTER_ARROWS[pressed] ?? pressed;
+  const across = key === "ArrowLeft" || key === "ArrowRight";
+  if (!across && key !== "ArrowUp" && key !== "ArrowDown") return placeAfterKey(pressed, place, cells.length, 1);
+  const forward = key === "ArrowRight" || key === "ArrowDown" ? 1 : -1;
+  const boxes = cells.map((cell) => {
+    const { left, top, width } = cell.getBoundingClientRect();
+    return { center: left + width / 2, row: Math.round(top) };
+  });
+  const from = boxes[place]!;
+  const ahead = boxes
+    .map(({ center, row }, index) => ({ index, sameRow: row === from.row, along: forward * (across ? center - from.center : row - from.row), aside: Math.abs(center - from.center) }))
+    .filter(({ sameRow, along }) => along > 0 && (sameRow || !across));
+  return ahead.sort((one, other) => one.along - other.along || one.aside - other.aside)[0]?.index ?? place;
 }
 
 /** The modules with one moved to `place`, the others keeping their order. */
@@ -467,13 +516,11 @@ function useSlidingTiles(grid: React.RefObject<HTMLDivElement | null>, order: st
  */
 function ArrangedModules({
   modules,
-  grid,
   tileKeysRef,
   startFocus,
   onError,
 }: {
   modules: readonly ModuleSummary[];
-  grid: React.RefObject<HTMLDivElement | null>;
   /** Where the tiles' own keys are handed to the page, which hears every key first. */
   tileKeysRef: React.RefObject<((event: KeyboardEvent) => boolean) | null>;
   /** The module whose tile takes the focus as arranging starts, unless the focus is on a tile already. */
@@ -481,6 +528,7 @@ function ArrangedModules({
   onError: (message: string) => void;
 }) {
   const { moveModule } = useProject();
+  const grid = useRef<HTMLDivElement>(null);
   const [kept, setHeld] = useState<Held | null>(null);
   useEffect(() => {
     if (grid.current == null || grid.current.contains(document.activeElement) || startFocus == null) return;
@@ -550,7 +598,7 @@ function ArrangedModules({
       return event.key === "Escape";
     }
     if (grid.current == null) return false;
-    const place = placeAfterKey(event.key, held.place, modules.length, columnsOf(grid.current));
+    const place = placeAfterKey(event.key, held.place, modules.length, columnsOf(movableCells(grid.current)));
     if (place == null) return false;
     if (place !== held.place) {
       refocus.current = tile.id;
@@ -661,6 +709,34 @@ function ArrangedModules({
   );
 }
 
+/**
+ * The modules as a graph of what depends on what, and under it, as in the
+ * list, those that no dependency joins to another module shown, then `last`.
+ */
+const GraphedModules = observer(function GraphedModules({ modules, card, last }: { modules: readonly ModuleSummary[]; card: (module: ModuleSummary, dependsOn?: readonly string[]) => ReactNode; last: ReactNode }) {
+  const { moduleStore } = useProject();
+  const shown = new Set(modules.map(({ id }) => id));
+  const dependsOn = new Map(
+    modules.map(({ id }) => {
+      const store = moduleStore(id);
+      return [id, store == null ? [] : modulesDependedOn(store).filter((on) => shown.has(on))];
+    }),
+  );
+  const joined = new Set([...dependsOn].flatMap(([id, others]) => (others.length === 0 ? [] : [id, ...others])));
+  const apart = modules.filter(({ id }) => !joined.has(id));
+  return (
+    <>
+      {joined.size > 0 && <ModuleGraph modules={modules.filter(({ id }) => joined.has(id))} dependsOn={dependsOn} card={card} />}
+      {(apart.length > 0 || last != null) && (
+        <Box sx={MODULE_GRID}>
+          {apart.map((module) => card(module))}
+          {last}
+        </Box>
+      )}
+    </>
+  );
+});
+
 /** The archived modules, each renamable and with a way to bring it back. */
 function ArchivedModules({ onError }: { onError: (message: string | null) => void }) {
   const { archivedModules, bringBackModule, renameModule } = useProject();
@@ -702,8 +778,10 @@ function ArchivedModules({ onError }: { onError: (message: string | null) => voi
 
 /**
  * The product's modules as cards in the order the spec owner arranged them,
- * each opening its module, with the archived ones on request; arranging
- * turns the cards into tiles to drag into another order.
+ * or, while there are several, as a graph of their dependencies, as this
+ * browser remembers; each opens its module, with the archived ones on
+ * request. Arranging turns the list's cards into tiles to drag into another
+ * order.
  */
 export default function ModulesPage({ onOpen, onAdded, cardSlot }: { onOpen: (id: string, register?: string) => void; onAdded: (id: string) => void; cardSlot?: CardSlot }) {
   const { activeProject, modules: listed, shownId } = useProject();
@@ -712,9 +790,11 @@ export default function ModulesPage({ onOpen, onAdded, cardSlot }: { onOpen: (id
   const modules = alone == null ? listed : listed.filter(({ id }) => alone.has(id));
   const [error, setError] = useState<string | null>(null);
   const [arranging, setArranging] = useState(false);
-  const arrangeable = modules.length > 1;
+  const [view, setView] = useStoredChoice("requireganizer.modulesView", ["list", "graph"]);
+  const several = modules.length > 1;
+  const graphShown = several && view === "graph";
+  const arrangeable = several && !graphShown;
   const page = useRef<HTMLDivElement>(null);
-  const grid = useRef<HTMLDivElement>(null);
   const activeId = modules.find((module) => module.active)?.id ?? null;
 
   // The list opens with the focus on what is open, the product level or the module it was opened from.
@@ -773,14 +853,15 @@ export default function ModulesPage({ onOpen, onAdded, cardSlot }: { onOpen: (id
   // that only an open tooltip, which Escape closes alone, hears it earlier;
   // its own keys then act here and nowhere else: a held tile's keys first; then the arrows,
   // h, j, k, l, g and G, which move the focus between the cards or the
-  // tiles, and from the product level down to the first card and from the
+  // tiles, by their grid in the list and by where they stand in the graph,
+  // and from the product level down to the first card and from the
   // first row up to the product level; and Escape, which ends arranging,
   // and else goes back to what is open.
   const tileKeysRef = useRef<((event: KeyboardEvent) => boolean) | null>(null);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
-      if (isEditableTarget(event.target) || isOverlayTarget(event.target) || grid.current == null) return;
+      if (isEditableTarget(event.target) || isOverlayTarget(event.target) || page.current == null) return;
       const handled = () => {
         event.preventDefault();
         event.stopPropagation();
@@ -796,32 +877,32 @@ export default function ModulesPage({ onOpen, onAdded, cardSlot }: { onOpen: (id
         return;
       }
       const key = LETTER_ARROWS[event.key] ?? event.key;
-      const cells = Array.from(grid.current.children).filter((child): child is HTMLElement => child instanceof HTMLElement);
+      const cells = movableCells(page.current);
       const current = cells.findIndex((cell) => cell.contains(document.activeElement));
-      const productLevel = page.current == null || arranging ? null : cellFocus(page.current, "product", PRODUCT_LEVEL_ID);
+      const placeAfter = (place: number) => (graphShown ? placeAfterKeyByPosition(event.key, place, cells) : placeAfterKey(event.key, place, cells.length, columnsOf(cells)));
+      const productLevel = arranging ? null : cellFocus(page.current, "product", PRODUCT_LEVEL_ID);
       if (productLevel != null && productLevel === document.activeElement && (key === "ArrowDown" || key === "ArrowRight")) {
         handled();
         (cells[0]?.matches("[data-cell-focus]") ? cells[0] : cells[0]?.querySelector<HTMLElement>("[data-cell-focus]"))?.focus();
         return;
       }
-      if (productLevel != null && current !== -1 && current < columnsOf(grid.current) && key === "ArrowUp") {
-        handled();
-        productLevel.focus();
-        return;
-      }
       // With the focus on no card, Home and End scroll the page, g and G go to the first and last card, and the other keys to the open module.
       const fromNowhere = current === -1;
       if (fromNowhere && (key === "Home" || key === "End")) return;
-      const place = placeAfterKey(event.key, fromNowhere ? 0 : current, cells.length, columnsOf(grid.current));
+      const place = placeAfter(fromNowhere ? 0 : current);
       if (place == null) return;
       handled();
+      if (productLevel != null && key === "ArrowUp" && place === current) {
+        productLevel.focus();
+        return;
+      }
       const toOpenModule = fromNowhere && key !== "g" && key !== "G";
       const cell = toOpenModule ? cells.find((candidate) => candidate.dataset.moduleId === activeId) : cells[place];
       (cell?.matches("[data-cell-focus]") ? cell : cell?.querySelector<HTMLElement>("[data-cell-focus]"))?.focus();
     };
     document.addEventListener("keydown", onKeyDown, true);
     return () => document.removeEventListener("keydown", onKeyDown, true);
-  }, [activeId, shownId, arranging, toggleArranging, onOpen]);
+  }, [activeId, shownId, arranging, graphShown, toggleArranging, onOpen]);
 
   const arrangeBinding = useMemo<ShortcutBinding>(
     () => ({
@@ -833,7 +914,19 @@ export default function ModulesPage({ onOpen, onAdded, cardSlot }: { onOpen: (id
     [arrangeable, toggleArranging],
   );
   useShortcut(arrangeBinding);
+  const viewBinding = useMemo<ShortcutBinding>(
+    () => ({
+      id: "switch-modules-view",
+      ...viewShortcut,
+      when: (event) => several && !arranging && !isEditableTarget(event.target) && !isOverlayTarget(event.target),
+      action: () => setView(view === "graph" ? "list" : "graph"),
+    }),
+    [several, arranging, view, setView],
+  );
+  useShortcut(viewBinding);
 
+  const card = (module: ModuleSummary, dependsOn?: readonly string[]) => <ModuleCard key={module.id} module={module} dependsOn={dependsOn} onOpen={onOpen} onError={setError} slot={cardSlot} />;
+  const newModule = alone == null ? <NewModuleCard onAdded={onAdded} onError={setError} /> : null;
   return (
     <Stack ref={page} onFocus={onFocus} sx={{ flexGrow: 1, minHeight: 0, overflowY: "auto", px: { xs: 2, md: 3 }, py: 3, gap: 3 }}>
       <Stack direction="row" sx={{ alignItems: "center", gap: 2 }}>
@@ -845,6 +938,24 @@ export default function ModulesPage({ onOpen, onAdded, cardSlot }: { onOpen: (id
             <Button variant={arranging ? "contained" : "text"} onClick={toggleArranging}>
               {arranging ? "Done" : "Arrange"}
             </Button>
+          </ActionTooltip>
+        )}
+        {several && (
+          <ActionTooltip name="Switch view" shortcut={viewShortcut}>
+            {/* Its place is kept while arranging, so "Done" shows where "Arrange" was. */}
+            <ToggleButtonGroup
+              exclusive
+              size="small"
+              value={view}
+              aria-label="View"
+              onChange={(_event, chosen: typeof view | null) => {
+                if (chosen != null) setView(chosen);
+              }}
+              sx={{ visibility: arranging ? "hidden" : "visible" }}
+            >
+              <ToggleButton value="list" sx={{ textTransform: "none", px: 1.5, py: 0.25 }}>List</ToggleButton>
+              <ToggleButton value="graph" sx={{ textTransform: "none", px: 1.5, py: 0.25 }}>Graph</ToggleButton>
+            </ToggleButtonGroup>
           </ActionTooltip>
         )}
       </Stack>
@@ -859,15 +970,17 @@ export default function ModulesPage({ onOpen, onAdded, cardSlot }: { onOpen: (id
         </Box>
       )}
       {arranging && arrangeable ? (
-        <ArrangedModules modules={modules} grid={grid} tileKeysRef={tileKeysRef} startFocus={arrangeFocus} onError={setError} />
+        <ArrangedModules modules={modules} tileKeysRef={tileKeysRef} startFocus={arrangeFocus} onError={setError} />
       ) : (
         <>
-          <Box ref={grid} sx={MODULE_GRID}>
-            {modules.map((module) => (
-              <ModuleCard key={module.id} module={module} onOpen={onOpen} onError={setError} slot={cardSlot} />
-            ))}
-            {alone == null && <NewModuleCard onAdded={onAdded} onError={setError} />}
-          </Box>
+          {graphShown ? (
+            <GraphedModules modules={modules} card={card} last={newModule} />
+          ) : (
+            <Box sx={MODULE_GRID}>
+              {modules.map((module) => card(module))}
+              {newModule}
+            </Box>
+          )}
           {alone == null && <ArchivedModules onError={setError} />}
         </>
       )}
