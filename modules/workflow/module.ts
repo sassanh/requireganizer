@@ -2048,14 +2048,9 @@ export function workflowModuleModel(workflow: Workflow) {
         registerProgress: progress,
         unitsInShownOrder,
         /** The unit a signature moves the focus to, once given; null when no unit is left to move to. */
-        unitAfterSigning({ from, shownBefore, toSignable }: SignatureFocusMove): string | null {
+        unitAfterSigning({ from, shownBefore }: SignatureFocusMove): string | null {
           const index = shownBefore.indexOf(from);
-          return (
-            [...shownBefore.slice(index + 1), ...shownBefore.slice(0, Math.max(index, 0))].find((unitId) => {
-              if (toSignable) return self.signable(unitId);
-              return self.unitState(unitId)?.approved === false;
-            }) ?? null
-          );
+          return [...shownBefore.slice(index + 1), ...shownBefore.slice(0, Math.max(index, 0))].find((unitId) => self.signable(unitId)) ?? null;
         },
         outOfDateBecauseOf,
         /** Every item of this module or another that references or depends on `id` and is out of date because of it. */

@@ -589,9 +589,9 @@ function tabOf(unit: { kind: UnitState["kind"]; itemKind?: string | null }): str
  * kind's tab shows that kind's items and its add button; a whole-register tab
  * shows what no one kind holds. j and k move between the units shown,
  * Shift+J and Shift+K between the signable ones, whatever tab they are in,
- * g and Shift+G to the first and last, s signs the focused one (Shift+S then
- * moves to the next signable unit) and c opens its threads, where a message
- * is written. An open thread shows beside its card or row, docked at the
+ * g and Shift+G to the first and last, s signs the focused one and goes to
+ * the next signable one, and c opens its threads, where a message is
+ * written. An open thread shows beside its card or row, docked at the
  * right, where it follows the focused card, or full screen on a narrow
  * screen.
  */
@@ -770,13 +770,13 @@ const RegisterView = observer(function RegisterView({ register }: { register: st
 
   const { focused, withFocusMove } = useWorkflowNavigation();
 
-  /** Sign a signable unit, then move to the next unit that is not approved, or with `toSignable` the next that is signable. */
-  const sign = async (unitId: string, toSignable = false) => {
+  /** Sign a signable unit, then move to the next that is signable. */
+  const sign = async (unitId: string) => {
     if (!canSign(unitId)) return;
     const actionsAt = actionsTopOf(unitId);
     // The order the person saw, across the register's tabs: a signature can move its own unit, such as a removed item to the end of its kind's tab.
     // The move goes with the signature: the project works out once where it moves the focus, the step records that for redo, and the page goes there.
-    const focusMove = { from: unitId, shownBefore: orderedUnits().map(({ unitId: id }) => id), toSignable };
+    const focusMove = { from: unitId, shownBefore: orderedUnits().map(({ unitId: id }) => id) };
     let next: string | null = null;
     const signed = await perform(async () => {
       next = await withFocusMove(focusMove, () => module.sign(unitId, module.signingCovers(unitId) ?? ""));
@@ -879,10 +879,9 @@ const RegisterView = observer(function RegisterView({ register }: { register: st
         move(-1);
         return;
       case signShortcut.key:
-      case signShortcut.key.toUpperCase():
         if (unit != null && canSign(unit)) {
           event.preventDefault();
-          void sign(unit, !event.shiftKey);
+          void sign(unit);
         }
         return;
       case returnShortcut.key:
@@ -1237,7 +1236,7 @@ const RegisterView = observer(function RegisterView({ register }: { register: st
           </Stack>
           </FrameScheduleProvider>
           <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 3 }}>
-            Keyboard: j or ↓ next, k or ↑ previous, Shift+J or Shift+K next or previous signable, g first, Shift+G last, s sign, Shift+S sign and go to the next signable, c open the thread or start one, Shift+C new thread on the register, Esc close it.
+            Keyboard: j or ↓ next, k or ↑ previous, Shift+J or Shift+K next or previous signable, g first, Shift+G last, s sign and go to the next signable, c open the thread or start one, Shift+C new thread on the register, Esc close it.
           </Typography>
           {rulesOpen && <RulesDialog register={register} initialKind={kindForRules} onClose={() => setRulesOpen(false)} />}
         </Box>

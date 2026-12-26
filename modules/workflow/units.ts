@@ -32,14 +32,12 @@ export function parseUnitId(unitId: string): UnitAddress {
 /**
  * Where signing a unit moves the focus: from `from`, among the units its
  * register showed before the signature, in `shownBefore`, to the next one,
- * wrapping around, that is not approved, or with `toSignable` that is
- * signable. The page sends it with the signature, so the step records the
- * move with the change.
+ * wrapping around, that is signable. The page sends it with the signature,
+ * so the step records the move with the change.
  */
 export interface SignatureFocusMove {
   from: string;
   shownBefore: string[];
-  toSignable: boolean;
 }
 
 /**
