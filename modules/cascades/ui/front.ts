@@ -1,7 +1,7 @@
 import { computed, type IComputedValue } from "mobx";
 
 import type { Store } from "store";
-import { mentionMarkup } from "workflow";
+import { mentionMarkup, standingForm } from "workflow";
 
 import type { FrontWork, RegisterToSign, RegisterWork } from "../desk";
 import type { BehindRegister, BlockedRegister } from "../front";
@@ -133,10 +133,10 @@ function foundNotes(cascades: CascadesPageValue, place: ThreadPlace, notes: Regi
   return open.flatMap(({ id, body }) => (body.kind !== "pointer" && ids.has(id) ? [body] : []));
 }
 
-/** An item as a marked mention, by its code now. */
+/** An item as a marked mention the way a text keeps it, by its id and the form its name stands alone in: its code would depend on the module it is read in. */
 function mentionOf(cascades: CascadesPageValue, itemId: string): string {
-  const store = unitPlace(cascades, itemId)?.store;
-  return mentionMarkup(store?.codeOf(itemId) ?? itemId, itemId);
+  const item = unitPlace(cascades, itemId)?.store.namedItem(itemId);
+  return mentionMarkup("", itemId, item == null ? null : standingForm(item));
 }
 
 /** The lines under a register's row naming each choice of `notes`, in its own words, with a line under it for the spec owner's choice, which leaves it to the agent until they change it. */

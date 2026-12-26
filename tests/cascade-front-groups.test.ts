@@ -79,7 +79,7 @@ describe("the request to update a register at the cascade's front", () => {
 
   it("names each register, how many of its items are out of date and how many nothing covers yet, and asks to mark it done", async () => {
     const { updateRequest } = await import("../modules/cascades/ui/front");
-    const { content, desk, place, b, d, f, cascades } = frontAtNeeds();
+    const { desk, place, b, d, f, cascades } = frontAtNeeds();
     const [line] = desk.work(place).front;
     assert.equal(line?.register, "needs");
     assert.equal(line?.state, FrontState.NeedsUpdate);
@@ -104,14 +104,13 @@ describe("the request to update a register at the cascade's front", () => {
       { id: "choice", agentId: "a", answered: false },
       { id: "answered", agentId: "a", answered: true },
     ] };
-    const named = mentionMarkup(content.codeOf(d)!, d);
     // A choice open there is named in its own words, with a line for the spec owner's choice, which the request waits on.
     const { text, decide } = updateRequest(page, place, [noted]);
     assert.equal(decide, true);
     const [ask, row, ...choice] = text.split("\n");
     assert.match(ask!, /there\. Follow my choice under each choice:$/);
     assert.equal(row, "- Needs: 1 out of date, 1 not covered yet, 1 open finding");
-    assert.deepEqual(choice, [`  Choice on ${named}: choice`, "  My choice: (you choose, and tell me why)"]);
+    assert.deepEqual(choice, [`  Choice on ${mentionMarkup("", d)}: choice`, "  My choice: (you choose, and tell me why)"]);
   });
 });
 
