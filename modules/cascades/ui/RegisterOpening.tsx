@@ -2,9 +2,9 @@
 
 import { Box, Tooltip } from "@mui/material";
 import { observer } from "mobx-react-lite";
-import type { KeyboardEvent, MouseEvent, ReactElement } from "react";
+import { type KeyboardEvent, type MouseEvent, type ReactElement, useEffect } from "react";
 
-import { hasModifier, useModifierHeld } from "hooks/modifierHeld";
+import { followModifier, hasModifier, useModifierHeld } from "hooks/modifierHeld";
 import { requestPlace } from "lib/placeRequests";
 import { useLeave } from "workflow/ui";
 
@@ -20,6 +20,8 @@ export interface WayThrough {
 }
 
 const NAMES = { [SIGNABLE_GROUP]: "Go through what you can sign there", [ALL_GROUP]: "Go through what is there" };
+
+const TO_REGISTER = "Go to the register";
 
 /**
  * Going through the cascade of a thread from the thread: once the overlays
@@ -51,6 +53,11 @@ export interface RegisterOpeningProps {
   onKeyDown: (event: KeyboardEvent) => void;
 }
 
+/** What a click does, in the tooltip: `name`, or, with a modifier held, going to the register. Only it renders as a modifier is pressed or let go. */
+function OpeningName({ name }: { name: string }) {
+  return useModifierHeld() ? TO_REGISTER : name;
+}
+
 /**
  * The one way a register is opened from a thread, by a button that
  * `children` draws, with a tooltip saying what it does: it goes through the
@@ -77,7 +84,8 @@ export const RegisterOpening = observer(function RegisterOpening({
   const { exit } = useGoingThrough();
   const { off, goneThrough, goThrough } = useGoThrough(place.threadId);
   const leave = useLeave();
-  const modifierHeld = useModifierHeld();
+  // Followed before the tooltip shows, so that one shown with a modifier held already says so.
+  useEffect(followModifier, []);
   const groupId = through != null || preview ? null : groupOpenedAt(cascades, place, at);
   const way = through ?? (groupId == null ? null : { groupId, at, name: NAMES[groupId] });
   const open = (toRegister: boolean) => {
@@ -91,7 +99,7 @@ export const RegisterOpening = observer(function RegisterOpening({
     requestPlace({ scopeId: at.scopeId, register: at.register, unitId: null }, { leavePreview: !preview });
   };
   return (
-    <Tooltip title={way == null || (modifierHeld && !off) ? "Go to the register" : way.name} disableInteractive>
+    <Tooltip title={way == null ? TO_REGISTER : off ? way.name : <OpeningName name={way.name} />} disableInteractive>
       {/* A disabled button shows no tooltip of its own. */}
       <Box component="span" sx={{ display: "flex", minWidth: 0 }}>
         {children({

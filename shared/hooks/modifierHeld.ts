@@ -39,6 +39,11 @@ function subscribe(listener: () => void): () => void {
   };
 }
 
+/** Follow the modifiers without rendering anything as they change, for a `useModifierHeld` that comes later to be right at once; returns a function that stops. */
+export function followModifier(): () => void {
+  return subscribe(() => {});
+}
+
 /** Whether Option or Alt, Cmd or Ctrl is held now, for what says beforehand what a click with it does; the click itself goes by its own event, with `hasModifier`. */
 export function useModifierHeld(): boolean {
   return useSyncExternalStore(subscribe, () => held, () => false);
