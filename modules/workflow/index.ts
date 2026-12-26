@@ -5,5 +5,6 @@ export * from "./messageFiles";
 export * from "./module";
 export * from "./nameForms";
 export * from "./records";
+export { search, type SearchEntry, searchEntry } from "./search";
 export * from "./threads";
 export * from "./units";

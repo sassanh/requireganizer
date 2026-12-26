@@ -32,7 +32,7 @@ import {
 import { noteShownFocus, subscribePlaceRequests } from "lib/placeRequests";
 import { placeHref, previewHref, previewOf } from "lib/routes";
 import { scopeDisplayName } from "modules";
-import { EnableModulesDialog, ModulesPage } from "modules/ui";
+import { EnableModulesDialog, ModulesPage, ProjectSearch } from "modules/ui";
 import { usePersistence, useProject } from "projectContext";
 import { Factory } from "screens";
 import { OutsideChangeDialog } from "storage/ui";
@@ -341,7 +341,8 @@ function Home() {
             Projects
           </Button>
         <ProjectActionsMenu onShowModules={openModules} />
-        <Stack direction="row" sx={{ flexGrow: 1, alignItems: "center", gap: 1, minWidth: 0 }}>
+        {/* It gives way before the open search does. */}
+        <Stack direction="row" sx={{ flexGrow: 1, flexShrink: 1000, alignItems: "center", gap: 1, minWidth: 0 }}>
           <Typography variant="h6" noWrap>
             {activeProject.name}
           </Typography>
@@ -358,6 +359,7 @@ function Home() {
           <ScopeWorkingSign scopeId={shownId} />
         </Stack>
         <PreviewControls />
+        <ProjectSearch shownScopeId={showingModules ? null : shownId} onOpenModule={openModule} />
         <ThreadsControls />
         <AgentsButton tabs={[{ label: "Modules", content: <ScopeAgentsTab /> }]} agentSlots={agentSlots} available={availableAgents} />
         <HistoryControls />

@@ -59,7 +59,12 @@ export function selectedNavigateFrame(): HTMLElement | null {
   return active.closest("[data-navigate-card]");
 }
 
-/** Whether a key press is a shortcut's: its key, with exactly its modifiers. */
+/** Whether a key is a sign, such as "/": no letter, digit or named key. Some keyboards need Shift to write it. */
+function isSign(key: string): boolean {
+  return /^[^\p{L}\p{N}\s]$/u.test(key);
+}
+
+/** Whether a key press is a shortcut's: its key, with exactly its modifiers, but for Shift with a sign, which the sign pressed says already unless the shortcut speaks of Shift. */
 export function matchesShortcut(binding: Pick<ShortcutBinding, "key" | "mod" | "ctrl" | "meta" | "shift" | "alt">, event: Pick<KeyboardEvent, "defaultPrevented" | "key" | "ctrlKey" | "metaKey" | "shiftKey" | "altKey">): boolean {
   if (event.defaultPrevented) return false;
   if (event.key.toLowerCase() !== binding.key.toLowerCase()) return false;
@@ -69,7 +74,7 @@ export function matchesShortcut(binding: Pick<ShortcutBinding, "key" | "mod" | "
   return (
     event.ctrlKey === wantCtrl &&
     event.metaKey === wantMeta &&
-    event.shiftKey === (binding.shift ?? false) &&
+    event.shiftKey === (binding.shift ?? (isSign(binding.key) && event.shiftKey)) &&
     event.altKey === (binding.alt ?? false)
   );
 }
