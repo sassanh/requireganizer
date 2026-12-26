@@ -60,7 +60,7 @@ function frontAtNeeds() {
   const cascades = (): CascadesPageValue => {
     const holds: CascadesPageValue["view"]["holds"] = {};
     for (const hold of desk.live().holds()) for (const unitId of hold.units.keys()) holds[unitId] = { ...hold.cascade.place, label: "A thread" };
-    const cascade = { scopeId, threadId: place.threadId, register: "requirements", changed: [], parked: null, ...desk.work(place) } as unknown as CascadesPageValue["view"]["cascades"][number];
+    const cascade = { scopeId, threadId: place.threadId, register: "requirements", changed: [], notes: [], proposed: [], waiting: [], parked: null, ...desk.work(place) } as unknown as CascadesPageValue["view"]["cascades"][number];
     return {
       client: {} as never,
       view: { ...EMPTY_CASCADES_VIEW, cascades: [cascade], holds },
@@ -132,7 +132,7 @@ describe("the cascade's front in a thread's details", () => {
     document.body.append(container);
     const root = await createThemedRoot(container);
     const render = async () =>
-      act(async () => root.render(React.createElement(cascadesContext.Provider, { value: cascades() }, React.createElement(CascadeFront, { threadId: place.threadId, locked: false, goneThrough: false, collapse: () => {} }))));
+      act(async () => root.render(React.createElement(cascadesContext.Provider, { value: cascades() }, React.createElement(CascadeFront, { threadId: place.threadId, collapse: () => {} }))));
     const button = (name: string) => [...container.querySelectorAll("button")].find((each) => each.textContent === name) ?? null;
     const groups = () => [...container.querySelectorAll("[role=group]")].map((group) => group.getAttribute("aria-label"));
     const click = async (name: string) => act(async () => button(name)!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
@@ -159,7 +159,7 @@ describe("the cascade's front in a thread's details", () => {
     const withChoice = cascades();
     const withNote = { ...line, state: FrontState.NeedsAddressing, notes: [{ id: "n1", agentId: "a", answered: false }] };
     Object.assign(withChoice.view.cascades[0]!, { front: [withNote], notes: [{ id: "n1", messageId: "a1", body: { kind: "choice", unitId: d, itemId: d, choice: "the order" } }] });
-    await act(async () => root.render(React.createElement(cascadesContext.Provider, { value: withChoice }, React.createElement(CascadeFront, { threadId: place.threadId, locked: false, goneThrough: false, collapse: () => {} }))));
+    await act(async () => root.render(React.createElement(cascadesContext.Provider, { value: withChoice }, React.createElement(CascadeFront, { threadId: place.threadId, collapse: () => {} }))));
     assert.deepEqual(groups(), ["Needs addressing"]);
     assert.equal(button("Update"), null);
     await click("Address and update");

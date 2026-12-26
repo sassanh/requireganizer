@@ -4,7 +4,8 @@ import { RateReview, Refresh, Unarchive } from "@mui/icons-material";
 import { Chip, Stack, Typography } from "@mui/material";
 import { observer } from "mobx-react-lite";
 
-import { frontLabel } from "cascades";
+import { frontLabel, type RegisterAt, type ThreadPlace } from "cascades";
+import { RegisterOpening } from "cascades/ui";
 import { WrittenText } from "workflow/ui";
 
 import type { Ask } from "../annotations";
@@ -20,21 +21,23 @@ const ICONS: Record<Ask["kind"], typeof RateReview> = { review: RateReview, upda
  * title; for a review, what it covers and whether of everything or only
  * what changed, with how many units that was and how many of them were to
  * sign when it was sent; for an update, the register; then the spec owner's
- * own message, if any.
+ * own message, if any. Each register opens as those of the thread's cascade
+ * front do.
  */
-const AskCard = observer(function AskCard({ ask, register, text }: { ask: Ask; register: string; text: string }) {
-  const { scopes, scopeStore, shownScopeId } = useDelegation();
-  const registerLabel = scopeStore(shownScopeId)?.workflow.registerPlaceLabel(register, null) ?? register;
+const AskCard = observer(function AskCard({ ask, place, register, text, preview }: { ask: Ask; place: ThreadPlace; register: string; text: string; preview: boolean }) {
+  const { scopes, scopeStore } = useDelegation();
   const Icon = ICONS[ask.kind];
-  const chips: string[] = [];
-  if (ask.kind === "review") {
-    const { covers } = ask;
-    if (covers == null) chips.push(registerLabel);
-    else chips.push(...covers.registers.map((each) => frontLabel({ scopes, scopeStore }, { scopeId: covers.scopeId, register: each })));
-    const toSign = ask.toSign == null ? "" : `, ${ask.toSign} to sign`;
-    chips.push(ask.units == null ? "Everything" : `What changed · ${ask.units.length} ${ask.units.length === 1 ? "unit" : "units"}${toSign}`);
+  const registers: { at: RegisterAt; label: string }[] = [];
+  const covers = ask.kind === "review" ? ask.covers : null;
+  if (covers != null) {
+    for (const each of covers.registers) {
+      const at = { scopeId: covers.scopeId, register: each };
+      registers.push({ at, label: frontLabel({ scopes, scopeStore }, at) });
+    }
+  } else if (ask.kind !== "unpark") {
+    registers.push({ at: { scopeId: place.scopeId, register }, label: scopeStore(place.scopeId)?.workflow.registerPlaceLabel(register, null) ?? register });
   }
-  if (ask.kind === "update") chips.push(registerLabel);
+  const toSign = ask.kind !== "review" || ask.toSign == null ? "" : `, ${ask.toSign} to sign`;
   const own = ownMessageOf(text);
   return (
     <Stack spacing={0.75}>
@@ -43,9 +46,14 @@ const AskCard = observer(function AskCard({ ask, register, text }: { ask: Ask; r
         <Typography variant="body2" sx={{ fontWeight: 600 }}>
           {TITLES[ask.kind]}
         </Typography>
-        {chips.map((chip) => (
-          <Chip key={chip} size="small" variant="outlined" label={chip} />
+        {registers.map(({ at, label }) => (
+          <RegisterOpening key={label} place={place} at={at} preview={preview}>
+            {(opening) => <Chip component="button" nativeButton size="small" color="primary" variant="outlined" label={label} {...opening} />}
+          </RegisterOpening>
         ))}
+        {ask.kind === "review" && (
+          <Chip size="small" variant="outlined" label={ask.units == null ? "Everything" : `What changed · ${ask.units.length} ${ask.units.length === 1 ? "unit" : "units"}${toSign}`} />
+        )}
       </Stack>
       {own !== "" && <WrittenText text={own} />}
     </Stack>

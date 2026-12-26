@@ -332,11 +332,12 @@ export default function DelegationWorkflowSlots({ children }: { children: ReactN
       thread: ({ threadId, preview }) => (preview ? null : <ThreadWaiting threadId={threadId} />),
       sendActions: ({ threadId, preview }) => (preview ? null : <ThreadReviewBeside threadId={threadId} />),
       message: ({ threadId, messageId, preview }) => (preview ? null : <MessageNotes threadId={threadId} messageId={messageId} />),
-      messageBody: ({ threadId, messageId }) => {
-        const thread = delegation.scopes.map(({ id }) => delegation.scopeStore(id)?.threads.find(({ id: each }) => each === threadId)).find((found) => found != null);
+      messageBody: ({ threadId, messageId, preview }) => {
+        const scopeId = scopeOfThread(delegation, threadId);
+        const thread = delegation.scopeStore(scopeId)?.threads.find(({ id }) => id === threadId);
         const message = thread?.messages.find(({ id }) => id === messageId);
         const ask = message == null ? null : messageAsks(message);
-        return thread == null || message == null || ask == null ? null : <AskCard ask={ask} register={thread.register} text={message.text} />;
+        return thread == null || message == null || ask == null ? null : <AskCard ask={ask} place={{ scopeId, threadId }} register={thread.register} text={message.text} preview={preview} />;
       },
       threadWaits,
       threadUnfinished: (threadId) => unanswered.has(threadId),

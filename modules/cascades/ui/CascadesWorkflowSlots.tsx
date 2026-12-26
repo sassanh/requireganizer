@@ -4,7 +4,7 @@ import { FactCheck, PauseCircleOutlined, PlaylistPlay } from "@mui/icons-materia
 import { Alert, Box, Button, ButtonBase, Chip, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Link, ListItemIcon, ListItemText, MenuItem, Stack, Tooltip, Typography, useTheme } from "@mui/material";
 import { observer } from "mobx-react-lite";
 import { usePathname } from "next/navigation";
-import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { ActionTooltip, ShortcutLabel } from "actions/ActionHint";
 import { goThroughShortcut, parkShortcut } from "actions/actions";
@@ -32,7 +32,8 @@ import { type CascadesView, type CascadeView, type NamedThread, type NoteView, t
 import { AgentNote, CascadeNote } from "./AgentNote";
 import { type CascadesPageValue, useCascade, useCascades } from "./context";
 import { behind, blocked, frontListEmpty, offFront, openFront, openNotes, registerInSentence, threadFront, toSign, waitsFor } from "./front";
-import { ALL_GROUP, BLOCKING_GROUP, type ChosenCascade, GoingThroughPanel, goingThroughContext, type GoingThroughValue, pointerGroupId, reveal, sameGroup, scopesHolding, SIGNABLE_GROUP, signableHeld, type StartPlace, TO_SIGN_GROUP, unitShownAt, useCascadeGroups, useGoingThrough, useStillThere } from "./GoingThrough";
+import { ALL_GROUP, BLOCKING_GROUP, canGoThrough, type ChosenCascade, GoingThroughPanel, goingThroughContext, type GoingThroughValue, pointerGroupId, reveal, sameGroup, scopesHolding, SIGNABLE_GROUP, signableHeld, TO_SIGN_GROUP, unitShownAt, useCascadeGroups, useGoingThrough, useStillThere } from "./GoingThrough";
+import { RegisterOpening, useGoThrough, type WayThrough } from "./RegisterOpening";
 import { signProposed } from "./signing";
 
 /** What a parked thread says in place of a box for messages. */
@@ -300,12 +301,10 @@ function cascadeActions(
   const cascade = scopeId == null ? null : cascades.view.cascades.find((each) => each.scopeId === scopeId && each.threadId === threadId);
   if (scopeId == null || cascade == null) return { goThrough: null, park: null };
   const place = { scopeId, threadId };
-  const holdsAny = Object.values(cascades.view.holds).some((holder) => holder.scopeId === scopeId && holder.threadId === threadId);
-  const goesThrough = cascade.parked == null && (holdsAny || cascade.notes.length > 0 || cascade.proposed.length > 0);
   const store = cascades.scopeStore(scopeId);
   const label = store == null ? "This thread" : `the thread on ${store.registerLabel(cascade.register)}`;
   return {
-    goThrough: goesThrough
+    goThrough: canGoThrough(cascades, place)
       ? (groupId) => {
           leave();
           start(place, groupId);
@@ -530,26 +529,26 @@ function WaitingRow({ at, label, after, onGoTo }: { at: RegisterAt; label: strin
 }
 
 /**
- * One register of the cascade's front: its name, which goes through what
- * `goesThrough` says, under it what its one action acts on, and that action.
+ * One register of the cascade's front: its name, which opens the register,
+ * going through `through` where given, under it what its one action acts on,
+ * and that action.
  */
-function FrontRow({ at, label, pending, disabled, goesThrough, onGoThrough, action }: { at: RegisterAt; label: string; pending: readonly string[]; disabled: boolean; goesThrough: string; onGoThrough: () => void; action: ReactNode }) {
+function FrontRow({ place, at, label, pending, through, action }: { place: ThreadPlace; at: RegisterAt; label: string; pending: readonly string[]; through?: WayThrough; action: ReactNode }) {
   return (
     <FrontRowFrame at={at}>
       <Box sx={{ flexGrow: 1, minWidth: 0 }}>
-        <Tooltip title={goesThrough} disableInteractive>
-          <Box component="span" sx={{ display: "flex", minWidth: 0 }}>
+        <RegisterOpening place={place} at={at} through={through}>
+          {(opening) => (
             <ButtonBase
-              disabled={disabled}
-              onClick={onGoThrough}
+              {...opening}
               sx={{ justifyContent: "flex-start", textAlign: "left", minWidth: 0, borderRadius: 0.5, "&:hover": { textDecoration: "underline" }, "&.Mui-focusVisible": { outline: 2, outlineColor: "primary.main" } }}
             >
               <Typography component="span" variant="body2" sx={{ fontWeight: 600 }}>
                 {label}
               </Typography>
             </ButtonBase>
-          </Box>
-        </Tooltip>
+          )}
+        </RegisterOpening>
         {pending.length > 0 && (
           <Typography variant="caption" color="text.secondary" sx={{ display: "block", lineHeight: 1.4 }}>
             {pending.join(" · ")}
@@ -573,10 +572,9 @@ function FrontRow({ at, label, pending, disabled, goesThrough, onGoThrough, acti
  * to go to first, each leading to its own row, and each register with no
  * other row where the cascade waits only for signatures on items outside
  * it, which it goes through. Each other row says how much its action acts
- * on, and nothing else; going through what can be signed there opens from
- * its name, or moves there while that cascade is gone through. One that
- * needs addressing or an update asks an agent for it, in the thread's
- * message box and with its own choice of agent, one that needs both asks for
+ * on, and nothing else; its name opens the register, as `RegisterOpening`
+ * does. One that needs addressing or an update asks an agent for it, in the
+ * thread's message box and with its own choice of agent, one that needs both asks for
  * both, and "Address all" and "Update all" ask for every one in their group;
  * with a choice open there, the choice of agent stays closed until the spec
  * owner has made theirs, or left it to the agent, and sends it. One ready for review opens the thread's own Review panel on it.
@@ -585,10 +583,9 @@ function FrontRow({ at, label, pending, disabled, goesThrough, onGoThrough, acti
  * asks are off whenever the thread's own Send or Review are, and each
  * collapses the thread's details, which lie over where it goes on.
  */
-export const CascadeFront = observer(function CascadeFront({ threadId, locked, goneThrough, collapse }: { threadId: string; locked: boolean; goneThrough: boolean; collapse: () => void }) {
+export const CascadeFront = observer(function CascadeFront({ threadId, collapse }: { threadId: string; collapse: () => void }) {
   const cascades = useCascades();
-  const goingThrough = useGoingThrough();
-  const leave = useLeave();
+  const { off, goThrough } = useGoThrough(threadId);
   const theme = useTheme();
   const list = useRef<HTMLDivElement>(null);
   const scopeId = cascades.scopes.find(({ id }) => cascades.scopeStore(id)?.threads.some((thread) => thread.id === threadId))?.id ?? null;
@@ -606,15 +603,6 @@ export const CascadeFront = observer(function CascadeFront({ threadId, locked, g
     collapse();
     cascades.askToReview?.open(place, { scopeId: reviewedIn, register });
   };
-  const goThrough = (at: StartPlace, groupId = SIGNABLE_GROUP) => {
-    if (goneThrough) {
-      goingThrough.goTo(groupId, at);
-      return;
-    }
-    leave();
-    goingThrough.start(place, groupId, at);
-  };
-  const goThroughClosed = locked && !goneThrough;
   /** Sign in one act what was reviewed in one register. */
   const sign = (unitIds: readonly string[]) => {
     const chosen = new Set(unitIds);
@@ -622,9 +610,9 @@ export const CascadeFront = observer(function CascadeFront({ threadId, locked, g
     signProposed((unitId) => unitPlace(cascades, unitId)?.store ?? null, proposed.filter(({ unitId }) => chosen.has(unitId)));
   };
   /** A line of the front: its register, how much its action acts on, and the action. */
-  const row = (at: RegisterAt, key: string, pending: readonly string[], action: (label: string) => ReactNode, { goesThrough, onGoThrough } = { goesThrough: "Go through what you can sign there", onGoThrough: () => goThrough(at) }) => {
+  const row = (at: RegisterAt, key: string, pending: readonly string[], action: (label: string) => ReactNode, through?: WayThrough) => {
     const label = frontLabel(cascades, at);
-    return <FrontRow key={`${registerKey(at.scopeId, at.register)}:${key}`} at={at} label={label} pending={pending} disabled={goThroughClosed} goesThrough={goesThrough} onGoThrough={onGoThrough} action={action(label)} />;
+    return <FrontRow key={`${registerKey(at.scopeId, at.register)}:${key}`} place={place} at={at} label={label} pending={pending} through={through} action={action(label)} />;
   };
   const rowOf = (line: FrontWork): ReactNode[] => {
     const ask = FRONT_ASKS[line.state];
@@ -653,10 +641,10 @@ export const CascadeFront = observer(function CascadeFront({ threadId, locked, g
   };
   const signRows = signs.flatMap((line) => [
     ...(line.together.length > 0
-      ? [row(line, "sign", [`${line.together.length} to sign`], (label) => <FrontButton title={`Sign what was reviewed in ${label}`} label="Sign" disabled={goThroughClosed} onClick={() => sign(line.together)} />)]
+      ? [row(line, "sign", [`${line.together.length} to sign`], (label) => <FrontButton title={`Sign what was reviewed in ${label}`} label="Sign" disabled={off} onClick={() => sign(line.together)} />)]
       : []),
     ...(line.oneByOne.length > 0
-      ? [row(line, "go through", [`${line.oneByOne.length} to sign one by one`], (label) => <FrontButton title={`Go through what was reviewed in ${label}, to sign it one by one`} label="Go through" disabled={goThroughClosed} onClick={() => goThrough(line, TO_SIGN_GROUP)} />)]
+      ? [row(line, "go through", [`${line.oneByOne.length} to sign one by one`], (label) => <FrontButton title={`Go through what was reviewed in ${label}, to sign it one by one`} label="Go through" disabled={off} onClick={() => goThrough(place, { groupId: TO_SIGN_GROUP, at: line })} />)]
       : []),
   ]);
   /** Go to the first row of a register, with the focus on it. */
@@ -671,8 +659,8 @@ export const CascadeFront = observer(function CascadeFront({ threadId, locked, g
       <WaitingRow key={`${registerKey(line.scopeId, line.register)}:behind`} at={line} label={frontLabel(cascades, line)} after={line.after.map((at) => ({ at, name: registerInSentence(cascades, at) }))} onGoTo={goToRow} />
     )),
     ...waits.map((line) => {
-      const show = () => goThrough({ unitIds: line.by }, BLOCKING_GROUP);
-      return row(line, "blocked", [waitsFor(cascades, line)], (label) => <FrontButton title={`Show what has to be signed before ${label} can go on`} label="Show" disabled={goThroughClosed} onClick={show} />, { goesThrough: "Go through what has to be signed first", onGoThrough: show });
+      const through: WayThrough = { groupId: BLOCKING_GROUP, at: { unitIds: line.by }, name: "Go through what has to be signed first" };
+      return row(line, "blocked", [waitsFor(cascades, line)], (label) => <FrontButton title={`Show what has to be signed before ${label} can go on`} label="Show" disabled={off} onClick={() => goThrough(place, through)} />, through);
     }),
   ];
   return (
@@ -811,6 +799,7 @@ export default observer(function CascadesWorkflowSlots({ children }: { children:
   // The group gone through keeps each unit it shows in place, such as one signed meanwhile, until the spec owner chooses another group or ends; and going through it is at the unit it shows, however it came to that one.
   const goingThroughAt = going == null || group == null ? null : unitShownAt(cascades, group, going);
   if (going != null && group != null && (!sameGroup(going.kept, group) || going.at !== goingThroughAt)) setChosen({ ...going, kept: group, at: goingThroughAt });
+  const exit = useCallback(() => setChosen(null), []);
   const goingThrough = useMemo<GoingThroughValue>(
     () => ({
       place: goingThroughPlace,
@@ -825,8 +814,9 @@ export default observer(function CascadesWorkflowSlots({ children }: { children:
         if (chosen == null || chosen.projectId !== projectId || chosen.page !== page) return;
         backToStart(moduleStoreNow, chosen);
       },
+      exit,
     }),
-    [chosen, going, goingThroughPlace, moduleStoreNow, projectId, page],
+    [chosen, exit, going, goingThroughPlace, moduleStoreNow, projectId, page],
   );
   // Once what was chosen is no longer there, going through it ends as with its End button, so it stays ended should the thread come back.
   const { end } = goingThrough;
@@ -838,11 +828,11 @@ export default observer(function CascadesWorkflowSlots({ children }: { children:
   useEffect(() => {
     cascades.client.setGoingThrough({
       place: goingThroughPlace,
-      exit: () => setChosen(null),
+      exit,
       show: setMovedFocus,
     });
     return () => cascades.client.setGoingThrough(null);
-  }, [cascades.client, goingThroughPlace]);
+  }, [cascades.client, exit, goingThroughPlace]);
   // It shows in the group gone through, or else in the first other one that has it, All before Blocking, which is then gone through. Once the move ended going through, it shows as anywhere else, after what `end` asked for.
   useEffect(() => {
     if (movedFocus == null) return;
@@ -927,7 +917,7 @@ export default observer(function CascadesWorkflowSlots({ children }: { children:
         <>
           {outer.thread?.(props)}
           {!props.preview && <CascadeSummary threadId={props.threadId} parkPrompt={parkPrompt} locked={goingThroughPlace != null} goneThrough={goingThroughPlace?.threadId === props.threadId} />}
-          {!props.preview && <CascadeFront threadId={props.threadId} locked={goingThroughPlace != null} goneThrough={goingThroughPlace?.threadId === props.threadId} collapse={props.collapse} />}
+          {!props.preview && <CascadeFront threadId={props.threadId} collapse={props.collapse} />}
         </>
       ),
       registerBadge: (props) => (

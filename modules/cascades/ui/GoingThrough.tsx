@@ -41,7 +41,10 @@ export interface GoingThroughValue {
   goTo(groupId: string, at: StartPlace): void;
   /** While going through, go to a unit of the group. */
   show(unitId: string): void;
+  /** End going through, back to where it started. */
   end(): void;
+  /** End going through, staying where the page is, such as to go elsewhere next. */
+  exit(): void;
 }
 
 /** A register of a module or of the product level, by the module's or the product level's id. */
@@ -58,7 +61,7 @@ export interface UnitShown {
   unitId: string;
 }
 
-export const goingThroughContext = createContext<GoingThroughValue>({ place: null, groupId: null, start: () => {}, chooseGroup: () => {}, goTo: () => {}, show: () => {}, end: () => {} });
+export const goingThroughContext = createContext<GoingThroughValue>({ place: null, groupId: null, start: () => {}, chooseGroup: () => {}, goTo: () => {}, show: () => {}, end: () => {}, exit: () => {} });
 
 export const useGoingThrough = (): GoingThroughValue => useContext(goingThroughContext);
 
@@ -191,6 +194,12 @@ export function withKept(groups: readonly Group[], kept: Group | null, rank: Rea
   return [...groups.slice(0, at), shown, ...groups.slice(at)];
 }
 
+/** Whether a unit is in a register of a module or of the product level. */
+function isIn(cascades: CascadesPageValue, unitId: string, { scopeId, register }: RegisterPlace): boolean {
+  const where = unitPlace(cascades, unitId);
+  return where?.scopeId === scopeId && where.register === register;
+}
+
 /**
  * The unit of `group` going through it shows: the one it is at, while the
  * group has it or no other; once that left the group since it was `kept`,
@@ -203,9 +212,7 @@ export function unitShownAt(cascades: CascadesPageValue, group: Group, { at, kep
   if (at != null && "unitId" in at && (unitIds.length === 0 || inGroup(at.unitId))) return at;
   const isAt = (unitId: string) => {
     if (at == null || "unitId" in at) return false;
-    if ("unitIds" in at) return at.unitIds.includes(unitId);
-    const where = unitPlace(cascades, unitId);
-    return where?.scopeId === at.scopeId && where.register === at.register;
+    return "unitIds" in at ? at.unitIds.includes(unitId) : isIn(cascades, unitId, at);
   };
   const named = at != null && "unitId" in at ? unitInPlaceOf(at.unitId, kept?.unitIds ?? [], inGroup) : unitIds.find(isAt);
   const unitId = named ?? unitIds[0];
@@ -218,6 +225,11 @@ export function sameGroup(left: Group | null, right: Group | null): boolean {
   return left.id === right.id && left.unitIds.length === right.unitIds.length && left.unitIds.every((unitId, at) => unitId === right.unitIds[at]);
 }
 
+/** The units the cascade of the thread at `place` holds. */
+export function heldBy(holds: CascadesPageValue["view"]["holds"], place: ThreadPlace): string[] {
+  return Object.entries(holds).flatMap(([unitId, holder]) => (holder.scopeId === place.scopeId && holder.threadId === place.threadId ? [unitId] : []));
+}
+
 /** Of the units of `heldKey`, one id a line, those signable now, each in its module or product level. */
 function signableOf(cascades: CascadesPageValue, heldKey: string): string[] {
   return (heldKey === "" ? [] : heldKey.split("\n")).filter((unitId) => unitPlace(cascades, unitId)?.store.signable(unitId) === true);
@@ -225,8 +237,25 @@ function signableOf(cascades: CascadesPageValue, heldKey: string): string[] {
 
 /** The units the cascade of the thread at `place` holds that the spec owner can sign now, each signable in its module or product level. */
 export function signableHeld(cascades: CascadesPageValue, place: ThreadPlace): string[] {
-  const held = Object.entries(cascades.view.holds).flatMap(([unitId, holder]) => (holder.scopeId === place.scopeId && holder.threadId === place.threadId ? [unitId] : []));
-  return signableOf(cascades, held.join("\n"));
+  return signableOf(cascades, heldBy(cascades.view.holds, place).join("\n"));
+}
+
+/** Whether the cascade of the thread at `place` can be gone through: the thread is open, and the cascade is not parked and holds a unit, has an open finding, choice or pointer, or proposes a unit. */
+export function canGoThrough(cascades: CascadesPageValue, place: ThreadPlace): boolean {
+  const cascade = cascades.view.cascades.find(({ scopeId, threadId }) => scopeId === place.scopeId && threadId === place.threadId);
+  const thread = cascades.scopeStore(place.scopeId)?.threads.find(({ id }) => id === place.threadId);
+  if (cascade == null || cascade.parked != null || thread == null || thread.resolution != null) return false;
+  return cascade.notes.length > 0 || cascade.proposed.length > 0 || heldBy(cascades.view.holds, place).length > 0;
+}
+
+/** The group that going through the cascade of the thread at `place` from one register opens at: Signable while the spec owner can sign a unit of it there, else All while it has any unit there; null while it has none there or cannot be gone through. */
+export function groupOpenedAt(cascades: CascadesPageValue, place: ThreadPlace, at: RegisterPlace): typeof SIGNABLE_GROUP | typeof ALL_GROUP | null {
+  const work = cascades.view.cascades.find(({ scopeId, threadId }) => scopeId === place.scopeId && threadId === place.threadId);
+  if (work == null || !canGoThrough(cascades, place)) return null;
+  const held = heldBy(cascades.view.holds, place);
+  if (signableOf(cascades, held.filter((unitId) => isIn(cascades, unitId, at)).join("\n")).length > 0) return SIGNABLE_GROUP;
+  const all = groupsOf(work, held, [], new Map()).find(({ id }) => id === ALL_GROUP);
+  return all?.unitIds.some((unitId) => isIn(cascades, unitId, at)) === true ? ALL_GROUP : null;
 }
 
 /**
@@ -251,7 +280,7 @@ export function useCascadeGroups(place: ThreadPlace | null, kept: Group | null =
   const rank = useMemo(() => rankOfUnits(scopeKey.split("\n"), scopeStore), [scopeKey, scopeStore]);
   const work = useCascade(place) ?? NO_WORK;
   const { holds } = view;
-  const held = useMemo(() => (place == null ? [] : Object.entries(holds).flatMap(([unitId, holder]) => (holder.scopeId === place.scopeId && holder.threadId === place.threadId ? [unitId] : []))), [place, holds]);
+  const held = useMemo(() => (place == null ? [] : heldBy(holds, place)), [place, holds]);
   const signableKey = useSignableNow(cascades, held).join("\n");
   return useMemo(() => {
     if (place == null) return [];
