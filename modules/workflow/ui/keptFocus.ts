@@ -1,4 +1,4 @@
-import { type RefCallback, useEffect } from "react";
+import { type RefCallback, useCallback, useEffect } from "react";
 
 /** How often an overlay looks whether the focus is lost, in milliseconds: not every browser has an event for it. */
 const LOOK_EVERY_MS = 50;
@@ -11,13 +11,13 @@ function isGone(element: Element): boolean {
   return !element.isConnected || element.matches(":disabled");
 }
 
-const keepFocus: RefCallback<HTMLElement> = (overlay) => {
-  if (overlay == null) return undefined;
+/** Keep the focus in `overlay`, opened from `opener`; returns how to stop. */
+function keepFocus(overlay: HTMLElement, opener: HTMLElement | null): () => void {
   const onFocusIn = (event: FocusEvent) => {
     if (event.target instanceof Element) last = { overlay, element: event.target };
   };
   const look = () => {
-    if (document.activeElement === document.body && last?.overlay === overlay && isGone(last.element)) overlay.focus({ preventScroll: true });
+    if (document.activeElement === document.body && ((last?.overlay === overlay && isGone(last.element)) || opener?.isConnected === false)) overlay.focus({ preventScroll: true });
   };
   overlay.addEventListener("focusin", onFocusIn);
   const looking = window.setInterval(look, LOOK_EVERY_MS);
@@ -26,7 +26,7 @@ const keepFocus: RefCallback<HTMLElement> = (overlay) => {
     window.clearInterval(looking);
     if (last?.overlay === overlay) last = null;
   };
-};
+}
 
 /**
  * Keeps the focus in an overlay, where Escape closes it: when what had the
@@ -35,18 +35,21 @@ const keepFocus: RefCallback<HTMLElement> = (overlay) => {
  * take the focus. The focus stays where it is when something else has it.
  *
  * For an overlay that does not give the focus back itself, `opener` is what
- * opened it: once the overlay closes, however it closes, such as when a
- * message sent moves its row to another list, the focus goes to the opener
- * or, where that is gone too, to what it was in.
+ * opened it: once the overlay closes, however it closes, the focus goes to
+ * the opener or, where that is gone, to the nearest of what it was in that is
+ * still there; and once the opener goes while the overlay shows, such as when
+ * a message sent moves its row to another list, the overlay takes the focus
+ * where nothing else has it.
  */
 export function useKeptFocus(opener: HTMLElement | null = null): RefCallback<HTMLElement> {
   useEffect(() => {
     if (opener == null) return;
-    const around = opener.parentElement?.closest<HTMLElement>("[tabindex]");
+    const around: HTMLElement[] = [];
+    for (let element = opener.parentElement; element != null; element = element.parentElement) if (element.matches("[tabindex]")) around.push(element);
     return () => {
       if (document.activeElement !== document.body) return;
-      (opener.isConnected ? opener : around)?.focus({ preventScroll: true });
+      [opener, ...around].find(({ isConnected }) => isConnected)?.focus({ preventScroll: true });
     };
   }, [opener]);
-  return keepFocus;
+  return useCallback((overlay) => (overlay == null ? undefined : keepFocus(overlay, opener)), [opener]);
 }

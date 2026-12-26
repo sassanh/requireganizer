@@ -3,19 +3,18 @@
 import { SmartToy } from "@mui/icons-material";
 import { Box, Button, Chip, Stack, ToggleButton, ToggleButtonGroup, Tooltip, Typography } from "@mui/material";
 import { observer } from "mobx-react-lite";
-import { useState } from "react";
+import { useCallback, useState } from "react";
 
 import { labelOfId } from "agents";
 import { useAgents } from "agents/ui";
 import { threadKey } from "cascades";
-import { useCascade, useCascades } from "cascades/ui";
+import { ThreadOverPage, useCascade, useCascades } from "cascades/ui";
 import InModule from "components/InModule";
 import { attempt } from "components/notices";
 import { howLongSince } from "lib/elapsed";
-import { requestPlace } from "lib/placeRequests";
 import type { Store } from "store";
 import { inListOrder, type Thread, threadPlace } from "workflow";
-import { CountedLabel, ItemPreviewProvider, THREAD_GRID, ThreadCard, ThreadRow, ThreadView, useWaitsForSpecOwner } from "workflow/ui";
+import { CountedLabel, ItemPreviewProvider, THREAD_GRID, ThreadCard, ThreadRow, useWaitsForSpecOwner } from "workflow/ui";
 
 import { choicesFor } from "../choices";
 import type { WaitingView } from "../host";
@@ -196,43 +195,11 @@ const Listed = observer(function Listed({ listed, onOpenHere }: { listed: Listed
   );
 });
 
-/** A thread opened over a list of threads, by what names it in every list, with where on the page it opened and whether it was resolved then. */
-interface OpenedThread {
-  key: string;
-  scopeId: string;
-  threadId: string;
-  anchor: HTMLElement;
-  resolved: boolean;
-}
-
-/** The thread opened over a list, as its own module holds it now, whatever list it is in, with a way to go to where it is. */
-const OpenedOverList = observer(function OpenedOverList({ opened, thread, store, onClose }: { opened: OpenedThread; thread: Thread; store: Store; onClose: () => void }) {
-  const { scopes } = useDelegation();
-  const { scopeId } = opened;
-  const scopeName = scopes.find(({ id }) => id === scopeId)?.name ?? null;
-  const place = threadPlace(thread);
+/** What a thread opened over a list is titled: its module and what it is on. */
+function threadTitle(thread: Thread, store: Store, scopeName: string | null): string {
   const on = thread.unitId == null ? store.registerLabel(thread.register) : thread.removedUnit != null ? `${thread.removedUnit.name} (removed)` : store.unitLabel(thread.unitId);
-  return (
-    <InModule store={store} scopeId={scopeId}>
-      <ThreadView
-        register={thread.register}
-        place={place}
-        form="overlay"
-        anchor={opened.anchor}
-        editable
-        autoFocus
-        focusMessage={null}
-        onMessageFocused={() => {}}
-        onShow={() => {}}
-        title={`${scopeName == null ? "" : `${scopeName}: `}Thread on ${on}`}
-        onGoTo={() => {
-          requestPlace({ scopeId, register: thread.register, unitId: place }, { leavePreview: true, message: { threadId: thread.id, index: Math.max(0, thread.messages.length - 1) } });
-        }}
-        onClose={onClose}
-      />
-    </InModule>
-  );
-});
+  return `${scopeName == null ? "" : `${scopeName}: `}Thread on ${on}`;
+}
 
 /** Every open thread of the product level and every module, in the order threads are listed. */
 function useEveryOpenThread(): ListedThread[] {
@@ -294,34 +261,26 @@ export function useAgentThreadGroups(agentId: string): ThreadGroup[] {
  */
 export const ListedThreads = observer(function ListedThreads({ threads, empty }: { threads: readonly ListedThread[]; empty: string }) {
   const waitsForSpecOwner = useWaitsForSpecOwner();
-  const { scopeStore } = useDelegation();
-  const [opened, setOpened] = useState<OpenedThread | null>(null);
-  const store = opened == null ? null : scopeStore(opened.scopeId);
-  const thread = store?.threads.find(({ id }) => id === opened?.threadId);
-  // Resolving the thread closes it, and so does its going away.
-  if (opened != null && (thread == null || (thread.resolution != null && !opened.resolved))) setOpened(null);
-  const entry = (listed: ListedThread) => (
-    <Listed
-      key={listed.key}
-      listed={listed}
-      onOpenHere={(anchor) => setOpened(opened?.key === listed.key ? null : { key: listed.key, scopeId: listed.scopeId, threadId: listed.thread.id, anchor, resolved: listed.thread.resolution != null })}
-    />
-  );
+  const [opened, setOpened] = useState<{ listed: ListedThread; anchor: HTMLElement } | null>(null);
+  const close = useCallback(() => setOpened(null), []);
+  const entry = (listed: ListedThread) => <Listed key={listed.key} listed={listed} onOpenHere={(anchor) => setOpened(opened?.listed.key === listed.key ? null : { listed, anchor })} />;
   return (
     <>
       {threads.length === 0 ? (
         <Typography variant="body2" color="text.secondary">
           {empty}
         </Typography>
-      ) : threads.every(({ thread: each }) => each.resolution != null) ? (
+      ) : threads.every(({ thread }) => thread.resolution != null) ? (
         <Box sx={THREAD_GRID}>{threads.map(entry)}</Box>
       ) : (
         <Stack spacing={0.75}>
-          {threads.filter(({ thread: each }) => waitsForSpecOwner(each)).map(entry)}
-          {threads.filter(({ thread: each }) => !waitsForSpecOwner(each)).map(entry)}
+          {threads.filter(({ thread }) => waitsForSpecOwner(thread)).map(entry)}
+          {threads.filter(({ thread }) => !waitsForSpecOwner(thread)).map(entry)}
         </Stack>
       )}
-      {opened != null && store != null && thread != null && <OpenedOverList key={opened.key} opened={opened} thread={thread} store={store} onClose={() => setOpened(null)} />}
+      {opened != null && (
+        <ThreadOverPage key={opened.listed.key} scopeId={opened.listed.scopeId} threadId={opened.listed.thread.id} anchor={opened.anchor} title={(thread, store) => threadTitle(thread, store, opened.listed.scopeName)} onClose={close} />
+      )}
     </>
   );
 });

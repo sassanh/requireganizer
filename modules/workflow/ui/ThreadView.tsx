@@ -3,7 +3,7 @@
 import { ChevronRight, Close, DoneAll, ExpandMore, MoreHoriz, OpenInNew, ViewSidebar } from "@mui/icons-material";
 import { Box, Chip, ClickAwayListener, Dialog, IconButton, ListItemIcon, ListItemText, Menu, MenuItem, Paper, Popper, Slide, Stack, Tooltip, Typography, useMediaQuery } from "@mui/material";
 import { observer } from "mobx-react-lite";
-import { type KeyboardEvent, type MouseEvent, type ReactNode, useCallback, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, type MouseEvent, type ReactNode, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { ShortcutLabel } from "actions/ActionHint";
 import { resolveShortcut } from "actions/actions";
@@ -203,6 +203,13 @@ const ThreadView = observer(function ThreadView({
   const leave = useLeaving(form === "docked" ? () => {} : onClose);
   const threads = place == null ? [] : threadsAt(module, register, place);
   const open = threads.find(({ resolution }) => resolution == null) ?? null;
+  // Resolving the thread shown open closes it; a docked one stays, as the dock is a part of the page.
+  const shownOpen = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const before = shownOpen.current;
+    shownOpen.current = open?.id ?? null;
+    if (form !== "docked" && threads.some(({ id, resolution }) => id === before && resolution != null)) onClose();
+  });
   const onUnit = place != null && module.unitState(place) != null;
   // Collapsed by default: what other modules show of the thread is rendered only once the spec owner expands the row.
   const [expanded, setExpanded] = useState(false);

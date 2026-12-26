@@ -10,7 +10,6 @@ import { ActionTooltip, ShortcutLabel } from "actions/ActionHint";
 import { goThroughShortcut, parkShortcut } from "actions/actions";
 import { labelOfId } from "agents";
 import { useAgents } from "agents/ui";
-import InModule from "components/InModule";
 import { attempt } from "components/notices";
 import type { MovedFocus } from "history";
 import { matchesShortcut } from "hooks/shortcuts";
@@ -18,34 +17,27 @@ import { howLongAgo } from "lib/elapsed";
 import { giveFocus } from "lib/giveFocus";
 import { requestPlace, shownFocus } from "lib/placeRequests";
 import { useProject } from "projectContext";
-import type { Store } from "store";
 import { counted } from "utilities";
-import { inListOrder, type Thread, threadPlace } from "workflow";
-import { canWriteInThread, THREAD_BUTTON, ThreadRow, ThreadView, useLeave, useWorkflowSlots, useWorkflowView, type WorkflowSlots, workflowSlotsContext, writeInThread, WrittenText } from "workflow/ui";
+import { threadPlace } from "workflow";
+import { canWriteInThread, useLeave, useWorkflowSlots, useWorkflowView, type WorkflowSlots, workflowSlotsContext, writeInThread, WrittenText } from "workflow/ui";
 
 import { frozenText, heldUnitText } from "../cascade";
 import { FRONT_ASKS, FrontAsk, frontRows, FrontState, type FrontWork, type RegisterWork } from "../desk";
 import { frontLabel, unitPlace } from "../namedScopes";
 import type { RegisterAt, ThreadPlace } from "../record";
 import { toAddress, toUpdate, updateRequest } from "../updateRequest";
-import { type CascadesView, type CascadeView, type NamedThread, type NoteView, type ParkRequestView, type ReachedThread, registerKey } from "../view";
+import { type CascadesView, type CascadeView, type NoteView, type ParkRequestView, type ReachedThread, registerKey } from "../view";
 import { AgentNote, CascadeNote } from "./AgentNote";
 import { type CascadesPageValue, useCascade, useCascades } from "./context";
 import { behind, blocked, frontListEmpty, offFront, openFront, openNotes, registerInSentence, threadFront, toSign, waitsFor } from "./front";
 import { ALL_GROUP, BLOCKING_GROUP, canGoThrough, type ChosenCascade, GoingThroughPanel, goingThroughContext, type GoingThroughValue, pointerGroupId, reveal, sameGroup, scopesHolding, SIGNABLE_GROUP, signableHeld, TO_SIGN_GROUP, unitShownAt, useCascadeGroups, useGoingThrough, useStillThere } from "./GoingThrough";
+import { HeldThreads, UnitHeld } from "./HeldThreads";
 import { RegisterOpening, useGoThrough, type WayThrough } from "./RegisterOpening";
 import { signProposed } from "./signing";
+import { openThread } from "./ThreadOverPage";
 
 /** What a parked thread says in place of a box for messages. */
 const PARKED = "The thread is parked: it takes nothing but a request to unpark it.";
-
-/** Open a thread, with the focus on one of its messages when `messageId` names one. */
-function openThread({ scopeStore }: Pick<CascadesPageValue, "scopeStore">, place: { scopeId: string; threadId: string; messageId?: string | null }): void {
-  const thread = scopeStore(place.scopeId)?.threads.find(({ id }) => id === place.threadId);
-  if (thread == null) return;
-  const index = place.messageId == null ? thread.messages.length - 1 : thread.messages.findIndex(({ id }) => id === place.messageId);
-  requestPlace({ scopeId: place.scopeId, register: thread.register, unitId: threadPlace(thread) }, { leavePreview: true, message: { threadId: thread.id, index } });
-}
 
 /** The prompt to park threads in one step, naming each, those that cannot be parked with why; parking them calls `parked`, such as to go on with what they stood in the way of. */
 export interface ParkAsk {
@@ -106,113 +98,6 @@ function ParkPrompt({ ask, onClose }: { ask: ParkAsk; onClose: () => void }) {
 interface ParkPromptValue {
   ask: (ask: ParkAsk) => void;
 }
-
-/** Beside a unit's actions, on a unit a cascade holds: that thread, opened over the page at the chip, with a way to go to where it is. */
-const UnitHeld = observer(function UnitHeld({ unitId }: { unitId: string }) {
-  const cascades = useCascades();
-  const { preview } = useWorkflowView();
-  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
-  const holder = cascades.view.holds[unitId];
-  if (holder == null) return null;
-  const store = cascades.scopeStore(holder.scopeId);
-  const thread = store?.threads.find(({ id }) => id === holder.threadId) ?? null;
-  return (
-    <>
-      <Chip
-        size="small"
-        variant="outlined"
-        label={`Held by “${holder.label}”`}
-        aria-label={`Held by the cascade of “${holder.label}”. Open the thread`}
-        {...{ [THREAD_BUTTON]: true }}
-        onClick={(event) => setAnchor(anchor == null ? event.currentTarget : null)}
-      />
-      {anchor != null && store != null && thread != null && (
-        <InModule store={store} scopeId={holder.scopeId}>
-          <ThreadView
-            register={thread.register}
-            place={threadPlace(thread)}
-            form="overlay"
-            anchor={anchor}
-            editable={preview == null}
-            autoFocus
-            focusMessage={null}
-            onMessageFocused={() => {}}
-            onShow={() => {}}
-            title={holder.label}
-            onGoTo={() => openThread(cascades, holder)}
-            onClose={() => setAnchor(null)}
-          />
-        </InModule>
-      )}
-    </>
-  );
-});
-
-/**
- * After a register's own open threads: each open thread of another place,
- * of any module or the product level, whose cascade's Hold has a unit in the
- * register, as the row a thread of the register shows as, opening the same
- * thread. It shows only while its Hold has a unit here, so not once that is
- * signed, the thread is resolved or its cascade is parked. The row opens the
- * thread right here, over the page, as a unit it holds opens it, with a way
- * to go to where it is.
- */
-const HeldThreads = observer(function HeldThreads({ register }: { register: string }) {
-  const cascades = useCascades();
-  const { module } = useWorkflowView();
-  const own = new Set(module.threadsOfRegister(register).map(({ id }) => id));
-  const shown = new Map<string, NamedThread>();
-  for (const [unitId, holder] of Object.entries(cascades.view.holds)) {
-    const key = `${holder.scopeId} ${holder.threadId}`;
-    if (shown.has(key) || own.has(holder.threadId) || module.unitState(unitId)?.register !== register) continue;
-    shown.set(key, holder);
-  }
-  const rows = [...shown.values()].flatMap((holder) => {
-    const store = cascades.scopeStore(holder.scopeId);
-    const thread = store?.threads.find(({ id }) => id === holder.threadId);
-    return store == null || thread == null || thread.resolution != null ? [] : [{ ...holder, store, thread }];
-  });
-  return (
-    <>
-      {inListOrder(rows, ({ thread }) => thread).map((row) => (
-        <HeldThreadRow key={`${row.scopeId} ${row.thread.id}`} holder={row} store={row.store} thread={row.thread} />
-      ))}
-    </>
-  );
-});
-
-/** One row of `HeldThreads`: the thread's row, which opens the thread over the page at its chip. */
-const HeldThreadRow = observer(function HeldThreadRow({ holder, store, thread }: { holder: NamedThread; store: Store; thread: Thread }) {
-  const cascades = useCascades();
-  const { preview } = useWorkflowView();
-  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
-  return (
-    <InModule store={store} scopeId={holder.scopeId}>
-      <ThreadRow
-        register={thread.register}
-        place={threadPlace(thread)}
-        hereLabel={holder.label}
-        onOpenHere={(chip) => setAnchor(anchor == null ? chip : null)}
-      />
-      {anchor != null && (
-        <ThreadView
-          register={thread.register}
-          place={threadPlace(thread)}
-          form="overlay"
-          anchor={anchor}
-          editable={preview == null}
-          autoFocus
-          focusMessage={null}
-          onMessageFocused={() => {}}
-          onShow={() => {}}
-          title={holder.label}
-          onGoTo={() => openThread(cascades, holder)}
-          onClose={() => setAnchor(null)}
-        />
-      )}
-    </InModule>
-  );
-});
 
 /**
  * Under a unit's content: each finding and choice open in a thread on it,
@@ -865,7 +750,7 @@ export default observer(function CascadesWorkflowSlots({ children }: { children:
       registerThreads: (props) => (
         <>
           {outer.registerThreads?.(props)}
-          {!props.preview && <HeldThreads register={props.register} />}
+          {!props.preview && <HeldThreads register={props.register} tab={props.tab} />}
         </>
       ),
       unit: (props) => (

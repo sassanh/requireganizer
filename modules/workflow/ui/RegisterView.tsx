@@ -943,7 +943,8 @@ const RegisterView = observer(function RegisterView({ register }: { register: st
   }, [focused]);
 
   // When the unit with the focus is gone, such as removed by the coding
-  // agent, the focus goes to the unit now in its place, else to the register.
+  // agent, the focus goes to the unit now in its place, else to the register;
+  // while a thread shows over the register, the focus is the thread's and stays there.
   const shownBefore = useRef<{ module: WorkflowModule; units: string[] } | null>(null);
   useEffect(() => {
     const units = orderedUnits().map(({ unitId }) => unitId);
@@ -953,6 +954,10 @@ const RegisterView = observer(function RegisterView({ register }: { register: st
     if (previous == null || previous.module !== module || unitId == null || module.unitState(unitId) != null) return;
     if (!previous.units.includes(unitId)) return;
     focusedUnitRef.current = null;
+    if (thread != null && threadForm !== "docked") {
+      focused(null);
+      return;
+    }
     const next = unitInPlaceOf(unitId, previous.units, (candidate) => module.unitState(candidate) != null);
     if (next == null) {
       giveFocus(containerRef.current, { preventScroll: true });
@@ -1148,7 +1153,7 @@ const RegisterView = observer(function RegisterView({ register }: { register: st
             {openPlaces.map((place) => (
               <ThreadRow key={place} register={register} place={place} onOpenHere={(anchor) => openThread(place, anchor)} />
             ))}
-            <Slot name="registerThreads" props={{ register, preview: preview != null }} />
+            <Slot name="registerThreads" props={{ register, preview: preview != null, tab: activeTab }} />
           </Stack>
           {waitingFor.length > 0 && !compact && (
             <Alert severity="info">

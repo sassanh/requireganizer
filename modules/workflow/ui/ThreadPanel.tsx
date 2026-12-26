@@ -106,7 +106,7 @@ const Messages = observer(function Messages({ thread, preview }: { thread: Threa
   );
 });
 
-/** Unsent messages by unit or thread, kept while the page is open so closing a thread by accident loses nothing. */
+/** Unsent messages by unit, one that is gone too, or by thread for one on the register, kept while the page is open so closing a thread by accident loses nothing. */
 const drafts = observable.map<string, MessageDraft | null>({}, { deep: false });
 
 /** The units and threads whose message is being sent, which may wait for its attachments: it stays in its box, as it is, until it is sent. */
@@ -153,7 +153,7 @@ const ThreadPanel = observer(function ThreadPanel({
   const open = threads.find(({ resolution }) => resolution == null) ?? null;
   // The unit's own resolved threads and those another module shows with them, in the order threads are listed.
   const resolved = inListOrder([...threads.filter(({ resolution }) => resolution != null), ...(unitId == null ? [] : (slots.resolvedThreads?.(unitId) ?? []))], (thread) => thread);
-  const draftKey = unitId ?? open?.id ?? (opensOnRegister ? `register:${register}` : "");
+  const draftKey = unitId ?? open?.unitId ?? open?.id ?? (opensOnRegister ? `register:${register}` : "");
   const draft = drafts.get(draftKey) ?? null;
   const setDraft = (value: MessageDraft | null) => runInAction(() => drafts.set(draftKey, value));
   const sending = beingSent.has(draftKey);
