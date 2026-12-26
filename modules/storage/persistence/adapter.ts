@@ -18,9 +18,15 @@ export interface ProjectWrite {
   /**
    * The spec owner chose to write this over a stored project changed
    * outside Requireganizer. Without it, a storage that has outside changes
-   * refuses to replace one, unless it holds this very state.
+   * refuses to replace one, as `refusalToReplace` says.
    */
   overOutsideChange: boolean;
+}
+
+/** A stored project as its storage reads it: the identity stored with it, and its document, for `parseProject` to read. */
+export interface LoadedProject {
+  identity: ProjectIdentity;
+  document: unknown;
 }
 
 /**
@@ -37,11 +43,8 @@ export interface ProjectPersistence {
    */
   list(): Promise<ProjectMeta[]>;
 
-  /**
-   * One project's stored document, for `parseProject` to read; null when
-   * nothing is stored for it. Rejects when it cannot be read.
-   */
-  load(projectId: string): Promise<unknown>;
+  /** One stored project; null when nothing is stored for it. Rejects when it cannot be read. */
+  load(projectId: string): Promise<LoadedProject | null>;
 
   /**
    * Store a project that storage does not hold yet. Rejects with
@@ -62,9 +65,10 @@ export interface ProjectPersistence {
   write(write: ProjectWrite): Promise<void>;
 
   /**
-   * Give a stored project another name, writing nothing else of it. Rejects
-   * with `ProjectStorageError` when it holds no such project or cannot keep
-   * the name.
+   * Give a stored project another name, writing nothing else of it but the
+   * name its record says was written, so the new one reads as no outside
+   * change. Rejects with `ProjectStorageError` when it holds no such project
+   * or cannot keep the name.
    */
   rename(projectId: string, name: string): Promise<void>;
 
@@ -144,11 +148,11 @@ export interface PageFiles extends Pick<FilePersistence, "read"> {
 /** A project and its pieces as a storage that reads them at once reads them. */
 export interface PiecesReadAtOnce {
   /**
-   * The address of the state `projects.load` would read: the project is
-   * that state's pieces. Null when nothing is stored for the project.
-   * Throws when it cannot be read.
+   * The project `projects.load` would read, by its identity and the address
+   * of its state: the project is that state's pieces. Null when nothing is
+   * stored for the project. Throws when it cannot be read.
    */
-  stateAddress(projectId: string): Address | null;
+  storedProject(projectId: string): { identity: ProjectIdentity; address: Address } | null;
   /** One stored piece's bytes; null when it is not stored. */
   readPiece(projectId: string, address: Address): string | null;
 }
@@ -175,11 +179,13 @@ export interface StorageTraits {
  */
 export interface OutsideChanges {
   /**
-   * Call `listener` with the change at once, then whenever it differs from
-   * the last one, null once the stored project is again one Requireganizer
-   * wrote. Returns a function that stops watching.
+   * Watch the stored project a session has open. Calls `listener` with the
+   * change once it is first read, then whenever it differs from the last
+   * one, null once the stored project is again one Requireganizer wrote,
+   * and each time a write is refused over it. Returns a function that stops
+   * watching.
    */
-  watch(listener: (change: OutsideChange | null) => void): () => void;
+  watch(projectId: string, listener: (change: OutsideChange | null) => void): () => void;
 }
 
 /**
@@ -192,6 +198,8 @@ export interface PersistenceAdapter {
   readonly projects: ProjectPersistence;
   readonly record: RecordPersistence;
   readonly files: FilePersistence;
+  /** Null for a storage nothing but Requireganizer writes. */
+  readonly outsideChanges: OutsideChanges | null;
 }
 
 /** The storage operations a client may ask the host for. */

@@ -2,7 +2,7 @@ import { EMPTY_HISTORY, type ProjectHistory } from "history";
 import { UserFacingError } from "lib/errors";
 import { type DeleteOptions, hasProjectName, ProjectOpenError, type ProjectIdentity } from "lib/projectStorage";
 import { blankProjectState } from "modules";
-import { type BesideProject, NOTHING_BESIDE, PieceStore, type ProjectAuthority, type ProjectState } from "storage";
+import { type BesideProject, NOTHING_BESIDE, NOTHING_WRITTEN, PieceStore, type ProjectAuthority, type ProjectState, recordsOfWrite } from "storage";
 import type { PersistenceAdapter } from "storage/persistence";
 import { newId } from "utilities";
 
@@ -150,8 +150,7 @@ export class ProjectList {
       state,
       address,
       pieces: pieces.unstored([address]),
-      writing: { lastWritten: null, writing: address, history, ...NOTHING_BESIDE, ...beside, otherImports: {} },
-      written: { lastWritten: address, writing: null, history, ...NOTHING_BESIDE, ...beside, otherImports: {} },
+      ...recordsOfWrite(project, address, NOTHING_WRITTEN, { history, ...NOTHING_BESIDE, ...beside, otherImports: {} }),
       overOutsideChange: false,
     });
   }

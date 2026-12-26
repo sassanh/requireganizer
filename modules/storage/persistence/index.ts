@@ -1,6 +1,7 @@
 export type {
   ClientPersistence,
   FilePersistence,
+  LoadedProject,
   OutsideChanges,
   PageFiles,
   PersistenceAdapter,

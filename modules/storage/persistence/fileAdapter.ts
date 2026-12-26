@@ -14,7 +14,7 @@ import { basename, dirname, extname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { UserFacingError } from "lib/errors";
-import { isRecord, parseJsonObject } from "lib/json";
+import { parseJsonObject } from "lib/json";
 import {
   PROJECT_DELETE_ERROR_MESSAGE,
   PROJECT_SAVE_ERROR_MESSAGE,
@@ -32,10 +32,13 @@ import {
   PieceStore,
   type ProjectRecord,
   projectDocument,
+  refusalToReplace,
+  renamedRecord,
   serializeCanonicalInSlices,
   serializeCompact,
   type StoredProject,
   storedProjectChange,
+  writtenIdentityOf,
 } from "storage";
 import type {
   FilePersistence,
@@ -127,7 +130,7 @@ function messageOf(error: unknown): string {
  * hold it. A file without an id or name, such as an export placed by hand,
  * opens too. The project's record, which holds its history, and its pieces
  * live in a separate state directory, since they are local work rather than
- * part of the project, with the identity of the project last written, so a
+ * part of the project. The record names the identity last written too, so a
  * project file removed outside Requireganizer still opens, from its
  * history, for the spec owner to write back or leave removed. What the state
  * directory holds is written compact, with no whitespace, since no one
@@ -153,8 +156,8 @@ export class FilePersistenceAdapter implements PersistenceAdapter {
   private readonly stateDirectory: string;
   private readonly now: () => Date;
   /**
-   * The id of the project this adapter serves, once it loaded or wrote it.
-   * A file that holds another project cannot be opened in its place.
+   * The id of the project this adapter serves, the last one it loaded or
+   * wrote. A file that holds another project cannot be opened in its place.
    */
   private heldProjectId: string | null = null;
   /** The last project file read or written, what it holds and its fingerprint, so an unchanged file is not read again. */
@@ -233,7 +236,7 @@ export class FilePersistenceAdapter implements PersistenceAdapter {
     if (this.heldProjectId != null && file.identity.id !== this.heldProjectId) {
       return { kind: "unreadable", problem: `${this.traits.name} now holds another project.` };
     }
-    return { kind: "readable", address: file.address };
+    return { kind: "readable", address: file.address, identity: file.identity };
   }
 
   /** The record in the state directory; null when there is none or it cannot be read, so there is nothing to compare with. */
@@ -259,30 +262,13 @@ export class FilePersistenceAdapter implements PersistenceAdapter {
     return join(this.stateDirectory, "record.json");
   }
 
-  private identityPath(): string {
-    return join(this.stateDirectory, "identity.json");
-  }
-
   private objectsPath(): string {
     return join(this.stateDirectory, "objects");
   }
 
-  /**
-   * The identity of the project last written; the one a file that names
-   * none has when no identity was kept for it.
-   */
+  /** The identity of the project last written; the one a file that names none has when the record knows none. */
   private writtenIdentity(): ProjectIdentity {
-    const fallback = { id: DEFAULT_FILE_PROJECT_ID, name: this.defaultName() };
-    try {
-      const source = readIfPresent(this.identityPath());
-      const value: unknown = source == null ? null : JSON.parse(source);
-      if (isRecord(value) && typeof value.id === "string" && typeof value.name === "string") {
-        return { id: value.id, name: value.name };
-      }
-    } catch {
-      // Unreadable: the fallback names it.
-    }
-    return fallback;
+    return writtenIdentityOf(this.storedRecord()) ?? { id: DEFAULT_FILE_PROJECT_ID, name: this.defaultName() };
   }
 
   private filesPath(): string {
@@ -303,19 +289,17 @@ export class FilePersistenceAdapter implements PersistenceAdapter {
 
   /**
    * Write a project, its pieces and its record, in the order that never
-   * leaves a record naming what is not stored. A project file changed
-   * outside Requireganizer is replaced only when the spec owner chose it,
-   * or when it already holds the state written, which loses nothing.
-   * `contents` is the project file's text for the write.
+   * leaves a record naming what is not stored. Refused, and the watchers
+   * told of the change, where `refusalToReplace` says so. `contents` is the
+   * project file's text for the write.
    */
   private store(write: ProjectWrite, contents: string): void {
-    const stored = this.storedProject();
-    const holdsWritten = stored.kind === "readable" && stored.address === write.address;
-    if (!write.overOutsideChange && !holdsWritten && storedProjectChange(stored, this.storedRecord()) != null) {
+    const refusal = refusalToReplace(this.storedProject(), this.storedRecord(), write, this.traits.name);
+    if (refusal != null) {
+      // Told again though it is the change told last: the choice it was told for did not settle it.
+      this.reportedOutsideChange = null;
       this.checkOutsideChange();
-      throw new UserFacingError(
-        `${this.traits.name} changed outside Requireganizer, so it was not overwritten. Choose in Requireganizer which project to keep.`,
-      );
+      throw refusal;
     }
     try {
       for (const [address, bytes] of write.pieces) {
@@ -330,7 +314,6 @@ export class FilePersistenceAdapter implements PersistenceAdapter {
         file: { identity: write.project, document: { ...projectDocument(write.state) }, address: write.address },
         fingerprint: fingerprintOf(this.projectFile)!,
       };
-      writeAtomically(this.identityPath(), serializeCompact({ id: write.project.id, name: write.project.name }));
       this.heldProjectId = write.project.id;
       this.writeRecord(write.written);
     } catch (error) {
@@ -361,7 +344,7 @@ export class FilePersistenceAdapter implements PersistenceAdapter {
   }
 
   readonly outsideChanges: OutsideChanges = {
-    watch: (listener) => {
+    watch: (_projectId, listener) => {
       this.outsideChangeListeners.add(listener);
       if (this.fileWatcher == null) this.watchProjectFile();
       this.checkOutsideChange();
@@ -430,7 +413,7 @@ export class FilePersistenceAdapter implements PersistenceAdapter {
           stored = this.readProjectFile();
         } catch {
           // The project still opens, and loading it explains what is wrong.
-          return [this.metaOf({ id: DEFAULT_FILE_PROJECT_ID, name: this.defaultName() })];
+          return [this.metaOf(this.writtenIdentity())];
         }
         if (stored != null) return [this.metaOf(stored.identity)];
         // A project file removed outside Requireganizer still opens, from its
@@ -443,11 +426,11 @@ export class FilePersistenceAdapter implements PersistenceAdapter {
       this.queued(() => {
         // Only the project's authority loads it; from then on this adapter
         // serves that project, and a file holding another is a change.
-        this.heldProjectId ??= projectId;
+        this.heldProjectId = projectId;
         const stored = this.readProjectFile();
         if (stored == null) return null;
-        if (stored.identity.id !== this.heldProjectId) throw new UserFacingError(this.otherProjectMessage());
-        return stored.document;
+        if (stored.identity.id !== projectId) throw new UserFacingError(this.otherProjectMessage());
+        return { identity: stored.identity, document: stored.document };
       }),
     create: (write) =>
       this.queued(async () => {
@@ -465,12 +448,13 @@ export class FilePersistenceAdapter implements PersistenceAdapter {
           throw new ProjectStorageError(`${PROJECT_SAVE_ERROR_MESSAGE} ${this.traits.name} does not hold that project.`);
         }
         const identity = { id: projectId, name };
+        const record = this.storedRecord();
         const contents = await serializeCanonicalInSlices({ ...stored.document, ...identity });
         try {
           writeAtomically(this.projectFile, contents);
           // Known as written, so the new name reads as no outside change.
           this.lastRead = { source: contents, file: { ...stored, identity }, fingerprint: fingerprintOf(this.projectFile)! };
-          writeAtomically(this.identityPath(), serializeCompact(identity));
+          if (record != null) this.writeRecord(renamedRecord(record, identity));
         } catch (error) {
           throw new ProjectStorageError(PROJECT_SAVE_ERROR_MESSAGE, error);
         } finally {
@@ -485,7 +469,6 @@ export class FilePersistenceAdapter implements PersistenceAdapter {
         try {
           // The record first: once it is gone, nothing reports the removal again.
           rmSync(this.recordPath(), { force: true });
-          rmSync(this.identityPath(), { force: true });
           rmSync(this.objectsPath(), { recursive: true, force: true });
           rmSync(this.filesPath(), { recursive: true, force: true });
         } catch (error) {

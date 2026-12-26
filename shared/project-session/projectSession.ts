@@ -59,9 +59,11 @@ import {
   filesOf,
   importIdOf,
   importKey,
+  invalidProjectProblem,
   isAddress,
   moduleContentOf,
   NOTHING_BESIDE,
+  NOTHING_WRITTEN,
   type Opening,
   openingOf,
   type OutsideChange,
@@ -74,10 +76,13 @@ import {
   PieceStore,
   type ProjectRecord,
   type ProjectState,
+  type RecordedWrites,
+  recordedWrites,
+  recordsOfWrite,
   type StoredProject,
   storedProjectChange,
 } from "storage";
-import type { OutsideChanges, PersistenceAdapter, PiecesReadAtOnce } from "storage/persistence";
+import type { LoadedProject, PersistenceAdapter, PiecesReadAtOnce } from "storage/persistence";
 import { newId } from "utilities";
 import { type ItemHistory, recordCompletions } from "workflow";
 
@@ -142,7 +147,7 @@ export type ProjectSessionSnapshot = HeldProject & (
 /** The stored project as the session reads it: a readable one comes with its state. */
 type ReadStoredProject =
   | Exclude<StoredProject, { kind: "readable" }>
-  | { kind: "readable"; address: Address; state: ProjectState };
+  | (Extract<StoredProject, { kind: "readable" }> & { state: ProjectState });
 
 /** A project store of `state`, its modules in `arrangement`. */
 function heldProject(state: ProjectState, arrangement: readonly string[], threadRules: ThreadRulesOf | null = null): HeldProject {
@@ -304,14 +309,6 @@ function sameIssuedWrite(left: IssuedWrite | null, right: IssuedWrite): boolean 
 type KeptBeside = Omit<BesideProject, "modules">;
 type KeptBesideKey = Exclude<BesideProjectKey, "modules">;
 
-/** Which state storage last held for certain, and the one being written while a write is under way. */
-interface WrittenStates {
-  lastWritten: Address | null;
-  writing: Address | null;
-}
-
-const NOTHING_WRITTEN: WrittenStates = { lastWritten: null, writing: null };
-
 /** The project's history as its record keeps it; null, so the history starts again, when there is none or it cannot be read. */
 function historyOf(record: ProjectRecord | null): ProjectHistory | null {
   if (record?.history == null) return null;
@@ -397,7 +394,8 @@ export class ProjectSession {
   /** The last clean-up's finding of what restore points keep, so the next one reads only new restore points' pieces. */
   private restorePointPieces: RestorePointPieces | null = null;
   private keeper = new HistoryKeeper(this.pieces);
-  private written: WrittenStates = NOTHING_WRITTEN;
+  /** The project storage last held for certain, and the one being written while a write is under way, as the record names them. */
+  private written: RecordedWrites = NOTHING_WRITTEN;
   /** Steps or restore points gave way since storage was last cleaned up. */
   private cleanUpDue = false;
   /** The files the project named when its files were last cleaned up; null before that. */
@@ -422,13 +420,12 @@ export class ProjectSession {
   /** What another module decides of the threads of every project store the session makes, in place of parts of the stage rule. */
   private threadRules: ThreadRulesOf | null = null;
 
-  private unsubscribeStore: (() => void) | null = null;
+  /** Stops following the open project; null while it is not followed. */
+  private stopFollowing: (() => void) | null = null;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
 
-  private readonly outsideChanges: OutsideChanges | null;
   /** How the stored project differs from the one the session holds. */
   private outsideChange: OutsideChange | null = null;
-  private stopWatchingOutsideChanges: (() => void) | null = null;
   /** Stops hearing of projects other sessions delete. */
   private stopWatchingDeletions: (() => void) | null = null;
   private readonly projectList: ProjectList;
@@ -441,17 +438,11 @@ export class ProjectSession {
   private claiming: Promise<void> = Promise.resolve();
 
   /**
-   * `outsideChanges` reports changes made to the stored project by anything
-   * else, for a storage that has them. `authority` decides which of several
-   * sessions sharing a storage writes a project, for a storage that has
-   * several.
+   * `authority` decides which of several sessions sharing a storage writes a
+   * project, for a storage that has several.
    */
-  constructor(
-    persistence: PersistenceAdapter,
-    options: { outsideChanges?: OutsideChanges; authority?: ProjectAuthority } = {},
-  ) {
+  constructor(persistence: PersistenceAdapter, options: { authority?: ProjectAuthority } = {}) {
     this.persistence = persistence;
-    this.outsideChanges = options.outsideChanges ?? null;
     this.authority = options.authority ?? null;
     this.projectList = new ProjectList(persistence, this.authority, {
       open: () => {
@@ -534,7 +525,7 @@ export class ProjectSession {
     }
     if (this.outsideChange != null) {
       throw new UserFacingError(
-        `${this.persistence.traits.name} changed outside Requireganizer. Nothing changes until the spec owner chooses in Requireganizer which project to keep.`,
+        `The project in ${this.persistence.traits.name} changed outside Requireganizer. Nothing changes until the spec owner chooses in Requireganizer which project to keep.`,
       );
     }
     return state;
@@ -779,8 +770,8 @@ export class ProjectSession {
         else this.piecesWriting.delete(piece);
         return writing > 0 ? [] : [piece];
       });
-    const { lastWritten } = this.written;
-    this.written = { ...this.written, writing: address };
+    const before = this.written;
+    this.written = { ...before, writing: address, writingIdentity: state.project };
     const sequence = ++this.projectWriteSequence;
     const isLatest = (): boolean => sequence === this.projectWriteSequence;
     const generation = this.operationGeneration;
@@ -792,8 +783,7 @@ export class ProjectSession {
         state: current,
         address,
         pieces,
-        writing: { lastWritten, writing: address, history, ...beside, modules: arrangement, otherImports },
-        written: { lastWritten: address, writing: null, history, ...beside, modules: arrangement, otherImports },
+        ...recordsOfWrite(state.project, address, before, { history, ...beside, modules: arrangement, otherImports }),
         overOutsideChange: over != null,
       })
       .then(
@@ -802,7 +792,11 @@ export class ProjectSession {
           if (this.readyState()?.project.id !== projectId) return;
           // A piece clean-up let go of meanwhile, or a later write still writes, keeps its bytes.
           this.pieces.stored(written.filter((piece) => this.storedPieces.has(piece)));
-          this.written = { lastWritten: address, writing: this.written.writing === address ? null : this.written.writing };
+          this.written = {
+            ...(isLatest() ? NOTHING_WRITTEN : this.written),
+            lastWritten: address,
+            lastWrittenIdentity: state.project,
+          };
           if (!isLatest()) return;
           this.setPersistenceNotice("write", null);
           if (this.cleanUpDue) void this.cleanUp(projectId, generation);
@@ -872,27 +866,34 @@ export class ProjectSession {
   }
 
   /**
-   * Follow the store of the open project: write it as it changes, and, as
-   * its authority, record when each change made a register complete, in
-   * whichever module or the product level.
+   * Follow the open project, from when it is ready until it no longer is:
+   * write its store as it changes, record, as its authority, when each
+   * change made a register complete, in whichever module or the product
+   * level, and hear of changes made to the stored project outside.
    */
-  private attachStoreSubscription(state: ReadySessionState): void {
-    this.unsubscribeStore?.();
-    const { store } = state;
+  private followProject(state: ReadySessionState): void {
+    this.stopFollowing?.();
+    const { project, store } = state;
     const stopWriting = onSnapshot(store, () => this.scheduleWrite());
     const stopRecording = recordCompletions(store, () => store.allScopes);
-    this.unsubscribeStore = () => {
+    const stopWatching = this.persistence.outsideChanges?.watch(project.id, (change) => this.outsideChangeObserved(change));
+    this.stopFollowing = () => {
       stopWriting();
       stopRecording();
+      stopWatching?.();
     };
   }
 
-  /** Stop following the store. Unsaved changes are written first, unless the project is no longer this session's to write. */
-  private detachStoreSubscription(options: { write: boolean } = { write: true }): void {
-    this.unsubscribeStore?.();
-    this.unsubscribeStore = null;
+  /**
+   * Stop following the project. Unsaved changes are written first, unless
+   * the project is no longer this session's to write: while it is watched,
+   * storage knows a change made to it outside.
+   */
+  private stopFollowingProject(options: { write: boolean } = { write: true }): void {
     if (options.write) this.flushPendingWrites();
     else this.dropPendingWrite();
+    this.stopFollowing?.();
+    this.stopFollowing = null;
   }
 
   /**
@@ -1095,23 +1096,18 @@ export class ProjectSession {
     const state = this.state;
     if (!("project" in state) || state.project.id !== projectId) return;
     this.beginOperation();
-    this.detachStoreSubscription({ write: false });
+    this.stopFollowingProject({ write: false });
     this.state = { status: "held-elsewhere", project: state.project, ...heldOf(state) };
     this.publish();
   }
 
   /**
    * Restart whatever `dispose` cancelled: a project load, or following the
-   * store of the open project.
+   * open project.
    */
   start = (): void => {
     if (this.authority?.watchDeleted != null && this.stopWatchingDeletions == null) {
       this.stopWatchingDeletions = this.authority.watchDeleted((projectId) => this.projectDeletedElsewhere(projectId));
-    }
-    if (this.outsideChanges != null && this.stopWatchingOutsideChanges == null) {
-      this.stopWatchingOutsideChanges = this.outsideChanges.watch((change) =>
-        this.outsideChangeObserved(change),
-      );
     }
     const state = this.state;
     switch (state.status) {
@@ -1123,7 +1119,7 @@ export class ProjectSession {
         void this.openProject(state.project);
         return;
       case "ready":
-        if (this.unsubscribeStore == null) this.attachStoreSubscription(state);
+        if (this.stopFollowing == null) this.followProject(state);
     }
   };
 
@@ -1134,21 +1130,19 @@ export class ProjectSession {
   dispose = (): void => {
     if (this.writeHeldBack) {
       console.error(
-        `${this.persistence.traits.name} changed outside Requireganizer, so the changes made since were not saved.`,
+        `The project in ${this.persistence.traits.name} changed outside Requireganizer, so the changes made since were not saved.`,
       );
     }
-    this.stopWatchingOutsideChanges?.();
-    this.stopWatchingOutsideChanges = null;
     this.stopWatchingDeletions?.();
     this.stopWatchingDeletions = null;
     this.beginOperation();
-    this.detachStoreSubscription();
+    this.stopFollowingProject();
   };
 
   /** Show a project store and persist it. */
   private showStore(project: ProjectIdentity, shown: HeldProject): void {
     const previous = this.readyState();
-    this.detachStoreSubscription();
+    this.stopFollowingProject();
     const state: ReadySessionState = {
       status: "ready",
       project,
@@ -1156,7 +1150,7 @@ export class ProjectSession {
       persistenceNotices: previous?.project.id === project.id ? previous.persistenceNotices : {},
     };
     this.state = state;
-    this.attachStoreSubscription(state);
+    this.followProject(state);
     this.persistProject();
     this.publish();
   }
@@ -1231,23 +1225,21 @@ export class ProjectSession {
   private async readStoredProject(project: ProjectIdentity): Promise<ReadStoredProject> {
     const atOnce = this.persistence.record.readsAtOnce;
     if (atOnce != null) return this.readStoredPieces(project, atOnce);
-    let document: unknown;
+    let loaded: LoadedProject | null;
     try {
-      document = await this.persistence.projects.load(project.id);
+      loaded = await this.persistence.projects.load(project.id);
     } catch (error) {
       return { kind: "unreadable", problem: error instanceof Error ? error.message : String(error) };
     }
-    if (document == null) return { kind: "missing" };
+    if (loaded == null) return { kind: "missing" };
+    const { identity, document } = loaded;
     let state: ProjectState;
     try {
       state = parseProject(document);
     } catch (error) {
-      return {
-        kind: "unreadable",
-        problem: `${project.name} cannot be opened because its stored data is invalid: ${error instanceof Error ? error.message : String(error)}`,
-      };
+      return { kind: "unreadable", problem: invalidProjectProblem(identity.name, error) };
     }
-    return { kind: "readable", address: this.pieces.addressOf(state), state };
+    return { kind: "readable", address: this.pieces.addressOf(state), identity, state };
   }
 
   /**
@@ -1256,23 +1248,21 @@ export class ProjectSession {
    * checked and parsed once and held from then on without its bytes.
    */
   private readStoredPieces(project: ProjectIdentity, atOnce: PiecesReadAtOnce): ReadStoredProject {
-    let address: Address | null;
+    let stored: { identity: ProjectIdentity; address: Address } | null;
     try {
-      address = atOnce.stateAddress(project.id);
-      if (address != null) this.pieces.adoptStored(address);
+      stored = atOnce.storedProject(project.id);
+      if (stored != null) this.pieces.adoptStored(stored.address);
     } catch (error) {
       return { kind: "unreadable", problem: error instanceof Error ? error.message : String(error) };
     }
-    if (address == null) return { kind: "missing" };
+    if (stored == null) return { kind: "missing" };
+    const { identity, address } = stored;
     try {
       const state = this.pieces.stateAt(address);
       this.pieces.stored(this.pieces.reachable([address]));
-      return { kind: "readable", address, state };
+      return { kind: "readable", address, identity, state };
     } catch (error) {
-      return {
-        kind: "unreadable",
-        problem: `${project.name} cannot be opened because its stored data is invalid: ${error instanceof Error ? error.message : String(error)}`,
-      };
+      return { kind: "unreadable", problem: invalidProjectProblem(identity.name, error) };
     }
   }
 
@@ -1282,11 +1272,6 @@ export class ProjectSession {
     return new PieceStore(atOnce == null ? null : (address) => atOnce.readPiece(projectId, address));
   }
 
-  /**
-   * Show a project as opening it decides, from the stored project and its
-   * history: the stored state, the state the history is at, or that state
-   * with the outside change waiting for the spec owner's choice.
-   */
   /** The state at an address the pieces hold whole and today's parser reads; null for one they do not. */
   private readableState(address: Address): ProjectState | null {
     if (!this.pieces.holdsWhole(address)) return null;
@@ -1298,6 +1283,11 @@ export class ProjectSession {
     }
   }
 
+  /**
+   * Show a project as opening it decides, from the stored project and its
+   * history: the stored state, the state the history is at, or that state
+   * with the outside change waiting for the spec owner's choice.
+   */
   private openStored(project: ProjectIdentity, stored: ReadStoredProject, record: ProjectRecord | null, loaded: ProjectHistory | null): void {
     let history = loaded;
     let opening: Opening<Extract<ReadStoredProject, { kind: "readable" }>> = openingOf(stored, record, history?.currentState ?? null);
@@ -1310,6 +1300,7 @@ export class ProjectSession {
     }
     let shown: ProjectState;
     let shownAddress: Address;
+    let name: string;
     switch (opening.kind) {
       case "cannot open":
         throw new UserFacingError(opening.problem ?? `${project.name} is no longer stored.`);
@@ -1317,33 +1308,37 @@ export class ProjectSession {
       case "open stored":
         shown = opening.stored.state;
         shownAddress = opening.stored.address;
+        name = opening.stored.identity.name;
         break;
       case "write current":
       case "outside change":
         shown = current!;
         shownAddress = opening.current;
+        name = opening.name ?? project.name;
     }
+    const opened: ProjectIdentity = { id: project.id, name };
     // Starting, the stored project becomes the one last written, with no steps.
     const kept = opening.kind === "start" || history == null ? EMPTY_HISTORY : history;
     this.beside = opening.kind === "start" || record == null ? NOTHING_BESIDE : { agents: record.agents, delegation: record.delegation, cascades: record.cascades };
     this.otherImports = opening.kind === "start" || record == null ? {} : record.otherImports;
     const arrangement = opening.kind === "start" || record == null ? [] : parseModuleArrangement(record.modules);
-    this.written = opening.kind === "start" || record == null ? NOTHING_WRITTEN : { lastWritten: record.lastWritten, writing: record.writing };
+    this.written = opening.kind === "start" || record == null ? NOTHING_WRITTEN : recordedWrites(record);
     this.outsideChange = opening.kind === "outside change" ? opening.change : null;
     this.keeper = new HistoryKeeper(this.pieces, { ...kept, currentState: shownAddress, timeZone: this.reportedTimeZone ?? kept.timeZone });
     this.keeper.applyKeepingRule();
     this.cleanUpDue ||= this.keeper.takeGaveWay();
     // A project stored as its record last wrote it is not written again on
-    // opening, unless opening changes its history.
+    // opening, unless opening changes its history, or the record does not
+    // name the identity written yet, without which a change to it is not told.
     this.issued =
-      opening.kind === "open stored" && this.written.writing == null && this.written.lastWritten != null
-        ? issuedWriteOf(this.written.lastWritten, kept, this.beside, this.otherImports, arrangement, project)
+      opening.kind === "open stored" && this.written.writing == null && this.written.lastWritten != null && this.written.lastWrittenIdentity != null
+        ? issuedWriteOf(this.written.lastWritten, kept, this.beside, this.otherImports, arrangement, opened)
         : null;
     this.focus = null;
     this.beginOperation();
     const showing = heldProject(shown, arrangement, this.threadRules);
     this.pieces.recogniseLive(showing.store.state, shown);
-    this.showStore(project, showing);
+    this.showStore(opened, showing);
   }
 
   /** Leave whatever is shown and load a project from storage. */
@@ -1353,7 +1348,7 @@ export class ProjectSession {
     // The project is read again, so a write held back has nothing to keep.
     this.writeHeldBack = false;
     const generation = this.beginOperation();
-    this.detachStoreSubscription();
+    this.stopFollowingProject();
     if (this.claim != null && this.claim.projectId !== project.id) this.releaseClaim();
     this.state = { status: "loading-project", project, ...heldOf(this.state) };
     this.publish();
@@ -1398,7 +1393,7 @@ export class ProjectSession {
       // Undo, redo and going to a step are synchronous, so every held
       // state is held first; restore points are read when restored.
       this.keeper = new HistoryKeeper(this.pieces, history ?? EMPTY_HISTORY);
-      this.written = record == null ? NOTHING_WRITTEN : { lastWritten: record.lastWritten, writing: record.writing };
+      this.written = record == null ? NOTHING_WRITTEN : recordedWrites(record);
       await this.walkPieces(project.id, this.heldStates(), {
         hold: true,
         wanted: () => this.isOperationCurrent(generation),
@@ -1412,7 +1407,7 @@ export class ProjectSession {
     } catch (error) {
       if (!this.isOperationCurrent(generation)) return;
       console.error("Could not load the project.", error);
-      this.detachStoreSubscription();
+      this.stopFollowingProject();
       this.state = {
         status: "load-failed",
         project,
@@ -1502,6 +1497,7 @@ export class ProjectSession {
   };
 
   private outsideChangeObserved(change: OutsideChange | null): void {
+    if (JSON.stringify(change) === JSON.stringify(this.outsideChange)) return;
     this.outsideChange = change;
     // The stored project is again the one the session holds, such as after
     // a checkout back: what was held back is written now.
@@ -1515,49 +1511,82 @@ export class ProjectSession {
 
   /**
    * Open the stored project that changed outside the session in place of
-   * the one on screen, as one step undo takes back.
+   * the one on screen: a changed state as one step undo takes back, and the
+   * name stored with it, which is no part of the state and so no step.
    */
   openChangedProject = async (check: StateCheck): Promise<void> => {
     const state = this.choosableState();
-    const change = this.outsideChange;
-    if (change?.kind !== "changed") return;
-    if (change.problem != null) throw new UserFacingError(change.problem);
+    const told = this.outsideChange;
+    if (told?.kind !== "changed") return;
+    if (told.problem != null) throw new UserFacingError(told.problem);
     const generation = this.operationGeneration;
     const stored = await this.readStoredProject(state.project);
     const current = this.readyState();
     if (!this.isOperationCurrent(generation) || current?.project.id !== state.project.id || this.outsideChange == null) {
       return;
     }
+    const change = storedProjectChange(stored, this.written);
     if (stored.kind !== "readable") {
       // It changed again meanwhile, into one that cannot be opened.
-      this.outsideChange = storedProjectChange(stored, this.written);
+      this.outsideChange = change;
       this.publish();
-      throw new UserFacingError(stored.kind === "missing" ? `${this.persistence.traits.name} was removed.` : stored.problem);
+      throw new UserFacingError(stored.kind === "missing" ? `The project in ${this.persistence.traits.name} was removed.` : stored.problem);
     }
-    const { outsideChange, writeHeldBack } = this;
-    this.outsideChange = null;
-    this.writeHeldBack = false;
-    try {
-      this.change("opening a changed project", () => this.showState(current, stored.state, check));
-    } catch (error) {
-      // The choice between the two projects stands open again.
-      this.outsideChange = outsideChange;
-      this.writeHeldBack = writeHeldBack;
-      throw error;
+    if (change?.kind !== "changed" || change.problem != null) {
+      // It is again the one Requireganizer wrote.
+      this.outsideChangeObserved(change);
+      return;
     }
+    if (change.contentChanged) {
+      const { outsideChange, writeHeldBack } = this;
+      this.outsideChange = null;
+      this.writeHeldBack = false;
+      try {
+        this.change("opening a changed project", () => this.showState(current, stored.state, check));
+      } catch (error) {
+        // The choice between the two projects stands open again.
+        this.outsideChange = outsideChange;
+        this.writeHeldBack = writeHeldBack;
+        throw error;
+      }
+    }
+    const opened = this.readyState()!;
+    this.state = { ...opened, project: { ...opened.project, name: stored.identity.name } };
+    // Without a changed state, the one on screen may hold what was not written yet, so it goes over the stored one.
+    this.writeChosen(change.contentChanged ? null : change);
   };
 
-  /** Write the project on screen over the stored one that changed or was removed outside the session. */
-  keepShownProject = (): void => {
-    this.choosableState();
+  /**
+   * Write the project on screen over the stored one that changed or was
+   * removed outside the session. Whatever took it may have taken its pieces
+   * too, so storage is asked first which it holds; until then the change
+   * stands and nothing is written.
+   */
+  keepShownProject = async (): Promise<void> => {
+    const state = this.choosableState();
     const change = this.outsideChange;
     if (change == null) return;
+    const generation = this.operationGeneration;
+    const storedPieces = await this.persistence.record.pieceAddresses(state.project.id);
+    // Settled meanwhile, or changed again, into one the spec owner has not chosen over.
+    if (!this.isOperationCurrent(generation) || this.readyState()?.project.id !== state.project.id || this.outsideChange !== change) return;
+    this.storedPieces = new Set(storedPieces);
+    this.writeChosen(change);
+  };
+
+  /**
+   * Write the project on screen at once, the spec owner's choice made, so
+   * that storage soon no longer holds one it did not write. `over` is the
+   * outside change it goes over; null where the stored project is the one on
+   * screen.
+   */
+  private writeChosen(over: OutsideChange | null): void {
     this.outsideChange = null;
     this.writeHeldBack = false;
     this.issued = null;
-    this.persistProject(change);
+    this.persistProject(over);
     this.publish();
-  };
+  }
 
   /**
    * Leave the stored project removed outside the session: write nothing
@@ -1566,7 +1595,7 @@ export class ProjectSession {
    */
   leaveProjectRemoved = async (): Promise<void> => {
     const state = this.choosableState();
-    if (this.outsideChange?.kind !== "removed") {
+    if (this.outsideChange?.kind !== "removed" || (await this.persistence.projects.load(state.project.id)) != null) {
       throw new UserFacingError(`${state.project.name} is stored again, so it was not left removed.`);
     }
     // Once the history is forgotten, storage reports no outside change; what
@@ -1574,7 +1603,6 @@ export class ProjectSession {
     const heldBack = this.writeHeldBack;
     this.writeHeldBack = false;
     try {
-      // Storage refuses this once the stored project is back.
       await this.persistence.projects.delete(state.project.id);
     } catch (error) {
       this.writeHeldBack ||= heldBack;
@@ -1802,7 +1830,7 @@ export class ProjectSession {
   private closeProject(options: { write: boolean }): void {
     this.beginOperation();
     this.pendingOverviewSeed = null;
-    this.detachStoreSubscription(options);
+    this.stopFollowingProject(options);
     this.releaseClaim();
     this.state = { status: "idle", ...heldOf(this.state) };
     this.publish();

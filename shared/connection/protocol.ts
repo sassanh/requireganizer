@@ -23,7 +23,7 @@ import type { ItemHistory, SignatureFocusMove } from "workflow";
  * different builds checks it before any message is exchanged; change it
  * whenever a message changes shape.
  */
-export const PROTOCOL_VERSION = 47;
+export const PROTOCOL_VERSION = 48;
 
 /**
  * WebSocket close codes a host server ends a connection with when connecting
@@ -136,7 +136,7 @@ export interface HostApi extends AgentsHostApi, CascadesHostApi, DelegationHostA
   /** Open the project as storage now holds it, after it changed outside the host. */
   openChangedProject(confirmed?: string[]): Promise<void>;
   /** Write the shown project over the stored one that changed or was removed outside the host. */
-  keepShownProject(): void;
+  keepShownProject(): Promise<void>;
   /** Leave the stored project removed outside the host: close it and forget its history, writing nothing where it was. */
   leaveProjectRemoved(): Promise<void>;
   /**

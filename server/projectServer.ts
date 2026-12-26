@@ -154,7 +154,7 @@ async function serveClaimed(
     warnings.push(error instanceof Error ? error.message : String(error));
   }
 
-  const session = new ProjectSession(adapter, { outsideChanges: adapter.outsideChanges });
+  const session = new ProjectSession(adapter);
   const host = new ProjectHost(session, fileTemplates(join(userStateDirectory(), "templates.json")), fileSessions(join(userStateDirectory(), "sessions.json")));
   session.start();
 

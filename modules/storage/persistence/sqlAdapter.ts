@@ -1,6 +1,7 @@
 import {
   PROJECT_DELETE_ERROR_MESSAGE,
   PROJECT_SAVE_ERROR_MESSAGE,
+  type ProjectIdentity,
   type ProjectMeta,
   ProjectStorageError,
 } from "lib/projectStorage";
@@ -128,10 +129,11 @@ function addressOf(column: SqlValue): Address | null {
  * A write is one transaction: its pieces, its record and its identity are
  * kept together, so storage never holds a record naming what it does not
  * hold. Nothing but Requireganizer changes the store, so the project never
- * changes outside it.
+ * changes outside it, and the identity in its row is the one last written.
  */
 export class SqlPersistenceAdapter implements PersistenceAdapter {
   readonly traits: StorageTraits = { singleProject: true, name: "the hosted store", writesAtOnce: true };
+  readonly outsideChanges = null;
   private readonly storage: HostedSqlStorage;
   private readonly now: () => Date;
   /**
@@ -187,6 +189,7 @@ export class SqlPersistenceAdapter implements PersistenceAdapter {
     const beside = Object.fromEntries(Object.keys(NOTHING_BESIDE).map((name) => [name, values.get(name) ?? null])) as unknown as BesideProject;
     return parseProjectRecord({
       lastWritten: addressOf(row.last_written),
+      lastWrittenIdentity: this.readProject(),
       writing: addressOf(row.writing),
       history: values.get("history") ?? null,
       ...beside,
@@ -329,14 +332,15 @@ export class SqlPersistenceAdapter implements PersistenceAdapter {
     return typeof row?.bytes === "string" ? row.bytes : null;
   }
 
-  /** The address of the state the record names, last written or being written; null when the store holds no such project. */
-  private storedAddress(projectId: string): Address | null {
+  /** The project's identity with the address of the state the record names, last written or being written; null when the store holds no such project. */
+  private storedProject(projectId: string): { identity: ProjectIdentity; address: Address } | null {
     const project = this.readProject();
     if (project == null || project.id !== projectId) return null;
     const row = this.rows("SELECT last_written, writing FROM record WHERE id = 1")[0];
     if (row == null) return null;
     const { lastWritten, writing } = parseProjectRecord({ lastWritten: row.last_written ?? null, writing: row.writing ?? null });
-    return lastWritten ?? writing;
+    const address = lastWritten ?? writing;
+    return address == null ? null : { identity: { id: project.id, name: project.name }, address };
   }
 
   readonly projects: ProjectPersistence = {
@@ -345,11 +349,11 @@ export class SqlPersistenceAdapter implements PersistenceAdapter {
       return project == null ? [] : [project];
     },
     load: async (projectId) => {
-      const root = this.storedAddress(projectId);
-      if (root == null) return null;
+      const stored = this.storedProject(projectId);
+      if (stored == null) return null;
       const pieces = new PieceStore((address) => this.readPiece(address));
-      pieces.adoptStored(root);
-      return projectDocument(pieces.stateAt(root));
+      pieces.adoptStored(stored.address);
+      return { identity: stored.identity, document: projectDocument(pieces.stateAt(stored.address)) };
     },
     create: async (write) => this.store(write, true),
     write: async (write) => this.store(write, false),
@@ -385,7 +389,7 @@ export class SqlPersistenceAdapter implements PersistenceAdapter {
       ),
     readPiece: async (_projectId, address) => this.readPiece(address),
     readsAtOnce: {
-      stateAddress: (projectId) => this.storedAddress(projectId),
+      storedProject: (projectId) => this.storedProject(projectId),
       readPiece: (_projectId, address) => this.readPiece(address),
     },
     deletePieces: async (_projectId, addresses) => {

@@ -51,6 +51,7 @@ function rebuiltError({ name, message }: InternalError): Error {
  */
 export class IndexPersistence implements PersistenceAdapter {
   readonly traits: StorageTraits = { singleProject: false, name: "the hosted store", writesAtOnce: true };
+  readonly outsideChanges = null;
   private readonly sql: SqlStorage;
   private readonly projectObject: (projectId: string) => ObjectStub;
   private readonly account: () => string;

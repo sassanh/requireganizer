@@ -1,5 +1,5 @@
 import { type ProjectMeta, ProjectStorageError } from "lib/projectStorage";
-import { type Address, parseProjectRecord, projectDocument, type ProjectRecord, serializeCompact } from "storage";
+import { type Address, parseProjectRecord, projectDocument, type ProjectRecord, renamedRecord, serializeCompact } from "storage";
 
 import type { FilePersistence, PersistenceAdapter, ProjectPersistence, ProjectWrite, RecordPersistence } from "./adapter";
 import { memoryFiles } from "./memoryFiles";
@@ -20,6 +20,7 @@ interface MemoryProject {
  */
 export class MemoryPersistenceAdapter implements PersistenceAdapter {
   readonly traits = { singleProject: false, name: "memory" };
+  readonly outsideChanges = null;
   private readonly stored = new Map<string, MemoryProject>();
   private readonly now: () => Date;
   readonly files: FilePersistence;
@@ -44,7 +45,9 @@ export class MemoryPersistenceAdapter implements PersistenceAdapter {
     list: async () => [...this.stored.values()].map(({ meta }) => ({ ...meta })),
     load: async (projectId) => {
       const project = this.stored.get(projectId);
-      return project == null ? null : (JSON.parse(project.source) as unknown);
+      if (project == null) return null;
+      const { id, name } = project.meta;
+      return { identity: { id, name }, document: JSON.parse(project.source) as unknown };
     },
     create: async (write) => {
       if (this.stored.has(write.project.id)) throw new ProjectStorageError("The project already exists.");
@@ -57,6 +60,7 @@ export class MemoryPersistenceAdapter implements PersistenceAdapter {
       const project = this.stored.get(projectId);
       if (project == null) throw new ProjectStorageError("The project does not exist.");
       project.meta = { ...project.meta, name };
+      project.record = serializeCompact(renamedRecord(parseProjectRecord(JSON.parse(project.record)), { id: projectId, name }));
     },
     delete: async (projectId) => {
       this.stored.delete(projectId);

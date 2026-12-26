@@ -38,11 +38,11 @@ const OutsideChangeChoice = observer(({ outsideChange }: { outsideChange: Outsid
   };
   const removed = outsideChange.kind === "removed";
   const problem = outsideChange.kind === "changed" ? outsideChange.problem : null;
-  const openable = outsideChange.kind === "changed" && problem == null;
+  const openable = outsideChange.kind === "changed" && outsideChange.problem == null ? outsideChange : null;
   return (
     <Dialog open maxWidth="sm" fullWidth>
       <DialogTitle>
-        {storage.name} {removed ? "was removed" : "changed"} outside Requireganizer
+        The project in {storage.name} {removed ? "was removed" : "changed"} outside Requireganizer
       </DialogTitle>
       <DialogContent>
         {problem != null && <Alert severity="error" sx={{ mb: 2 }}>{problem}</Alert>}
@@ -51,7 +51,14 @@ const OutsideChangeChoice = observer(({ outsideChange }: { outsideChange: Outsid
             Write the project on screen back, or leave it removed and close the project, forgetting its history.
           </DialogContentText>
         )}
-        {openable && <DialogContentText>Opening the changed project can be undone.</DialogContentText>}
+        {openable != null && (openable.newName != null || !openable.contentChanged) && (
+          <DialogContentText>
+            {openable.newName == null
+              ? "Only its id changed."
+              : `Its name changed to “${openable.newName}”.${openable.contentChanged ? "" : " Its content did not change."}`}
+          </DialogContentText>
+        )}
+        {openable?.contentChanged === true && <DialogContentText>Opening the changed project can be undone.</DialogContentText>}
         {failure != null && <Alert severity="error" sx={{ mt: 2 }}>{failure}</Alert>}
       </DialogContent>
       <DialogActions>
@@ -72,7 +79,7 @@ const OutsideChangeChoice = observer(({ outsideChange }: { outsideChange: Outsid
         >
           {removed ? "Write it back" : "Keep the project on screen"}
         </Button>
-        {openable && (
+        {openable != null && (
           <Button
             disabled={working}
             variant="contained"

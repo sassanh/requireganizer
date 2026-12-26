@@ -10,7 +10,7 @@ Each change is written as it is made. A failed write is shown at once with what 
 
 ## Outside changes
 
-When the stored project changes or is removed outside Requireganizer, such as by checking out another branch, Requireganizer says so, while the project is open or when it is next opened, and writes nothing over it until you choose. A changed project can be opened, or the project on screen written over it; a project that cannot be opened says why. A removed project can be written back or left removed.
+When the stored project, its name and its id included, changes or is removed outside Requireganizer, such as by checking out another branch or clearing the browser's storage, Requireganizer says so, while the project is open or when it is next opened, and writes nothing over it until you choose. A changed project can be opened, or the project on screen written over it; a project that cannot be opened says why. A removed project can be written back or left removed.
 
 ## Item history
 

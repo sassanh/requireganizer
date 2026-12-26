@@ -150,6 +150,7 @@ export class ProjectDurableObject {
         traits: persistence.traits,
         record: persistence.record,
         files: persistence.files,
+        outsideChanges: persistence.outsideChanges,
         projects: {
           ...persistence.projects,
           write: async (write) => {
