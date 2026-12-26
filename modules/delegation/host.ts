@@ -30,13 +30,13 @@ import {
   coveredText,
   type HeldThread,
   type OpenScope,
+  registerAskProblem,
   reviewAskProblem,
   reviewProposes,
   reviewProposesAny,
   scopeName,
   stagesToUpdateAfter,
   threadAsks,
-  updateAskProblem,
 } from "./waiting";
 
 /** Whom a thread is assigned to as the spec owner sends a message in it or asks for a register: an agent, or a new internal agent started from a template. */
@@ -419,7 +419,7 @@ export class DelegationHost {
     const frozen = thread == null ? null : this.cascades.frozen(thread);
     return {
       thread,
-      closed: parked ? "The thread is parked: it takes nothing but a request to unpark it." : (frozen ?? store.threadClosed(thread?.threadId ?? null, register, "assignment")),
+      closed: parked ? "The thread is parked: it takes nothing but a request to unpark it." : (frozen ?? store.threadClosed(thread?.threadId ?? null, register, thread == null ? "new threads" : "assignment")),
       startedIn: this.desk.kept.startedIn,
       forWork,
       workingOn: this.workingOn(),
@@ -670,7 +670,7 @@ export class DelegationHost {
     if (registers.length === 0) throw new UserFacingError("Name a register to ask for.");
     for (const register of registers) {
       if (!store.workflow.isRegister(register)) throw new UserFacingError(`There is no register ${register}.`);
-      const problem = updateAskProblem(asked, this.desk.kept, this.desk.reviewAnswersOf, register);
+      const problem = registerAskProblem(asked, this.desk.kept, this.desk.reviewAnswersOf, register);
       if (problem != null) throw new UserFacingError(problem);
       if (target != null) this.requireTarget(target, scopeId, register, null);
     }
@@ -1039,7 +1039,7 @@ export class DelegationHost {
       reviewRequestOwnWork,
       asks: scopes.flatMap((scope) =>
         scope.store.workflow.registerIds.flatMap((register): RegisterAsks[] => {
-          const update = updateAskProblem(scope, record, desk.reviewAnswersOf, register) == null;
+          const update = registerAskProblem(scope, record, desk.reviewAnswersOf, register) == null;
           const review = reviewAskProblem(scope, record, desk.reviewAnswersOf, register) == null;
           const updateAfter = stagesToUpdateAfter(scope, record, desk.reviewAnswersOf, register);
           return !update && !review && updateAfter.length === 0 ? [] : [{ scopeId: scope.id, register, update, review, updateAfter }];

@@ -149,45 +149,40 @@ function updatedSince(store: Store, stage: string, since: string): boolean {
 }
 
 /**
+ * Why a register cannot be asked for in a thread of its own now, for its
+ * update or its review: it is closed to new threads, or a thread opened from
+ * it to ask for either waits for an agent already. Null when it can.
+ */
+export function registerAskProblem(scope: OpenScope, record: DelegationRecord, reviewAnswersOf: ReviewAnswersOf, register: string): string | null {
+  const { store } = scope;
+  const closed = store.threadClosed(null, register, "new threads");
+  if (closed != null) return closed;
+  if (!updateOrReviewWaits(scope, record, reviewAnswersOf, register)) return null;
+  return `A thread opened to ask for the update or the review of ${store.registerLabel(register)} already waits for an agent.`;
+}
+
+/**
  * The stages the spec owner may ask, in one step from a complete register, to
- * be updated: each stage building on it that is not complete, has no
- * thread on it asking for its update or its review waiting for an agent,
- * and has not counted as updated since the complete register last became
- * complete.
+ * be updated: each stage building on it that is not complete, can be asked
+ * for in a thread of its own, and has not counted as updated since the
+ * complete register last became complete.
  */
 export function stagesToUpdateAfter(scope: OpenScope, record: DelegationRecord, reviewAnswersOf: ReviewAnswersOf, register: string): string[] {
   const { store } = scope;
   if (!store.registerComplete(register)) return [];
   const completedAt = store.registerCompletedAt(register);
   return store.workflow.stagesBuildingOn(register).filter((later) => {
-    if (store.registerComplete(later) || updateOrReviewWaits(scope, record, reviewAnswersOf, later)) return false;
+    if (store.registerComplete(later) || registerAskProblem(scope, record, reviewAnswersOf, later) != null) return false;
     // When the complete register became complete is unknown, as after an import without signature times, no reply is known to have come after it.
     return completedAt == null || !updatedSince(store, later, completedAt);
   });
 }
 
-/** Why a register cannot be asked for now while a thread opened from it to ask for its update or its review waits for an agent. */
-const registerAskWaitsText = (label: string): string => `A thread opened to ask for the update or the review of ${label} already waits for an agent.`;
-
-/** Why a register cannot be asked to be updated now; null when it can. */
-export function updateAskProblem(scope: OpenScope, record: DelegationRecord, reviewAnswersOf: ReviewAnswersOf, register: string): string | null {
-  const label = scope.store.workflow.register(register).label;
-  if (updateOrReviewWaits(scope, record, reviewAnswersOf, register)) return registerAskWaitsText(label);
-  return null;
-}
-
-/** Why a register cannot be asked to be reviewed in a thread of its own now; null when it can: it is an open stage, or a register of another register kind that holds a unit. */
+/** Why a register cannot be asked to be reviewed in a thread of its own now; null when it can: as `registerAskProblem` says, and a register of another register kind than a stage only while it holds a unit. */
 export function reviewAskProblem(scope: OpenScope, record: DelegationRecord, reviewAnswersOf: ReviewAnswersOf, register: string): string | null {
   const { store } = scope;
-  const label = store.workflow.register(register).label;
-  if (store.workflow.isStage(register)) {
-    const closed = store.stageClosed(register, "reviews");
-    if (closed != null) return closed;
-  } else if (store.registerUnits(register).length === 0) {
-    return `${label} holds nothing to review.`;
-  }
-  if (updateOrReviewWaits(scope, record, reviewAnswersOf, register)) return registerAskWaitsText(label);
-  return null;
+  if (!store.workflow.isStage(register) && store.registerUnits(register).length === 0) return `${store.registerLabel(register)} holds nothing to review.`;
+  return registerAskProblem(scope, record, reviewAnswersOf, register);
 }
 
 /** Whether a review of a register asks for a proposal: its definition lets any of its units be signed in a set. */

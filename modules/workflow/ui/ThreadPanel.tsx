@@ -159,10 +159,17 @@ const ThreadPanel = observer(function ThreadPanel({
   const sending = beingSent.has(draftKey);
   const [showResolved, setShowResolved] = useState(false);
   const sendLabel = "Send";
-  /** Why the open thread takes no message now: as another module says of it, or as the thread rules or the stage rule say of its register; with no open thread, why none opens on the unit, as another module says; null while it takes them. */
-  const closed = open == null ? (unitId == null ? null : (slots.unitClosed?.(unitId) ?? null)) : (slots.threadClosed?.(open.id) ?? module.threadClosed(open.id, register, "thread replies"));
+  /** Whether a message here opens a thread: none is open, and the box is on a unit or opens one on the register. */
+  const opensThread = open == null && (unitId != null || opensOnRegister);
+  /** Why no message can be written here now: in the open thread, as another module says of it, else as its register is closed to it; opening one, as another module says of the unit, else as the register is closed to new threads; null while one can. */
+  const closed =
+    open != null
+      ? (slots.threadClosed?.(open.id) ?? module.threadClosed(open.id, register, "thread replies"))
+      : opensThread
+        ? ((unitId == null ? null : slots.unitClosed?.(unitId)) ?? module.threadClosed(null, register, "new threads"))
+        : null;
   /** Whether a message can be written here: in the open thread while it takes messages, or opening one. */
-  const writes = editable && closed == null && (unitId != null || open != null || opensOnRegister);
+  const writes = editable && closed == null && (open != null || opensThread);
 
   const sendable = !sending && messageText(draft).trim().length > 0;
   /** The whole thread, where a file can be dropped into the message being written. */

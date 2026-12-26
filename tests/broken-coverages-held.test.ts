@@ -24,8 +24,8 @@ const requirement = (id: string, obligation: string, references: string[]): Chan
 
 /**
  * A module signed up to Requirements: user stories S and T, requirements R1
- * and R2 on S, and R3 on T; and two open threads on Abstract tests, where they keep
- * no stage written here closed, whose cascades start empty.
+ * and R2 on S, and R3 on T; and two open threads on Acceptance Criteria, which is
+ * open, where they keep no stage written here closed, whose cascades start empty.
  */
 function spec() {
   let project: ProjectStore | null = null;
@@ -63,8 +63,8 @@ function spec() {
   signAll("requirements");
   assert.equal(store.registerComplete("requirements"), true);
   const scopeId = project.idOf(store);
-  const first: ThreadPlace = { scopeId, threadId: store.openRegisterThread("abstract-tests", "First.") };
-  const second: ThreadPlace = { scopeId, threadId: store.openRegisterThread("abstract-tests", "Second.") };
+  const first: ThreadPlace = { scopeId, threadId: store.openRegisterThread("acceptance-criteria", "First.") };
+  const second: ThreadPlace = { scopeId, threadId: store.openRegisterThread("acceptance-criteria", "Second.") };
   /** Make changes for a thread, joining its cascade, whether or not another cascade's Hold refuses them. */
   const write = (place: ThreadPlace, ...changes: Change[]) => {
     const ids = changes.map((change) => (change.type === "add" ? change.id : change.item));

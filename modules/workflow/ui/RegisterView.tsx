@@ -602,10 +602,12 @@ const RegisterView = observer(function RegisterView({ register }: { register: st
   const slots = useWorkflowSlots();
   const dock = useThreadDock();
   const canSign = useCanSign();
-  /** Whether the register's work can be changed: it is not a closed stage, not an earlier state of it a preview shows, and no other module locks the project. */
-  const editable = summary.open !== false && preview == null && slots.lock == null;
-  /** Whether a thread can be opened in the register: what the project's thread rules say of a new thread, or the stage rule, outside a preview and a lock. */
-  const opensThreads = preview == null && slots.lock == null && module.threadClosed(null, register, "new threads") == null;
+  /** Whether the page can change the project: it shows no earlier state of it in a preview, and no other module locks it. */
+  const changeable = preview == null && slots.lock == null;
+  /** Whether the register's work can be changed: it is not a closed stage, and the page can change the project. */
+  const editable = summary.open !== false && changeable;
+  /** Whether a thread can be opened in the register: it is not closed to new threads, and the page can change the project. */
+  const opensThreads = changeable && module.threadClosed(null, register, "new threads") == null;
   const stage = workflow.asStage(register);
   /** The stages a closed stage waits for to be complete. */
   const waitingFor = module.waitingFor(register);
@@ -1248,7 +1250,7 @@ const RegisterView = observer(function RegisterView({ register }: { register: st
           place={thread.place}
           form={threadForm}
           anchor={thread.anchor}
-          editable={opensThreads}
+          editable={changeable}
           autoFocus={thread.autoFocus}
           focusMessage={messageToFocus ?? thread.message ?? null}
           onMessageFocused={messageFocused}

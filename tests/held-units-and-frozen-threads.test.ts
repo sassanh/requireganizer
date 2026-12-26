@@ -48,8 +48,9 @@ function heldFeature() {
   const b = newId();
   content.writeItems([{ type: "add", id: b, register: "features-and-target-users", kind: "feature", content: { name: "Order", description: "Stages in order.", capability: [a] }, references: [], dependencies: [] }]);
   signAll(content, "features-and-target-users");
-  const cascade = content.openRegisterThread("capabilities", "Rename the capability.");
+  // Opened first: a thread on Capabilities closes the stage B is in to new threads.
   const onB = content.messageUnit(b, "Is the order right?");
+  const cascade = content.openRegisterThread("capabilities", "Rename the capability.");
   const scopeId = project.idOf(content);
   const cascades = new ProjectCascades(project, () => record.get());
   const changeA = () => {

@@ -64,7 +64,7 @@ export function firstAgent(view: DelegationView, place: ChoicePlace, track: Trac
 export function choicesFor(agents: AgentsView, view: DelegationView, store: Store, place: ChoicePlace, track: Track = "send", preferred: readonly AgentId[] = []): Choices {
   const context: TakeContext = {
     thread: place.threadId == null ? null : { scopeId: place.scopeId, threadId: place.threadId },
-    closed: store.workflow.isRegister(place.register) ? store.threadClosed(place.threadId, place.register, "assignment") : null,
+    closed: store.workflow.isRegister(place.register) ? store.threadClosed(place.threadId, place.register, place.threadId == null ? "new threads" : "assignment") : null,
     startedIn: view.startedIn,
     forWork: track !== "review",
     workingOn: view.workingOn,

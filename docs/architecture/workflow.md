@@ -28,7 +28,7 @@ Every writer and every signer of a kind works to the same published rules. A kin
 
 ## Progress
 
-A stage is open while every stage it builds on, directly or through other stages, is complete. A closed stage stays readable but takes no writing, signing or thread activity. A register of another kind is never closed. A register is complete when every item, coverage and impact in it is approved and no thread on the register itself is open; a stage also needs at least one item. Changing a complete stage keeps the stages building on it readable but closed until it is complete again.
+A stage is open while every stage it builds on, directly or through other stages, is complete. A closed stage stays readable but takes no new thread, and no writing or signing outside the work of an open thread; a thread already open in it still takes messages and can be resolved. A register of another kind is never closed. A register is complete when every item, coverage and impact in it is approved and no thread on the register itself is open; a stage also needs at least one item. Changing a complete stage keeps the stages building on it readable but closed until it is complete again.
 
 ## Signatures
 

@@ -53,13 +53,13 @@ function chainInCascade({ needsOpen = false, changedFirstOnly = false, desk = nu
   ]);
   signAll(store, "needs");
   const story = itemOf(store, "needs", "US-01");
+  const threadId = store.openRegisterThread("requirements", "Write the requirements.");
   // An unsigned story keeps Needs from being complete, which closes Requirements by the stage rule to what no cascade holds.
   if (needsOpen) {
     store.writeItems([
       { type: "add", id: newId(), register: "needs", kind: "user-story", content: { targetUsers: [targetUser], outcome: "to see what waits", reason: "nothing is missed" }, references: [feature], dependencies: [] },
     ]);
   }
-  const threadId = store.openRegisterThread("requirements", "Write the requirements.");
   const ids = [newId(), newId(), newId()];
   store.writeItems(
     ids.map((id, index) => ({

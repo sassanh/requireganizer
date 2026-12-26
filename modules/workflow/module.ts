@@ -353,11 +353,11 @@ export interface ThreadWorkRules {
   holdingThread(unitId: string): string | null;
   /**
    * Why a register of the scope the project holds under `scopeId` is closed
-   * now to a thread's messages and its resolution; `threadId` is null for a
-   * thread not yet opened. Null while it is open. It takes the place of the
-   * stage rule for them.
+   * now to an open thread's messages and its resolution; null while it is
+   * open. It takes the place of the stage rule for them. Opening a thread is
+   * not asked here: that follows the stage rule alone.
    */
-  closedToMessages(scopeId: string | null, threadId: string | null, register: string): string | null;
+  closedToMessages(scopeId: string | null, threadId: string, register: string): string | null;
   /** Why a register of the scope the project holds under `scopeId` is closed now to the writes made for a thread; null while it is open. It takes the place of the stage rule for them. */
   closedToWrites(scopeId: string | null, threadId: string, register: string): string | UnitText | null;
   /**
@@ -1474,14 +1474,15 @@ export function workflowModuleModel(workflow: Workflow) {
       }
 
       /**
-       * Why a register is closed to the messages and the resolution of a
-       * thread, `threadId`, or of a thread not yet opened for null: as the
-       * project's thread rules say, else by the stage rule. Null while it is
-       * open.
+       * Why a register is closed to the messages and the resolution of an
+       * open thread, `threadId`, as the project's thread rules say, else by
+       * the stage rule; or, for null, to opening a thread in it, on the
+       * register itself or on a unit, always by the stage rule. Null while
+       * it is open.
        */
       function threadClosed(threadId: string | null, register: string, doing: string): string | null {
         const rules = threadRules();
-        return rules == null ? stageClosed(register, doing) : rules.closedToMessages(ownId(), threadId, register);
+        return threadId == null || rules == null ? stageClosed(register, doing) : rules.closedToMessages(ownId(), threadId, register);
       }
 
       /**
@@ -3120,7 +3121,7 @@ export function workflowModuleModel(workflow: Workflow) {
           const state = self.unitState(unitId);
           if (state == null) throw new UserFacingError("That no longer exists.");
           const open = self.openThreadOf(unitId);
-          requireOpenToThread(open?.id ?? null, state.register, "new messages");
+          requireOpenToThread(open?.id ?? null, state.register, open == null ? "new threads" : "new messages");
           if (text.trim().length === 0) throw new UserFacingError("Write a message.");
           const message = { id: newId(), author: SPEC_OWNER, text: keptMessage(text), at: new Date().toISOString() };
           if (open != null) {
