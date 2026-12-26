@@ -19,9 +19,12 @@ export interface ReviewCovers {
  * What a message from the spec owner asks besides an answer: the update of
  * its thread's register; a review, of what `covers` names, or of every unit
  * of the thread's register for null, and of only the units `units` names of
- * it, or of all of it for null; or that the thread be unparked.
+ * it, or of all of it for null; or that the thread be unparked. `toSign` is
+ * how many of `units` needed the spec owner's signature when the review was
+ * asked for; null for a review of all of it, or where the message keeps no
+ * such number.
  */
-export type Ask = { kind: "update" } | { kind: "review"; covers: ReviewCovers | null; units: readonly string[] | null } | { kind: "unpark" };
+export type Ask = { kind: "update" } | { kind: "review"; covers: ReviewCovers | null; units: readonly string[] | null; toSign: number | null } | { kind: "unpark" };
 
 /** What a thread asks of the agent it is assigned to now: an answer to the spec owner's message, or what a message of theirs asks. */
 export type ThreadAsk = { kind: "message" } | Ask;
@@ -44,7 +47,7 @@ function own(message: Pick<ThreadMessage, "annotations">): Record<string, unknow
 
 /** The annotation of the spec owner's message that asks for something besides an answer. */
 export function asksAnnotation(ask: Ask): Readonly<Record<string, unknown>> {
-  return { [OWN]: ask.kind === "review" ? { asks: "review", covers: ask.covers, units: ask.units } : { asks: ask.kind } };
+  return { [OWN]: ask.kind === "review" ? { asks: "review", covers: ask.covers, units: ask.units, toSign: ask.toSign } : { asks: ask.kind } };
 }
 
 /** What a message from the spec owner asks besides an answer, as its annotation says; null for one that asks nothing more. */
@@ -56,8 +59,8 @@ export function messageAsks(message: Pick<ThreadMessage, "annotations">): Ask | 
     case "unpark":
       return { kind: "unpark" };
     case "review": {
-      const { covers, units } = annotation;
-      return { kind: "review", covers: isReviewCovers(covers) ? covers : null, units: isTexts(units) ? units : null };
+      const { covers, units, toSign } = annotation;
+      return { kind: "review", covers: isReviewCovers(covers) ? covers : null, units: isTexts(units) ? units : null, toSign: typeof toSign === "number" ? toSign : null };
     }
     default:
       return null;

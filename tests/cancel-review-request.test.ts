@@ -13,7 +13,7 @@ const NONE: ReadonlySet<string> = new Set();
 
 /** A thread on a register whose first message is a Review request of everything, then the messages given. */
 function reviewThread(...later: Thread["messages"]): Thread {
-  const request = { id: "request", author: { kind: "person" as const }, text: "Review everything.", at: AT, annotations: asksAnnotation({ kind: "review", covers: null, units: null }) };
+  const request = { id: "request", author: { kind: "person" as const }, text: "Review everything.", at: AT, annotations: asksAnnotation({ kind: "review", covers: null, units: null, toSign: null }) };
   return { id: "thread", unitId: null, register: "needs", removedUnit: null, messages: [request, ...later], resolution: null };
 }
 
@@ -26,7 +26,7 @@ describe("cancelling a Review request", () => {
   });
 
   it("does not take back a later Review request", () => {
-    const again = { id: "again", author: { kind: "person" as const }, text: "Review everything.", at: AT, annotations: asksAnnotation({ kind: "review", covers: null, units: null }) };
+    const again = { id: "again", author: { kind: "person" as const }, text: "Review everything.", at: AT, annotations: asksAnnotation({ kind: "review", covers: null, units: null, toSign: null }) };
     assert.equal(threadAsks(reviewThread(again), NONE, new Set(["request"])).kind, "review");
   });
 
@@ -35,7 +35,7 @@ describe("cancelling a Review request", () => {
     project.enableModules("Lending");
     const content = project.listedModules[0]!.content;
     const scopeId = project.idOf(content);
-    const threadId = content.openRegisterThread("module-overview", "Review everything.", asksAnnotation({ kind: "review", covers: null, units: null }));
+    const threadId = content.openRegisterThread("module-overview", "Review everything.", asksAnnotation({ kind: "review", covers: null, units: null, toSign: null }));
     content.replyAsSpecOwner(threadId, "hey");
     const messageId = content.threads.find(({ id }) => id === threadId)!.messages.at(-1)!.id;
     const requestId = content.threads.find(({ id }) => id === threadId)!.messages[0]!.id;

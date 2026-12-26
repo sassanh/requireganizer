@@ -1,6 +1,6 @@
 import type { AgentId, AgentsHost, AgentView, CallingAgent, ShownImage } from "agents";
 import type { CascadesHost, NamedScopes, NamedThread, ParkRequest, ThreadPlace } from "cascades";
-import { EXITS_GOING_THROUGH, FrontAsk, frontLabel, frontRows, isParked, parseThreadKey, threadKey, updateRequest } from "cascades";
+import { EXITS_GOING_THROUGH, FrontAsk, frontLabel, frontRows, isParked, parseThreadKey, threadKey, unitSigned, updateRequest } from "cascades";
 import type { AskedMove, ChangeKind, FocusPlace, HistoryAction, StepAuthor } from "history";
 import { base64Of } from "lib/base64";
 import { getUserFacingErrorMessage, joinedUnitText, unitText, type UnitText, UserFacingError } from "lib/errors";
@@ -724,9 +724,11 @@ export class DelegationHost {
       throw new UserFacingError("A thread of its own has no Review answer yet, so ask for a review of everything.");
     }
     if (target != null) this.requireTarget(target, scopeId, register, place, false, false);
-    const ask: Ask = { kind: "review", covers, units };
+    const coveredStore = covers == null ? store : this.desk.scope(covers.scopeId).store;
+    const toSign = units == null ? null : units.filter((unitId) => !unitSigned(coveredStore, unitId)).length;
+    const ask: Ask = { kind: "review", covers, units, toSign };
     const { label } = store.workflow.register(register);
-    const proposes = covers == null ? reviewProposes(store, register) : reviewProposesAny(this.desk.scope(covers.scopeId).store, covers.registers);
+    const proposes = covers == null ? reviewProposes(store, register) : reviewProposesAny(coveredStore, covers.registers);
     const message = askMessage(askText(ask, label, proposes, covers == null ? null : coveredText(this.desk.scopes(), covers)), text);
     return { scopeId, threadId, ask, messages: [{ register, text: message }], target, description: `Asked for a review of ${label}` };
   }

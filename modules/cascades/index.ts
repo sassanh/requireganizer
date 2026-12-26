@@ -7,6 +7,7 @@
 export { type ChangedItem, isParked, parkedAnnotation, parkedChangesOf, parkedReturnOf, resolvedWhileParked } from "./cascade";
 export { type CascadesRequest, CascadesClient, type ConfirmedSend, EXITS_GOING_THROUGH } from "./client";
 export { type CascadeWork, FRONT_ASKS, FrontAsk, frontRows, FrontState, type FrontWork, type GivenReply, type OpenNote, type ParkedChangeNow, type RegisterToSign, type RegisterWork } from "./desk";
+export { unitSigned } from "./holds";
 export { type CascadesHostApi, type CascadesHostEvent, CascadesHost, HoldsReachedError, type ItemSetTo, type ThreadsGuard } from "./host";
 export { notedUnitId, type Choice, type Finding, type NotedUnit, type PointedPlace, type ProposedUnit } from "./notes";
 export { frontLabel, type NamedScopes } from "./namedScopes";

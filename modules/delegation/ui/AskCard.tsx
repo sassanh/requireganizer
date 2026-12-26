@@ -17,8 +17,9 @@ const ICONS: Record<Ask["kind"], typeof RateReview> = { review: RateReview, upda
  * A message from the spec owner that asks for something besides an answer,
  * as the thread shows it in place of its text: what it asks for, as a
  * title; for a review, what it covers and whether of everything or only
- * what changed; for an update, the register; then the spec owner's own
- * message, if any.
+ * what changed, with how many units that was and how many of them were to
+ * sign when it was sent; for an update, the register; then the spec owner's
+ * own message, if any.
  */
 const AskCard = observer(function AskCard({ ask, register, text }: { ask: Ask; register: string; text: string }) {
   const { scopes, scopeStore, shownScopeId } = useDelegation();
@@ -34,7 +35,8 @@ const AskCard = observer(function AskCard({ ask, register, text }: { ask: Ask; r
       const scopeLabel = scopes.find(({ id }) => id === covers.scopeId)?.name ?? "Product level";
       chips.push(...covers.registers.map((each) => `${registerLabel(store, each)} · ${scopeLabel}`));
     }
-    chips.push(ask.units == null ? "Everything" : `What changed · ${ask.units.length} ${ask.units.length === 1 ? "unit" : "units"}`);
+    const toSign = ask.toSign == null ? "" : `, ${ask.toSign} to sign`;
+    chips.push(ask.units == null ? "Everything" : `What changed · ${ask.units.length} ${ask.units.length === 1 ? "unit" : "units"}${toSign}`);
   }
   if (ask.kind === "update") chips.push(registerLabel(shown, register));
   const own = ownMessageOf(text);
