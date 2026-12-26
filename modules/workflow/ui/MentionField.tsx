@@ -68,11 +68,12 @@ function fileAttributesOf(node: { attrs?: Record<string, unknown> }): FileAttrib
 }
 
 /**
- * The message a draft sends: its paragraphs as lines, plain text as typed,
- * each marked mention by the name `nameOf` gives its item, and the form of
- * its name it gives, and each file by its address.
+ * The text of a draft as it is kept: its paragraphs as lines, plain text as
+ * typed, each marked mention by its item's id and the form of its name it
+ * gives alone, which may name an item since removed, and each file by its
+ * address.
  */
-export function messageText(draft: MessageDraft | null, nameOf: (itemId: string) => string): string {
+export function messageText(draft: MessageDraft | null): string {
   return (draft?.content ?? [])
     .map(({ content = [] }) =>
       content
@@ -83,7 +84,7 @@ export function messageText(draft: MessageDraft | null, nameOf: (itemId: string)
           }
           if (node.type !== MENTION) return node.text ?? "";
           const { id, form } = attributesOf(node);
-          return mentionMarkup(nameOf(id), id, form);
+          return mentionMarkup("", id, form);
         })
         .join(""),
     )
@@ -418,7 +419,7 @@ const MentionField = observer(function MentionField({
   onChange: (value: MessageDraft) => void;
   onKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
 }) {
-  // The list names items as the page around it does; the message is sent naming them as the thread's own module does.
+  // The list names items as the page around it does; a mention copied out of the box reads as the thread's own module names its item.
   const naming = useNamingModule();
   const nameOf = useMentionName();
   const candidates = itemText == null ? naming.messageMentionCandidates : naming.itemTextMentionCandidates(itemText.register, itemText.itemId);
@@ -617,7 +618,7 @@ const MentionField = observer(function MentionField({
         helperText={helperText}
         size="small"
         multiline
-        value={messageText(value, nameOf)}
+        value={messageText(value)}
         // A key the editor or its list took is not the field's: Esc that closes the list leaves the thread open.
         onKeyDown={(event) => {
           if (!event.defaultPrevented) onKeyDown?.(event);
@@ -716,7 +717,7 @@ export function MentionTextField({
       {...field}
       value={written.draft}
       onChange={(changed) => {
-        const text = messageText(changed, () => "");
+        const text = messageText(changed);
         setWritten({ text, draft: changed });
         onChange(text);
       }}

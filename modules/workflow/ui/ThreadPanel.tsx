@@ -17,7 +17,6 @@ import { autoScrollBehavior } from "lib/scroll";
 import { inListOrder, type Thread } from "../threads";
 import { threadPlace } from "../units";
 import { type MessagePlace, messageAttributes, messageElement, perform, useWorkflowView } from "./context";
-import { useMentionName } from "./ItemChip";
 import { useLeave } from "./leaving";
 import MentionField, { draftOf, type MessageDraft, messageText } from "./MentionField";
 import { resolveThread } from "./resolving";
@@ -149,7 +148,6 @@ const ThreadPanel = observer(function ThreadPanel({
   onClose?: () => void;
 }) {
   const { module, preview } = useWorkflowView();
-  const nameOf = useMentionName();
   const slots = useWorkflowSlots();
   const leave = useLeave();
   const open = threads.find(({ resolution }) => resolution == null) ?? null;
@@ -166,13 +164,12 @@ const ThreadPanel = observer(function ThreadPanel({
   /** Whether a message can be written here: in the open thread while it takes messages, or opening one. */
   const writes = editable && closed == null && (unitId != null || open != null || opensOnRegister);
 
-  const sendable = !sending && messageText(draft, nameOf).trim().length > 0;
+  const sendable = !sending && messageText(draft).trim().length > 0;
   /** The whole thread, where a file can be dropped into the message being written. */
   const panel = useRef<HTMLDivElement>(null);
 
-  // Each marked mention is sent by its item's code now, which the store checks against its id.
   const send = async (): Promise<string | null> => {
-    const message = messageText(draft, nameOf).trim();
+    const message = messageText(draft).trim();
     if (message.length === 0 || beingSent.has(draftKey)) return null;
     let threadId: string | null = null;
     runInAction(() => beingSent.add(draftKey));
@@ -202,7 +199,7 @@ const ThreadPanel = observer(function ThreadPanel({
   const writeBelow = useRef<(text: string, openPicker: boolean) => void>(() => {});
   writeBelow.current = (text, openPicker) => {
     const typed = drafts.get(draftKey) ?? null;
-    const kept = messageText(typed, nameOf).trim().length === 0 ? [] : [...(typed?.content ?? []), { type: "paragraph" }];
+    const kept = messageText(typed).trim().length === 0 ? [] : [...(typed?.content ?? []), { type: "paragraph" }];
     setDraft({ type: "doc", content: [...kept, ...(draftOf(text, { inItemText: false }).content ?? [])] });
     if (openPicker) setSendAsked(true);
   };

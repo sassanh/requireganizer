@@ -22,7 +22,7 @@ export function useItemName(): (id: string) => string {
   return (id) => naming.shownNameOf(id) ?? REMOVED_ITEM;
 }
 
-/** The code a marked mention in a thread message is sent with, which the thread's own module checks against its id: "Module/CODE" for an item of another module, wherever the thread shows. */
+/** How a marked mention in the message box reads as plain words, such as once copied: by its item's code as the thread's own module names it, "Module/CODE" for an item of another module, wherever the thread shows. */
 export function useMentionName(): (id: string) => string {
   const { module } = useWorkflowView();
   return (id) => module.itemNameOf(id) ?? REMOVED_ITEM;
