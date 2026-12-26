@@ -33,6 +33,9 @@ export function signatureStateOf(approved: boolean, signable: boolean): Signatur
   return approved ? "approved" : signable ? "signable" : "not-signable";
 }
 
+/** What a dot on a register or on a tab of its units says while there is something signable in it. */
+export const HOLDS_SIGNABLE_LABEL = "holds signable units";
+
 /** A register's state: approved once complete, signable while it holds anything signable, and neither otherwise, an empty register included. */
 export function registerSignatureState(summary: RegisterSummary): SignatureState {
   if (summary.progress === "complete") return "approved";

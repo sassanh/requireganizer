@@ -48,7 +48,7 @@ import ItemChip, { ItemOption, useItemLabel } from "./ItemChip";
 import ItemEditor, { type EditorTarget } from "./ItemEditor";
 import { ItemHistoryDialog } from "./ItemHistory";
 import { landOnCard } from "./landOnCard";
-import { SIGNATURE_STATE_PALETTE, registerSignatureState } from "./signatureState";
+import { HOLDS_SIGNABLE_LABEL, SIGNATURE_STATE_PALETTE, registerSignatureState } from "./signatureState";
 import { itemEditAllowed, Slot, useCanSign, useWaitsForSpecOwner, useWorkflowSlots } from "./slots";
 import ThreadCard, { THREAD_GRID, ThreadMarkNote } from "./ThreadCard";
 import { useThreadDock } from "./threadDock";
@@ -1061,7 +1061,7 @@ const RegisterView = observer(function RegisterView({ register }: { register: st
     const count = allUnits.filter((unit) => tabOf(unit) === tab).length;
     // While units are shown alone, a tab showing none of them goes, unless it is the one shown.
     if (alone != null && count === 0 && tab !== activeTab) return null;
-    const attention = tabsHoldingSignable.has(tab) ? "holds signable units" : null;
+    const attention = tabsHoldingSignable.has(tab) ? HOLDS_SIGNABLE_LABEL : null;
     return (
       <Tab
         key={tab}

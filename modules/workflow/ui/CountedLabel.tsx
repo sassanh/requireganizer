@@ -2,10 +2,11 @@
 
 import { Box } from "@mui/material";
 
+import AttentionDot from "./AttentionDot";
+
 /**
  * A label with how many it counts after it, in a small neutral pill, and,
- * with `attention`, a dot in the attention colour saying what needs the
- * spec owner there, such as "holds signable units".
+ * with `attention`, a dot saying what needs the spec owner there.
  */
 export default function CountedLabel({ label, count, attention = null }: { label: string; count: number; attention?: string | null }) {
   return (
@@ -27,7 +28,7 @@ export default function CountedLabel({ label, count, attention = null }: { label
       >
         {count}
       </Box>
-      {attention != null && <Box component="span" role="img" aria-label={attention} sx={{ width: 8, height: 8, borderRadius: "50%", bgcolor: "warning.main" }} />}
+      {attention != null && <AttentionDot label={attention} />}
     </Box>
   );
 }

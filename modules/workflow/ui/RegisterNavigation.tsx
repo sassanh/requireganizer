@@ -10,9 +10,10 @@ import { VISUALLY_HIDDEN } from "components/visuallyHidden";
 import type { RegisterSummary } from "../module";
 import type { RegisterProgress } from "../units";
 import { REGISTER_PROGRESS_LABELS } from "../units";
+import AttentionDot from "./AttentionDot";
 import { useWorkflowView } from "./context";
 import { useIdleSince } from "./frameSchedule";
-import { type SignatureState, registerSignatureState } from "./signatureState";
+import { HOLDS_SIGNABLE_LABEL, type SignatureState, registerSignatureState } from "./signatureState";
 import { useWorkflowSlots } from "./slots";
 import { useTooltipOpen } from "./tooltip";
 
@@ -32,7 +33,8 @@ const STATE_ICON_COLORS: Record<SignatureState, "action" | "warning" | "success"
 /**
  * One register to choose: its label and what a preview marks in it, then,
  * once known, its approvals and, for a stage, its state: whether it is
- * closed and how far it has come.
+ * closed and how far it has come, in the color of a signable unit while it
+ * holds one. A register that is not a stage shows a dot for that instead.
  */
 function RegisterButton({
   register,
@@ -54,6 +56,7 @@ function RegisterButton({
     summary == null || !workflow.isStage(register)
       ? null
       : { open: summary.open === true, complete: summary.progress === "complete", label: REGISTER_PROGRESS_LABELS[summary.progress], Icon: PROGRESS_ICONS[summary.progress], color: STATE_ICON_COLORS[registerSignatureState(summary)] };
+  const holdsSignable = summary != null && state == null && registerSignatureState(summary) === "signable";
   return (
     <ListItemButton
       selected={isSelected}
@@ -90,6 +93,7 @@ function RegisterButton({
             <state.Icon fontSize="small" color={state.color} />
           </Tooltip>
         )}
+        {holdsSignable && <AttentionDot label={HOLDS_SIGNABLE_LABEL} />}
       </Stack>
       {summary != null && (
         <>
@@ -173,7 +177,7 @@ const RegisterNavigation = observer(function RegisterNavigation({
   const button = (register: string) => <RegisterButton key={register} register={register} selected={selected} onSelect={onSelect} summary={summaryOf.get(register) ?? null} />;
   return (
     <Stack sx={{ width: 280, flexShrink: 0, gap: 1, p: 1.5, overflowY: "auto" }}>
-      {/* Below, only a stage shows its state by a mark, and any register may be scrolled out of sight. */}
+      {/* Below, only a stage shows whether it is complete by a mark, and any register may be scrolled out of sight. */}
       {summaries != null &&
         (needsAttention.length === 0 ? completeness : <IncompleteRegisters labels={needsAttention.map(({ register }) => workflow.register(register).label)}>{completeness}</IncompleteRegisters>)}
       {others.length > 0 && <List disablePadding>{others.map(button)}</List>}
