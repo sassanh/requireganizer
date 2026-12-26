@@ -13,8 +13,8 @@ import { isEditableTarget, isOverlayTarget, type ShortcutBinding, useShortcut } 
 import { LeaveProvider, useKeptFocus, useLeaving } from "workflow/ui";
 
 import { availableForEveryThread } from "../availability";
+import { availableCount } from "../choices";
 import type { Concerned, ConfirmationRequest } from "../client";
-import { availableCount } from "./choices";
 import Confirmation from "./Confirmation";
 import { useDelegation } from "./context";
 import { threadsShortcut } from "./shortcuts";

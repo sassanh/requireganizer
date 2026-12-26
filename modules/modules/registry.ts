@@ -9,7 +9,7 @@ import { InvalidJsonError } from "lib/json";
 export const LEGACY_MODULE_ID = "main";
 
 /** What these rules read of a module, whether a stored one or one of a live project. */
-interface ModuleEntry {
+export interface ModuleEntry {
   id: string;
   name: string;
   /** Set while it is archived, hidden from the interface, with when it was, null where that is not known, as after an import without times. */

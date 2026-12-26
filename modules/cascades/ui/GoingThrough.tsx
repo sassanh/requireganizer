@@ -23,11 +23,11 @@ import { NotApprovedReason, parseUnitId, REMOVED_ITEM, threadPlace, unitInPlaceO
 import { ItemPreviewProvider, messageElement, ThreadView, useThreadDock, WrittenText } from "workflow/ui";
 
 import { isParked } from "../cascade";
+import { frontLabel, unitPlace } from "../namedScopes";
 import type { ThreadPlace } from "../record";
 import type { CascadeReasons, CascadeView, ItemChangesView, NoteView } from "../view";
 import { CascadeNote } from "./AgentNote";
 import { type CascadesPageValue, useCascade, useCascades } from "./context";
-import { frontLabel, unitPlace } from "./front";
 
 /** The thread whose cascade the spec owner goes through, if any, the group of it gone through, and the ways to start and end going through it and to choose a group. */
 export interface GoingThroughValue {

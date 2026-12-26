@@ -1,7 +1,7 @@
 import { PRODUCT_LEVEL_WORKFLOW, WORKFLOW } from "store";
 import type { Workflow } from "workflow";
 
-import { visibleModuleWithId } from "./registry";
+import { listedModules, type ModuleEntry, visibleModuleWithId } from "./registry";
 
 /**
  * The id the product level goes by wherever a module's id would name what
@@ -43,4 +43,11 @@ export function scopeDisplayName(project: { modulesEnabled: boolean; modules: re
 /** Whether a project, stored or live, can show what an id names: a visible module, or the product level while the project has modules turned on. */
 export function isOpenable(project: { modulesEnabled: boolean; modules: readonly { id: string; name: string; archived: { at: string | null } | null }[] }, id: string): boolean {
   return id === PRODUCT_LEVEL_ID ? project.modulesEnabled : visibleModuleWithId(project, id) != null;
+}
+
+/** The product level and the modules a project can show, by their ids, each with the name people read it by, in the order the page shows them. */
+export function namedScopes(project: { modulesEnabled: boolean; modules: readonly ModuleEntry[]; arrangement: readonly string[] }): { id: string; name: string | null }[] {
+  return scopeIdsInPageOrder(listedModules(project).map(({ id }) => id))
+    .filter((id) => isOpenable(project, id))
+    .map((id) => ({ id, name: scopeDisplayName(project, id) }));
 }

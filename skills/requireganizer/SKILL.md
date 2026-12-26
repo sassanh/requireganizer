@@ -95,12 +95,13 @@ tool signs.
   some or none of what is out of date, not covered or found there: only
   that tells the person the register is ready for review. It answers every
   finding and choice open there, so say why anything they are on can stay
-  as it is. Mark none where work is left, or in a reply that asks the
-  person something; a thread asking for a review marks none. The mark
-  belongs to that thread's cascade alone, and the register needs work
-  again once you change something there without marking it, something
-  there goes out of date or is left uncovered, or a review finds something
-  or leaves a finding or a choice open.
+  as it is. Don't mark a register where work is left, or where you leave
+  a choice to the person, but do mark the others you finished. Mark none
+  in a reply that asks the person anything else, or in a thread asking
+  for a review. The mark belongs to that thread's cascade alone, and the
+  register needs work again once you change something there without
+  marking it, something there goes out of date or is left uncovered, or a
+  review finds something or leaves a finding or a choice open.
 - `get_thread` gives the thread's cascade: the items changed for it, its
   open findings, choices and pointers, each with an `id`, the units it
   proposes, whether it is parked, and the requests to park made in it. Each

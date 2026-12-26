@@ -15,11 +15,11 @@ import Link from "components/Link";
 import { NoticeHost } from "components/NoticeHost";
 import PersistentAlert from "components/PersistentAlert";
 import { connectWebSocket, linkInProcess, linkUrlFor, servedFiles } from "connection";
-import { AskToUnpark, canReviewThread, delegationContext, type DelegationPageValue, DelegationWorkflowSlots, openThreadReview, SendInThread, threadReviewCount } from "delegation/ui";
+import { AskToUnpark, AutoAssignSwitch, canReviewThread, delegationContext, type DelegationPageValue, DelegationWorkflowSlots, openThreadReview, SendInThread, threadReviewCount } from "delegation/ui";
 import { PROJECT_HOST_LOCATION } from "deployment";
 import { DomainModelWorkflowSlots } from "domain-model/ui";
 import type { ListedRestorePoint } from "history";
-import { archivedModuleSummaries, isOpenable, type ModuleSummary, moduleSummaries, scopeDisplayName, scopeIdsInPageOrder } from "modules";
+import { archivedModuleSummaries, type ModuleSummary, moduleSummaries, namedScopes } from "modules";
 import { type ConnectionStatus, ProjectClient } from "project-client";
 import { ProjectHost } from "project-host";
 import { ProjectSession } from "project-session";
@@ -90,7 +90,7 @@ function exportFileName(projectName: string, restorePoint?: ListedRestorePoint):
 let isStoreReloadNeeded = true;
 
 /** What the page lists of modules while no project is open. */
-const NO_MODULES = { modules: [] as ModuleSummary[], archivedModules: [] as ModuleSummary[], modulesEnabled: false };
+const NO_MODULES = { modules: [] as ModuleSummary[], archivedModules: [] as ModuleSummary[], modulesEnabled: false, scopes: [] as ReturnType<typeof namedScopes> };
 
 /**
  * Values the providers below hand to every component that reads them, made
@@ -158,13 +158,13 @@ export default observer(function Providers({ children }: { children: React.React
       computed(
         () =>
           status === "ready"
-            ? { modules: moduleSummaries(store, shownId), archivedModules: archivedModuleSummaries(store), modulesEnabled: store.modulesEnabled }
+            ? { modules: moduleSummaries(store, shownId), archivedModules: archivedModuleSummaries(store), modulesEnabled: store.modulesEnabled, scopes: namedScopes(store) }
             : NO_MODULES,
         { equals: comparer.structural },
       ),
     [status, store, shownId],
   );
-  const { modules, archivedModules, modulesEnabled } = modulesView.get();
+  const { modules, archivedModules, modulesEnabled, scopes } = modulesView.get();
   const projectName = activeProject?.name ?? null;
   const preview = useSyncExternalStore(client.subscribe, client.getPreview, client.getPreview);
   const bringingState = useSyncExternalStore(client.subscribe, client.getBringingState, client.getBringingState);
@@ -280,20 +280,10 @@ export default observer(function Providers({ children }: { children: React.React
 
   const agentsValue = useMemo((): AgentsPageValue => ({ client: client.agents, view: agents }), [client, agents]);
 
-  const delegationValue = useMemo((): DelegationPageValue => {
-    // The project as the page lists it now, its archived modules named too.
-    const project = { modulesEnabled, modules: store.modules };
-    return {
-      shownScopeId: shownId,
-      scopes: scopeIdsInPageOrder(modules.map(({ id }) => id))
-        .filter((id) => isOpenable(project, id))
-        .map((id) => ({ id, name: scopeDisplayName(project, id) })),
-      scopeStore: client.moduleStore,
-      withAssignment: client.withAssignment,
-      client: client.delegation,
-      view: delegation,
-    };
-  }, [client, delegation, store, shownId, modules, modulesEnabled]);
+  const delegationValue = useMemo(
+    (): DelegationPageValue => ({ shownScopeId: shownId, scopes, scopeStore: client.moduleStore, withAssignment: client.withAssignment, client: client.delegation, view: delegation }),
+    [client, delegation, shownId, scopes],
+  );
 
   // Delegation gives Cascades the ways to choose the agent a thread goes to.
   const cascadesValue = useMemo(
@@ -305,6 +295,7 @@ export default observer(function Providers({ children }: { children: React.React
       askToUnpark: (place) => <AskToUnpark place={place} />,
       sendInThread: (props) => <SendInThread {...props} />,
       askToReview: { can: canReviewThread, open: (place, at) => void openThreadReview(place, at), count: threadReviewCount },
+      autoAssign: (place) => <AutoAssignSwitch place={place} />,
     }),
     [client, cascades, delegationValue.scopes],
   );

@@ -69,6 +69,7 @@ function frontAtNeeds() {
       askToUnpark: null,
       sendInThread: null,
       askToReview: { can: () => true, open: (...args) => void reviewed.push(args), count: () => 1 },
+      autoAssign: null,
     };
   };
   return { desk, content, scopeId, place, b, d, f, cascades, reviewed };
@@ -78,13 +79,13 @@ describe("the request to update a register at the cascade's front", () => {
   before(registerDomGlobals);
 
   it("names each register, how many of its items are out of date and how many nothing covers yet, and asks to mark it done", async () => {
-    const { updateRequest } = await import("../modules/cascades/ui/front");
+    const { updateRequest } = await import("../modules/cascades/updateRequest");
     const { desk, place, b, d, f, cascades } = frontAtNeeds();
     const [line] = desk.work(place).front;
     assert.equal(line?.register, "needs");
     assert.equal(line?.state, FrontState.NeedsUpdate);
     assert.ok(desk.front(place)[0]!.units.includes(coverageUnitId("needs", f)));
-    assert.deepEqual(updateRequest(cascades(), place, [line!]), {
+    assert.deepEqual(updateRequest(cascades(), [], [line!]), {
       decide: false,
       text: [
         "Please update these, or say why they can stay as they are, and mark each register done once nothing more needs changing there:",
@@ -105,7 +106,7 @@ describe("the request to update a register at the cascade's front", () => {
       { id: "answered", agentId: "a", answered: true },
     ] };
     // A choice open there is named in its own words, with a line for the spec owner's choice, which the request waits on.
-    const { text, decide } = updateRequest(page, place, [noted]);
+    const { text, decide } = updateRequest(page, page.view.cascades[0]!.notes, [noted]);
     assert.equal(decide, true);
     const [ask, row, ...choice] = text.split("\n");
     assert.match(ask!, /there\. Follow my choice under each choice:$/);
@@ -125,7 +126,7 @@ describe("the cascade's front in a thread's details", () => {
     const { cascadesContext } = await import("../modules/cascades/ui/context");
     const { CascadeFront } = await import("../modules/cascades/ui/CascadesWorkflowSlots");
     const { provideThreadWriter } = await import("../modules/workflow/ui/threadWriting");
-    const { updateRequest } = await import("../modules/cascades/ui/front");
+    const { updateRequest } = await import("../modules/cascades/updateRequest");
     const { desk, content, scopeId, place, d, cascades, reviewed } = frontAtNeeds();
     const container = document.createElement("div");
     document.body.append(container);
@@ -149,7 +150,7 @@ describe("the cascade's front in a thread's details", () => {
     await click("Update");
     await click("Update all");
     const line = desk.work(place).front[0]!;
-    const asked = updateRequest(cascades(), place, [line]).text;
+    const asked = updateRequest(cascades(), [], [line]).text;
     assert.deepEqual(written, [
       [asked, true],
       [asked, true],
@@ -162,7 +163,7 @@ describe("the cascade's front in a thread's details", () => {
     assert.deepEqual(groups(), ["Needs addressing"]);
     assert.equal(button("Update"), null);
     await click("Address and update");
-    assert.deepEqual(written.at(-1), [updateRequest(withChoice, place, [withNote]).text, false]);
+    assert.deepEqual(written.at(-1), [updateRequest(withChoice, withChoice.view.cascades[0]!.notes, [withNote]).text, false]);
     stop();
 
     // Once an agent says it is done, Needs is ready for review: its Review opens the thread's own Review panel on it.

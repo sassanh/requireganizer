@@ -2,9 +2,9 @@ import { type AgentId, agentLabel, type AgentsView, type TemplateView } from "ag
 import { threadKey } from "cascades";
 import type { Store } from "store";
 
-import { availableForEveryThread, type TakeContext, whyCannotTake } from "../availability";
-import type { DelegationView } from "../host";
-import { lastChanger } from "../lastChanges";
+import { availableForEveryThread, type TakeContext, whyCannotTake } from "./availability";
+import type { DelegationView } from "./host";
+import { lastChanger } from "./lastChanges";
 
 /** An agent the spec owner may assign a thread to, with why it cannot take the thread, if it cannot. */
 export interface AgentChoice {
@@ -24,8 +24,10 @@ export interface TemplateChoice {
  * Whom a thread can be assigned to: in one step, the agent it goes to
  * first, then the agent of its module; and, when the spec owner asks for
  * more, every other agent and a new internal agent from each template.
+ * `suggested` is the one it goes to first, null for none.
  */
 export interface Choices {
+  suggested: AgentChoice | null;
   offered: AgentChoice[];
   others: AgentChoice[];
   templates: TemplateChoice[];
@@ -83,7 +85,8 @@ export function choicesFor(agents: AgentsView, view: DelegationView, store: Stor
   const others = agents.agents
     .filter((agent) => !offeredIds.includes(agent.id) && (availableForEveryThread(agent) || (agent.kind === "internal" && agent.name == null && !agent.archived && startedHere(agent.id))))
     .flatMap((agent) => choice(agent.id) ?? []);
-  return { offered, others, templates: agents.templates.map((template: TemplateView) => ({ id: template.id, name: template.name, problem: context.closed == null ? null : String(context.closed) })) };
+  const templates = agents.templates.map((template: TemplateView) => ({ id: template.id, name: template.name, problem: context.closed == null ? null : String(context.closed) }));
+  return { suggested: offered[0] ?? null, offered, others, templates };
 }
 
 /** How many agents are available for every thread. */

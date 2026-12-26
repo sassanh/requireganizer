@@ -26,6 +26,8 @@ export interface CascadesPageValue {
     open: (place: ThreadPlace, at: { scopeId: string; register: string }) => void;
     count: (place: ThreadPlace, at: { scopeId: string; register: string }) => number;
   } | null;
+  /** The switches in the heading of a thread's cascade front that have the "Review" and the "Address" of its rows sent as agents reply, as another module gives it; null while none does. */
+  autoAssign: ((place: ThreadPlace) => ReactNode) | null;
 }
 
 export const cascadesContext = createContext<CascadesPageValue | null>(null);

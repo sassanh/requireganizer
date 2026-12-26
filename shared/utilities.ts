@@ -36,6 +36,9 @@ export function isEnumMember<E>(
   return (Object.values(enumArg) as unknown[]).includes(value);
 }
 
+/** A count with what it counts: "1 impact", "7 impacts". */
+export const counted = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;
+
 /** A text with its first letter capitalized, for where it begins a sentence or a label. */
 export function capitalized(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);

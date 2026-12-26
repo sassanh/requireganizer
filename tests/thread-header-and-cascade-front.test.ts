@@ -66,7 +66,7 @@ function cascadeOnD() {
     for (const hold of desk.live().holds()) for (const unitId of hold.units.keys()) holds[unitId] = { ...hold.cascade.place, label: "A thread" };
     // Each thread's cascade as the host sends it, with the items it changed now and its front; the rest of it is not read here.
     const cascadeOf = (at: typeof place) => ({ scopeId, threadId: at.threadId, register: "requirements", changed: desk.changedOf(at).map(({ itemId }) => itemId), parked: null, ...desk.work(at) }) as unknown as CascadesPageValue["view"]["cascades"][number];
-    return { client: null as never, view: { ...EMPTY_CASCADES_VIEW, cascades: [cascadeOf(place), cascadeOf(other)], holds }, scopes: [{ id: scopeId, name: null }], scopeStore: (id) => (id === scopeId ? content : null), askToUnpark: null, sendInThread: null, askToReview: null };
+    return { client: null as never, view: { ...EMPTY_CASCADES_VIEW, cascades: [cascadeOf(place), cascadeOf(other)], holds }, scopes: [{ id: scopeId, name: null }], scopeStore: (id) => (id === scopeId ? content : null), askToUnpark: null, sendInThread: null, askToReview: null, autoAssign: null };
   };
   return { content, a, b, d, place, other, change, addFeature, cascades, needs: registerKey(scopeId, "needs"), features: registerKey(scopeId, "features-and-target-users"), requirements: registerKey(scopeId, "requirements") };
 }

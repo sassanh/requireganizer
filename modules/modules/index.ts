@@ -1,5 +1,6 @@
 export {
   isOpenable,
+  namedScopes,
   PRODUCT_LEVEL_ID,
   PRODUCT_LEVEL_LABEL,
   PRODUCT_LEVEL_LINKED_NAME,

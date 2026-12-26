@@ -31,8 +31,7 @@ async function firstModule(shown: Name, held: readonly Name[], changed: readonly
   const review: ThreadReviewView = {
     answered: true,
     held: true,
-    parts: held.map((name) => ({ scopeId: ids[name], register: "requirements", units: 2, changed: changed.includes(name) ? 1 : 0, givers: [], takers: [] })),
-    changers: [],
+    parts: held.map((name) => ({ scopeId: ids[name], register: "requirements", units: 2, changed: changed.includes(name) ? 1 : 0, givers: [], ownWork: [] })),
   };
   const view = { threadReviews: { [threadKey({ scopeId: catalog, threadId: "t" })]: review }, defaults: {}, scopeAgents: {}, startedIn: {}, workingOn: {}, reviewRequestOwnWork: {} };
   const delegation = {

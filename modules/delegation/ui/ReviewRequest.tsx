@@ -10,13 +10,11 @@ import { useAgents } from "agents/ui";
 import { threadKey } from "cascades";
 import { attempt } from "components/notices";
 
-import { ownWorkText } from "../desk";
+import { choicesFor } from "../choices";
+import { OWN_WORK, ownWorkText } from "../desk";
 import type { AssignTarget, ReviewPartView, ThreadReviewView } from "../host";
-import { choicesFor } from "./choices";
+import { carried, carriesAny, type ReviewOf, reviewToSend } from "../reviewChoice";
 import { useDelegation } from "./context";
-
-/** What a Review request asks for: everything the thread or the register is on, or what changed since it was last reviewed. */
-export type ReviewOf = "everything" | "what changed";
 
 /** A choice of the panel's agent list, by the value it is kept under. */
 const NO_AGENT = "";
@@ -38,12 +36,6 @@ function Why({ why, children }: { why: string | null; children: ReactElement }) 
 
 /** How many units, as the panel says it. */
 const unitCount = (count: number) => `${count} ${count === 1 ? "unit" : "units"}`;
-
-/** How many units a Review request carries from a part of what it may cover, as `of` asks. */
-export const carried = (part: ReviewPartView, of: ReviewOf) => (of === "what changed" ? part.changed : part.units);
-
-/** Whether a Review request would carry a unit from a part, as `of` asks; a part that carries none is never chosen. */
-const carriesAny = (part: ReviewPartView | undefined, of: ReviewOf): part is ReviewPartView => part != null && carried(part, of) > 0;
 
 /**
  * The module or the product level a Review request in a thread covers at
@@ -188,13 +180,11 @@ export const ReviewPanel = observer(function ReviewPanel({
   const [chosenScope, setChosenScope] = useState(firstScope);
   const partsOf = (chosen: string) => (review?.parts ?? []).filter((part) => part.scopeId === chosen).map((part) => part.register);
   const [chosenRegisters, setChosenRegisters] = useState<string[]>(() => (chosenFirst == null ? partsOf(firstScope) : partsOf(firstScope).filter((each) => each === chosenFirst.register)));
-  const held = review?.held === true;
-  const covered = review == null ? [] : review.parts.filter((part) => !held || (part.scopeId === chosenScope && chosenRegisters.includes(part.register) && carriesAny(part, of)));
-  // Only the agent that gave a finding or a choice can withdraw it, so one with any still open in what the request covers comes first.
-  const givers = assigning != null ? [] : covered.flatMap((part) => part.givers);
-  const choices = store == null ? null : choicesFor(agents, delegation.view, store, { scopeId, register, threadId }, "review", givers);
+  const place = { scopeId, register, threadId };
+  const request = store == null || assigning != null ? null : reviewToSend(agents, delegation.view, store, place, { scopeId: chosenScope, registers: chosenRegisters }, of);
+  const choices = store == null ? null : (request?.choices ?? choicesFor(agents, delegation.view, store, place, "review"));
   // Giving the request to no agent changes nothing, so the first agent that can take it is chosen at first.
-  const first = assigning != null ? choices?.offered.find(({ problem }) => problem == null) : choices?.offered[0];
+  const first = assigning != null ? choices?.offered.find(({ problem }) => problem == null) : choices?.suggested;
   const [picked, setPicked] = useState<string | null>(null);
   const chosen = picked ?? (first == null || first.problem != null ? NO_AGENT : `agent:${first.id}`);
   const [more, setMore] = useState(false);
@@ -205,27 +195,17 @@ export const ReviewPanel = observer(function ReviewPanel({
   if (choices == null || store == null) return null;
   const hasMore = choices.others.length > 0 || choices.templates.length > 0;
   const target: AssignTarget | null = chosen.startsWith("agent:") ? { agent: chosen.slice("agent:".length) } : chosen.startsWith("template:") ? { template: chosen.slice("template:".length) } : null;
-  const count = review == null ? store.registerUnits(register).length : covered.reduce((sum, part) => sum + carried(part, of), 0);
-  const ownWork =
-    assigning != null && threadId != null
-      ? (delegation.view.reviewRequestOwnWork[threadKey({ scopeId, threadId })] ?? [])
-      : review == null
-        ? (delegation.view.registerOwnWork[`${scopeId}/${register}`] ?? [])
-        : [...review.changers, ...covered.flatMap(({ takers }) => takers)];
+  const ownWork = request?.ownWork ?? (threadId == null ? [] : (delegation.view.reviewRequestOwnWork[threadKey({ scopeId, threadId })] ?? []));
   const ownWorkOf = target != null && "agent" in target && ownWork.includes(target.agent) ? target.agent : null;
   const send = () => {
     onClose();
-    if (assigning != null && threadId != null) {
-      if (target != null) attempt(() => delegation.client.assignReviewRequest(scopeId, threadId, assigning, target), "The Review request could not be assigned.");
-      return;
-    }
-    const covers = held ? { scopeId: chosenScope, registers: covered.map((part) => part.register) } : null;
-    attempt(() => delegation.client.requestReview({ scopeId, register, threadId, of, covers, text }, target), "The review could not be asked for.");
+    if (request != null) attempt(() => delegation.client.requestReview({ ...place, of: request.of, covers: request.covers, text }, target, ownWorkOf == null ? [] : [OWN_WORK]), "The review could not be asked for.");
+    else if (assigning != null && threadId != null && target != null) attempt(() => delegation.client.assignReviewRequest(scopeId, threadId, assigning, target), "The Review request could not be assigned.");
   };
   return (
     <Popover open anchorEl={anchor} onClose={onClose} anchorOrigin={{ vertical: "bottom", horizontal: "left" }}>
       <Stack spacing={1.5} sx={{ p: 2, width: 360, maxWidth: "100vw" }}>
-        {assigning == null && held && review != null && (
+        {assigning == null && review?.held === true && (
           <CoverChoice
             review={review}
             of={of}
@@ -295,7 +275,7 @@ export const ReviewPanel = observer(function ReviewPanel({
             {ownWorkText(labelOfId(agents.agents, ownWorkOf), threadId != null)}
           </Alert>
         )}
-        {assigning == null && (
+        {request != null && (
           <>
             {writing ? (
               <TextField size="small" multiline minRows={2} maxRows={6} label="Your message" value={text} onChange={(event) => setText(event.target.value)} />
@@ -305,11 +285,11 @@ export const ReviewPanel = observer(function ReviewPanel({
               </Link>
             )}
             <Typography variant="caption" color="text.secondary">
-              {of === "what changed" ? `${unitCount(count)} changed since last reviewed` : `Covers ${unitCount(count)}`}
+              {request.of === "what changed" ? `${unitCount(request.count)} changed since last reviewed` : `Covers ${unitCount(request.count)}`}
             </Typography>
           </>
         )}
-        <Button variant="contained" autoFocus disabled={assigning != null ? target == null : count === 0} startIcon={<RateReview />} onClick={send}>
+        <Button variant="contained" autoFocus disabled={request == null ? target == null : request.count === 0} startIcon={<RateReview />} onClick={send}>
           {label}
         </Button>
       </Stack>

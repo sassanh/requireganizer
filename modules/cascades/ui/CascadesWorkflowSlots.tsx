@@ -19,16 +19,19 @@ import { giveFocus } from "lib/giveFocus";
 import { requestPlace, shownFocus } from "lib/placeRequests";
 import { useProject } from "projectContext";
 import type { Store } from "store";
+import { counted } from "utilities";
 import { inListOrder, type Thread, threadPlace } from "workflow";
 import { canWriteInThread, THREAD_BUTTON, ThreadRow, ThreadView, useLeave, useWorkflowSlots, useWorkflowView, type WorkflowSlots, workflowSlotsContext, writeInThread, WrittenText } from "workflow/ui";
 
 import { frozenText, heldUnitText } from "../cascade";
-import { FrontState, type FrontWork, type RegisterWork } from "../desk";
+import { FRONT_ASKS, FrontAsk, frontRows, FrontState, type FrontWork, type RegisterWork } from "../desk";
+import { frontLabel, unitPlace } from "../namedScopes";
 import type { RegisterAt, ThreadPlace } from "../record";
+import { toAddress, toUpdate, updateRequest } from "../updateRequest";
 import { type CascadesView, type CascadeView, type NamedThread, type NoteView, type ParkRequestView, type ReachedThread, registerKey } from "../view";
 import { AgentNote, CascadeNote } from "./AgentNote";
 import { type CascadesPageValue, useCascade, useCascades } from "./context";
-import { behind, blocked, frontLabel, offFront, openFront, registerInSentence, threadFront, toAddress, toSign, toUpdate, unitPlace, updateRequest, waitsFor } from "./front";
+import { behind, blocked, frontListEmpty, offFront, openFront, openNotes, registerInSentence, threadFront, toSign, waitsFor } from "./front";
 import { ALL_GROUP, BLOCKING_GROUP, type ChosenCascade, GoingThroughPanel, goingThroughContext, type GoingThroughValue, pointerGroupId, reveal, sameGroup, scopesHolding, SIGNABLE_GROUP, signableHeld, type StartPlace, TO_SIGN_GROUP, unitShownAt, useCascadeGroups, useGoingThrough, useStillThere } from "./GoingThrough";
 import { signProposed } from "./signing";
 
@@ -42,9 +45,6 @@ function openThread({ scopeStore }: Pick<CascadesPageValue, "scopeStore">, place
   const index = place.messageId == null ? thread.messages.length - 1 : thread.messages.findIndex(({ id }) => id === place.messageId);
   requestPlace({ scopeId: place.scopeId, register: thread.register, unitId: threadPlace(thread) }, { leavePreview: true, message: { threadId: thread.id, index } });
 }
-
-/** "1 finding", "35 findings". */
-const counted = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
 /** The prompt to park threads in one step, naming each, those that cannot be parked with why; parking them calls `parked`, such as to go on with what they stood in the way of. */
 export interface ParkAsk {
@@ -346,7 +346,7 @@ function SignReviewed({ cascade }: { cascade: CascadeView }) {
 /** Ask an agent to update registers, in the thread's message box and with its own choice of agent; with a choice to make, the choice of agent stays closed until the spec owner has made it or left it to the agent. The thread's details, which lie over the box, collapse. */
 function askToUpdate(cascades: CascadesPageValue, place: ThreadPlace, lines: readonly RegisterWork[], collapse: () => void): void {
   collapse();
-  const { text, decide } = updateRequest(cascades, place, lines);
+  const { text, decide } = updateRequest(cascades, openNotes(cascades, place), lines);
   writeInThread(place.threadId, text, !decide);
 }
 
@@ -594,12 +594,11 @@ export const CascadeFront = observer(function CascadeFront({ threadId, locked, g
   const scopeId = cascades.scopes.find(({ id }) => cascades.scopeStore(id)?.threads.some((thread) => thread.id === threadId))?.id ?? null;
   if (scopeId == null) return null;
   const place = { scopeId, threadId };
-  // What is found off the front is addressed as what is found at it.
-  const lines = [...threadFront(cascades, place), ...offFront(cascades, place).map((line): FrontWork => ({ ...line, state: FrontState.NeedsAddressing }))];
+  if (frontListEmpty(cascades, place)) return null;
+  const lines = frontRows({ front: threadFront(cascades, place), offFront: offFront(cascades, place) });
   const signs = toSign(cascades, place);
   const waiting = behind(cascades, place);
   const waits = blocked(cascades, place);
-  if (lines.length === 0 && signs.length === 0 && waiting.length === 0 && waits.length === 0) return null;
   const writes = canWriteInThread(threadId);
   const reviews = cascades.askToReview?.can(place) === true;
   /** Open the thread's own Review panel on a register, beside the message box the details lie over. */
@@ -628,33 +627,27 @@ export const CascadeFront = observer(function CascadeFront({ threadId, locked, g
     return <FrontRow key={`${registerKey(at.scopeId, at.register)}:${key}`} at={at} label={label} pending={pending} disabled={goThroughClosed} goesThrough={goesThrough} onGoThrough={onGoThrough} action={action(label)} />;
   };
   const rowOf = (line: FrontWork): ReactNode[] => {
-    const update = toUpdate(line);
-    switch (line.state) {
-      case FrontState.NeedsAddressing:
+    const ask = FRONT_ASKS[line.state];
+    switch (ask) {
+      case FrontAsk.Update: {
+        const update = toUpdate(line);
         // The "done" that answers what is found there speaks of everything left to write there, so it is all asked for at once.
+        const addresses = line.state === FrontState.NeedsAddressing;
+        // With nothing out of date or uncovered in one that only needs an update, what is left is an agent's own changes there, which it has not said are done.
+        const pending = addresses ? [...toAddress(openNotes(cascades, place), line), ...update] : update.length > 0 ? update : ["Changes not marked done"];
+        const title = (label: string) => (addresses ? `Ask an agent to address the findings and choices open in ${label}${update.length > 0 ? " and update what is out of date or not covered there" : ""}, in the thread's message box` : `Ask an agent to update ${label}, in the thread's message box`);
         return [
-          row(line, "address", [...toAddress(cascades, place, line), ...update], (label) => (
-            <FrontButton
-              title={`Ask an agent to address the findings and choices open in ${label}${update.length > 0 ? " and update what is out of date or not covered there" : ""}, in the thread's message box`}
-              label={update.length > 0 ? "Address and update" : "Address"}
-              disabled={!writes}
-              onClick={() => askToUpdate(cascades, place, [line], collapse)}
-            />
+          row(line, ask, pending, (label) => (
+            <FrontButton title={title(label)} label={!addresses ? "Update" : update.length > 0 ? "Address and update" : "Address"} disabled={!writes} onClick={() => askToUpdate(cascades, place, [line], collapse)} />
           )),
         ];
-      case FrontState.NeedsUpdate:
-        return [
-          // With nothing out of date or uncovered, what is left is an agent's own changes there, which it has not said are done.
-          row(line, "update", update.length > 0 ? update : ["Changes not marked done"], (label) => (
-            <FrontButton title={`Ask an agent to update ${label}, in the thread's message box`} label="Update" disabled={!writes} onClick={() => askToUpdate(cascades, place, [line], collapse)} />
-          )),
-        ];
-      case FrontState.ReadyForReview: {
-        const count = cascades.askToReview?.count(place, line) ?? 0;
-        return [row(line, "review", count > 0 ? [`${count} to review`] : [], (label) => <FrontButton title={`Ask an agent to review ${label}`} label="Review" disabled={!reviews} onClick={() => review(line)} />)];
       }
-      case FrontState.ReadyToSign:
-        // Listed with every other register that has something reviewed to sign.
+      case FrontAsk.Review: {
+        const count = cascades.askToReview?.count(place, line) ?? 0;
+        return [row(line, ask, count > 0 ? [`${count} to review`] : [], (label) => <FrontButton title={`Ask an agent to review ${label}`} label="Review" disabled={!reviews} onClick={() => review(line)} />)];
+      }
+      case null:
+        // What was reviewed there is listed with every other register that has something reviewed to sign.
         return [];
     }
   };
@@ -684,9 +677,10 @@ export const CascadeFront = observer(function CascadeFront({ threadId, locked, g
   ];
   return (
     <Box sx={{ width: "100%", border: 1, borderColor: "divider", borderRadius: 1, overflow: "hidden", bgcolor: "background.paper" }}>
-      <Typography variant="subtitle2" sx={{ px: 1.25, py: 0.75, bgcolor: "action.hover" }}>
-        Cascade front
-      </Typography>
+      <Stack direction="row" sx={{ alignItems: "flex-end", justifyContent: "space-between", gap: 1, px: 1.25, py: 0.75, bgcolor: "action.hover" }}>
+        <Typography variant="subtitle2" noWrap sx={{ flexShrink: 0 }}>Cascade front</Typography>
+        {cascades.autoAssign?.(place)}
+      </Stack>
       {/* The scrollbar has a strip of its own: one lying over the list would go under the names that stay in view. */}
       <Box
         ref={list}

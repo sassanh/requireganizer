@@ -111,14 +111,17 @@ export class DelegationClient {
    * when they give it up, which changes nothing. A move in the history, which
    * `followed` follows while they are asked, is sent with the move as they
    * were first asked about it, and the host hears once that question ended
-   * for every action asked it, however it did.
+   * for every action asked it, however it did. `warned` are the keys of what
+   * they were warned of before they acted, which confirms it: it is sent with
+   * whatever they confirm, and never asked about.
    */
   confirmed = async <Value>(
     action: string,
     send: (confirmed?: string[], asked?: AskedMove) => Promise<Value>,
     followed?: MoveFollowed,
+    warned: readonly string[] = [],
   ): Promise<Value> => {
-    let confirmed: string[] | undefined;
+    let confirmed: string[] | undefined = warned.length === 0 ? undefined : [...warned];
     let asked: AskedMove | undefined;
     try {
       for (;;) {
@@ -126,7 +129,8 @@ export class DelegationClient {
           return await send(confirmed, asked);
         } catch (error) {
           if (!(error instanceof ConfirmationNeededError)) throw error;
-          const { threads, notes, asked: move } = error;
+          const { threads, asked: move } = error;
+          const notes = error.notes.filter(({ key }) => !warned.includes(key));
           // The host gives the move back as they were first asked about it, however often they are asked again.
           if (asked == null && move != null) {
             asked = move;
@@ -135,7 +139,7 @@ export class DelegationClient {
           if (this.confirmer == null) throw error;
           const answer = await this.confirmer({ action, threads, notes, follow: move == null || followed == null ? null : (show) => follow(followed, move, show) });
           if (answer == null) throw new UserFacingError(`Gave up: ${action}.`);
-          confirmed = answer;
+          confirmed = [...warned, ...answer];
         }
       }
     } finally {
@@ -171,11 +175,16 @@ export class DelegationClient {
   askToUpdate = (scopeId: string, registers: string[], target: AssignTarget | null): Promise<void> =>
     this.confirmed("ask for the update", (confirmed) => this.request("askToUpdate", scopeId, registers, target, confirmed));
 
-  requestReview = (request: ReviewRequest, target: AssignTarget | null): Promise<void> =>
-    this.confirmed("ask for the review", (confirmed) => this.request("requestReview", request, target, confirmed));
+  /** Send a Review request; `warned` are the keys of what the panel it is sent from warned of. */
+  requestReview = (request: ReviewRequest, target: AssignTarget | null, warned: readonly string[] = []): Promise<void> =>
+    this.confirmed("ask for the review", (confirmed) => this.request("requestReview", request, target, confirmed), undefined, warned);
 
   askToUnpark = (scopeId: string, threadId: string, target: AssignTarget | null): Promise<void> =>
     this.confirmed("ask to unpark", (confirmed) => this.request("askToUnpark", scopeId, threadId, target, confirmed));
+
+  setAutoAssign = (scopeId: string, threadId: string, on: boolean): Promise<void> => this.request("setAutoAssign", scopeId, threadId, on);
+
+  setSendsChoices = (scopeId: string, threadId: string, on: boolean): Promise<void> => this.request("setSendsChoices", scopeId, threadId, on);
 
   setScopeAgent = (scopeId: string, agentId: string | null): Promise<void> => this.request("setScopeAgent", scopeId, agentId);
 

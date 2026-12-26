@@ -17,9 +17,9 @@ import type { Store } from "store";
 import { inListOrder, type Thread, threadPlace } from "workflow";
 import { CountedLabel, ItemPreviewProvider, THREAD_GRID, ThreadCard, ThreadRow, ThreadView, useWaitsForSpecOwner } from "workflow/ui";
 
+import { choicesFor } from "../choices";
 import type { WaitingView } from "../host";
 import { threadsWithWorkIn } from "../threadCounts";
-import { choicesFor } from "./choices";
 import { useDelegation } from "./context";
 import SendChoice from "./SendChoice";
 

@@ -5,6 +5,7 @@ import { memorySessions, type TemplatesSource } from "../modules/agents";
 import { FrontState, type MadeChange, parseThreadKey, storedCascadesRecord, type ThreadPlace } from "../modules/cascades";
 import { CascadesHost } from "../modules/cascades/host";
 import { parseCascadesRecord, parseStoredCascades } from "../modules/cascades/record";
+import { OWN_WORK } from "../modules/delegation/desk";
 import { blankProjectState, createProjectStore, LEGACY_MODULE_ID, type ProjectStore } from "../modules/modules";
 import { MemoryPersistenceAdapter } from "../modules/storage/persistence";
 import { coverageUnitId } from "../modules/workflow";
@@ -254,7 +255,7 @@ describe("an agent's done mark", () => {
 
   it("is refused in a thread asking for a review", async () => {
     const { page, agentId, scopeId, threadId, front, call } = await agentWork();
-    await page.delegation.requestReview({ scopeId, register: "domain-model", threadId, of: "everything", covers: { scopeId, registers: ["domain-model"] }, text: "" }, { agent: agentId });
+    await page.delegation.requestReview({ scopeId, register: "domain-model", threadId, of: "everything", covers: { scopeId, registers: ["domain-model"] }, text: "" }, { agent: agentId }, [OWN_WORK]);
     await settle();
     await assert.rejects(call("reply_to_thread", { threadId, text: "Nothing breaks a rule.", answer: "review", done: [{ register: "domain-model" }] }), /asks for a review, so the reply marks no register done/);
     await call("reply_to_thread", { threadId, text: "Nothing breaks a rule.", answer: "review" });

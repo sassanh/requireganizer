@@ -12,13 +12,15 @@ import { attempt } from "components/notices";
 import { howLongAgo } from "lib/elapsed";
 import { type ThreadSendProps, useThreadAllowed, type WorkflowSlots, workflowSlotsContext } from "workflow/ui";
 
-import { choicesFor } from "./choices";
 import { messageAsks } from "../annotations";
-import AskCard from "./AskCard";
-import { type DelegationPageValue, useDelegation } from "./context";
+import { choicesFor } from "../choices";
 import type { ThreadReviewView } from "../host";
+import { chosenReview } from "../reviewChoice";
+import AskCard from "./AskCard";
+import { AutoAssignStopped } from "./AutoAssign";
+import { type DelegationPageValue, useDelegation } from "./context";
 import { provideThreadReview, type ReviewedRegister } from "./reviewOpeners";
-import { carried, ReviewAssignButton, ReviewMenuButton, type ReviewOf, ReviewPanel, ReviewRequestButton } from "./ReviewRequest";
+import { ReviewAssignButton, ReviewMenuButton, ReviewPanel, ReviewRequestButton } from "./ReviewRequest";
 import SendChoice, { openSendChoice } from "./SendChoice";
 import { RegisterOpenThreads } from "./ThreadCount";
 import { WaitRow } from "./ThreadList";
@@ -63,12 +65,8 @@ const RegisterAsks = observer(function RegisterAsks({ register }: { register: st
   );
 });
 
-/** What a thread's Review panel opened on the register `at` asks for at first: what changed there, or everything while nothing did; and how many units that is. */
-function reviewAt(review: ThreadReviewView, at: ReviewedRegister | null): { of: ReviewOf; count: number } {
-  const part = review.parts.find(({ scopeId, register }) => scopeId === at?.scopeId && register === at.register);
-  const of: ReviewOf = review.answered && part != null && part.changed > 0 ? "what changed" : "everything";
-  return { of, count: part == null ? 0 : carried(part, of) };
-}
+/** The Review request a thread's Review panel opened on one register asks for at first. */
+const reviewAt = (review: ThreadReviewView, { scopeId, register }: ReviewedRegister) => chosenReview(review, { scopeId, registers: [register] });
 
 /**
  * The Review request of an open thread that is neither parked nor frozen and has anything
@@ -89,7 +87,7 @@ const ThreadReview = observer(function ThreadReview({ place, register }: { place
   const key = threadKey(place);
   useEffect(() => (shown ? provideThreadReview(parseThreadKey(key), { open: setAsked, count: (at) => reviewAt(review, at).count }) : undefined), [shown, key, review]);
   if (!shown) return null;
-  const { of } = reviewAt(review, asked);
+  const of = asked == null ? "everything" : reviewAt(review, asked).of;
   const changed = review.parts.reduce((sum, part) => sum + part.changed, 0);
   return (
     <span ref={anchor} style={{ display: "inline-flex" }}>
@@ -186,8 +184,9 @@ const ThreadWaiting = observer(function ThreadWaiting({ threadId }: { threadId: 
 });
 
 /**
- * Under a message from the spec owner: that it was withdrawn from waiting and
- * when, for one that set the thread waiting; for a Review request, that it
+ * Under a message from the spec owner: that auto-assign sent it, for one they
+ * did not send themselves; that it was withdrawn from waiting and when, for
+ * one that set the thread waiting; for a Review request, that it
  * was cancelled and when, or, while the thread still asks for a review from
  * it, the agent that has it with the way to stop it, or, while no agent has
  * it, the way to give it to one, and the way to cancel it.
@@ -202,10 +201,12 @@ const MessageNotes = observer(function MessageNotes({ threadId, messageId }: { t
   const cancelled = delegation.view.cancelledReviews.find(at);
   const cancellable = delegation.view.openReviewRequests[threadKey({ scopeId: threadScope, threadId })] === messageId && allowed(threadId);
   const waiting = cancellable ? delegation.view.waiting.find((entry) => entry.scopeId === threadScope && entry.thread.id === threadId) : undefined;
-  const register = delegation.scopeStore(threadScope)?.threads.find(({ id }) => id === threadId)?.register;
-  if (withdrawn == null && cancelled == null && !cancellable) return null;
+  const thread = delegation.scopeStore(threadScope)?.threads.find(({ id }) => id === threadId);
+  const automatic = delegation.view.sentByAutoAssign.includes(messageId);
+  if (!automatic && withdrawn == null && cancelled == null && !cancellable) return null;
   return (
     <Stack direction="row" sx={{ alignItems: "center", columnGap: 1, flexWrap: "wrap", mt: 0.5 }}>
+      {automatic && <Chip size="small" variant="outlined" label="Sent by auto-assign" sx={{ height: 20 }} />}
       {withdrawn != null && (
         <Typography variant="caption" color="text.secondary">
           Withdrawn from waiting for an agent {howLongAgo(withdrawn.at)}
@@ -226,7 +227,7 @@ const MessageNotes = observer(function MessageNotes({ threadId, messageId }: { t
           </Button>
         </>
       )}
-      {cancellable && waiting?.holder == null && register != null && <ReviewAssignButton scopeId={threadScope} register={register} threadId={threadId} messageId={messageId} />}
+      {cancellable && waiting?.holder == null && thread != null && <ReviewAssignButton scopeId={threadScope} register={thread.register} threadId={threadId} messageId={messageId} />}
       {cancellable && (
         <Button
           size="small"
@@ -327,6 +328,7 @@ export default function DelegationWorkflowSlots({ children }: { children: ReactN
       register: ({ register, preview }) => (preview ? null : <RegisterAsks register={register} />),
       registerBadge: ({ register, preview }) => (preview ? null : <RegisterOpenThreads register={register} />),
       unit: ({ unitId, preview }) => (preview ? null : <WorkingSign place={{ kind: "unit", scopeId: delegation.shownScopeId, unitId }} />),
+      threadActions: ({ threadId, preview }) => (preview ? null : <AutoAssignStopped place={{ scopeId: scopeOfThread(delegation, threadId), threadId }} />),
       thread: ({ threadId, preview }) => (preview ? null : <ThreadWaiting threadId={threadId} />),
       sendActions: ({ threadId, preview }) => (preview ? null : <ThreadReviewBeside threadId={threadId} />),
       message: ({ threadId, messageId, preview }) => (preview ? null : <MessageNotes threadId={threadId} messageId={messageId} />),

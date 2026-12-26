@@ -4,8 +4,8 @@ import { ArrowDropDown, Send } from "@mui/icons-material";
 import { Button, Divider, ListItemText, Menu, MenuItem } from "@mui/material";
 import { useEffect, useRef, useState } from "react";
 
+import type { AgentChoice, Choices, TemplateChoice } from "../choices";
 import type { AssignTarget } from "../host";
-import type { AgentChoice, Choices, TemplateChoice } from "./choices";
 
 /** The choices open now, by the place they send to, so a key can open them where no button was pressed. */
 const openers = new Map<string, () => void>();

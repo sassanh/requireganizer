@@ -5,9 +5,9 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import type { ReviewPartView, ThreadReviewView } from "../modules/delegation/host";
+import type { ReviewOf } from "../modules/delegation/reviewChoice";
 import type { DelegationPageValue } from "../modules/delegation/ui/context";
 import { delegationContext } from "../modules/delegation/ui/context";
-import type { ReviewOf } from "../modules/delegation/ui/ReviewRequest";
 import { CoverChoice } from "../modules/delegation/ui/ReviewRequest";
 import { blankProjectState, createProjectStore } from "../modules/modules";
 import type { Store } from "../shared/store";
@@ -19,12 +19,12 @@ function lending(): Store {
   return project.listedModules[0]!.content as Store;
 }
 
-const part = (register: string, units: number, changed: number): ReviewPartView => ({ scopeId: "lending", register, units, changed, givers: [], takers: [] });
+const part = (register: string, units: number, changed: number): ReviewPartView => ({ scopeId: "lending", register, units, changed, givers: [], ownWork: [] });
 
 /** Each row of what to review, by its label's start, with whether its checkbox shows checked and whether it is disabled. */
 function rows(parts: ReviewPartView[], of: ReviewOf): Record<string, { checked: boolean; disabled: boolean }> {
   const store = lending();
-  const review: ThreadReviewView = { answered: true, held: true, parts, changers: [] };
+  const review: ThreadReviewView = { answered: true, held: true, parts };
   const value = { scopes: [{ id: "lending", name: "Lending" }], scopeStore: () => store, shownScopeId: "lending" } as unknown as DelegationPageValue;
   const markup = renderToStaticMarkup(
     createElement(

@@ -100,6 +100,22 @@ export enum FrontState {
   ReadyToSign = "ready to sign",
 }
 
+/** What a register at a cascade's front asks an agent for. */
+export enum FrontAsk {
+  /** To write what is left to write there, what is found there to address included. */
+  Update = "update",
+  /** To review what was written there. */
+  Review = "review",
+}
+
+/** What a register at a cascade's front asks an agent for, by whose turn it is there; null where it asks an agent for nothing. */
+export const FRONT_ASKS: Readonly<Record<FrontState, FrontAsk | null>> = {
+  [FrontState.NeedsAddressing]: FrontAsk.Update,
+  [FrontState.NeedsUpdate]: FrontAsk.Update,
+  [FrontState.ReadyForReview]: FrontAsk.Review,
+  [FrontState.ReadyToSign]: null,
+};
+
 /** A finding or a choice open in a thread: its id, the agent that gave it, and whether a "done" answered it since. */
 export interface OpenNote {
   id: string;
@@ -155,6 +171,11 @@ export interface CascadeWork {
   behind: BehindRegister[];
   toSign: RegisterToSign[];
   blocked: BlockedRegister[];
+}
+
+/** The registers a cascade's work is asked for in, as its front lists them: what is found off the front is addressed as what is found at it. */
+export function frontRows({ front, offFront }: Pick<CascadeWork, "front" | "offFront">): FrontWork[] {
+  return [...front, ...offFront.map((line): FrontWork => ({ ...line, state: FrontState.NeedsAddressing }))];
 }
 
 /** A parked change as an unpark reads it: the pair, the item's version now, null for none, and whether that is no longer its version before the change. */
@@ -534,13 +555,19 @@ export class CascadesDesk {
     return registers;
   }
 
+  /** The done marks of a thread that count: those of the replies it still holds. */
+  standingDoneMarks(place: ThreadPlace): DoneMark[] {
+    const thread = this.threadAt(place);
+    return thread == null ? [] : this.cascade(place).doneMarks.filter(({ messageId }) => stands(thread, messageId));
+  }
+
   /** The work of a thread's cascade, worked out from what is there now, never kept; none for a thread that is resolved or parked. */
   work(place: ThreadPlace): CascadeWork {
     const thread = this.threadAt(place);
     if (thread == null || thread.resolution != null || isParked(thread)) return { front: [], offFront: [], behind: [], toSign: [], blocked: [] };
     const live = this.live();
     const cascade = this.cascade(place);
-    const marks = cascade.doneMarks.filter(({ messageId }) => stands(thread, messageId));
+    const marks = this.standingDoneMarks(place);
     const reviews = standingReviewAnswers(thread, cascade);
     const { unsettled, openToWrites, ready, waitsFor } = this.workLeft(place);
     const waits = (at: RegisterAt) => waitsFor(at).length > 0;

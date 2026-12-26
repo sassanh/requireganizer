@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 
 import { memorySessions, type TemplatesSource } from "../modules/agents";
 import { threadKey } from "../modules/cascades";
-import { firstAgent } from "../modules/delegation/ui/choices";
+import { firstAgent } from "../modules/delegation/choices";
 import { MemoryPersistenceAdapter } from "../modules/storage/persistence";
 import { linkInProcess } from "../shared/connection";
 import { HostClient, ProjectClient } from "../shared/project-client";

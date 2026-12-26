@@ -64,6 +64,17 @@ export interface CancelledReview {
 }
 
 /**
+ * Auto-assign in a thread where the spec owner turned it on: since when it is
+ * on, and whether it sends choices too, rather than stop at one; or, once it
+ * turned itself off, why, until the spec owner turns it on again or acts in
+ * the thread itself: sends or assigns something there, resolves, parks or
+ * unparks it, cancels its Review request, takes an agent off its workers or
+ * decides a request to park made in it. What they do to the items it changed,
+ * or to a finding or a choice open in it, is no such act.
+ */
+export type AutoAssignState = { onSince: string; sendsChoices: boolean } | { offBecause: string };
+
+/**
  * What the Delegation module keeps beside a project, apart from its history:
  * no undo, redo or step gone to changes whether a thread waits or which
  * agent has it, except where it takes back or redoes an import in place of
@@ -87,9 +98,16 @@ export interface DelegationRecord {
   workers: Record<string, AgentId[]>;
   /** The Review requests the spec owner cancelled: a thread no longer asks for a review from them. */
   cancelledReviews: CancelledReview[];
+  /** Auto-assign, by thread key, in each thread where it is on or turned itself off; it is off in every other. */
+  autoAssign: Record<string, AutoAssignState>;
+  /** The messages auto-assign sent, by id. */
+  sentByAutoAssign: string[];
 }
 
-export const EMPTY_RECORD: DelegationRecord = { waits: [], assignments: [], failures: {}, scopeAgents: {}, writers: [], startedIn: {}, workers: {}, cancelledReviews: [] };
+/** What an export holds of Delegation's record: nothing of auto-assign, which is a local tool. */
+export type ExportedDelegation = Omit<DelegationRecord, "autoAssign" | "sentByAutoAssign">;
+
+export const EMPTY_RECORD: DelegationRecord = { waits: [], assignments: [], failures: {}, scopeAgents: {}, writers: [], startedIn: {}, workers: {}, cancelledReviews: [], autoAssign: {}, sentByAutoAssign: [] };
 
 const text = (value: unknown): value is string => typeof value === "string";
 const timeOrNull = (value: unknown): value is string | null => value === null || isTime(value);
@@ -133,11 +151,17 @@ export function parseDelegationRecord(value: unknown): DelegationRecord {
     cancelledReviews: list(value.cancelledReviews, (entry) =>
       isRecord(entry) && text(entry.scopeId) && text(entry.threadId) && text(entry.messageId) && timeOrNull(entry.at) ? { scopeId: entry.scopeId, threadId: entry.threadId, messageId: entry.messageId, at: entry.at } : null,
     ),
+    autoAssign: entries(value.autoAssign, (entry) => {
+      if (!isRecord(entry)) return null;
+      if (isTime(entry.onSince) && typeof entry.sendsChoices === "boolean") return { onSince: entry.onSince, sendsChoices: entry.sendsChoices };
+      return text(entry.offBecause) ? { offBecause: entry.offBecause } : null;
+    }),
+    sentByAutoAssign: list(value.sentByAutoAssign, (entry) => (text(entry) ? entry : null)),
   };
 }
 
 /** A record with none of its times. */
-function withoutTimes(record: DelegationRecord): DelegationRecord {
+function withoutTimes(record: ExportedDelegation): ExportedDelegation {
   return {
     ...record,
     waits: record.waits.map((wait) => ({ ...wait, since: null, ended: wait.ended == null ? null : { ...wait.ended, at: null } })),
@@ -150,17 +174,16 @@ function withoutTimes(record: DelegationRecord): DelegationRecord {
 /**
  * What an export holds of Delegation's record: what it keeps of the threads
  * the export holds, their waits, assignments and failures and the agents
- * started in them, their workers and the Review requests cancelled in
- * them, with each module's agent and which
- * agent wrote which version; null when that is nothing. Without the times of
- * its threads, it holds no time: each tells when a message was sent or a
- * thread resolved.
+ * started in them, their workers and the Review requests cancelled in them,
+ * with each module's agent and which agent wrote which version; null when
+ * that is nothing. Without the times of its threads, it holds no time: each
+ * tells when a message was sent or a thread resolved.
  */
-export function exportedDelegation(value: unknown, threads: readonly ThreadPlace[], withThreadTimes = true): DelegationRecord | null {
+export function exportedDelegation(value: unknown, threads: readonly ThreadPlace[], withThreadTimes = true): ExportedDelegation | null {
   const kept = parseDelegationRecord(value);
   const record = withThreadTimes ? kept : withoutTimes(kept);
   const held = new Set(threads.map(threadKey));
-  const exported: DelegationRecord = {
+  const exported: ExportedDelegation = {
     waits: record.waits.filter((wait) => held.has(threadKey(wait))),
     assignments: record.assignments.filter((assignment) => held.has(threadKey(assignment))),
     failures: Object.fromEntries(Object.entries(record.failures).filter(([key]) => held.has(key))),
