@@ -6,6 +6,7 @@ import { observer } from "mobx-react-lite";
 import type { ReactElement } from "react";
 
 import { VISUALLY_HIDDEN } from "components/visuallyHidden";
+import { capitalized } from "utilities";
 
 import type { RegisterSummary } from "../module";
 import type { RegisterProgress } from "../units";
@@ -34,7 +35,8 @@ const STATE_ICON_COLORS: Record<SignatureState, "action" | "warning" | "success"
  * One register to choose: its label and what a preview marks in it, then,
  * once known, its approvals and, for a stage, its state: whether it is
  * closed and how far it has come, in the color of a signable unit while it
- * holds one. A register that is not a stage shows a dot for that instead.
+ * holds one. A register that is not a stage shows a dot for that instead,
+ * in the color of the Sign button.
  */
 function RegisterButton({
   register,
@@ -93,7 +95,11 @@ function RegisterButton({
             <state.Icon fontSize="small" color={state.color} />
           </Tooltip>
         )}
-        {holdsSignable && <AttentionDot label={HOLDS_SIGNABLE_LABEL} />}
+        {holdsSignable && (
+          <Tooltip title={capitalized(HOLDS_SIGNABLE_LABEL)}>
+            <AttentionDot label={HOLDS_SIGNABLE_LABEL} color="primary" />
+          </Tooltip>
+        )}
       </Stack>
       {summary != null && (
         <>
