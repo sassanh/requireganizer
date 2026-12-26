@@ -3,7 +3,7 @@
 import { ChevronRight, Close, DoneAll, ExpandMore, MoreHoriz, OpenInNew, ViewSidebar } from "@mui/icons-material";
 import { Box, Chip, ClickAwayListener, Dialog, IconButton, ListItemIcon, ListItemText, Menu, MenuItem, Paper, Popper, Slide, Stack, Tooltip, Typography, useMediaQuery } from "@mui/material";
 import { observer } from "mobx-react-lite";
-import { type KeyboardEvent, type MouseEvent, type ReactNode, useCallback, useRef, useState } from "react";
+import { type KeyboardEvent, type MouseEvent, type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 
 import { ShortcutLabel } from "actions/ActionHint";
 import { resolveShortcut } from "actions/actions";
@@ -49,6 +49,21 @@ const DETAILS_SLIDE_MS = 180;
 /** Space kept between the overlay and the window's edge, and the least height worth opening below the card. */
 const OVERLAY_MARGIN = 16;
 const OVERLAY_MIN_HEIGHT = 360;
+
+/** Where the overlay hangs: at its anchor while that is on the page, then at the place it last had there, such as once the row it is in leaves its list. */
+function useAnchorPlace(anchor: HTMLElement | null) {
+  return useMemo(() => {
+    if (anchor == null) return null;
+    let last = anchor.getBoundingClientRect();
+    return {
+      contextElement: anchor,
+      getBoundingClientRect: () => {
+        if (anchor.isConnected) last = anchor.getBoundingClientRect();
+        return last;
+      },
+    };
+  }, [anchor]);
+}
 
 /** A clicked thread button opens its own thread, so a click on one never counts as a click away. */
 export const THREAD_BUTTON = "data-thread-button";
@@ -182,6 +197,7 @@ const ThreadView = observer(function ThreadView({
   const slots = useWorkflowSlots();
   const waitsForSpecOwner = useWaitsForSpecOwner();
   const keptFocus = useKeptFocus(anchor);
+  const anchorPlace = useAnchorPlace(anchor);
   const overlay = useRef<HTMLDivElement>(null);
   // Leaving from the thread closes it, unless it is docked, which stays beside the page.
   const leave = useLeaving(form === "docked" ? () => {} : onClose);
@@ -338,12 +354,12 @@ const ThreadView = observer(function ThreadView({
     );
   }
   // The overlay opens below the card's actions, or above them when too little of the window is left below, and never runs past the window.
-  const anchorBox = anchor?.getBoundingClientRect() ?? null;
+  const anchorBox = anchorPlace?.getBoundingClientRect() ?? null;
   const below = anchorBox == null ? 0 : window.innerHeight - anchorBox.bottom - OVERLAY_MARGIN;
   const above = anchorBox == null ? 0 : anchorBox.top - OVERLAY_MARGIN;
   const opensAbove = below < OVERLAY_MIN_HEIGHT && above > below;
   return (
-    <Popper open={anchor != null} anchorEl={anchor} placement={opensAbove ? "top-start" : "bottom-start"} sx={{ zIndex: (theme) => theme.zIndex.modal }}>
+    <Popper open={anchorPlace != null} anchorEl={anchorPlace} placement={opensAbove ? "top-start" : "bottom-start"} sx={{ zIndex: (theme) => theme.zIndex.modal }}>
       <ClickAwayListener
         mouseEvent="onMouseDown"
         touchEvent="onTouchStart"
