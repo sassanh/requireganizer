@@ -1,6 +1,6 @@
 import type { IJsonPatch } from "mobx-state-tree";
 
-import type { AgentsHostApi, AgentsHostEvent } from "agents";
+import type { AgentsHostApi, AgentsHostEvent, KeptAgents } from "agents";
 import type { CascadesHostApi, CascadesHostEvent, ReachedThread } from "cascades";
 import type { AssignTarget, ConcernedThread, ConfirmationNote, DelegationHostApi, DelegationHostEvent, MoveRequest } from "delegation";
 import type { AskedMove, FocusPlace, HistoryAction, ListedRestorePoint, ListedSteps, MovedFocus, PreviewTarget, StateDifference, StepListTarget } from "history";
@@ -336,6 +336,8 @@ export interface HostLinkOptions {
    * no way to close is never closed by the host.
    */
   end?: () => void;
+  /** Where the agents a coding agents' link serves are kept, for a link that comes back after the process serving the project started anew. */
+  keptAgents?: KeptAgents;
 }
 
 /** A host that clients connect to; each connection gets its own link. */

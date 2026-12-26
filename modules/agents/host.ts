@@ -4,7 +4,7 @@ import { newId } from "utilities";
 import type { AgentToolAnswer, AgentToolDescription, WorkInterface } from "./interface";
 import { InternalAgentRunner } from "./internal/runner";
 import type { AgentId, ContextPart } from "./record";
-import { type AgentCaller, type AgentNotice, AgentRegistry, NAME_TOOL, NAME_YOURSELF_TEXT, type Registration } from "./registry";
+import { type AgentCaller, type AgentNotice, AgentRegistry, type KeptAgents, NAME_TOOL, NAME_YOURSELF_TEXT, type Registration } from "./registry";
 import type { SessionsSource } from "./sessions";
 import { type TemplateDraft, templateProblems, type TemplatesSource } from "./templates";
 import { type AgentsView, NameRequestAnswer } from "./view";
@@ -270,10 +270,11 @@ export class AgentsHost {
   /**
    * A connection is a coding agent's, as its coding tool tells, told what is
    * meant for its session through `tell` and ended through `end`, null for a
-   * connection the host cannot end.
+   * connection the host cannot end. `keptAgents` holds the agents it serves,
+   * null for a connection that does not come back.
    */
-  register(connection: string, registration: Registration, tell: (notice: AgentNotice) => void, end: (() => void) | null): void {
-    this.registry.connect(connection, registration, tell, end);
+  register(connection: string, registration: Registration, tell: (notice: AgentNotice) => void, end: (() => void) | null, keptAgents: KeptAgents | null): void {
+    this.registry.connect(connection, registration, tell, end, keptAgents);
   }
 
   /** A link to the host ended: the coding agent it was keeps its name and whatever it has. */

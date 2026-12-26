@@ -4,9 +4,9 @@ import type { HostedJsonStore } from "storage/persistence/hostedJson";
 
 /**
  * The spec owner's settings in a Durable Object's database: the agent
- * templates, with the providers' keys, and the coding agents' session ids.
- * They belong to the spec owner, not to the project, so they sit in their own
- * table beside the project's.
+ * templates, with the providers' keys, the coding agents' session ids and
+ * their MCP sessions. They belong to the spec owner, not to the project, so
+ * they sit in their own table beside the project's.
  */
 export class SettingsStore implements HostedJsonStore {
   private readonly sql: SqlStorage;

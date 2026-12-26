@@ -21,6 +21,20 @@ export interface Registration {
   details: ConnectionDetails;
 }
 
+/**
+ * The sessionless coding agents a connection serves, as the one serving that
+ * connection keeps them, so that they are served again when it comes back
+ * after the process serving the project started anew. They are kept there,
+ * with the rest of what brings the connection back, and never in the project,
+ * so they are forgotten with the connection.
+ */
+export interface KeptAgents {
+  /** The agents kept last. */
+  readonly ids: readonly AgentId[];
+  /** Keep the agents served now in place of them; never throws, as a storage that cannot keep them is no reason to refuse a change. */
+  keep(ids: readonly AgentId[]): void;
+}
+
 /** A connection of a coding agent to the project, while it is open. */
 interface LiveConnection {
   session: string | null;
@@ -31,6 +45,8 @@ interface LiveConnection {
   end: (() => void) | null;
   /** For a sessionless connection: the agents that named themselves or called through it, those with no name yet included. */
   sessionless: Set<AgentId>;
+  /** Where those agents are kept for the connection to come back with; null for a connection that does not come back. */
+  keptAgents: KeptAgents | null;
 }
 
 /** The agent a call comes from, once the call may go on. */
@@ -83,6 +99,9 @@ function activeNow(agent: StoredAgent): StoredAgent {
   return Date.parse(at) - Date.parse(lastActivityOf(agent)) < ACTIVITY_KEPT_EVERY_MS ? agent : { ...agent, lastActiveAt: at };
 }
 
+/** Whether an agent is a sessionless coding agent not archived, which its id alone names. */
+const isSessionlessInUse = (agent: StoredAgent): boolean => agent.kind === "coding" && agent.session == null && !isArchived(agent.timeline);
+
 /**
  * Of the coding agents let in, those the project keeps as let in: the
  * sessionless ones not archived. Such an agent shows itself by nothing but
@@ -92,7 +111,7 @@ function activeNow(agent: StoredAgent): StoredAgent {
  * about each time its session connects again, so its letting in is not kept.
  */
 function keptLetIn(stored: readonly StoredAgent[], letIn: ReadonlySet<AgentId>): AgentId[] {
-  return stored.filter((agent) => agent.kind === "coding" && agent.session == null && !isArchived(agent.timeline) && letIn.has(agent.id)).map(({ id }) => id);
+  return stored.filter((agent) => isSessionlessInUse(agent) && letIn.has(agent.id)).map(({ id }) => id);
 }
 
 /** Whether a copy of an agent, kept for one import, went further than another import's: it got its name there, or was archived or restored more often. */
@@ -169,7 +188,17 @@ export class AgentRegistry {
 
   private changed(): void {
     this.endLapsedNameRequests();
+    this.keepServedAgents();
     for (const listener of this.listeners) listener();
+  }
+
+  /** Keep, for each connection that can come back, the sessionless agents it serves now, when they are others than it keeps. */
+  private keepServedAgents(): void {
+    for (const { sessionless, keptAgents } of this.connections.values()) {
+      if (keptAgents == null) continue;
+      const { ids } = keptAgents;
+      if (ids.length !== sessionless.size || ids.some((id) => !sessionless.has(id))) keptAgents.keep([...sessionless]);
+    }
   }
 
   /** End each name request whose asker left or got a name, or whose agent connected or was archived, telling the asker when it still can be. */
@@ -385,13 +414,18 @@ export class AgentRegistry {
    * A coding agent's connection opened. All connections a coding tool tells
    * of the same session are one coding agent; once every connection of a
    * named one had ended, its session connecting again asks the spec owner
-   * whether to let it in.
+   * whether to let it in. A connection that comes back, with the agents kept
+   * for it, serves those of them again that the open project still has as
+   * sessionless and not archived; one the spec owner disconnected is not
+   * among them, as it left the connection then. The project is open by then,
+   * since no agent is known before.
    */
-  connect(connection: string, registration: Registration, tell: (notice: AgentNotice) => void, end: (() => void) | null = null): void {
+  connect(connection: string, registration: Registration, tell: (notice: AgentNotice) => void, end: (() => void) | null = null, keptAgents: KeptAgents | null = null): void {
     const { session, sessionId, details } = registration;
     if (session != null && sessionId != null) this.sessions.remember(session, sessionId);
     const again = session != null && ![...this.connections.values()].some((other) => other.session === session);
-    this.connections.set(connection, { session, openedAt: now(), details, tell, end, sessionless: new Set() });
+    const servedAgain = this.stored.filter((agent) => isSessionlessInUse(agent) && keptAgents?.ids.includes(agent.id) === true).map(({ id }) => id);
+    this.connections.set(connection, { session, openedAt: now(), details, tell, end, sessionless: new Set(servedAgain), keptAgents });
     if (session != null) {
       const named = this.namedOfSession(session);
       if (named == null) this.unnamedOfSession(session);

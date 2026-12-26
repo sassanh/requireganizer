@@ -5,7 +5,7 @@ import {
   onSnapshot,
 } from "mobx-state-tree";
 
-import { AgentsHost, type SessionsSource, type TemplatesSource } from "agents";
+import { AgentsHost, type KeptAgents, type SessionsSource, type TemplatesSource } from "agents";
 import { CascadesHost, HoldsReachedError } from "cascades";
 import {
   type ClientMessage,
@@ -82,11 +82,12 @@ function isPageAction(name: string): name is PageAction {
   return Object.hasOwn(PAGE_ACTION_KINDS, name);
 }
 
-/** A connected client as its requests are answered: the name of its connection, which what it takes up ends with, how it hears the host, and what ends its link, null for one the host cannot end. */
+/** A connected client as its requests are answered: the name of its connection, which what it takes up ends with, how it hears the host, what ends its link, null for one the host cannot end, and where the agents it serves are kept, null for one that does not come back. */
 interface ConnectedClient {
   connection: string;
   send: (message: HostMessage) => void;
   end: (() => void) | null;
+  keptAgents: KeptAgents | null;
 }
 
 /** The requests answered for the client they come from. */
@@ -257,7 +258,7 @@ export class ProjectHost implements HostEndpoint {
       ...this.delegation.api,
     };
     this.clientApi = {
-      registerAgent: ({ connection, send, end }, registration) => this.agents.register(connection, registration, (notice) => send({ type: "event", event: { type: "agent-notice", notice } }), end),
+      registerAgent: ({ connection, send, end, keptAgents }, registration) => this.agents.register(connection, registration, (notice) => send({ type: "event", event: { type: "agent-notice", notice } }), end, keptAgents),
       listAgentTools: async ({ connection }) => this.agents.listTools(connection),
       callAgentTool: ({ connection }, name, args) => this.agents.callTool(name, args, { connection }),
       undo: async (client, request) => {
@@ -344,7 +345,7 @@ export class ProjectHost implements HostEndpoint {
             close();
             options.end!();
           };
-    const client: ConnectedClient = { connection, send, end };
+    const client: ConnectedClient = { connection, send, end, keptAgents: options.keptAgents ?? null };
     return {
       receive: (message: ClientMessage) => {
         if (this.links.has(send)) this.receive(client, message);

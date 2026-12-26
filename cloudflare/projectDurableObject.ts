@@ -35,6 +35,7 @@ interface Served {
   readonly account: string;
   readonly projectId: string;
   readonly persistence: SqlPersistenceAdapter;
+  readonly settings: SettingsStore;
   readonly host: ProjectHost;
   readonly templates: IndexTemplates;
   hostedMcp: HostedMcp | null;
@@ -53,7 +54,8 @@ interface Served {
  * it reads its storage, the agent sessions and the account's templates, and
  * the project opens from that storage as a page or coding agent asks. A
  * page's socket keeps the object alive, since the project host lives in
- * memory; nothing outlives the object but what its storage holds.
+ * memory; nothing outlives the object but what its storage holds, the coding
+ * agents' MCP sessions among it.
  */
 export class ProjectDurableObject {
   private readonly ctx: DurableObjectState;
@@ -169,7 +171,7 @@ export class ProjectDurableObject {
         projectLinks: { mcpPath: MCP_PATH_PREFIX },
       });
       session.start();
-      return { account, projectId, persistence, host, templates, hostedMcp: null };
+      return { account, projectId, persistence, settings, host, templates, hostedMcp: null };
     });
     return this.served;
   }
@@ -208,7 +210,7 @@ export class ProjectDurableObject {
         });
       }
       const served = await this.serve(account, projectId);
-      served.hostedMcp ??= new HostedMcp(served.host, packageJson.version);
+      served.hostedMcp ??= new HostedMcp(served.host, packageJson.version, served.settings);
       return served.hostedMcp.handle(request);
     }
     if (url.pathname === INTERNAL.rename || url.pathname === INTERNAL.delete) {
