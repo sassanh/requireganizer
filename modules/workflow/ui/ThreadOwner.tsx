@@ -41,10 +41,9 @@ const ThreadOwner = observer(function ThreadOwner({
       <ItemChip itemId={address.itemId} as={{ kind: address.kind, unitId: thread.unitId, register: thread.register }} thread={message} onOpen={onOpenHere} />
     );
   }
-  const registerLabel = workflow.isRegister(thread.register) ? workflow.register(thread.register).label : thread.register;
   const label =
     thread.unitId == null
-      ? [moduleName, registerLabel].filter((part) => part != null).join(" · ")
+      ? workflow.registerPlaceLabel(thread.register, moduleName)
       : (thread.removedUnit?.text ?? module.removedItemText(parseUnitId(thread.unitId).itemId) ?? capitalized(REMOVED_ITEM));
   return <Chip size="small" variant="outlined" label={label} title={label} onClick={onOpenHere == null ? go : (event) => onOpenHere(event.currentTarget)} sx={{ maxWidth: 320 }} />;
 });

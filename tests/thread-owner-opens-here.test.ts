@@ -14,10 +14,10 @@ async function clickOwner(opensHere: boolean): Promise<{ went: string[]; openedH
   const { createThemedRoot } = await import("./support/themedRoot");
   const { unitOpenerContext, workflowViewContext } = await import("../modules/workflow/ui/context");
   const { default: ThreadOwner } = await import("../modules/workflow/ui/ThreadOwner");
+  const { WORKFLOW } = await import("../shared/store");
   const went: string[] = [];
   let openedHere = 0;
   const shownModule = { unitState: () => null, removedItemText: () => null };
-  const workflow = { isRegister: () => true, register: () => ({ label: "Domain model" }) };
   const thread = { id: "t1", unitId: null, register: "domain-model", removedUnit: null, messages: [{}] };
   const container = document.createElement("div");
   document.body.append(container);
@@ -26,7 +26,7 @@ async function clickOwner(opensHere: boolean): Promise<{ went: string[]; openedH
     root.render(
       React.createElement(
         workflowViewContext.Provider,
-        { value: { module: shownModule, workflow, preview: null } as never },
+        { value: { module: shownModule, workflow: WORKFLOW, preview: null } as never },
         React.createElement(
           unitOpenerContext.Provider,
           { value: (place: { register: string }) => went.push(place.register) },

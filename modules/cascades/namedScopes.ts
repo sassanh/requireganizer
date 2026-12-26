@@ -18,8 +18,8 @@ export function unitPlace({ scopes, scopeStore }: NamedScopes, unitId: string): 
   return null;
 }
 
-/** A register at the front, as the page names it: its module's name, where the project has modules, and its label. */
+/** A register of a module or of the product level, such as one at the front, as the page names it by its place: after its module's name, where the project has modules. */
 export function frontLabel({ scopes, scopeStore }: NamedScopes, line: RegisterAt): string {
   const name = scopes.find(({ id }) => id === line.scopeId)?.name ?? null;
-  return [name, scopeStore(line.scopeId)?.registerLabel(line.register) ?? line.register].filter((part) => part != null).join(" · ");
+  return scopeStore(line.scopeId)?.workflow.registerPlaceLabel(line.register, name) ?? line.register;
 }

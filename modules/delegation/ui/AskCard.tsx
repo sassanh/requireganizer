@@ -4,6 +4,7 @@ import { RateReview, Refresh, Unarchive } from "@mui/icons-material";
 import { Chip, Stack, Typography } from "@mui/material";
 import { observer } from "mobx-react-lite";
 
+import { frontLabel } from "cascades";
 import { WrittenText } from "workflow/ui";
 
 import type { Ask } from "../annotations";
@@ -23,22 +24,17 @@ const ICONS: Record<Ask["kind"], typeof RateReview> = { review: RateReview, upda
  */
 const AskCard = observer(function AskCard({ ask, register, text }: { ask: Ask; register: string; text: string }) {
   const { scopes, scopeStore, shownScopeId } = useDelegation();
-  const shown = scopeStore(shownScopeId);
-  const registerLabel = (store: typeof shown, id: string) => (store?.workflow.isRegister(id) === true ? store.workflow.register(id).label : id);
+  const registerLabel = scopeStore(shownScopeId)?.workflow.registerPlaceLabel(register, null) ?? register;
   const Icon = ICONS[ask.kind];
   const chips: string[] = [];
   if (ask.kind === "review") {
     const { covers } = ask;
-    if (covers == null) chips.push(registerLabel(shown, register));
-    else {
-      const store = scopeStore(covers.scopeId);
-      const scopeLabel = scopes.find(({ id }) => id === covers.scopeId)?.name ?? "Product level";
-      chips.push(...covers.registers.map((each) => `${registerLabel(store, each)} · ${scopeLabel}`));
-    }
+    if (covers == null) chips.push(registerLabel);
+    else chips.push(...covers.registers.map((each) => frontLabel({ scopes, scopeStore }, { scopeId: covers.scopeId, register: each })));
     const toSign = ask.toSign == null ? "" : `, ${ask.toSign} to sign`;
     chips.push(ask.units == null ? "Everything" : `What changed · ${ask.units.length} ${ask.units.length === 1 ? "unit" : "units"}${toSign}`);
   }
-  if (ask.kind === "update") chips.push(registerLabel(shown, register));
+  if (ask.kind === "update") chips.push(registerLabel);
   const own = ownMessageOf(text);
   return (
     <Stack spacing={0.75}>

@@ -171,13 +171,10 @@ export const Listed = observer(function Listed({ listed }: { listed: ListedThrea
   const waiting = view.waiting.find((each) => each.scopeId === scopeId && each.thread.id === thread.id) ?? null;
   const labelOf = (agentId: string) => labelOfId(agents, agentId);
   const where = [
-    scopeName,
-    store.registerLabel(thread.register),
+    store.workflow.registerPlaceLabel(thread.register, scopeName),
     ...(waiting == null ? [] : [waitText(waiting, labelOf)]),
     ...(cascade?.resolvedWhileParked === true ? ["resolved while parked, its parked changes dropped"] : []),
-  ]
-    .filter((part) => part != null)
-    .join(" · ");
+  ].join(" · ");
   const context = (
     <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: "nowrap" }}>
       {where}

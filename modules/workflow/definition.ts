@@ -975,6 +975,18 @@ export class Workflow {
     return namedByModule === true && moduleName != null ? `${moduleName}'s ${label.charAt(0).toLowerCase()}${label.slice(1)}` : label;
   }
 
+  /**
+   * How the page names a register by its place, away from it: the module
+   * `moduleName` names, then the register's label, " · " between them; the
+   * label alone for null, and the id for a register this workflow does not
+   * have. `registerLabelIn` words a label for one of the register's items
+   * instead, in the module's name only where the register asks for it.
+   */
+  registerPlaceLabel(register: string, moduleName: string | null): string {
+    const label = this.isRegister(register) ? this.register(register).label : register;
+    return moduleName == null ? label : `${moduleName} · ${label}`;
+  }
+
   /** Whether an item's text may hold marked mentions of items of a kind. */
   mentionableInItemText(kind: string): boolean {
     return this.kind(kind).mentionableInItemText === true;

@@ -51,12 +51,12 @@ export function firstCoveredScope(review: ThreadReviewView, of: ReviewOf, shownS
 
 /**
  * What a Review request in a thread whose changes hold a unit covers, chosen
- * in the panel: one module or the product level among those with a register
- * at the front of the thread's cascade, at first as `firstCoveredScope`
- * chooses, and of it the registers at that front, all chosen at first, each
- * with how many units the request carries from it, as `of` asks; a part
- * that carries none is left out, not chosen, saying why, and a choice left
- * with one option is fixed, saying why.
+ * in the panel: where the project has modules, one module or the product
+ * level among those with a register at the front of the thread's cascade, at
+ * first as `firstCoveredScope` chooses; and of it the registers at that
+ * front, all chosen at first, each with how many units the request carries
+ * from it, as `of` asks; a part that carries none is left out, not chosen,
+ * saying why, and a choice left with one option is fixed, saying why.
  */
 export function CoverChoice({
   review,
@@ -75,7 +75,8 @@ export function CoverChoice({
 }) {
   const { scopes, scopeStore } = useDelegation();
   const scopeIds = [...new Set(review.parts.map(({ scopeId }) => scopeId))];
-  const scopeLabel = (scopeId: string) => scopes.find(({ id }) => id === scopeId)?.name ?? "Product level";
+  const scopeName = (scopeId: string) => scopes.find(({ id }) => id === scopeId)?.name ?? null;
+  const chosenName = scopeName(chosenScope);
   const store = scopeStore(chosenScope);
   const parts = review.parts.filter(({ scopeId }) => scopeId === chosenScope);
   const stagePart = store == null ? undefined : parts.find(({ register }) => store.workflow.isStage(register));
@@ -97,22 +98,24 @@ export function CoverChoice({
   const available = slots.filter(({ part }) => carriesAny(part, of));
   return (
     <Stack spacing={0.5}>
-      <Why why={scopeIds.length === 1 ? `Only ${scopeLabel(chosenScope)} is at this thread's cascade front.` : null}>
-        <TextField select size="small" label="Module" value={chosenScope} disabled={scopeIds.length === 1} onChange={(event) => onScope(event.target.value)} sx={{ width: 328 }}>
-          {scopeIds.map((scopeId) => (
-            <MenuItem key={scopeId} value={scopeId}>
-              {scopeLabel(scopeId)}
-            </MenuItem>
-          ))}
-        </TextField>
-      </Why>
+      {chosenName != null && (
+        <Why why={scopeIds.length === 1 ? `Only ${chosenName} is at this thread's cascade front.` : null}>
+          <TextField select size="small" label="Module" value={chosenScope} disabled={scopeIds.length === 1} onChange={(event) => onScope(event.target.value)} sx={{ width: 328 }}>
+            {scopeIds.map((scopeId) => (
+              <MenuItem key={scopeId} value={scopeId}>
+                {scopeName(scopeId)}
+              </MenuItem>
+            ))}
+          </TextField>
+        </Why>
+      )}
       <Typography variant="overline" color="text.secondary" sx={{ lineHeight: 1.5, pt: 0.5 }}>
         What to review
       </Typography>
       {slots.map(({ key, label, part, nothing, means }) => {
         const open = carriesAny(part, of);
         const fixed = open && available.length === 1;
-        const why = !open ? nothing : fixed ? `The only part of ${scopeLabel(chosenScope)} with work to review.` : (means ?? null);
+        const why = !open ? nothing : fixed ? `The only part${chosenName == null ? "" : ` of ${chosenName}`} with work to review.` : (means ?? null);
         const checked = open && chosenRegisters.includes(part.register);
         return (
           <Why key={key} why={why}>
