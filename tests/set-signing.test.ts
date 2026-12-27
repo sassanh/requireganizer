@@ -90,6 +90,12 @@ function chainInCascade({ needsOpen = false, changedFirstOnly = false, desk = nu
   return { store, ids, threadId, scopeId, coverage: coverageUnitId("requirements", story) };
 }
 
+/** Units as one proposal of an agent names them. */
+function inOneProposal<Unit>(units: readonly Unit[]) {
+  const basis = { proposal: newId(), agentId: newId() };
+  return units.map((unit) => ({ ...unit, basis }));
+}
+
 describe("signing a set", () => {
   it("takes a chain of units resting on each other into one act, each after what it rests on", () => {
     const { store, ids, coverage } = chainInCascade();
@@ -111,7 +117,7 @@ describe("signing a set", () => {
   it("signs the whole chain in one act, whatever order the set names it in", () => {
     const { store, ids, coverage } = chainInCascade();
     const units = [coverage, ...[...ids].reverse()].map((unitId) => ({ unitId, covers: store.signingCovers(unitId)! }));
-    const outcome = store.signSet({ basis: { proposal: newId(), agentId: newId() }, units });
+    const outcome = store.signSet(inOneProposal(units));
     assert.deepEqual(outcome.unsigned, []);
     assert.deepEqual(new Set(outcome.signed), new Set([...ids, coverage]));
     assert.equal(store.registerComplete("requirements"), true);
@@ -129,7 +135,7 @@ describe("signing a set", () => {
       act.map(({ unitId }) => unitId),
       [...ids, coverage],
     );
-    const outcome = store.signSet({ basis: { proposal: newId(), agentId: newId() }, units: [coverage, ...ids].map((unitId) => ({ unitId, covers: store.signingCovers(unitId)! })) });
+    const outcome = store.signSet(inOneProposal([coverage, ...ids].map((unitId) => ({ unitId, covers: store.signingCovers(unitId)! }))));
     assert.deepEqual(outcome.signed, [...ids, coverage]);
     assert.deepEqual(outcome.unsigned, []);
   });
@@ -147,14 +153,14 @@ describe("signing a set", () => {
       act.map(({ unitId }) => unitId),
       ids.slice(0, 1),
     );
-    const outcome = store.signSet({ basis: { proposal: newId(), agentId: newId() }, units });
+    const outcome = store.signSet(inOneProposal(units));
     assert.deepEqual(outcome.signed, ids.slice(0, 1));
   });
 
   it("leaves unsigned what rests on a unit the set does not sign", () => {
     const { store, ids } = chainInCascade();
     const units = ids.slice(1).map((unitId) => ({ unitId, covers: store.signingCovers(unitId)! }));
-    const outcome = store.signSet({ basis: { proposal: newId(), agentId: newId() }, units });
+    const outcome = store.signSet(inOneProposal(units));
     assert.deepEqual(outcome.signed, []);
     assert.deepEqual(
       outcome.unsigned.map(({ reason }) => reason),

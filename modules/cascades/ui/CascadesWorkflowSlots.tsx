@@ -26,7 +26,7 @@ import { FRONT_ASKS, FrontAsk, frontRows, FrontState, type FrontWork, type Regis
 import { frontLabel, unitPlace } from "../namedScopes";
 import type { RegisterAt, ThreadPlace } from "../record";
 import { toAddress, toUpdate, updateRequest } from "../updateRequest";
-import { type CascadesView, type CascadeView, type NoteView, type ParkRequestView, type ReachedThread, registerKey } from "../view";
+import { type CascadesView, type CascadeView, type NoteView, type ParkRequestView, type ProposedView, type ReachedThread, registerKey } from "../view";
 import { AgentNote, CascadeNote } from "./AgentNote";
 import { type CascadesPageValue, useCascade, useCascades } from "./context";
 import { behind, blocked, frontListEmpty, offFront, openFront, openNotes, registerInSentence, threadFront, toSign, waitsFor } from "./front";
@@ -214,15 +214,33 @@ const CascadeActions = observer(function CascadeActions({ threadId, parkPrompt }
   );
 });
 
+/** What a button that signs what was reviewed reads while the signatures are on their way. */
+const SIGNING = "Signing…";
+
+/** What signs in one act units a thread proposes, `place` being the thread, and whether that is on its way, for the button pressed to say so. */
+function useSignProposed({ scopeId }: ThreadPlace): { signing: boolean; sign: (units: readonly ProposedView[]) => void } {
+  const cascades = useCascades();
+  const [signing, setSigning] = useState(false);
+  const sign = (units: readonly ProposedView[]) => {
+    const store = cascades.scopeStore(scopeId);
+    if (store == null) return;
+    setSigning(true);
+    void signProposed(store, (unitId) => unitPlace(cascades, unitId)?.store ?? store, units).finally(() => setSigning(false));
+  };
+  return { signing, sign };
+}
+
 /** Beside an open thread's send button, while it proposes units: signing them all in one act, saying how many they are. */
 function SignReviewed({ cascade }: { cascade: CascadeView }) {
-  const cascades = useCascades();
+  const { signing, sign } = useSignProposed(cascade);
   const { length } = cascade.proposed;
   return (
-    <Tooltip title={length === 1 ? "The last review found nothing wrong with it, and it hasn't changed since." : `The last review found nothing wrong with these ${length}, and they haven't changed since.`}>
-      <Button size="small" variant="contained" color="success" onClick={() => signProposed((unitId) => unitPlace(cascades, unitId)?.store ?? null, cascade.proposed)}>
-        Sign reviewed ({length})
-      </Button>
+    <Tooltip title={length === 1 ? "Its last review found nothing wrong with it, and it hasn't changed since." : `The last review of each of these ${length} found nothing wrong with it, and none has changed since.`}>
+      <Box component="span" sx={{ display: "inline-flex" }}>
+        <Button size="small" variant="contained" color="success" disabled={signing} onClick={() => sign(cascade.proposed)}>
+          {signing ? SIGNING : `Sign reviewed (${length})`}
+        </Button>
+      </Box>
     </Tooltip>
   );
 }
@@ -364,6 +382,14 @@ function FrontButton({ title, label, disabled, variant = "outlined", onClick }: 
   );
 }
 
+/** On a register's line of the cascade's front: signing in one act `unitIds`, what was reviewed there of what the thread proposes. */
+function SignThere({ place, unitIds, label, disabled }: { place: ThreadPlace; unitIds: readonly string[]; label: string; disabled: boolean }) {
+  const cascade = useCascade(place);
+  const { signing, sign } = useSignProposed(place);
+  const chosen = new Set(unitIds);
+  return <FrontButton title={`Sign what was reviewed in ${label}`} label={signing ? SIGNING : "Sign"} disabled={disabled || signing} onClick={() => sign((cascade?.proposed ?? []).filter(({ unitId }) => chosen.has(unitId)))} />;
+}
+
 /** The frame of a row of the cascade's front. No Tab stops at it, but it can take the focus, which the row of a register that waits for this one gives it. */
 function FrontRowFrame({ at, children }: { at: RegisterAt; children: ReactNode }) {
   return (
@@ -488,12 +514,6 @@ export const CascadeFront = observer(function CascadeFront({ threadId, collapse 
     collapse();
     cascades.askToReview?.open(place, { scopeId: reviewedIn, register });
   };
-  /** Sign in one act what was reviewed in one register. */
-  const sign = (unitIds: readonly string[]) => {
-    const chosen = new Set(unitIds);
-    const proposed = cascades.view.cascades.find((cascade) => cascade.scopeId === scopeId && cascade.threadId === threadId)?.proposed ?? [];
-    signProposed((unitId) => unitPlace(cascades, unitId)?.store ?? null, proposed.filter(({ unitId }) => chosen.has(unitId)));
-  };
   /** A line of the front: its register, how much its action acts on, and the action. */
   const row = (at: RegisterAt, key: string, pending: readonly string[], action: (label: string) => ReactNode, through?: WayThrough) => {
     const label = frontLabel(cascades, at);
@@ -526,7 +546,7 @@ export const CascadeFront = observer(function CascadeFront({ threadId, collapse 
   };
   const signRows = signs.flatMap((line) => [
     ...(line.together.length > 0
-      ? [row(line, "sign", [`${line.together.length} to sign`], (label) => <FrontButton title={`Sign what was reviewed in ${label}`} label="Sign" disabled={off} onClick={() => sign(line.together)} />)]
+      ? [row(line, "sign", [`${line.together.length} to sign`], (label) => <SignThere place={place} unitIds={line.together} label={label} disabled={off} />)]
       : []),
     ...(line.oneByOne.length > 0
       ? [row(line, "go through", [`${line.oneByOne.length} to sign one by one`], (label) => <FrontButton title={`Go through what was reviewed in ${label}, to sign it one by one`} label="Go through" disabled={off} onClick={() => goThrough(place, { groupId: TO_SIGN_GROUP, at: line })} />)]

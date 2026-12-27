@@ -198,6 +198,8 @@ export interface Scope {
   readonly leftItems: readonly string[];
   /** Keep, with each of its threads on an item of `ids`, or on a coverage or an impact of one, the name of what it is on and what the item says, while a scope still stores the item. */
   markThreadsRemoved(ids: ReadonlySet<string>): void;
+  /** Sign a unit of it as part of a set, once `signSet` found that it can be. */
+  signInSet(unitId: string, signer: Signer, basis: SetBasis): void;
   /** Delete each item of `ids` it stores, and forget what its stages took in of them. */
   forget(ids: ReadonlySet<string>): void;
   /** The text of an item it stores as it is now. */
@@ -818,10 +820,11 @@ function signatureRecord(signer: Signer, covers: string, set: SetBasis | null, a
   return { signer, at, covers, ...(set == null ? {} : { set }) };
 }
 
-/** A set an agent proposes for the spec owner to sign in one act: what it rests on, and each unit with what a signature on it covered when the agent reviewed it. */
-export interface SetProposal {
+/** A unit an agent proposes for the spec owner to sign in one act with others, wherever its project holds it: what a signature on it covered when the agent reviewed it, and what the signature rests on. */
+export interface SetUnit {
+  unitId: string;
+  covers: string;
   basis: SetBasis;
-  units: readonly { unitId: string; covers: string }[];
 }
 
 /** Why a unit of a set was left unsigned: it changed since the proposal named it, it is not signable, or its register's definition does not let it be signed in a set. */
@@ -3047,38 +3050,46 @@ export function workflowModuleModel(workflow: Workflow) {
           }
           letGo();
         },
+        signInSet(unitId: string, signer: Signer, basis: SetBasis): void {
+          signUnit(unitId, signer, basis);
+        },
         /**
-         * Sign in one act each unit of a set an agent proposes that can be
-         * signed in a set and is still as the agent reviewed it, recording
-         * what the set rests on; every other unit stays unsigned. A unit
-         * that can be signed only once units of the set it rests on are is
-         * signed after them, and units resting on each other in a cycle
-         * are signed together, so a chain or a cycle is signed in the one
-         * act; units resting on none of the set's keep its order.
+         * Sign in one act each of `units`, in whichever scopes of the project
+         * hold them, that can be signed in a set and is still as the agent
+         * that proposed it reviewed it, recording what each rests on; every
+         * other unit stays unsigned. A unit that can be signed only once
+         * others of `units` it rests on are is signed after them, and units
+         * resting on each other in a cycle are signed together, so a chain
+         * or a cycle is signed in the one act; units resting on none of the
+         * others keep their order.
          */
-        signSet(proposal: SetProposal, signer: Signer = SPEC_OWNER): SetOutcome {
+        signSet(units: readonly SetUnit[], signer: Signer = SPEC_OWNER): SetOutcome {
           const outcome: SetOutcome = { signed: [], unsigned: [] };
-          const asReviewed = proposal.units.filter(({ unitId, covers }) => self.signingCovers(unitId) === covers);
+          const held = units.map((unit) => {
+            const { itemId } = parseUnitId(unit.unitId);
+            return { ...unit, holder: self.heldScopes.find(({ storedIndex }) => storedIndex.has(itemId)) ?? null };
+          });
+          const asReviewed = held.flatMap(({ holder, ...unit }) => (holder != null && holder.signingCovers(unit.unitId) === unit.covers ? [{ ...unit, holder }] : []));
           const groups = oneActGroups(
             asReviewed,
-            ({ unitId }, signedFirst) => self.signableInSet(unitId, signedFirst),
-            ({ unitId }) => unitRestsOn(self, unitId),
+            ({ unitId, holder }, signedFirst) => holder.signableInSet(unitId, signedFirst),
+            ({ unitId, holder }) => unitRestsOn(holder, unitId),
           );
           for (const group of groups) {
             // A unit is signed once those of the set it rests on are, or with the others of its cycle.
             const together = new Set(group.map(({ unitId }) => unitId));
-            for (const { unitId } of group) {
-              if (!self.signableInSet(unitId, together)) continue;
-              signUnit(unitId, signer, proposal.basis);
+            for (const { unitId, basis, holder } of group) {
+              if (!holder.signableInSet(unitId, together)) continue;
+              holder.signInSet(unitId, signer, basis);
               outcome.signed.push(unitId);
             }
           }
           const signed = new Set(outcome.signed);
-          for (const { unitId, covers } of proposal.units) {
+          for (const { unitId, covers, holder } of held) {
             if (signed.has(unitId)) continue;
-            if (!self.signable(unitId)) outcome.unsigned.push({ unitId, reason: "not-signable" });
-            else if (!self.signableInSet(unitId)) outcome.unsigned.push({ unitId, reason: "not-in-set" });
-            else if (self.signingCovers(unitId) !== covers) outcome.unsigned.push({ unitId, reason: "changed" });
+            if (holder?.signable(unitId) !== true) outcome.unsigned.push({ unitId, reason: "not-signable" });
+            else if (!holder.signableInSet(unitId)) outcome.unsigned.push({ unitId, reason: "not-in-set" });
+            else if (holder.signingCovers(unitId) !== covers) outcome.unsigned.push({ unitId, reason: "changed" });
             else outcome.unsigned.push({ unitId, reason: "not-signable" });
           }
           letGo();
