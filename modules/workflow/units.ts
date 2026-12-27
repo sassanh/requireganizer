@@ -108,25 +108,20 @@ export function oneActGroups<Unit extends { unitId: string }>(units: readonly Un
   const next = taken.map((unit) => [...new Set(restsOn(unit))].flatMap((id) => (index.has(id) && id !== unit.unitId ? [index.get(id)!] : [])));
   // Units resting on each other in a cycle make one group, each group after those it rests on.
   const groupOf = stronglyConnected(next);
-  const groups = new Map<number, number[]>();
-  taken.forEach((_, at) => groups.set(groupOf[at]!, [...(groups.get(groupOf[at]!) ?? []), at]));
-  const restsOnGroups = new Map([...groups.keys()].map((group) => [group, new Set(groups.get(group)!.flatMap((at) => next[at]!.map((to) => groupOf[to]!)).filter((to) => to !== group))]));
+  const groups: number[][] = [];
+  taken.forEach((_, at) => (groups[groupOf[at]!] ??= []).push(at));
+  // How many groups, one resting on the next, each group waits for; those it rests on are numbered before it.
+  const depths: number[] = [];
+  for (const [group, members] of groups.entries()) depths.push(Math.max(0, ...members.flatMap((at) => next[at]!.flatMap((to) => (groupOf[to] === group ? [] : [depths[groupOf[to]!]! + 1])))));
+  const inOrder = [...groups.keys()].sort((left, right) => depths[left]! - depths[right]! || groups[left]![0]! - groups[right]![0]!);
   const ordered: Unit[][] = [];
   const signedFirst = new Set<string>();
-  const done = new Set<number>();
-  let waiting = [...groups.keys()].sort((left, right) => groups.get(left)![0]! - groups.get(right)![0]!);
-  while (waiting.length > 0) {
-    // A group resting on another waits for it: every cycle is in one group, so some group is always ready.
-    const ready = waiting.filter((group) => [...restsOnGroups.get(group)!].every((to) => done.has(to)));
-    for (const group of ready) {
-      const members = groups.get(group)!.map((at) => taken[at]!);
-      const together = new Set([...signedFirst, ...members.map(({ unitId }) => unitId)]);
-      done.add(group);
-      if (!members.every((unit) => signableInSet(unit, together))) continue;
-      for (const { unitId } of members) signedFirst.add(unitId);
-      ordered.push(members);
-    }
-    waiting = waiting.filter((group) => !done.has(group));
+  // A unit signable once all the others are may not be once only those before it are, such as one resting on a unit left out.
+  for (const group of inOrder) {
+    const members = groups[group]!.map((at) => taken[at]!);
+    for (const { unitId } of members) signedFirst.add(unitId);
+    if (members.every((unit) => signableInSet(unit, signedFirst))) ordered.push(members);
+    else for (const { unitId } of members) signedFirst.delete(unitId);
   }
   return ordered;
 }
@@ -136,7 +131,7 @@ export function signableInOneAct<Unit extends { unitId: string }>(units: readonl
   return oneActGroups(units, signableInSet, restsOn).flat();
 }
 
-/** The strongly connected parts of a graph given by each node's next nodes, as one number per node, the same for the nodes of one part. */
+/** The strongly connected parts of a graph given by each node's next nodes, as one number per node, the same for the nodes of one part, and higher than that of each other part they lead to. */
 function stronglyConnected(next: readonly (readonly number[])[]): number[] {
   const part = next.map(() => -1);
   const order = next.map(() => -1);
