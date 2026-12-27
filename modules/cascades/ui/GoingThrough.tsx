@@ -20,7 +20,7 @@ import { autoScrollBehavior } from "lib/scroll";
 import { useProject } from "projectContext";
 import type { Store } from "store";
 import { NotApprovedReason, parseUnitId, REMOVED_ITEM, threadPlace, unitInPlaceOf, type UnitState } from "workflow";
-import { ItemPreviewProvider, messageElement, ThreadView, useThreadDock, WrittenText } from "workflow/ui";
+import { ItemPreviewProvider, messageToGoTo, ThreadView, useThreadDock, WrittenText } from "workflow/ui";
 
 import { isParked } from "../cascade";
 import { frontLabel, unitPlace } from "../namedScopes";
@@ -298,17 +298,19 @@ export function scopesHolding(cascades: CascadesPageValue, unitIds: readonly str
 }
 
 /** Scroll an element into view and mark it for a moment with a ring in `color`: around it, or, `inside`, within its edge, for one that fills what it scrolls in, which would cut the ring off. */
-export function reveal(element: HTMLElement, color: string, inside = false): void {
+export function reveal(element: HTMLElement, color: string, { inside = false, behavior = autoScrollBehavior() }: { inside?: boolean; behavior?: ScrollBehavior } = {}): void {
   const ring = `${inside ? "inset " : ""}0 0 0 3px`;
-  element.scrollIntoView({ block: "nearest", behavior: autoScrollBehavior() });
+  element.scrollIntoView({ block: "nearest", behavior });
   element.animate([{ boxShadow: `${ring} ${color}` }, { boxShadow: `${ring} transparent` }], { duration: 1600, easing: "ease-out" });
 }
 
 /** Scroll a message of a thread shown in `root` into view and mark it for a moment in `color`. */
 function revealIn(root: HTMLElement, thread: { id: string; messages: readonly { id: string }[] }, messageId: string, color: string): void {
   const at = thread.messages.findIndex(({ id }) => id === messageId);
-  const element = at < 0 ? null : messageElement(root, { threadId: thread.id, index: at });
-  if (element != null) reveal(element, color);
+  if (at < 0) return;
+  void messageToGoTo(root, { threadId: thread.id, index: at }).then((message) => {
+    if (message != null) reveal(message.element, color, { behavior: message.behavior });
+  });
 }
 
 /** How long the pointer rests on a pointer's chip before the thread shows the message it came with. */

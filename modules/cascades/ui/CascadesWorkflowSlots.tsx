@@ -537,7 +537,7 @@ export const CascadeFront = observer(function CascadeFront({ threadId, collapse 
     const shown = list.current?.querySelector<HTMLElement>(`[${FRONT_REGISTER_ATTRIBUTE}="${CSS.escape(registerKey(at.scopeId, at.register))}"]`);
     if (shown == null) return;
     giveFocus(shown, { preventScroll: true });
-    reveal(shown, theme.palette.warning.main, true);
+    reveal(shown, theme.palette.warning.main, { inside: true });
   };
   const blockedRows = [
     ...waiting.map((line) => (

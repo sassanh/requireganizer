@@ -221,6 +221,13 @@ const ThreadView = observer(function ThreadView({
   const shownExpanded = expands && expanded;
   const toggle = () => setExpanded(!expanded);
   const titleText = title ?? (place == null ? "New thread on the register" : `Thread on ${placeLabel(module, naming, place, threads)}`);
+  // The overlay opens below the card's actions, or above them when too little of the window is left below, and never runs past the window.
+  const anchorBox = anchorPlace?.getBoundingClientRect() ?? null;
+  const below = anchorBox == null ? 0 : window.innerHeight - anchorBox.bottom - OVERLAY_MARGIN;
+  const above = anchorBox == null ? 0 : anchorBox.top - OVERLAY_MARGIN;
+  const opensAbove = below < OVERLAY_MIN_HEIGHT && above > below;
+  /** How tall the thread is at most: the overlay as much as it may take of the window, any other form all of it. */
+  const height = form === "overlay" ? Math.min(window.innerHeight * 0.7, opensAbove ? above : below) : window.innerHeight;
   const body = (
     <LeaveProvider value={leave}>
       <Stack spacing={1} sx={{ p: 1.5, minHeight: 0, height: form === "overlay" ? undefined : "100%", maxHeight: "inherit" }}>
@@ -324,6 +331,7 @@ const ThreadView = observer(function ThreadView({
             unitId={onUnit ? place : null}
             opensOnRegister={place == null}
             threads={threads}
+            height={height}
             editable={editable}
             autoFocus={autoFocus}
             focusMessage={focusMessage}
@@ -361,11 +369,6 @@ const ThreadView = observer(function ThreadView({
       </Paper>
     );
   }
-  // The overlay opens below the card's actions, or above them when too little of the window is left below, and never runs past the window.
-  const anchorBox = anchorPlace?.getBoundingClientRect() ?? null;
-  const below = anchorBox == null ? 0 : window.innerHeight - anchorBox.bottom - OVERLAY_MARGIN;
-  const above = anchorBox == null ? 0 : anchorBox.top - OVERLAY_MARGIN;
-  const opensAbove = below < OVERLAY_MIN_HEIGHT && above > below;
   return (
     <Popper open={anchorPlace != null} anchorEl={anchorPlace} placement={opensAbove ? "top-start" : "bottom-start"} sx={{ zIndex: (theme) => theme.zIndex.modal }}>
       <ClickAwayListener
@@ -379,7 +382,7 @@ const ThreadView = observer(function ThreadView({
         }}
       >
         {/* Opened away from its register, its keys are its own: none act on the page behind it. */}
-        <Paper {...SHOWS_PROJECT} ref={overlay} elevation={8} {...(onGoTo == null ? {} : { role: "dialog", "aria-label": titleText })} sx={{ width: 480, maxWidth: "calc(100vw - 32px)", maxHeight: Math.min(window.innerHeight * 0.7, opensAbove ? above : below), display: "flex", flexDirection: "column" }}>
+        <Paper {...SHOWS_PROJECT} ref={overlay} elevation={8} {...(onGoTo == null ? {} : { role: "dialog", "aria-label": titleText })} sx={{ width: 480, maxWidth: "calc(100vw - 32px)", maxHeight: height, display: "flex", flexDirection: "column" }}>
           {closeOnEscape(body)}
         </Paper>
       </ClickAwayListener>

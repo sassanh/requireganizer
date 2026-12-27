@@ -4,7 +4,7 @@ import { Send } from "@mui/icons-material";
 import { Box, Button, Chip, IconButton, Link, Stack, Tooltip, Typography } from "@mui/material";
 import { observable, runInAction } from "mobx";
 import { observer } from "mobx-react-lite";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { startTransition, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { ActionTooltip } from "actions/ActionHint";
 import { resolveShortcut } from "actions/actions";
@@ -12,13 +12,14 @@ import { SEND_SHORTCUT_SPEC } from "actions/shortcutText";
 import { isEditableTarget } from "hooks/shortcuts";
 import { howLongAgo } from "lib/elapsed";
 import { giveFocus } from "lib/giveFocus";
-import { autoScrollBehavior } from "lib/scroll";
 
-import { inListOrder, type Thread } from "../threads";
+import { inListOrder, type Thread, type ThreadMessage, withFileNames } from "../threads";
 import { threadPlace } from "../units";
-import { type MessagePlace, messageAttributes, messageElement, perform, useWorkflowView } from "./context";
+import { MESSAGE_ATTRIBUTE, type MessagePlace, messageAttributes, messageElement, perform, useNamingModule, useWorkflowView } from "./context";
+import { keepPlace, type KeptPlace } from "./keptPlace";
 import { useLeave } from "./leaving";
 import MentionField, { draftOf, type MessageDraft, messageText } from "./MentionField";
+import { NearView, readyToGoTo, useShownNearView } from "./nearView";
 import { resolveThread } from "./resolving";
 import { Slot, useAuthorLabel, useWorkflowSlots } from "./slots";
 import { provideThreadWriter } from "./threadWriting";
@@ -26,9 +27,12 @@ import WrittenText from "./WrittenText";
 
 /** How many lines of a message show before the rest folds away behind "Show more". */
 const FOLDED_LINES = 8;
+const FOLDED_SX = { display: "-webkit-box", WebkitBoxOrient: "vertical", WebkitLineClamp: FOLDED_LINES, overflow: "hidden" } as const;
+/** No message is shorter than this with the space after it, so a thread never shows more messages at once than its height holds of these. */
+const SHORTEST_MESSAGE_HEIGHT = 64;
 
-/** A message's text, folded after `FOLDED_LINES` lines while it runs longer, with a way to show all of it. */
-function FoldedText({ text }: { text: string }) {
+/** A message's text, folded after `FOLDED_LINES` lines while it runs longer, with a way to show all of it; `onFold` is told before it folds or unfolds. */
+function FoldedText({ text, onFold }: { text: string; onFold: () => void }) {
   const body = useRef<HTMLDivElement>(null);
   const [unfolded, setUnfolded] = useState(false);
   const [overflows, setOverflows] = useState(false);
@@ -40,12 +44,20 @@ function FoldedText({ text }: { text: string }) {
     <Box>
       <Box
         ref={body}
-        sx={unfolded ? undefined : { display: "-webkit-box", WebkitBoxOrient: "vertical", WebkitLineClamp: FOLDED_LINES, overflow: "hidden" }}
+        sx={unfolded ? undefined : FOLDED_SX}
       >
         <WrittenText text={text} />
       </Box>
       {(overflows || unfolded) && (
-        <Link component="button" variant="caption" underline="hover" onClick={() => setUnfolded(!unfolded)}>
+        <Link
+          component="button"
+          variant="caption"
+          underline="hover"
+          onClick={() => {
+            onFold();
+            setUnfolded(!unfolded);
+          }}
+        >
           {unfolded ? "Show less" : "Show more"}
         </Link>
       )}
@@ -53,58 +65,99 @@ function FoldedText({ text }: { text: string }) {
   );
 }
 
+/** A message's text as plain words, each mentioned item and file by its name, folded as the text is: what stands for the text, and for the browser's find, until the text shows. */
+const PlainText = observer(function PlainText({ text }: { text: string }) {
+  const naming = useNamingModule();
+  return (
+    <Typography component="div" variant="body2" sx={{ ...FOLDED_SX, whiteSpace: "pre-wrap" }}>
+      {withFileNames(naming.readableText(text))}
+    </Typography>
+  );
+});
+
 /**
- * A thread's messages, each one focusable, so the page can return to the one
- * an item was opened from: the spec owner's set apart from the agents', each
- * with its author and how long ago it was written, its text or what another
- * module shows in its place, and what other modules show under it. A letter
- * typed in the reply redraws none of them.
+ * One message of a thread, focusable, so the page can return to the one an
+ * item was opened from: the spec owner's set apart from the agents', with its
+ * author and how long ago it was written, its text or what another module
+ * shows in its place, and what other modules show under it. The text shows as
+ * plain words, and nothing of other modules with it, until the message comes
+ * near the part of the thread on screen or takes the focus, but for one that
+ * `startsShown`.
  */
-const Messages = observer(function Messages({ thread, preview }: { thread: Thread; preview: boolean }) {
+const Message = observer(function Message({ thread, message, index, preview, nearView, startsShown }: { thread: Thread; message: ThreadMessage; index: number; preview: boolean; nearView: NearView; startsShown: boolean }) {
   const labelOf = useAuthorLabel();
   const slots = useWorkflowSlots();
+  const mine = message.author.kind === "person";
+  const props = { threadId: thread.id, messageId: message.id, preview };
+  const row = useRef<HTMLDivElement>(null);
+  const shown = useShownNearView(nearView, row, startsShown);
   return (
-    <Stack spacing={1} sx={{ opacity: thread.resolution == null ? 1 : 0.6 }}>
-      {thread.messages.map((message, index) => {
-        const mine = message.author.kind === "person";
-        const props = { threadId: thread.id, messageId: message.id, preview };
-        return (
-          <Stack
-            key={index}
-            spacing={0.5}
-            tabIndex={-1}
-            {...messageAttributes({ id: thread.id, unitId: threadPlace(thread) }, index)}
-            sx={{
-              px: 1.5,
-              py: 1,
-              borderRadius: 1.5,
-              ...(mine ? { ml: 4 } : { mr: 4 }),
-              bgcolor: (theme) => (mine ? theme.alpha(theme.vars.palette.primary.main, 0.1) : theme.vars.palette.action.hover),
-              outline: "none",
-              "&:focus": { boxShadow: (theme) => `0 0 0 2px ${theme.vars.palette.primary.main}` },
-            }}
-          >
-            <Stack direction="row" sx={{ alignItems: "baseline", gap: 1 }}>
-              <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
-                {labelOf(message)}
-              </Typography>
-              {message.at != null && (
-                <Tooltip title={new Date(message.at).toLocaleString()}>
-                  <Typography variant="caption" color="text.secondary">
-                    {howLongAgo(message.at)}
-                  </Typography>
-                </Tooltip>
-              )}
-              {message.withChanges && <Chip size="small" variant="outlined" label="With changes" sx={{ height: 20, ml: "auto" }} />}
-            </Stack>
-            {slots.messageBody?.(props) ?? <FoldedText text={message.text} />}
-            <Slot name="message" props={props} />
-          </Stack>
-        );
-      })}
+    <Stack
+      ref={row}
+      spacing={0.5}
+      // Until its text shows, with what in it takes the focus, the message takes it itself, so the keyboard passes none of them over.
+      tabIndex={shown ? -1 : 0}
+      onFocus={(event) => nearView.showFocused(event.currentTarget)}
+      {...messageAttributes({ id: thread.id, unitId: threadPlace(thread) }, index)}
+      sx={{
+        px: 1.5,
+        py: 1,
+        borderRadius: 1.5,
+        ...(mine ? { ml: 4 } : { mr: 4 }),
+        bgcolor: (theme) => (mine ? theme.alpha(theme.vars.palette.primary.main, 0.1) : theme.vars.palette.action.hover),
+        outline: "none",
+        "&:focus": { boxShadow: (theme) => `0 0 0 2px ${theme.vars.palette.primary.main}` },
+      }}
+    >
+      <Stack direction="row" sx={{ alignItems: "baseline", gap: 1 }}>
+        <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
+          {labelOf(message)}
+        </Typography>
+        {message.at != null && (
+          <Tooltip title={new Date(message.at).toLocaleString()}>
+            <Typography variant="caption" color="text.secondary">
+              {howLongAgo(message.at)}
+            </Typography>
+          </Tooltip>
+        )}
+        {message.withChanges && <Chip size="small" variant="outlined" label="With changes" sx={{ height: 20, ml: "auto" }} />}
+      </Stack>
+      {shown ? (slots.messageBody?.(props) ?? <FoldedText text={message.text} onFold={() => nearView.keepView()} />) : <PlainText text={message.text} />}
+      {shown && <Slot name="message" props={props} />}
     </Stack>
   );
 });
+
+/**
+ * A thread's messages. A letter typed in the reply redraws none of them. As
+ * many as can be in view at once, in the `height` a thread takes at most, are
+ * there from the start: the last of an open thread, which opens at its end,
+ * and the first of a resolved one. The others come right after the thread
+ * shows, giving way to what the spec owner does meanwhile, so that a long
+ * thread opens as fast as a short one.
+ */
+const Messages = observer(function Messages({ thread, preview, nearView, height }: { thread: Thread; preview: boolean; nearView: NearView; height: number }) {
+  const inView = Math.ceil(height / SHORTEST_MESSAGE_HEIGHT);
+  const startsShown = (index: number) => (thread.resolution == null ? index >= thread.messages.length - inView : index < inView);
+  const [whole, setWhole] = useState(thread.messages.length <= inView);
+  useEffect(() => {
+    if (whole) return;
+    startTransition(() => setWhole(true));
+    return nearView.holdBack(() => setWhole(true));
+  }, [whole, nearView]);
+  return (
+    <Stack spacing={1} sx={{ opacity: thread.resolution == null ? 1 : 0.6 }}>
+      {thread.messages.map((message, index) =>
+        whole || startsShown(index) ? <Message key={index} thread={thread} message={message} index={index} preview={preview} nearView={nearView} startsShown={startsShown(index)} /> : null,
+      )}
+    </Stack>
+  );
+});
+
+/** A message of a thread shown in `root`, ready to go to, with how the page is to scroll there; null when it doesn't show there. */
+export function messageToGoTo(root: ParentNode, place: MessagePlace): Promise<{ element: HTMLElement; behavior: ScrollBehavior } | null> {
+  return readyToGoTo(root.querySelector(`[${MESSAGE_ATTRIBUTE}]`), () => messageElement(root, place));
+}
 
 /** Unsent messages by unit, one that is gone too, or by thread for one on the register, kept while the page is open so closing a thread by accident loses nothing. */
 const drafts = observable.map<string, MessageDraft | null>({}, { deep: false });
@@ -125,6 +178,7 @@ const ThreadPanel = observer(function ThreadPanel({
   unitId,
   opensOnRegister = false,
   threads,
+  height = window.innerHeight,
   editable,
   autoFocus = false,
   focusMessage = null,
@@ -138,6 +192,8 @@ const ThreadPanel = observer(function ThreadPanel({
   /** With no thread open, the box opens a thread on the register itself. */
   opensOnRegister?: boolean;
   threads: readonly Thread[];
+  /** How tall the thread is at most, in pixels; by default as the window. */
+  height?: number;
   editable: boolean;
   autoFocus?: boolean;
   /** A message to show and focus, if it is in these threads, such as the one an item was opened from. */
@@ -226,16 +282,31 @@ const ThreadPanel = observer(function ThreadPanel({
     if (open != null && editable) await resolveThread(module, open.id);
   };
 
-  // The latest message shows first: the history opens at its end, then follows new messages there smoothly.
   const history = useRef<HTMLDivElement>(null);
-  const opened = useRef(false);
-  const messageCount = threads.reduce((count, thread) => count + thread.messages.length, 0);
+  const written = useRef<HTMLDivElement>(null);
+  const [nearView] = useState(() => new NearView());
+  const place = useRef<KeptPlace | null>(null);
   useEffect(() => {
-    const element = history.current;
-    if (element == null) return;
-    element.scrollTo({ top: element.scrollHeight, behavior: opened.current ? autoScrollBehavior() : "auto" });
+    if (history.current == null || written.current == null) return;
+    // The one button that comes before every message shows and hides the resolved threads under it, so, in view, it stays in place, not the messages after them.
+    const kept = keepPlace(history.current, written.current, `button, [${MESSAGE_ATTRIBUTE}]`);
+    place.current = kept;
+    nearView.start(history.current, kept);
+    return () => {
+      kept.stop();
+      place.current = null;
+      nearView.stop();
+    };
+  }, [nearView]);
+  // The latest message shows first: an open thread opens at its end, then goes to each new message there smoothly.
+  const opened = useRef(false);
+  const messageCount = open?.messages.length ?? 0;
+  useEffect(() => {
+    if (messageCount === 0) return;
+    const last = written.current?.lastElementChild?.lastElementChild ?? null;
+    place.current?.toEnd(opened.current && last != null ? nearView.scrollBehaviorTo(last) : "auto");
     opened.current = true;
-  }, [messageCount]);
+  }, [messageCount, nearView]);
 
   // A message to return to shows, among the resolved threads too, and takes the focus.
   const messageToFocus = focusMessage != null && threads.some(({ id }) => id === focusMessage.threadId) ? focusMessage : null;
@@ -244,7 +315,7 @@ const ThreadPanel = observer(function ThreadPanel({
   useEffect(() => {
     if (messageToFocus == null) return;
     if (focusInResolved) setShowResolved(true);
-    giveFocus(history.current == null ? null : messageElement(history.current, messageToFocus));
+    if (history.current != null) void messageToGoTo(history.current, messageToFocus).then((message) => giveFocus(message?.element));
     onMessageFocused?.();
   }, [messageToFocus, focusInResolved, onMessageFocused]);
 
@@ -267,15 +338,25 @@ const ThreadPanel = observer(function ThreadPanel({
         else void send();
       }}
     >
-      <Stack ref={history} spacing={1.5} sx={{ minHeight: 0, flexShrink: 1, overflowY: "auto" }}>
-        {resolved.length > 0 && (
-          <Button size="small" sx={{ alignSelf: "flex-start" }} onClick={() => setShowResolved(!resolvedShown)}>
-            {resolvedShown ? "Hide" : "Show"} {resolved.length} resolved {resolved.length === 1 ? "thread" : "threads"}
-          </Button>
-        )}
-        {resolvedShown && resolved.map((thread) => <Messages key={thread.id} thread={thread} preview={preview != null} />)}
-        {open != null && <Messages thread={open} preview={preview != null} />}
-      </Stack>
+      {/* The space above the first message scrolls with it, so the messages go right under the title row. */}
+      <Box ref={history} sx={{ minHeight: 0, flexShrink: 1, overflowY: "auto", overflowAnchor: "none" }}>
+        <Stack ref={written} spacing={1.5} sx={{ pt: 1.5 }}>
+          {resolved.length > 0 && (
+            <Button
+              size="small"
+              sx={{ alignSelf: "flex-start" }}
+              onClick={() => {
+                nearView.keepView();
+                setShowResolved(!resolvedShown);
+              }}
+            >
+              {resolvedShown ? "Hide" : "Show"} {resolved.length} resolved {resolved.length === 1 ? "thread" : "threads"}
+            </Button>
+          )}
+          {resolvedShown && resolved.map((thread) => <Messages key={thread.id} thread={thread} preview={preview != null} nearView={nearView} height={height} />)}
+          {open != null && <Messages thread={open} preview={preview != null} nearView={nearView} height={height} />}
+        </Stack>
+      </Box>
       {(writes || (editable && open != null)) && (
         <Stack spacing={1} sx={{ flexShrink: 0, pt: 1 }}>
           {writes && (

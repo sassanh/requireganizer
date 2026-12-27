@@ -159,13 +159,14 @@ export function useThreadGroups(): Map<Group, ListedThread[]> {
  * while its cascade was parked. What it is on opens the thread right there,
  * over the list.
  */
-const Listed = observer(function Listed({ listed, onOpenHere }: { listed: ListedThread; onOpenHere: (chip: HTMLElement) => void }) {
+const Listed = observer(function Listed({ listed, onOpenHere }: { listed: ListedThread; onOpenHere: (listed: ListedThread, chip: HTMLElement) => void }) {
   const { view } = useDelegation();
   const agents = useAgents().view.agents;
   const { thread, place, scopeId, scopeName, store } = listed;
   const cascade = useCascade({ scopeId, threadId: thread.id });
   const waiting = view.waiting.find((each) => each.scopeId === scopeId && each.thread.id === thread.id) ?? null;
   const labelOf = (agentId: string) => labelOfId(agents, agentId);
+  const openHere = (chip: HTMLElement) => onOpenHere(listed, chip);
   const where = [
     store.workflow.registerPlaceLabel(thread.register, scopeName),
     ...(waiting == null ? [] : [waitText(waiting, labelOf)]),
@@ -186,10 +187,10 @@ const Listed = observer(function Listed({ listed, onOpenHere }: { listed: Listed
           who={waiting?.holder == null ? undefined : `“${labelOf(waiting.holder.agentId)}” has it`}
           context={context}
           actions={waiting == null ? null : <WaitActions waiting={waiting} />}
-          onOpenOwnerHere={onOpenHere}
+          onOpenOwnerHere={openHere}
         />
       ) : (
-        <ThreadCard thread={thread} moduleName={scopeName} footer={context} onOpenOwnerHere={onOpenHere} />
+        <ThreadCard thread={thread} moduleName={scopeName} footer={context} onOpenOwnerHere={openHere} />
       )}
     </InModule>
   );
@@ -263,7 +264,9 @@ export const ListedThreads = observer(function ListedThreads({ threads, empty }:
   const waitsForSpecOwner = useWaitsForSpecOwner();
   const [opened, setOpened] = useState<{ listed: ListedThread; anchor: HTMLElement } | null>(null);
   const close = useCallback(() => setOpened(null), []);
-  const entry = (listed: ListedThread) => <Listed key={listed.key} listed={listed} onOpenHere={(anchor) => setOpened(opened?.listed.key === listed.key ? null : { listed, anchor })} />;
+  // The same function while the list shows, so opening a thread draws no entry again, however many there are.
+  const openHere = useCallback((listed: ListedThread, anchor: HTMLElement) => setOpened((current) => (current?.listed.key === listed.key ? null : { listed, anchor })), []);
+  const entry = (listed: ListedThread) => <Listed key={listed.key} listed={listed} onOpenHere={openHere} />;
   return (
     <>
       {threads.length === 0 ? (

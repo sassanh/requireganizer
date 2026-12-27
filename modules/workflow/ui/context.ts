@@ -128,7 +128,7 @@ export interface RevealRequest {
 }
 
 const THREAD_ATTRIBUTE = "data-thread";
-const MESSAGE_ATTRIBUTE = "data-thread-message";
+export const MESSAGE_ATTRIBUTE = "data-thread-message";
 
 /** The attributes that mark an element as a thread message, so an item opened from inside it returns to it. */
 export function messageAttributes(thread: { id: string; unitId: string }, index: number): Record<string, string> {

@@ -1,5 +1,4 @@
 export {
-  messageElement,
   type MessagePlace,
   type OpenUnit,
   perform,
@@ -30,7 +29,7 @@ export { default as ThreadCard, THREAD_GRID } from "./ThreadCard";
 export { default as ThreadOwner } from "./ThreadOwner";
 export { default as ThreadRow } from "./ThreadRow";
 export { THREAD_BUTTON, default as ThreadView } from "./ThreadView";
-export { default as ThreadPanel } from "./ThreadPanel";
+export { messageToGoTo, default as ThreadPanel } from "./ThreadPanel";
 export { canWriteInThread, writeInThread } from "./threadWriting";
 export { threadDockContext, useThreadDock } from "./threadDock";
 export { type ThreadFiles, threadFilesContext } from "./threadFiles";

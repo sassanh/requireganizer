@@ -1,9 +1,11 @@
 "use client";
 
-import { createContext, type RefObject, useContext, useEffect, useLayoutEffect, useState } from "react";
+import { createContext, type RefObject, useContext, useEffect, useState } from "react";
 import { flushSync } from "react-dom";
 
 import { whenIdle } from "lib/idle";
+
+import { NearView, useShownNearView } from "./nearView";
 
 /** The height a frame takes until its content shows: about that of a unit of a few lines. */
 export const FRAME_PLACEHOLDER_HEIGHT = 240;
@@ -24,11 +26,8 @@ const FILL_WAIT_MS = 200;
  * then a frame keeps a placeholder's height, so the register scrolls as a whole
  * from the start.
  */
-export class FrameSchedule {
+export class FrameSchedule extends NearView {
   private readonly first: ReadonlySet<string>;
-  /** The frames whose content is still to show, in the order they are on the page. */
-  private readonly waiting = new Map<Element, () => void>();
-  private observer: IntersectionObserver | null = null;
   private callOffFill: (() => void) | null = null;
   private filled = false;
 
@@ -37,6 +36,7 @@ export class FrameSchedule {
    * the unit the page is about to reveal, if any.
    */
   constructor(units: readonly string[], revealed: string | null) {
+    super();
     const count = Math.ceil(window.innerHeight / SHORTEST_FRAME_HEIGHT) + 2;
     const from = Math.max(0, (revealed == null ? 0 : units.indexOf(revealed)) - 2);
     this.first = new Set(units.slice(from, from + count));
@@ -47,55 +47,22 @@ export class FrameSchedule {
     return this.filled || this.first.has(unitId);
   }
 
-  /**
-   * Start showing frames as they come near the part of `root`, the element
-   * the register scrolls in, that is on screen, and the others while the page
-   * is idle. Frames are watched from their first render, before `root` is
-   * there, so the schedule starts once it is.
-   */
-  start(root: Element): void {
-    this.observer = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          if (entry.isIntersecting) this.show(entry.target);
-        }
-      },
-      // A window's height around the part on screen, so scrolling meets content, not placeholders.
-      { root, rootMargin: "100% 0px" },
-    );
-    for (const frame of this.waiting.keys()) this.observer.observe(frame);
+  /** Start showing frames as they come near the part of `root` on screen, and the others while the page is idle. */
+  override start(root: Element): void {
+    super.start(root);
     this.callOffFill = whenIdle(this.fill, FILL_WAIT_MS);
   }
 
-  /** Call `show` once the frame is to show its content; returns the way to stop waiting for it. */
-  watch(frame: Element, show: () => void): () => void {
-    this.waiting.set(frame, show);
-    this.observer?.observe(frame);
-    if (this.observer != null) this.callOffFill ??= whenIdle(this.fill, FILL_WAIT_MS);
-    return () => this.forget(frame);
-  }
-
-  /** Show a frame's content now; whether it was still to show. */
-  show(frame: Element): boolean {
-    const show = this.waiting.get(frame);
-    if (show == null) return false;
-    this.forget(frame);
-    show();
-    return true;
+  override watch(frame: Element, show: () => void): () => void {
+    if (this.root != null) this.callOffFill ??= whenIdle(this.fill, FILL_WAIT_MS);
+    return super.watch(frame, show);
   }
 
   /** Stop showing frames, such as once the register is left. */
-  stop(): void {
-    this.observer?.disconnect();
-    this.observer = null;
+  override stop(): void {
+    super.stop();
     this.callOffFill?.();
     this.callOffFill = null;
-    this.waiting.clear();
-  }
-
-  private forget(frame: Element): void {
-    this.waiting.delete(frame);
-    this.observer?.unobserve(frame);
   }
 
   private readonly fill = (): void => {
@@ -124,12 +91,7 @@ export const FrameScheduleProvider = frameScheduleContext.Provider;
 /** Whether a unit's frame shows its content yet. Outside a schedule it always does. */
 export function useFrameContentShown(unitId: string, frame: RefObject<Element | null>): boolean {
   const schedule = useContext(frameScheduleContext);
-  const [shown, setShown] = useState(() => schedule?.startsShown(unitId) ?? true);
-  useLayoutEffect(() => {
-    if (shown || schedule == null || frame.current == null) return;
-    return schedule.watch(frame.current, () => setShown(true));
-  }, [shown, schedule, frame]);
-  return shown;
+  return useShownNearView(schedule, frame, schedule?.startsShown(unitId) ?? true);
 }
 
 /**
