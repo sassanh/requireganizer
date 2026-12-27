@@ -45,7 +45,7 @@ const ThreadOwner = observer(function ThreadOwner({
     thread.unitId == null
       ? workflow.registerPlaceLabel(thread.register, moduleName)
       : (thread.removedUnit?.text ?? module.removedItemText(parseUnitId(thread.unitId).itemId) ?? capitalized(REMOVED_ITEM));
-  return <Chip size="small" variant="outlined" label={label} title={label} onClick={onOpenHere == null ? go : (event) => onOpenHere(event.currentTarget)} sx={{ maxWidth: 320 }} />;
+  return <Chip size="small" variant="outlined" label={label} title={label} onClick={onOpenHere == null ? go : (event) => onOpenHere(event.currentTarget)} sx={{ maxWidth: "min(320px, 100%)" }} />;
 });
 
 export default ThreadOwner;

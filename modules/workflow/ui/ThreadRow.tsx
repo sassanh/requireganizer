@@ -77,7 +77,7 @@ const ThreadRow = observer(function ThreadRow({
       </Typography>
       {context}
       {onOpenHere != null && (hereLabel != null || thread.unitId == null) ? (
-        <Chip size="small" variant="outlined" label={hereLabel ?? "The register"} title={hereLabel} {...{ [THREAD_BUTTON]: true }} onClick={(event) => onOpenHere(event.currentTarget)} sx={{ maxWidth: 320 }} />
+        <Chip size="small" variant="outlined" label={hereLabel ?? "The register"} title={hereLabel} {...{ [THREAD_BUTTON]: true }} onClick={(event) => onOpenHere(event.currentTarget)} sx={{ maxWidth: "min(320px, 100%)" }} />
       ) : (
         <Box component="span" sx={{ display: "inline-flex", minWidth: 0 }} {...(onOpenOwnerHere == null ? {} : { [THREAD_BUTTON]: true })}>
           <ThreadOwner thread={thread} moduleName={moduleName} onOpenHere={onOpenOwnerHere} />

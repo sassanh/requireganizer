@@ -93,7 +93,8 @@ const ThreadCard = observer(function ThreadCard({
         "&:focus-visible": { boxShadow: (theme) => `0 0 0 2px ${theme.vars.palette.primary.main}` },
       }}
     >
-      <Stack direction="row" sx={{ alignItems: "center", gap: 1 }}>
+      {/* When it was resolved goes on a line of its own where what the thread is on needs the room. */}
+      <Stack direction="row" sx={{ alignItems: "center", flexWrap: "wrap", columnGap: 1, rowGap: 0.5 }}>
         <Box sx={{ minWidth: 0, flexGrow: 1 }} onClick={(event) => event.stopPropagation()} {...(onOpenOwnerHere == null ? {} : { [THREAD_BUTTON]: true })}>
           {shown.unitId == null && onOpen != null ? (
             <Typography variant="subtitle2">The register</Typography>
