@@ -26,7 +26,12 @@
                 "name": "INDEX",
                 "class_name": "ProjectIndexDurableObject"
             }
-        ]
+        ],
+        // A deployment replaces a running object at once. By default one with pages or agents connected runs on
+        // for up to five minutes, and refuses the new interface when the two speak different protocol versions.
+        "code_update_strategy": {
+            "mode": "immediate"
+        }
     },
     // The files messages name, such as images. The name stays the same from one deployment to the next, so the files stay;
     // another Worker, with objects of its own, names a bucket of its own here.
