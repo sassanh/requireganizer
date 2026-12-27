@@ -7,7 +7,7 @@ import { type KeyboardEvent, type MouseEvent, type ReactNode, useCallback, useLa
 
 import { ShortcutLabel } from "actions/ActionHint";
 import { resolveShortcut } from "actions/actions";
-import { SHOWS_PROJECT } from "hooks/shortcuts";
+import { isOverlayTarget, SHOWS_PROJECT } from "hooks/shortcuts";
 
 import type { WorkflowModule } from "../module";
 import type { Thread } from "../threads";
@@ -50,6 +50,8 @@ const DETAILS_SLIDE_MS = 180;
 /** Space kept between the overlay and the window's edge, and the least height worth opening below the card. */
 const OVERLAY_MARGIN = 16;
 const OVERLAY_MIN_HEIGHT = 360;
+/** What dims everything behind a thread opened over another overlay: a shadow without blur, wider than any window, so it takes no click. */
+const DIMMED_BEHIND = "0 0 0 100vmax rgb(0 0 0 / 0.4)";
 
 /** Where the overlay hangs: at its anchor while that is on the page, then at the place it last had there, such as once the row it is in leaves its list. */
 function useAnchorPlace(anchor: HTMLElement | null) {
@@ -147,7 +149,8 @@ function OneLineTitle({ text }: { text: string }) {
  * The threads at one place, opened from its card, or with no place the box
  * that opens a thread on the register: their messages, the reply or message
  * request box, and controls to dock the overlay and to close. The docked
- * form is the page's side panel. An open thread's title row shows one line:
+ * form is the page's side panel. The title row is a band of its own above
+ * the messages, which scroll under it. An open thread's shows one line:
  * a chevron at its left, pointing right while collapsed and down while
  * expanded, its title cut short with an ellipsis, and, at the top right,
  * whether it waits for the spec owner, and its buttons. A
@@ -199,6 +202,8 @@ const ThreadView = observer(function ThreadView({
   const waitsForSpecOwner = useWaitsForSpecOwner();
   const keptFocus = useKeptFocus(anchor);
   const anchorPlace = useAnchorPlace(anchor);
+  // Told as it opens, since what it opened from may leave the page while it shows.
+  const overAnother = useMemo(() => isOverlayTarget(anchor), [anchor]);
   const overlay = useRef<HTMLDivElement>(null);
   // Leaving from the thread closes it, unless it is docked, which stays beside the page.
   const leave = useLeaving(form === "docked" ? () => {} : onClose);
@@ -230,7 +235,7 @@ const ThreadView = observer(function ThreadView({
   const height = form === "overlay" ? Math.min(window.innerHeight * 0.7, opensAbove ? above : below) : window.innerHeight;
   const body = (
     <LeaveProvider value={leave}>
-      <Stack spacing={1} sx={{ p: 1.5, minHeight: 0, height: form === "overlay" ? undefined : "100%", maxHeight: "inherit" }}>
+      <Stack sx={{ minHeight: 0, height: form === "overlay" ? undefined : "100%", maxHeight: "inherit" }}>
         <Stack
           direction="row"
           {...(expands
@@ -248,8 +253,19 @@ const ThreadView = observer(function ThreadView({
                 },
               }
             : {})}
-          // The buttons stay at the top of the row while an expanded title takes more than one line.
-          sx={{ alignItems: "flex-start", gap: 1, flexShrink: 0, ...(expands ? { cursor: "pointer", borderRadius: 1, "&:focus-visible": { outline: 2, outlineColor: "primary.main" } } : {}) }}
+          // A band across the thread's whole width, apart from the messages under it and from what the thread opened over. The buttons stay at its top while a title takes more than one line.
+          sx={{
+            alignItems: "flex-start",
+            gap: 1,
+            flexShrink: 0,
+            px: 1.5,
+            py: 1,
+            // Fainter than the messages, so they come first.
+            bgcolor: (theme) => theme.alpha(theme.vars.palette.text.primary, 0.04),
+            borderBottom: 1,
+            borderColor: "divider",
+            ...(expands ? { cursor: "pointer", "&:focus-visible": { outline: 2, outlineColor: "primary.main", outlineOffset: -2 } } : {}),
+          }}
         >
           {expands && (shownExpanded ? <ExpandMore color="action" sx={{ flexShrink: 0, mt: 0.5 }} /> : <ChevronRight color="action" sx={{ flexShrink: 0, mt: 0.5 }} />)}
           {/* The chip and the buttons float at the top right; a title with no details to expand wraps on under them, across the row's whole width. */}
@@ -292,7 +308,7 @@ const ThreadView = observer(function ThreadView({
             )}
           </Box>
         </Stack>
-        <Box sx={{ position: "relative", display: "flex", flexDirection: "column", minHeight: 0, flexGrow: 1 }}>
+        <Box sx={{ position: "relative", mx: 1.5, mb: 1.5, display: "flex", flexDirection: "column", minHeight: 0, flexGrow: 1 }}>
           {open != null && (
             // The details slide down from under the title row as a panel lying over the messages, and back up; rendered only while shown. The area they slide in hides them above its top edge and lets every click through to the messages.
             <Box ref={setDetailsArea} sx={{ position: "absolute", inset: 0, overflow: "hidden", pointerEvents: "none", zIndex: 2 }}>
@@ -381,8 +397,8 @@ const ThreadView = observer(function ThreadView({
           onClose();
         }}
       >
-        {/* Opened away from its register, its keys are its own: none act on the page behind it. */}
-        <Paper {...SHOWS_PROJECT} ref={overlay} elevation={8} {...(onGoTo == null ? {} : { role: "dialog", "aria-label": titleText })} sx={{ width: 480, maxWidth: "calc(100vw - 32px)", maxHeight: height, display: "flex", flexDirection: "column" }}>
+        {/* Opened away from its register, its keys are its own: none act on the page behind it. Its title row is cut to its round corners. */}
+        <Paper {...SHOWS_PROJECT} ref={overlay} elevation={8} {...(onGoTo == null ? {} : { role: "dialog", "aria-label": titleText })} sx={{ width: 480, maxWidth: "calc(100vw - 32px)", maxHeight: height, display: "flex", flexDirection: "column", overflow: "hidden", boxShadow: (theme) => (overAnother ? `${theme.shadows[16]}, ${DIMMED_BEHIND}` : theme.shadows[16]) }}>
           {closeOnEscape(body)}
         </Paper>
       </ClickAwayListener>

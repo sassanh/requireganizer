@@ -1,4 +1,7 @@
-import { createTheme } from "@mui/material";
+import { createTheme, type Theme } from "@mui/material";
+
+/** The edge of what opens over the page, enough to tell it from another one behind it, which has the same background. */
+const overlayEdge = (theme: Theme) => ({ border: `1px solid ${theme.alpha(theme.vars.palette.text.primary, 0.18)}` });
 
 export const theme = createTheme({
   cssVariables: true,
@@ -19,6 +22,18 @@ export const theme = createTheme({
     },
   },
   components: {
+    MuiPaper: {
+      styleOverrides: {
+        // The elevation of every menu and popover, and of each paper the page itself opens over others, such as a thread or a list of suggestions.
+        elevation8: ({ theme }) => overlayEdge(theme),
+      },
+    },
+    MuiAutocomplete: {
+      styleOverrides: {
+        // Its list of options opens as a menu does, at an elevation of its own.
+        paper: ({ theme }) => overlayEdge(theme),
+      },
+    },
     MuiTooltip: {
       styleOverrides: {
         tooltip: ({ theme }) => ({
