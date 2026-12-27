@@ -152,12 +152,12 @@ export function useThreadGroups(): Map<Group, ListedThread[]> {
 }
 
 /**
- * One thread of the lists: what it is on, the way there; its module and
- * register, and its unit when it is on one; while it waits for an agent,
- * since when, which agent has it and since when, or that no agent has it,
- * with the ways to act on it; and, once resolved, whether it was resolved
- * while its cascade was parked. What it is on opens the thread right there,
- * over the list.
+ * One thread of the lists: what it is on, the way there; on a unit, its
+ * module and register too, which the chip names itself for a thread on a
+ * register; while it waits for an agent, since when, which agent has it and
+ * since when, or that no agent has it, with the ways to act on it; and, once
+ * resolved, whether it was resolved while its cascade was parked. What it is
+ * on opens the thread right there, over the list.
  */
 const Listed = observer(function Listed({ listed, onOpenHere }: { listed: ListedThread; onOpenHere: (listed: ListedThread, chip: HTMLElement) => void }) {
   const { view } = useDelegation();
@@ -168,15 +168,16 @@ const Listed = observer(function Listed({ listed, onOpenHere }: { listed: Listed
   const labelOf = (agentId: string) => labelOfId(agents, agentId);
   const openHere = (chip: HTMLElement) => onOpenHere(listed, chip);
   const where = [
-    store.workflow.registerPlaceLabel(thread.register, scopeName),
+    ...(thread.unitId == null ? [] : [store.workflow.registerPlaceLabel(thread.register, scopeName)]),
     ...(waiting == null ? [] : [waitText(waiting, labelOf)]),
     ...(cascade?.resolvedWhileParked === true ? ["resolved while parked, its parked changes dropped"] : []),
   ].join(" · ");
-  const context = (
-    <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: "nowrap" }}>
-      {where}
-    </Typography>
-  );
+  const context =
+    where === "" ? null : (
+      <Typography variant="caption" color="text.secondary">
+        {where}
+      </Typography>
+    );
   return (
     <InModule store={store} scopeId={scopeId}>
       {thread.resolution == null ? (

@@ -19,8 +19,8 @@ import WrittenText from "./WrittenText";
  * itself is on "the register", which opens it there; with `hereLabel` too, a
  * thread on anything shows as that label, which opens it there. With
  * `onOpenOwnerHere`, what the thread is on opens the thread right there
- * rather than going to where it is. Nothing shows once no thread there is
- * open.
+ * rather than going to where it is, and its last message has a line of its
+ * own. Nothing shows once no thread there is open.
  */
 const ThreadRow = observer(function ThreadRow({
   register,
@@ -40,9 +40,9 @@ const ThreadRow = observer(function ThreadRow({
   who?: string;
   /** The module's name, shown with a register's name while the project has modules turned on. */
   moduleName?: string | null;
-  /** Shown before what the thread is on, such as its module and register. */
+  /** Shown after what the thread is on, such as its module and register. */
   context?: ReactNode;
-  /** Shown at the end of the row; its controls act alone. */
+  /** Shown at the end of the line, before the last message; its controls act alone. */
   actions?: ReactNode;
   onOpenHere?: (anchor: HTMLElement) => void;
   /** With `onOpenHere`, what the thread shows as, whatever it is on, opening it here rather than going to where it is. */
@@ -75,7 +75,6 @@ const ThreadRow = observer(function ThreadRow({
       <Typography variant="caption" sx={{ fontWeight: 700, whiteSpace: "nowrap", color: forSpecOwner ? "warning.main" : "text.secondary" }}>
         {whoGiven ?? who}
       </Typography>
-      {context}
       {onOpenHere != null && (hereLabel != null || thread.unitId == null) ? (
         <Chip size="small" variant="outlined" label={hereLabel ?? "The register"} title={hereLabel} {...{ [THREAD_BUTTON]: true }} onClick={(event) => onOpenHere(event.currentTarget)} sx={{ maxWidth: "min(320px, 100%)" }} />
       ) : (
@@ -83,18 +82,19 @@ const ThreadRow = observer(function ThreadRow({
           <ThreadOwner thread={thread} moduleName={moduleName} onOpenHere={onOpenOwnerHere} />
         </Box>
       )}
+      {context}
       {thread.unitId == null && module.blocksWhatItIsOn(thread) && (
         <Typography variant="caption" color="warning.main" sx={{ whiteSpace: "nowrap" }}>
           keeps it from being complete
         </Typography>
       )}
+      {actions != null && <Box sx={{ ml: "auto" }}>{actions}</Box>}
       {/* The last message is a preview: the thread shows it in full, where its mentions can be opened. */}
       {last != null && (
-        <Box sx={{ flex: "1 1 200px", minWidth: 0, display: "-webkit-box", WebkitLineClamp: 1, WebkitBoxOrient: "vertical", overflow: "hidden", pointerEvents: "none", color: "text.secondary", "& p": { m: 0 } }}>
+        <Box sx={{ flex: onOpenOwnerHere == null ? "1 1 200px" : "1 1 100%", minWidth: 0, display: "-webkit-box", WebkitLineClamp: 1, WebkitBoxOrient: "vertical", overflow: "hidden", pointerEvents: "none", color: "text.secondary", "& p": { m: 0 } }}>
           <WrittenText text={`${labelOf(last)}: ${last.text}`} namesFiles />
         </Box>
       )}
-      {actions}
     </Stack>
   );
 });
