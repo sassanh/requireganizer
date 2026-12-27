@@ -123,6 +123,8 @@ export interface MessagePlace {
 export interface RevealRequest {
   unitId: string;
   message: MessagePlace | null;
+  /** What has the focus keeps it while it is there, and the card only comes into view. */
+  keepsFocus?: boolean;
 }
 
 const THREAD_ATTRIBUTE = "data-thread";
@@ -182,8 +184,8 @@ export interface WorkflowNavigation {
   revealRequest: RevealRequest | null;
   revealed(request: RevealRequest): void;
   /** A request to give the register itself the focus, until the page has. */
-  registerFocusRequest: object | null;
-  registerFocused(request: object): void;
+  registerFocusRequest: Pick<RevealRequest, "keepsFocus"> | null;
+  registerFocused(request: Pick<RevealRequest, "keepsFocus">): void;
   /** The focus moved to a unit of the register shown, or to the register itself for null. */
   focused(unitId: string | null): void;
   /** Make a change that sends `move` with it; resolves to the unit the change moved the focus to, null for none. */

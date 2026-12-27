@@ -21,7 +21,7 @@ import { labelInHistory } from "agents";
 import { useAgents } from "agents/ui";
 import { notifyFailure } from "components/notices";
 import type { FocusPlace, ListedStep, ListedSteps, StepListTarget, StepPlace } from "history";
-import { isEditableTarget, isOverlayTarget, type ShortcutBinding, useShortcut } from "hooks/shortcuts";
+import { isEditableTarget, isOverlayTarget, overlayShowsProject, type ShortcutBinding, SHOWS_PROJECT, useShortcut } from "hooks/shortcuts";
 import { requestPlace } from "lib/placeRequests";
 import { previewHref } from "lib/routes";
 import { useProject } from "projectContext";
@@ -34,11 +34,12 @@ function attempt(request: () => Promise<unknown>, fallback: string): void {
   request().catch((error: unknown) => notifyFailure(error, fallback));
 }
 
-/** Undo or redo, then show where it puts the focus. */
+/** Undo or redo, then show where it puts the focus; one asked for in an overlay that shows the project leaves the focus there. */
 function move(request: () => Promise<FocusPlace | null>, fallback: string): void {
+  const keepsFocus = overlayShowsProject(document.activeElement) === true;
   attempt(async () => {
     const focus = await request();
-    if (focus != null) requestPlace(focus);
+    if (focus != null) requestPlace(focus, { keepsFocus });
   }, fallback);
 }
 
@@ -48,7 +49,7 @@ const PLACE_LABELS: Partial<Record<StepPlace, string>> = {
   "other branch": "Other branch",
 };
 
-/** Undo, Redo and the list of steps of the open project, with their keys outside text fields, dialogs and menus. */
+/** Undo, Redo and the list of steps of the open project, with their keys outside text fields, dialogs and menus, but that undo and redo act from the overlays that show the project too. */
 export default function HistoryControls() {
   const { history, undo, redo } = useProject();
   const [panelOpen, setPanelOpen] = useState(false);
@@ -56,12 +57,12 @@ export default function HistoryControls() {
   const runRedo = useCallback(() => move(redo, "Could not redo."), [redo]);
 
   const bindings = useMemo<ShortcutBinding[]>(() => {
-    const when = (event: KeyboardEvent) => !isEditableTarget(event.target) && !isOverlayTarget(event.target);
+    const when = (event: KeyboardEvent) => !isEditableTarget(event.target) && overlayShowsProject(event.target) !== false;
     return [
       { id: "undo", ...undoShortcut, when, action: runUndo },
       { id: "redo", ...redoShortcut, when, action: runRedo },
       { id: "redo-alternate", ...redoAlternateShortcut, when, action: runRedo },
-      { id: "open-steps", ...stepsShortcut, when, action: () => setPanelOpen(true) },
+      { id: "open-steps", ...stepsShortcut, when: (event) => !isEditableTarget(event.target) && !isOverlayTarget(event.target), action: () => setPanelOpen(true) },
     ];
   }, [runUndo, runRedo]);
   useShortcut(bindings[0]!);
@@ -90,7 +91,7 @@ export default function HistoryControls() {
           <History />
         </IconButton>
       </ActionTooltip>
-      <Drawer anchor="right" open={panelOpen} onClose={() => setPanelOpen(false)}>
+      <Drawer anchor="right" open={panelOpen} onClose={() => setPanelOpen(false)} slotProps={{ paper: SHOWS_PROJECT }}>
         {panelOpen && <HistoryPanel onClose={() => setPanelOpen(false)} />}
       </Drawer>
     </>

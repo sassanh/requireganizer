@@ -9,7 +9,7 @@ import { ActionTooltip } from "actions/ActionHint";
 import { agentLabel } from "agents";
 import { useAgents } from "agents/ui";
 import { attempt } from "components/notices";
-import { isEditableTarget, isOverlayTarget, type ShortcutBinding, useShortcut } from "hooks/shortcuts";
+import { isEditableTarget, isOverlayTarget, type ShortcutBinding, SHOWS_PROJECT, useShortcut } from "hooks/shortcuts";
 import { LeaveProvider, useKeptFocus, useLeaving } from "workflow/ui";
 
 import { availableForEveryThread } from "../availability";
@@ -127,7 +127,7 @@ const ThreadsControls = observer(function ThreadsControls() {
         anchorReference="anchorPosition"
         anchorPosition={{ top: anchor.current?.getBoundingClientRect().bottom ?? 64, left: typeof window === "undefined" ? 0 : window.innerWidth - 8 }}
         transformOrigin={{ vertical: "top", horizontal: "right" }}
-        slotProps={{ paper: { ref: keptFocus, role: "dialog", "aria-label": "Threads", sx: { width: "min(760px, calc(100vw - 32px))", height: "min(70vh, 640px)", display: "flex", flexDirection: "column", p: 2 } } }}
+        slotProps={{ paper: { ...SHOWS_PROJECT, ref: keptFocus, role: "dialog", "aria-label": "Threads", sx: { width: "min(760px, calc(100vw - 32px))", height: "min(70vh, 640px)", display: "flex", flexDirection: "column", p: 2 } } }}
       >
         <Stack spacing={1.5} sx={{ flexGrow: 1, minHeight: 0 }}>
           <LeaveProvider value={leave}>

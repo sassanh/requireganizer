@@ -29,7 +29,7 @@ import {
   useShortcut,
   type ShortcutBinding,
 } from "hooks/shortcuts";
-import { noteShownFocus, subscribePlaceRequests } from "lib/placeRequests";
+import { type AskedPlace, noteShownFocus, subscribePlaceRequests } from "lib/placeRequests";
 import { placeHref, previewHref, previewOf } from "lib/routes";
 import { scopeDisplayName } from "modules";
 import { EnableModulesDialog, ModulesPage, ProjectSearch } from "modules/ui";
@@ -162,15 +162,16 @@ function Home() {
   // A place asked for from anywhere on the page, the list of modules
   // included, such as after undo, shows by its address. `asked` changes with
   // the address, in one transition: it says only that the place was asked
-  // for, so it takes the focus again when the address names it already.
-  const [asked, setAsked] = useState<object | null>(null);
-  const askedTaken = useCallback((taken: object) => setAsked((current) => (current === taken ? null : current)), []);
+  // for, so it takes the focus again when the address names it already, or
+  // that the focus stays where it is.
+  const [asked, setAsked] = useState<AskedPlace | null>(null);
+  const askedTaken = useCallback((taken: AskedPlace) => setAsked((current) => (current === taken ? null : current)), []);
   useEffect(
     () =>
       subscribePlaceRequests((request) =>
         startTransition(() => {
           router.push(placeHref(pathname, window.location.search, request, modulesEnabled), { scroll: false });
-          setAsked({});
+          setAsked({ keepsFocus: request.keepsFocus });
         }),
       ),
     [modulesEnabled, pathname, router],

@@ -5,6 +5,7 @@ import { observer } from "mobx-react-lite";
 import { useState } from "react";
 
 import { useCascades } from "cascades/ui";
+import { SHOWS_PROJECT } from "hooks/shortcuts";
 import { ItemPreviewProvider, LeaveProvider, useKeptFocus, useLeaving, useWaitsForSpecOwner } from "workflow/ui";
 
 import { threadCountPlaces } from "../threadCounts";
@@ -111,7 +112,7 @@ export const ThreadCountBadge = observer(function ThreadCountBadge({ listed, gro
         anchorPosition={openAt ?? undefined}
         disableEnforceFocus
         onClose={() => setOpenAt(null)}
-        slotProps={{ paper: { ref: keptFocus, role: "dialog", "aria-label": counts === "" ? "Open threads" : counts, sx: { width: "min(640px, calc(100vw - 32px))", p: 2, ...size } } }}
+        slotProps={{ paper: { ...SHOWS_PROJECT, ref: keptFocus, role: "dialog", "aria-label": counts === "" ? "Open threads" : counts, sx: { width: "min(640px, calc(100vw - 32px))", p: 2, ...size } } }}
       >
         <LeaveProvider value={leave}>
           <ItemPreviewProvider>

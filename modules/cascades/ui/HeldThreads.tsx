@@ -6,7 +6,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import InModule from "components/InModule";
 import { inListOrder, threadPlace } from "workflow";
-import { THREAD_BUTTON, ThreadRow, useWorkflowView } from "workflow/ui";
+import { THREAD_BUTTON, ThreadRow, useWorkflowNavigation, useWorkflowView } from "workflow/ui";
 
 import type { NamedThread } from "../view";
 import { useCascades } from "./context";
@@ -47,13 +47,15 @@ interface OpenedHere {
  * thread right here, over the page, as a unit it holds opens it, with a way
  * to go to where it is. The thread opened stays open once its row, or the
  * unit it was opened at, is gone; the register showing another `tab` closes
- * one opened at a unit.
+ * one opened at a unit, but for an undo in the thread, which keeps the focus
+ * there.
  */
 export const HeldThreads = observer(function HeldThreads({ register, tab }: { register: string; tab: string }) {
   const cascades = useCascades();
   const { module } = useWorkflowView();
+  const { revealRequest } = useWorkflowNavigation();
   const [opened, setOpened] = useState<OpenedHere | null>(null);
-  if (opened?.tab != null && opened.tab !== tab) setOpened(null);
+  if (opened?.tab != null && opened.tab !== tab) setOpened(revealRequest?.keepsFocus === true ? { ...opened, tab } : null);
   const close = useCallback(() => setOpened(null), []);
   const open = useCallback((asked: OpenedHere) => setOpened((current) => (current?.anchor === asked.anchor ? null : asked)), []);
   useEffect(() => {

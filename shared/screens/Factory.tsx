@@ -6,20 +6,20 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { previewMarksOf } from "history/ui";
-import { noteShownFocus } from "lib/placeRequests";
+import { type AskedPlace, noteShownFocus } from "lib/placeRequests";
 import { stepHref, unitHref } from "lib/routes";
 import { useProject } from "projectContext";
 import { useStore } from "store";
 import { currentEntryKey, currentOpener, ItemPreviewProvider, type OpenUnit, type RevealRequest, recordOpener, returnToOpener, RegisterNavigation, RegisterView, subscribeToEntries, unitOpenerContext, type WorkflowNavigation, workflowNavigationContext, workflowViewContext } from "workflow/ui";
 
 
-/** The unit or thread message an address focuses, to reveal once it shows. */
-function revealRequestOf(search: URLSearchParams): RevealRequest | null {
+/** The unit or thread message an address focuses, to reveal once it shows; as it was `asked` for, if it was. */
+function revealRequestOf(search: URLSearchParams, asked: AskedPlace | null = null): RevealRequest | null {
   const unitId = search.get("unit");
   if (unitId == null) return null;
   const threadId = search.get("thread");
   const index = Number(search.get("message") ?? Number.NaN);
-  return { unitId, message: threadId == null || !Number.isInteger(index) ? null : { threadId, index } };
+  return { unitId, message: threadId == null || !Number.isInteger(index) ? null : { threadId, index }, keepsFocus: asked?.keepsFocus ?? false };
 }
 
 /**
@@ -27,7 +27,7 @@ function revealRequestOf(search: URLSearchParams): RevealRequest | null {
  * the page shows. `asked`, while not null, says that the place the address
  * names was asked for, until `onAskedTaken` is told it is taken.
  */
-const Factory = observer(function Factory({ asked, onAskedTaken }: { asked: object | null; onAskedTaken: (asked: object) => void }) {
+const Factory = observer(function Factory({ asked, onAskedTaken }: { asked: AskedPlace | null; onAskedTaken: (asked: AskedPlace) => void }) {
   const store = useStore();
   const { shownId, preview, reportFocus, withFocusMove } = useProject();
   const pathname = usePathname();
@@ -40,22 +40,22 @@ const Factory = observer(function Factory({ asked, onAskedTaken }: { asked: obje
 
   // The address focuses a unit when the page opens on it, when an item is
   // opened where it is named, and when the browser goes back or forward.
-  const [revealRequest, setRevealRequest] = useState(() => revealRequestOf(searchParams));
+  const [revealRequest, setRevealRequest] = useState(() => revealRequestOf(searchParams, asked));
   useEffect(() => {
     const onPopState = () => setRevealRequest(revealRequestOf(new URL(window.location.href).searchParams));
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
 
-  // A place asked for, such as after undo, takes the focus each time, also when the address named it already; with no unit, the register itself does.
-  const [registerFocusRequest, setRegisterFocusRequest] = useState<object | null>(null);
+  // A place asked for, such as after undo, takes the focus each time, also when the address named it already, unless what has the focus keeps it; with no unit, the register itself does.
+  const [registerFocusRequest, setRegisterFocusRequest] = useState<AskedPlace | null>(null);
   const openedFor = useRef(asked);
   useEffect(() => {
     if (asked == null) return;
-    const request = revealRequestOf(searchParams);
+    const request = revealRequestOf(searchParams, asked);
     // What the page opened on is being revealed already.
     if (asked !== openedFor.current) setRevealRequest(request);
-    if (request == null) setRegisterFocusRequest({});
+    if (request == null) setRegisterFocusRequest(asked);
     onAskedTaken(asked);
   }, [asked, searchParams, onAskedTaken]);
 

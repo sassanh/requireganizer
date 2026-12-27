@@ -47,6 +47,7 @@ import { FrameSchedule, FrameScheduleProvider } from "./frameSchedule";
 import ItemChip, { ItemOption, useItemLabel } from "./ItemChip";
 import ItemEditor, { type EditorTarget } from "./ItemEditor";
 import { ItemHistoryDialog } from "./ItemHistory";
+import { isFocusKept } from "./keptFocus";
 import { landOnCard } from "./landOnCard";
 import { SIGNATURE_STATE_PALETTE, registerSignatureState } from "./signatureState";
 import { itemEditAllowed, Slot, useCanSign, useWaitsForSpecOwner, useWorkflowSlots } from "./slots";
@@ -557,6 +558,11 @@ function isEditable(target: EventTarget | null): boolean {
   return target instanceof HTMLElement && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
 }
 
+/** Whether what has the focus keeps it as a place asked for shows: the request says so, and it is still there, or its overlay is about to take the focus. */
+function staysPut({ keepsFocus }: Pick<RevealRequest, "keepsFocus">): boolean {
+  return keepsFocus === true && (document.activeElement !== document.body || isFocusKept());
+}
+
 /**
  * The keys of the tabs holding what belongs to the whole register rather than
  * to one kind: its coverages, its impacts, and its threads on the register
@@ -702,11 +708,12 @@ const RegisterView = observer(function RegisterView({ register }: { register: st
    * With `actionsAt`, the card's actions are put at that height instead, so they land where the
    * pointer already is, unless that would put the top of the card above the area. The card stays
    * there while the cards around it show their content, until the person scrolls or acts.
+   * With `keepsFocus`, it only scrolls into view.
    */
-  const reveal = (card: HTMLElement | undefined, actionsAt?: number) => {
+  const reveal = (card: HTMLElement | undefined, { actionsAt, keepsFocus = false }: { actionsAt?: number; keepsFocus?: boolean } = {}) => {
     const container = containerRef.current;
     if (card == null || container == null) return;
-    giveFocus(card, { preventScroll: true });
+    if (!keepsFocus) giveFocus(card, { preventScroll: true });
     landing.current?.();
     landing.current = null;
     /** How far the items' area is to scroll for the card to be where it should be. */
@@ -764,10 +771,10 @@ const RegisterView = observer(function RegisterView({ register }: { register: st
       tabTarget.current = unitId;
       setShownTab(tab);
       // The card exists once the tab's content has drawn.
-      requestAnimationFrame(() => reveal(cards().find((card) => card.dataset.unitCard === unitId), actionsAt));
+      requestAnimationFrame(() => reveal(cards().find((card) => card.dataset.unitCard === unitId), { actionsAt }));
       return;
     }
-    reveal(cards().find((card) => card.dataset.unitCard === unitId), actionsAt);
+    reveal(cards().find((card) => card.dataset.unitCard === unitId), { actionsAt });
   };
 
   const { focused, withFocusMove } = useWorkflowNavigation();
@@ -934,7 +941,7 @@ const RegisterView = observer(function RegisterView({ register }: { register: st
   useEffect(() => {
     if (registerFocusRequest == null) return;
     registerFocused(registerFocusRequest);
-    giveFocus(containerRef.current, { preventScroll: true });
+    if (!staysPut(registerFocusRequest)) giveFocus(containerRef.current, { preventScroll: true });
   }, [registerFocusRequest, registerFocused]);
 
   // The focus is on the register until a unit takes it.
@@ -944,7 +951,7 @@ const RegisterView = observer(function RegisterView({ register }: { register: st
 
   // When the unit with the focus is gone, such as removed by the coding
   // agent, the focus goes to the unit now in its place, else to the register;
-  // while a thread shows over the register, the focus is the thread's and stays there.
+  // while a thread shows over the register, or another overlay has the focus, it stays there.
   const shownBefore = useRef<{ module: WorkflowModule; units: string[] } | null>(null);
   useEffect(() => {
     const units = orderedUnits().map(({ unitId }) => unitId);
@@ -954,7 +961,7 @@ const RegisterView = observer(function RegisterView({ register }: { register: st
     if (previous == null || previous.module !== module || unitId == null || module.unitState(unitId) != null) return;
     if (!previous.units.includes(unitId)) return;
     focusedUnitRef.current = null;
-    if (thread != null && threadForm !== "docked") {
+    if ((thread != null && threadForm !== "docked") || isFocusKept()) {
       focused(null);
       return;
     }
@@ -989,7 +996,7 @@ const RegisterView = observer(function RegisterView({ register }: { register: st
       handledRequest.current = revealRequest;
       if (message == null) {
         revealed(revealRequest);
-        giveFocus(row.querySelector<HTMLElement>('[role="button"]'));
+        if (!staysPut(revealRequest)) giveFocus(row.querySelector<HTMLElement>('[role="button"]'));
       } else if (thread?.place !== unitId) {
         openThread(unitId, row, false);
       }
@@ -998,7 +1005,7 @@ const RegisterView = observer(function RegisterView({ register }: { register: st
     handledRequest.current = revealRequest;
     if (message == null) {
       revealed(revealRequest);
-      reveal(card);
+      reveal(card, { keepsFocus: staysPut(revealRequest) });
     } else if (thread?.place !== unitId) {
       reveal(card);
       openThread(unitId, card.querySelector<HTMLElement>("[data-unit-actions]") ?? card, false);

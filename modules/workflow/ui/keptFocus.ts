@@ -11,6 +11,12 @@ function isGone(element: Element): boolean {
   return !element.isConnected || element.matches(":disabled");
 }
 
+/** Whether the focus is in an overlay that keeps it, or was until what had it there went away, so the overlay is about to take it. */
+export function isFocusKept(): boolean {
+  if (last?.overlay.isConnected !== true) return false;
+  return last.overlay.contains(document.activeElement) || (document.activeElement === document.body && isGone(last.element));
+}
+
 /** Keep the focus in `overlay`, opened from `opener`; returns how to stop. */
 function keepFocus(overlay: HTMLElement, opener: HTMLElement | null): () => void {
   const onFocusIn = (event: FocusEvent) => {

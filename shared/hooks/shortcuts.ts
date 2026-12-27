@@ -39,14 +39,25 @@ export function isEditableTarget(target: EventTarget | null): boolean {
   return false;
 }
 
-/** Focus sits in a transient overlay, or anywhere in an open modal, such as on what is around its dialog: leave its keys alone. */
+/** What is an overlay: a transient one, or anywhere in an open modal, such as what is around its dialog. */
+const OVERLAY = '[role="dialog"], [role="menu"], [role="listbox"], .MuiModal-root';
+
+/** Focus sits in an overlay: leave its keys alone. */
 export function isOverlayTarget(target: EventTarget | null): boolean {
-  return (
-    target instanceof HTMLElement &&
-    target.closest(
-      '[role="dialog"], [role="menu"], [role="listbox"], .MuiModal-root',
-    ) != null
-  );
+  return target instanceof HTMLElement && target.closest(OVERLAY) != null;
+}
+
+/**
+ * On the element of an overlay that takes the focus, its dialog where it is
+ * one: the overlay shows the project and changes with it, as a thread or a
+ * list of threads does, so undo and redo act from it, their effect in sight.
+ */
+export const SHOWS_PROJECT = { "data-shows-project": true } as const;
+
+/** Whether the overlay nearest to where the focus sits shows the project, as it says with `SHOWS_PROJECT`; null outside every overlay. */
+export function overlayShowsProject(target: EventTarget | null): boolean | null {
+  const nearest = target instanceof HTMLElement ? target.closest(`${OVERLAY}, [data-shows-project]`) : null;
+  return nearest == null ? null : nearest.matches("[data-shows-project]");
 }
 
 /** The keyboard-selected frame (the bordered one), if focus is inside one. */

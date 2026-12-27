@@ -7,6 +7,7 @@ import { type KeyboardEvent, type MouseEvent, type ReactNode, useCallback, useLa
 
 import { ShortcutLabel } from "actions/ActionHint";
 import { resolveShortcut } from "actions/actions";
+import { SHOWS_PROJECT } from "hooks/shortcuts";
 
 import type { WorkflowModule } from "../module";
 import type { Thread } from "../threads";
@@ -203,12 +204,12 @@ const ThreadView = observer(function ThreadView({
   const leave = useLeaving(form === "docked" ? () => {} : onClose);
   const threads = place == null ? [] : threadsAt(module, register, place);
   const open = threads.find(({ resolution }) => resolution == null) ?? null;
-  // Resolving the thread shown open closes it; a docked one stays, as the dock is a part of the page.
-  const shownOpen = useRef<string | null>(null);
+  // Resolving the thread shown open closes it, as does undoing the message that opened it; a docked one stays, as the dock is a part of the page.
+  const shownOpen = useRef<{ place: string | null; id: string } | null>(null);
   useLayoutEffect(() => {
     const before = shownOpen.current;
-    shownOpen.current = open?.id ?? null;
-    if (form !== "docked" && threads.some(({ id, resolution }) => id === before && resolution != null)) onClose();
+    shownOpen.current = open == null ? null : { place, id: open.id };
+    if (form !== "docked" && before != null && before.place === place && before.id !== open?.id) onClose();
   });
   const onUnit = place != null && module.unitState(place) != null;
   // Collapsed by default: what other modules show of the thread is rendered only once the spec owner expands the row.
@@ -351,11 +352,11 @@ const ThreadView = observer(function ThreadView({
   );
 
   if (form === "full") {
-    return <Dialog open fullScreen onClose={onClose}>{body}</Dialog>;
+    return <Dialog open fullScreen onClose={onClose} slotProps={{ paper: SHOWS_PROJECT }}>{body}</Dialog>;
   }
   if (form === "docked") {
     return (
-      <Paper square variant="outlined" sx={{ width: 420, flexShrink: 0, borderTop: 0, borderBottom: 0, borderRight: 0, minHeight: 0 }}>
+      <Paper {...SHOWS_PROJECT} square variant="outlined" sx={{ width: 420, flexShrink: 0, borderTop: 0, borderBottom: 0, borderRight: 0, minHeight: 0 }}>
         {closeOnEscape(body)}
       </Paper>
     );
@@ -378,7 +379,7 @@ const ThreadView = observer(function ThreadView({
         }}
       >
         {/* Opened away from its register, its keys are its own: none act on the page behind it. */}
-        <Paper ref={overlay} elevation={8} {...(onGoTo == null ? {} : { role: "dialog", "aria-label": titleText })} sx={{ width: 480, maxWidth: "calc(100vw - 32px)", maxHeight: Math.min(window.innerHeight * 0.7, opensAbove ? above : below), display: "flex", flexDirection: "column" }}>
+        <Paper {...SHOWS_PROJECT} ref={overlay} elevation={8} {...(onGoTo == null ? {} : { role: "dialog", "aria-label": titleText })} sx={{ width: 480, maxWidth: "calc(100vw - 32px)", maxHeight: Math.min(window.innerHeight * 0.7, opensAbove ? above : below), display: "flex", flexDirection: "column" }}>
           {closeOnEscape(body)}
         </Paper>
       </ClickAwayListener>
