@@ -4,9 +4,16 @@ import { isItemFingerprint, isMentionNameOf, type Item, mentionFormProblem, ment
 
 import type { OpenScope } from "../waiting";
 
-/** How agents name items, as every tool that names one tells them. */
-export const FINGERPRINT_RULE =
-  "Every tool names an item by its fingerprint, which a tool's output gives with the item's code; the code is only shown. A fingerprint names the item exactly as it was read: once the item changes, is removed, moves to another scope or gets another code, a call naming it by that fingerprint is refused, and the item is read again. A removed item keeps its place and code until its removal is signed; then it leaves its register and has no code. A link (a mention, a reference, a dependency or an items field's choice) to a removed item that has left its register reads by what the item said, with a fingerprint that names it only in a change of the item that holds the link already, so sending the link back keeps it. A link to an item of a module the spec owner archived gives its code as any link does, with a fingerprint that names it in the same way only; nothing else of an archived module is read or named.";
+/** What a fingerprint names, and until when, as every agent is told before its first call. */
+export const FINGERPRINT_NAMING_RULE =
+  "Every tool names an item by its fingerprint, which a tool's output gives with the item's code; the code is only shown. A fingerprint names the item exactly as it was read: once the item changes, is removed, moves to another scope or gets another code, a call naming it by that fingerprint is refused, and the item is read again.";
+
+/** What a link to an item no longer in its register, or to one of an archived module, reads by, and what its fingerprint names. */
+export const FINGERPRINT_LINK_RULE =
+  "A removed item keeps its place and code until its removal is signed; then it leaves its register and has no code. A link (a mention, a reference, a dependency or an items field's choice) to a removed item that has left its register reads by what the item said, with a fingerprint that names it only in a change of the item that holds the link already, so sending the link back keeps it. A link to an item of a module the spec owner archived gives its code as any link does, with a fingerprint that names it in the same way only; nothing else of an archived module is read or named.";
+
+/** How agents name items, whole. */
+export const FINGERPRINT_RULE = `${FINGERPRINT_NAMING_RULE} ${FINGERPRINT_LINK_RULE}`;
 
 /** An item an agent named, with the module or product level holding it and its place there. */
 export interface FoundItem {
