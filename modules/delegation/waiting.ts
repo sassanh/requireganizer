@@ -103,16 +103,18 @@ export function threadAsks(thread: Thread, reviewAnswers: ReadonlySet<string>, c
 
 /**
  * Every thread waiting for an agent in the given scopes, in the order they
- * were set waiting, with the agent that has each. Whether a thread waits is
- * the record's alone, which no move in the history changes; a thread the
- * scopes do not hold, such as one an undo took away, is not shown.
+ * were set waiting, with the agent that has each. The record alone keeps the
+ * waits, and no move in the history changes them; a thread the scopes do not
+ * hold, such as one an undo took away, or hold resolved, such as one resolved
+ * in the step gone to, does not wait while that is so. Everything that reads
+ * whether a thread waits, or which agent has it, reads it here.
  */
 export function waitingThreads(scopes: readonly OpenScope[], record: DelegationRecord, reviewAnswersOf: ReviewAnswersOf): WaitingThread[] {
   return record.waits.flatMap((wait): WaitingThread[] => {
     if (wait.ended != null) return [];
     const found = scopes.find(({ id }) => id === wait.scopeId);
     const thread = found?.store.threads.find(({ id }) => id === wait.threadId);
-    if (found == null || thread == null) return [];
+    if (found == null || thread == null || thread.resolution != null) return [];
     const assignment = record.assignments.find((candidate) => candidate.end == null && candidate.scopeId === wait.scopeId && candidate.threadId === wait.threadId);
     return [
       {

@@ -76,9 +76,9 @@ export type AutoAssignState = { onSince: string; sendsChoices: boolean } | { off
 
 /**
  * What the Delegation module keeps beside a project, apart from its history:
- * no undo, redo or step gone to changes whether a thread waits or which
- * agent has it, except where it takes back or redoes an import in place of
- * the project.
+ * no undo, redo or step gone to changes the waits kept here, except where it
+ * takes back or redoes an import in place of the project; whether a thread
+ * waits now is `waitingThreads`'s to say.
  */
 export interface DelegationRecord {
   waits: Wait[];

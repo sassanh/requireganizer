@@ -59,7 +59,7 @@ export interface DelegationHostApi {
   cancelReviewRequest(scopeId: string, threadId: string, messageId: string, confirmed?: string[]): void;
   /** Give the Review request an open thread asks for a review from, by its message, to an agent while no agent has it, with no new message: the thread waits for an agent, if it did not, and that agent has it; refused while what it concerns is not in `confirmed`. */
   assignReviewRequest(scopeId: string, threadId: string, messageId: string, target: AssignTarget, confirmed?: string[]): void;
-  /** Ask for registers of a module to be updated, each in a thread of its own, assigned to `target` or to none. */
+  /** Ask for registers of a module to be updated, each in a thread of its own: the first assigned to `target` or to none, every other to none. */
   askToUpdate(scopeId: string, registers: string[], target: AssignTarget | null, confirmed?: string[]): void;
   /** Send a Review request: in a thread of its own on a register for `threadId` null, else in the thread; of what changed since it was last reviewed, or of everything; with the spec owner's own message, if any; assigned to `target` or to none. */
   requestReview(request: ReviewRequest, target: AssignTarget | null, confirmed?: string[]): void;
@@ -208,7 +208,7 @@ interface ReadyAsks {
   /** What each asks. */
   ask: Ask;
   messages: readonly { register: string; text: string }[];
-  /** The agent each thread is assigned to; null for none. */
+  /** The agent the first message's thread is assigned to, as an agent works on one thread at a time; null for none. The thread of every other message waits with no agent. */
   target: AssignTarget | null;
   /** How the history describes the step they make, where it does so by more than its kind. */
   description?: string;
@@ -639,9 +639,9 @@ export class DelegationHost {
       return threadId;
     };
     this.session.getSnapshot().store.tried(() => messages.forEach(send), () => null);
-    const to = target == null ? null : targetAgent(target);
-    this.stop(messages.flatMap(({ register }) => this.cleared({ kind: "send message", scopeId, register, threadId, to, ask }, confirmed)));
-    this.session.change("thread message", () => messages.forEach((each) => this.setWaiting(scopeId, send(each), target)), "spec owner", undefined, description);
+    const addressed = messages.map((message, index) => ({ message, target: index === 0 ? target : null }));
+    this.stop(addressed.flatMap(({ message: { register }, target: each }) => this.cleared({ kind: "send message", scopeId, register, threadId, to: each == null ? null : targetAgent(each), ask }, confirmed)));
+    this.session.change("thread message", () => addressed.forEach(({ message, target: each }) => this.setWaiting(scopeId, send(message), each)), "spec owner", undefined, description);
   }
 
   /**
@@ -663,7 +663,7 @@ export class DelegationHost {
     if (target != null) this.assign(wait.id, target);
   }
 
-  /** Ask for registers to be updated, each in a thread of its own on the register, assigned to the target, or to none. */
+  /** Ask for registers to be updated, each in a thread of its own on the register: the first assigned to the target, or to none, every other to none. */
   private askToUpdate(scopeId: string, registers: readonly string[], target: AssignTarget | null, confirmed: readonly string[]): void {
     const asked = this.desk.scope(scopeId);
     const { store } = asked;
@@ -672,8 +672,8 @@ export class DelegationHost {
       if (!store.workflow.isRegister(register)) throw new UserFacingError(`There is no register ${register}.`);
       const problem = registerAskProblem(asked, this.desk.kept, this.desk.reviewAnswersOf, register);
       if (problem != null) throw new UserFacingError(problem);
-      if (target != null) this.requireTarget(target, scopeId, register, null);
     }
+    if (target != null) this.requireTarget(target, scopeId, registers[0]!, null);
     const ask: Ask = { kind: "update" };
     const labelOf = (register: string) => store.workflow.register(register).label;
     const messages = registers.map((register) => ({ register, text: askText(ask, labelOf(register), false, null) }));
@@ -892,12 +892,12 @@ export class DelegationHost {
    * that it takes back too, asked again after each such change, and, while
    * they go through a cascade, what it changes outside it, which exits going
    * through it. Once the state is kept, the agents of the threads it concerns
-   * are stopped; whether each thread waits, and which agent has it, stays as
-   * it is. An import in place of the project, made, taken back or redone,
-   * leaves behind every agent and thread the project has now: all work of
-   * agents stops, and which agent has which thread stays with them for the
-   * way back. A move refused until they confirm is given to `whenAsked`, as
-   * they are asked about it, in the same turn, so no step comes between.
+   * are stopped, and the waits the record keeps stay as they are. An import in
+   * place of the project, made, taken back or redone, leaves behind every
+   * agent and thread the project has now: all work of agents stops, and which
+   * agent has which thread stays with them for the way back. A move refused
+   * until they confirm is given to `whenAsked`, as they are asked about it, in
+   * the same turn, so no step comes between.
    */
   checkReplacing(move: HistoryAction | null, { confirmed = [], goneThrough = null, asked }: Partial<MoveRequest>, whenAsked: ((asked: AskedMove) => void) | null = null): StateCheck {
     return (after) => {
@@ -986,8 +986,11 @@ export class DelegationHost {
     if (keptId !== this.loadedId) {
       this.loadedId = keptId;
       this.desk.load(keptId == null ? null : this.session.keptBeside("delegation"));
-      // The state it comes with may be one from before an agent was given a thread, in which the thread is frozen.
-      if (keptId != null) this.stop(this.desk.heldAmong(this.cascades.frozenNow));
+      // The state it comes with may be one from before an agent was given a thread, in which the thread is frozen or resolved.
+      if (keptId != null) {
+        this.stop(this.desk.heldAmong(this.cascades.frozenNow));
+        this.desk.endOnResolved();
+      }
     }
     this.scheduleView();
   }

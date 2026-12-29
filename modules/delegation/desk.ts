@@ -423,6 +423,15 @@ export class Desk {
     this.save({ ...this.record, assignments: this.record.assignments.map((kept) => (kept.id === assignmentId ? { ...kept, until: at, end } : kept)), failures });
   }
 
+  /**
+   * End each assignment that goes on to a thread the project now shows
+   * resolved: the state it comes with may be one from before the agent was
+   * given the thread, and no agent has a resolved thread.
+   */
+  endOnResolved(): void {
+    for (const { id, end, ...place } of this.record.assignments) if (end == null && this.threadAt(place)?.resolution != null) this.endAssignment(id, "stopped");
+  }
+
   /** The agent that has a thread replied in it: the assignment ends, and the thread no longer waits. */
   answered(scopeId: string, threadId: string): void {
     const held = this.waitingIn(scopeId, threadId);
@@ -696,13 +705,15 @@ export class Desk {
 
   /**
    * Of the threads agents had, `held`, those the state the project now shows
-   * in place of the one before concerns: each it leaves behind, or whose step
-   * that set it waiting it takes back, and each it leaves frozen; every one
+   * in place of the one before concerns: each that no longer waits in it, as
+   * it leaves it behind or resolved, or whose step that set it waiting it
+   * takes back, and each it leaves frozen; every one
    * across an import in place of the project, which brings agents and threads
    * of its own.
    */
   concernedByShowing(held: readonly HeldThread[], acrossImport: boolean, frozen: ReadonlySet<string>): HeldThread[] {
-    const left = held.filter(({ scopeId, thread: { id, messageId } }) => acrossImport || this.threadAt({ scopeId, threadId: id })?.messages.some((message) => message.id === messageId) !== true);
+    const waiting = new Set(this.waiting().map(({ key }) => key));
+    const left = held.filter(({ key, scopeId, thread: { id, messageId } }) => acrossImport || !waiting.has(key) || this.threadAt({ scopeId, threadId: id })?.messages.some((message) => message.id === messageId) !== true);
     return withFrozen(left, held, frozen);
   }
 

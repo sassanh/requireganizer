@@ -52,6 +52,7 @@ const RegisterAsks = observer(function RegisterAsks({ register }: { register: st
             label={`Ask to update ${asks.updateAfter.map((later) => store.registerLabel(later)).join(", ")}`}
             variant="outlined"
             choices={choices(asks.updateAfter[0]!)}
+            note={asks.updateAfter.length === 1 ? undefined : `The agent gets “${store.registerLabel(asks.updateAfter[0]!)}”. The other threads wait for you to assign them.`}
             onSend={(to) => attempt(() => client.askToUpdate(shownScopeId, asks.updateAfter, to), "The updates could not be asked for.")}
           />,
         ]

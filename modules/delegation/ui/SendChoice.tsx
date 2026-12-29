@@ -1,7 +1,7 @@
 "use client";
 
 import { ArrowDropDown, Send } from "@mui/icons-material";
-import { Button, Divider, ListItemText, Menu, MenuItem } from "@mui/material";
+import { Button, Divider, ListItemText, ListSubheader, Menu, MenuItem } from "@mui/material";
 import { useEffect, useRef, useState } from "react";
 
 import type { AgentChoice, Choices, TemplateChoice } from "../choices";
@@ -28,6 +28,7 @@ export default function SendChoice({
   label,
   choices,
   place,
+  note,
   disabled = false,
   variant = "contained",
   onSend,
@@ -37,6 +38,8 @@ export default function SendChoice({
   choices: Choices;
   /** Names where it sends, for a key to open it; none when no key does. */
   place?: string;
+  /** What the choice does beyond what its rows say, shown above them. */
+  note?: string;
   disabled?: boolean;
   variant?: "contained" | "outlined" | "text";
   onSend: (to: AssignTarget | null) => void;
@@ -89,6 +92,7 @@ export default function SendChoice({
         {label}
       </Button>
       <Menu anchorEl={anchor} open={anchor != null} onClose={close}>
+        {note != null && <ListSubheader>{note}</ListSubheader>}
         {choices.offered.map(agentItem)}
         <MenuItem onClick={() => send(null)}>
           <ListItemText primary={`${label} to no agent`} />
