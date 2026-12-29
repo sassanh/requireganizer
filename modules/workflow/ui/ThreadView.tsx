@@ -1,9 +1,9 @@
 "use client";
 
 import { ChevronRight, Close, DoneAll, ExpandMore, MoreHoriz, OpenInNew, ViewSidebar } from "@mui/icons-material";
-import { Box, Chip, ClickAwayListener, Dialog, IconButton, ListItemIcon, ListItemText, Menu, MenuItem, Paper, Popper, Slide, Stack, Tooltip, Typography, useMediaQuery } from "@mui/material";
+import { Box, Chip, ClickAwayListener, Dialog, IconButton, ListItemIcon, ListItemText, Menu, MenuItem, Paper, Popper, type PopperProps, Slide, Stack, Tooltip, Typography, useMediaQuery } from "@mui/material";
 import { observer } from "mobx-react-lite";
-import { type KeyboardEvent, type MouseEvent, type ReactNode, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, type MouseEvent, type ReactNode, type Ref, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { ShortcutLabel } from "actions/ActionHint";
 import { resolveShortcut } from "actions/actions";
@@ -25,9 +25,11 @@ export type ThreadForm = "overlay" | "docked" | "full";
 /** How long the thread's details take to slide down or back up, in milliseconds. */
 const DETAILS_SLIDE_MS = 180;
 
-/** Space kept between the overlay and the window's edge, and the least height worth opening below the card. */
+/** Space kept between the overlay and the window's edge. */
 const OVERLAY_MARGIN = 16;
-const OVERLAY_MIN_HEIGHT = 360;
+/** The height the overlay may take in every window that has it; in a taller one, the share of the window it may take. */
+const OVERLAY_HEIGHT = 480;
+const OVERLAY_SHARE = 0.7;
 /** What dims everything behind a thread opened over another overlay: a shadow without blur, wider than any window, so it takes no click. */
 const DIMMED_BEHIND = "0 0 0 100vmax rgb(0 0 0 / 0.4)";
 
@@ -44,6 +46,44 @@ function useAnchorPlace(anchor: HTMLElement | null) {
       },
     };
   }, [anchor]);
+}
+
+type PopperInstance = PopperProps["popperRef"] extends Ref<infer Instance> | undefined ? Instance : never;
+
+/**
+ * How the overlay hangs at its anchor, whatever its height: below it, above
+ * it where only there it fits, and where it fits on neither side, moved over
+ * the anchor as far as the window needs. The side is chosen once, as it
+ * opens, so it never jumps to the other as the thread in it grows. Gives
+ * what the popper takes, the overlay, and the ref that takes it and follows its growth.
+ */
+function useOverlayPlacement(anchorPlace: ReturnType<typeof useAnchorPlace>) {
+  const overlay = useRef<HTMLElement>(null);
+  const popperRef = useRef<PopperInstance | null>(null);
+  const popperOptions = useMemo(
+    (): PopperProps["popperOptions"] => ({
+      modifiers: [
+        { name: "flip", options: { padding: OVERLAY_MARGIN } },
+        { name: "preventOverflow", options: { altAxis: true, padding: OVERLAY_MARGIN } },
+      ],
+      onFirstUpdate: ({ placement }) =>
+        void popperRef.current?.setOptions((options) => ({ ...options, placement: placement ?? options.placement, modifiers: [...(options.modifiers ?? []), { name: "flip", enabled: false }] })),
+    }),
+    // Another anchor is another opening, whose side is chosen anew.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [anchorPlace],
+  );
+  const overlayRef = useCallback((element: HTMLElement | null) => {
+    overlay.current = element;
+    if (element == null) return;
+    const observer = new ResizeObserver(() => void popperRef.current?.update());
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+      overlay.current = null;
+    };
+  }, []);
+  return { popperRef, popperOptions, overlay, overlayRef };
 }
 
 /** A clicked thread button opens its own thread, so a click on one never counts as a click away. */
@@ -182,7 +222,7 @@ const ThreadView = observer(function ThreadView({
   const anchorPlace = useAnchorPlace(anchor);
   // Told as it opens, since what it opened from may leave the page while it shows.
   const overAnother = useMemo(() => isOverlayTarget(anchor), [anchor]);
-  const overlay = useRef<HTMLDivElement>(null);
+  const { popperRef, popperOptions, overlay, overlayRef } = useOverlayPlacement(anchorPlace);
   // Leaving from the thread closes it, unless it is docked, which stays beside the page.
   const leave = useLeaving(form === "docked" ? () => {} : onClose);
   const threads = place == null ? [] : threadsAt(module, register, place);
@@ -204,13 +244,8 @@ const ThreadView = observer(function ThreadView({
   const shownExpanded = expands && expanded;
   const toggle = () => setExpanded(!expanded);
   const titleText = title ?? (place == null ? "New thread on the register" : `Thread on ${placeLabel(module, naming, place, threads)}`);
-  // The overlay opens below the card's actions, or above them when too little of the window is left below, and never runs past the window.
-  const anchorBox = anchorPlace?.getBoundingClientRect() ?? null;
-  const below = anchorBox == null ? 0 : window.innerHeight - anchorBox.bottom - OVERLAY_MARGIN;
-  const above = anchorBox == null ? 0 : anchorBox.top - OVERLAY_MARGIN;
-  const opensAbove = below < OVERLAY_MIN_HEIGHT && above > below;
-  /** How tall the thread is at most: the overlay as much as it may take of the window, any other form all of it. */
-  const height = form === "overlay" ? Math.min(window.innerHeight * 0.7, opensAbove ? above : below) : window.innerHeight;
+  /** How tall the thread is at most: the overlay as much as it may take of the window, wherever its anchor is, any other form all of it. */
+  const height = form === "overlay" ? Math.max(window.innerHeight * OVERLAY_SHARE, Math.min(OVERLAY_HEIGHT, window.innerHeight - 2 * OVERLAY_MARGIN)) : window.innerHeight;
   const body = (
     <LeaveProvider value={leave}>
       <Stack sx={{ minHeight: 0, height: form === "overlay" ? undefined : "100%", maxHeight: "inherit" }}>
@@ -364,7 +399,7 @@ const ThreadView = observer(function ThreadView({
     );
   }
   return (
-    <Popper open={anchorPlace != null} anchorEl={anchorPlace} placement={opensAbove ? "top-start" : "bottom-start"} sx={{ zIndex: (theme) => theme.zIndex.modal }}>
+    <Popper open={anchorPlace != null} anchorEl={anchorPlace} placement="bottom-start" popperRef={popperRef} popperOptions={popperOptions} sx={{ zIndex: (theme) => theme.zIndex.modal }}>
       <ClickAwayListener
         mouseEvent="onMouseDown"
         touchEvent="onTouchStart"
@@ -376,7 +411,7 @@ const ThreadView = observer(function ThreadView({
         }}
       >
         {/* Opened away from its register, its keys are its own: none act on the page behind it. Its title row is cut to its round corners. */}
-        <Paper {...SHOWS_PROJECT} ref={overlay} elevation={8} {...(onGoTo == null ? {} : { role: "dialog", "aria-label": titleText })} sx={{ width: 480, maxWidth: "calc(100vw - 32px)", maxHeight: height, display: "flex", flexDirection: "column", overflow: "hidden", boxShadow: (theme) => (overAnother ? `${theme.shadows[16]}, ${DIMMED_BEHIND}` : theme.shadows[16]) }}>
+        <Paper {...SHOWS_PROJECT} ref={overlayRef} elevation={8} {...(onGoTo == null ? {} : { role: "dialog", "aria-label": titleText })} sx={{ width: 480, maxWidth: "calc(100vw - 32px)", maxHeight: height, display: "flex", flexDirection: "column", overflow: "hidden", boxShadow: (theme) => (overAnother ? `${theme.shadows[16]}, ${DIMMED_BEHIND}` : theme.shadows[16]) }}>
           {closeOnEscape(body)}
         </Paper>
       </ClickAwayListener>
