@@ -723,10 +723,10 @@ export class ProjectSession {
     };
   }
 
-  /** The models of the open project's product level and modules now, by id, which name its units and items. */
+  /** The models of the open project's product level and modules now, archived ones included, by id, which name its units and items. */
   private modelsNow(): ModelNowOf {
     const store = this.readyState()?.store;
-    return (scopeId) => store?.scopeWithId(scopeId) ?? null;
+    return (scopeId) => store?.allScopes.find((scope) => store.idOf(scope) === scopeId) ?? null;
   }
 
   /**

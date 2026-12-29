@@ -146,17 +146,17 @@ export class ModelReading {
     return spokenOf.some((id) => id != null && !leaving.has(id) && this.own.item(id) != null);
   }
 
-  /** The name an entry is shown by, as the page shows it in place of its code; "a removed item" for one this model does not see, and "none chosen" for none. */
+  /** The name an entry is shown by, as the page shows it in place of its code, one this model does not read included, such as one of an archived module; "a removed item" for one no longer in the project, and "none chosen" for none. */
   nameOf(id: string | null): string {
     if (id == null) return NONE_CHOSEN;
-    return this.entry(id)?.shownName ?? REMOVED_ITEM;
+    return this.own.linked(id)?.shownName ?? REMOVED_ITEM;
   }
 
   /** A text with each marked mention as it shows the entry it marks: by its name, in the form the mention gives. */
   readable(text: string): string {
     return replaceMentions(text, ({ itemId, form }) => {
-      const entry = this.entry(itemId);
-      return entry == null ? REMOVED_ITEM : mentionedName(entry, form);
+      const named = this.own.linked(itemId);
+      return named == null ? REMOVED_ITEM : mentionedName(named, form);
     });
   }
 

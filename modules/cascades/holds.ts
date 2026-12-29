@@ -16,6 +16,9 @@ export interface OpenCascade {
   /** The module or the product level holding the thread. */
   store: Store;
   parked: ParkedChange[] | null;
+  /** Every item it changed, those of an archived module among them. */
+  everChanged: ChangedItem[];
+  /** Those of `everChanged` that are its work: while a module is archived, none of its items is. */
   changed: ChangedItem[];
   /** Those of `changed` whose change is not signed: what its Hold starts from, a signed change being the spec's. */
   unsigned: ChangedItem[];
@@ -146,19 +149,21 @@ export class ProjectCascades implements ThreadWorkRules {
     this.openCascades = views.cachedView(() => {
         const cascades = new Map<string, OpenCascade>();
         const kept = this.record();
-        for (const store of project.allScopes) {
+        for (const store of project.scopesTakingPart) {
           const scopeId = project.idOf(store);
           for (const thread of store.threads) {
             if (thread.resolution != null) continue;
             const place = { scopeId, threadId: thread.id };
             const cascade = cascadeIn(kept, place);
-            const changed = changedItems(cascade, (itemId) => this.versionOf(itemId));
+            const everChanged = changedItems(cascade, (itemId) => this.versionOf(itemId));
+            const changed = everChanged.filter(({ itemId }) => !this.isArchived(itemId));
             cascades.set(thread.id, {
               place,
               key: threadKey(place),
               thread,
               store,
               parked: parkedChangesOf(thread),
+              everChanged,
               changed,
               unsigned: changed.filter(({ itemId }) => !this.versionSigned(itemId)),
             });
@@ -172,12 +177,12 @@ export class ProjectCascades implements ThreadWorkRules {
       return new Set([...unsigned.map(({ itemId }) => itemId), ...changed.flatMap(({ itemId }) => this.outOfDateThrough(itemId))]);
     });
     this.overlapsAsIs = views.cachedView(() => this.overlaps());
-    this.keptByOpen = views.cachedView(() => new Set(this.allOpen().flatMap(({ changed }) => changed.map(({ itemId }) => itemId))));
+    this.keptByOpen = views.cachedView(() => new Set(this.allOpen().flatMap(({ everChanged }) => everChanged.map(({ itemId }) => itemId))));
     // Compared by content, so what is reached is worked out again only once a module, or what it may depend on, comes or goes.
     const directly = views.cachedView(
       () =>
         new Map(
-          project.allScopes.flatMap((store) =>
+          project.scopesTakingPart.flatMap((store) =>
             store.workflow.registerIds.map((register): [string, string[]] => [
               registerAtKey({ scopeId: project.idOf(store), register }),
               [...store.restablePlaces(register)].flatMap(([scope, registers]) => {
@@ -192,9 +197,19 @@ export class ProjectCascades implements ThreadWorkRules {
     this.canRestOn = views.keyedView((register: string) => new Set(reachedFrom([register], (each) => directly().get(each) ?? [])));
   }
 
-  /** The module or the product level storing an item; null for an item none stores. */
+  /** The module or the product level storing an item, archived modules included, for naming it and reading its versions; null for an item none stores. */
   storeOfItem(itemId: string): Store | null {
     return this.scopeIndex().byItem.get(itemId) ?? null;
+  }
+
+  /** The module or the product level storing an item that can be a thread's work; null for an item none stores, and for one of an archived module, of which nothing is work. */
+  workStoreOf(itemId: string): Store | null {
+    return this.isArchived(itemId) ? null : this.storeOfItem(itemId);
+  }
+
+  /** Whether an archived module stores an item. */
+  isArchived(itemId: string): boolean {
+    return this.project.scopeOf(itemId)?.takesPart === false;
   }
 
   /** The module or the product level the project holds under an id; null for none. */
@@ -268,7 +283,7 @@ export class ProjectCascades implements ThreadWorkRules {
       for (const itemId of this.heldItems(cascade, linkersOf, [], (itemId) => !byItem.has(itemId))) {
         byItem.set(itemId, hold);
         hold.items.add(itemId);
-        const store = this.storeOfItem(itemId);
+        const store = this.workStoreOf(itemId);
         if (store != null) {
           hold.units.set(itemId, store);
           byUnit.set(itemId, hold);
@@ -278,7 +293,7 @@ export class ProjectCascades implements ThreadWorkRules {
       if (hold.items.size > 0) byThread.set(cascade.key, hold);
     }
     if (byChanged.size === 0) return { byUnit, byThread };
-    for (const store of this.project.allScopes) {
+    for (const store of this.project.scopesTakingPart) {
       for (const { unitId, covers, leftUnsignedThrough } of coveringUnits(store)) {
         const hold = firstOf(covers, byItem) ?? firstOf(leftUnsignedThrough, byChanged);
         if (hold == null) continue;
@@ -316,7 +331,7 @@ export class ProjectCascades implements ThreadWorkRules {
    * what cascades hold.
    */
   private putOutOfDateBy(itemId: string, changed: string): boolean {
-    return this.storeOfItem(itemId)?.outOfDateThrough(itemId, changed) === true;
+    return this.workStoreOf(itemId)?.outOfDateThrough(itemId, changed) === true;
   }
 
   /** The items a change of an item put out of date, as the project is now: each linking to it that is out of date through it. */
@@ -354,7 +369,7 @@ export class ProjectCascades implements ThreadWorkRules {
       for (const itemId of this.heldItems(cascade, linkersOf, also)) add(holdersOf, itemId, key);
       for (const itemId of [...changed.map((change) => change.itemId), ...also]) add(changersOf, itemId, key);
     }
-    for (const store of this.project.allScopes) {
+    for (const store of this.project.scopesTakingPart) {
       for (const { unitId, covers, leftUnsignedThrough } of coveringUnits(store)) {
         for (const itemId of covers) for (const key of holdersOf.get(itemId) ?? []) add(holdersOf, unitId, key);
         for (const itemId of leftUnsignedThrough) for (const key of changersOf.get(itemId) ?? []) add(holdersOf, unitId, key);
@@ -377,21 +392,22 @@ export class ProjectCascades implements ThreadWorkRules {
   }
 
   /**
-   * The items linking to an item, in every module and the product level, in
-   * the order the project keeps them. Each scope's own index is read only
+   * The items linking to an item, in every module not archived and the
+   * product level, in the order the project keeps them; none for an item of
+   * an archived module, through which nothing is held. Each scope's own index is read only
    * for the items asked about, so a change in one module does not build a
    * merged index of all of them again.
    */
   private linkersOf(): (itemId: string) => string[] {
-    const scopes = this.project.allScopes;
-    return (itemId) => scopes.flatMap((store) => store.linkingItems().get(itemId) ?? []);
+    const scopes = this.project.scopesTakingPart;
+    return (itemId) => (this.isArchived(itemId) ? [] : scopes.flatMap((store) => store.linkingItems().get(itemId) ?? []));
   }
 
   // The rules the workflow follows for threads and the units cascades hold.
 
   blocksWhatItIsOn(threadId: string): boolean {
     const open = this.open(threadId);
-    return open == null || (open.parked == null && open.changed.length === 0 && this.frozenBy(threadId) == null);
+    return open == null || (open.parked == null && open.everChanged.length === 0 && this.frozenBy(threadId) == null);
   }
 
   /**
@@ -402,7 +418,7 @@ export class ProjectCascades implements ThreadWorkRules {
   frozenBy(threadId: string): OpenCascade | null {
     const open = this.open(threadId);
     const unitId = open?.thread.unitId ?? null;
-    if (open == null || open.parked != null || open.changed.length > 0 || unitId == null) return null;
+    if (open == null || open.parked != null || open.everChanged.length > 0 || unitId == null) return null;
     const holder = this.holdOfUnit(unitId)?.cascade ?? null;
     return holder == null || holder.thread.id === threadId ? null : holder;
   }
@@ -500,7 +516,7 @@ export class ProjectCascades implements ThreadWorkRules {
     if (hold == null || store == null || state == null) return null;
     // A unit the act releases from the Hold follows the stage rule from then on.
     if (signedFirst.size > 0 && !this.heldOnceSigned(hold, store, unitId, signedFirst)) return store.stageClosed(state.register, "signing");
-    const unsigned = unsignedUnder(store, unitId, (itemId) => this.storeOfItem(itemId), signedFirst);
+    const unsigned = unsignedUnder(store, unitId, (itemId) => this.workStoreOf(itemId), signedFirst);
     if (unsigned.length === 0) return null;
     return unitText`${store.namedUnit(unitId)} can be signed once what it rests on is signed: ${namedUnits(unsigned.map((itemId) => store.namedLink(itemId)))}.`;
   }
@@ -530,9 +546,9 @@ export class ProjectCascades implements ThreadWorkRules {
   /** Whether a Hold still holds an item once the items of `signedFirst` are signed: it, or an item under the Hold that it rests on, directly or through others there, is one the Hold starts from and not signed first. */
   private itemHeldAfter(hold: Hold, itemId: string, signedFirst: ReadonlySet<string>): boolean {
     const linksOf = (id: string): readonly string[] => {
-      const store = this.storeOfItem(id);
+      const store = this.workStoreOf(id);
       const located = store?.locate(id);
-      return store == null || located == null ? [] : [...store.heldLinks(located.item)];
+      return store == null || located == null ? [] : store.restingLinks(located.item);
     };
     const startsFrom = this.startsFrom(hold.cascade.thread.id);
     return reachedFrom([itemId], linksOf, (id) => hold.items.has(id)).some((id) => startsFrom.has(id) && !signedFirst.has(id));

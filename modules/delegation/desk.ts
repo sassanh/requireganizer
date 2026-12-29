@@ -8,7 +8,7 @@ import { parseUnitId, revisionOf, type Scope, type Thread } from "workflow";
 
 import { type Ask, messageAsks, type ThreadAsk } from "./annotations";
 import { type Assignment, type AssignmentEnd, type AutoAssignState, type DelegationRecord, EMPTY_RECORD, parseDelegationRecord, type Wait, type WaitEnd, type Written } from "./record";
-import { cancelledReviewsIn, type HeldThread, isHeld, type OpenScope, openScopes, type ReviewAnswersOf, threadAsks, threadSummary, type WaitingThread, waitingThreads } from "./waiting";
+import { archivedScopes, cancelledReviewsIn, type HeldThread, isHeld, type OpenScope, openScopes, type ReviewAnswersOf, threadAsks, threadSummary, type WaitingThread, waitingThreads } from "./waiting";
 
 /** A thread waiting for an agent as the spec owner sees it. */
 export interface WaitingThreadState extends WaitingThread {
@@ -190,6 +190,12 @@ export class Desk {
   scopes(): OpenScope[] {
     const project = this.project();
     return project == null ? [] : openScopes(project);
+  }
+
+  /** The archived modules of the open project, as `archivedScopes` gives them. */
+  archivedScopes(): OpenScope[] {
+    const project = this.project();
+    return project == null ? [] : archivedScopes(project);
   }
 
   subscribe(listener: () => void): () => void {

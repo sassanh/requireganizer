@@ -25,25 +25,29 @@ function ParkedItemChip({ unit, thread, text }: { unit: NamedUnit; thread: Threa
 }
 
 /** A unit a notice names, as its chip, named as the module the page shows names it; by its label once the project no longer holds it. */
-const NoticeUnit = observer(function NoticeUnit({ unit, scopeStore, namedFrom }: { unit: NamedUnit; scopeStore: (scopeId: string) => Store | null; namedFrom: Store | null }) {
-  const store = scopeStore(unit.scopeId);
+const NoticeUnit = observer(function NoticeUnit({ unit, scopeStore, shownId }: { unit: NamedUnit; scopeStore: (scopeId: string) => Store | null; shownId: string }) {
+  const namedFrom = scopeStore(shownId);
   const address = parseUnitId(unit.unitId);
+  // A unit of an archived module, which the page shows nothing of, is named from the module the page shows, and its chip opens nothing.
+  const apart = scopeStore(unit.scopeId) == null && namedFrom?.namedItem(address.itemId)?.takesPart === false;
+  const scopeId = apart ? shownId : unit.scopeId;
+  const store = scopeStore(scopeId);
   // An item is found wherever the project holds it; a coverage or an impact only in its own module or the product level, which gives its register.
-  const register = address.kind === "item" ? null : (store?.unitState(unit.unitId)?.register ?? null);
+  const register = address.kind === "item" ? null : apart ? address.stage : (store?.unitState(unit.unitId)?.register ?? null);
   if (store == null) return <>{unit.label}</>;
   if (store.namedItem(address.itemId) == null) {
     // An item a parked thread added is out of the project until the thread is unparked; its parked change still shows what it says.
     const parked = address.kind === "item" ? parkedReturnOf(store.threads, address.itemId) : null;
     if (parked == null || !store.workflow.isKind(parked.change.kind)) return <>{unit.label}</>;
     return (
-      <InModule store={store} scopeId={unit.scopeId} {...(namedFrom == null ? {} : { namedFrom })}>
+      <InModule store={store} scopeId={scopeId} {...(namedFrom == null ? {} : { namedFrom })}>
         <ParkedItemChip unit={unit} thread={parked.thread} text={store.shownText(parked.change.kind, parked.change.after.content)} />
       </InModule>
     );
   }
   if (address.kind !== "item" && register == null) return <>{unit.label}</>;
   return (
-    <InModule store={store} scopeId={unit.scopeId} {...(namedFrom == null ? {} : { namedFrom })}>
+    <InModule store={store} scopeId={scopeId} {...(namedFrom == null ? {} : { namedFrom })}>
       <ItemChip itemId={address.itemId} as={address.kind === "item" ? null : { kind: address.kind, unitId: unit.unitId, register: register! }} />
     </InModule>
   );
@@ -53,11 +57,10 @@ const NoticeUnit = observer(function NoticeUnit({ unit, scopeStore, namedFrom }:
 const NoticeText = observer(function NoticeText({ text }: { text: UnitText }) {
   const project = useContext(projectContext);
   if (project?.status !== "ready") return <>{String(text)}</>;
-  const namedFrom = project.moduleStore(project.shownId);
   return (
     <ItemPreviewProvider>
       {text.parts.map((part, index) =>
-        typeof part === "string" ? <Fragment key={index}>{part}</Fragment> : <NoticeUnit key={index} unit={part} scopeStore={project.moduleStore} namedFrom={namedFrom} />,
+        typeof part === "string" ? <Fragment key={index}>{part}</Fragment> : <NoticeUnit key={index} unit={part} scopeStore={project.moduleStore} shownId={project.shownId} />,
       )}
     </ItemPreviewProvider>
   );

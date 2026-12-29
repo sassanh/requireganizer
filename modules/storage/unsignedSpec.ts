@@ -42,8 +42,9 @@ function unnamedOf(state: ProjectState, neverSigned: ReadonlySet<string>): Set<s
 /**
  * A state as an export without signatures holds it, from one whose items
  * already carry no signature: what each item rests on and what each stage
- * took in are the versions the state holds now, so it keeps nothing of how
- * the spec came to be; and, where `neverSigned` names items, each of them
+ * took in are the versions the state holds now, but for an item of an
+ * archived module, whose version rested on stays, so it keeps nothing else
+ * of how the spec came to be; and, where `neverSigned` names items, each of them
  * that nothing the state holds names is left out, as is anything that only
  * it named, each thread on one keeping what the item said. Removed items that
  * left their registers go as they do in any export.
@@ -51,7 +52,9 @@ function unnamedOf(state: ProjectState, neverSigned: ReadonlySet<string>): Set<s
 export function unsignedSpec(state: ProjectState, neverSigned: ReadonlySet<string>): ProjectState {
   // What it rested on and took in names items of no use any more, so it names nothing while what is named is worked out.
   const intakeOf = new Map<string, string[]>();
+  const basisOf = new Map<string, StoredItem["basis"]>();
   const store = createProjectStore(mapRegisters(state, (scopeId, register, content) => {
+    for (const { id, basis } of content.items) basisOf.set(id, basis);
     const items = content.items.map((item): StoredItem => ({ ...item, basis: {} }));
     if (!isStage(scopeId, register, content)) return { ...content, items };
     intakeOf.set(`${scopeId}/${register}`, Object.keys(content.intake));
@@ -65,7 +68,7 @@ export function unsignedSpec(state: ProjectState, neverSigned: ReadonlySet<strin
     const scope = scopes.get(scopeId)!;
     const items = content.items.map((item): StoredItem => {
       const node = scope.storedIndex.get(item.id)?.item;
-      return node == null ? item : { ...item, basis: scope.currentBasisOf(node) };
+      return node == null ? item : { ...item, basis: scope.currentBasisOf(node, basisOf.get(item.id)) };
     });
     if (!isStage(scopeId, register, content)) return { ...content, items };
     const intake = Object.fromEntries((intakeOf.get(`${scopeId}/${register}`) ?? []).flatMap((id) => {

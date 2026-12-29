@@ -459,10 +459,10 @@ export class CascadesDesk {
     return left.filter((unit) => !awaited.has(unit.unitId) || !signsOnly(unit));
   }
 
-  /** The register holding a unit now; null for a unit gone. */
+  /** The register holding a unit now; null for a unit gone, or on an item of an archived module, whose registers have no work. */
   private registerOf(unitId: string): RegisterAt | null {
     const live = this.live();
-    const store = live.storeOfItem(parseUnitId(unitId).itemId);
+    const store = live.workStoreOf(parseUnitId(unitId).itemId);
     const register = store?.unitState(unitId)?.register;
     return store == null || register == null ? null : { scopeId: live.project.idOf(store), register };
   }
@@ -474,7 +474,7 @@ export class CascadesDesk {
     const waiting = [...unitIds];
     while (waiting.length > 0) {
       const unitId = waiting.pop()!;
-      const store = live.storeOfItem(parseUnitId(unitId).itemId);
+      const store = live.workStoreOf(parseUnitId(unitId).itemId);
       if (store == null) continue;
       for (const itemId of unitRestsOn(store, unitId)) {
         if (found.has(itemId)) continue;
@@ -498,7 +498,8 @@ export class CascadesDesk {
    * register is not among the cascade's registers with work on signed
    * ground, `ready`, each of these whose unsettled units rest on the item.
    * Those of them that wait for another register count too, so that a "done"
-   * given there answers it. One on a unit gone is open in no register.
+   * given there answers it. One on a unit gone, or of an
+   * archived module, is open in no register.
    */
   private notesByRegister(place: ThreadPlace, ready = this.workLeft(place).ready): (CascadeNote & { own: RegisterAt; openIn: Set<string> })[] {
     const open = this.openNotes(place).filter(({ body }) => body.kind !== "pointer");
@@ -540,7 +541,7 @@ export class CascadesDesk {
     for (const { by, at, changes } of cascade.writes) {
       if (by.kind !== "agent") continue;
       for (const { itemId, kind, after } of changes) {
-        const store = live.storeOfItem(itemId);
+        const store = live.workStoreOf(itemId);
         if (store == null) continue;
         const madeIn = after.scope == null ? store : (live.storeWithId(after.scope) ?? store);
         const changedIn = registerAtKey({ scopeId: live.project.idOf(madeIn), register: madeIn.workflow.registerOfKind(kind) });
@@ -582,7 +583,7 @@ export class CascadesDesk {
       const left = (needsWriting: (store: Store, unitId: string) => boolean): string[] =>
         line.unsettled.flatMap((unitId) => {
           const { itemId } = parseUnitId(unitId);
-          return needsWriting(live.storeOfItem(itemId)!, unitId) && !said.has(`${unitId} ${this.coversNow(unitId)}`) ? [itemId] : [];
+          return needsWriting(live.workStoreOf(itemId)!, unitId) && !said.has(`${unitId} ${this.coversNow(unitId)}`) ? [itemId] : [];
         });
       const outOfDate = left(isOutOfDate);
       const uncovered = left(isUncovered);
@@ -594,7 +595,7 @@ export class CascadesDesk {
     /** The registers holding what a finding or a choice to address is on that none of `lines` has open: of each module or the product level, the earliest such stage, while the thread can write there, and each other such register. */
     const off = (lines: readonly RegisterAt[]): RegisterWork[] => {
       const at = new Set(lines.map(registerAtKey));
-      return live.project.allScopes.flatMap((store) => {
+      return live.project.scopesTakingPart.flatMap((store) => {
         const scopeId = live.project.idOf(store);
         const due = notes.filter(({ own, openIn, answered }) => !answered && own.scopeId === scopeId && ![...openIn].some((key) => at.has(key)));
         if (due.length === 0) return [];
@@ -626,7 +627,7 @@ export class CascadesDesk {
       const at = noted.has(unitId) || this.coversNow(unitId) !== covers ? null : this.registerOf(unitId);
       if (at != null) reviewed.set(registerAtKey(at), [...(reviewed.get(registerAtKey(at)) ?? []), unitId]);
     }
-    return live.project.allScopes.flatMap((store) => {
+    return live.project.scopesTakingPart.flatMap((store) => {
       const scopeId = live.project.idOf(store);
       return store.workflow.registerIds.flatMap((register): RegisterToSign[] => {
         const unitIds = reviewed.get(registerAtKey({ scopeId, register })) ?? [];
@@ -682,13 +683,25 @@ export class CascadesDesk {
   /** Whether a unit a finding or a choice names changed since it was given, or is gone. */
   readonly changedSince = (noted: NotedUnit): boolean => changedSince(this.revisionNow, noted);
 
-  /** What a signature on a unit of the open project would cover now; null for a unit no longer there. */
-  readonly coversNow = (unitId: string): string | null => this.live().storeOfItem(parseUnitId(unitId).itemId)?.signingCovers(unitId) ?? null;
+  /** What a signature on a unit of the open project would cover now; null for a unit no longer there, or on an item of an archived module, which takes none. */
+  readonly coversNow = (unitId: string): string | null => this.live().workStoreOf(parseUnitId(unitId).itemId)?.signingCovers(unitId) ?? null;
 
-  /** The findings, choices and pointers open in a thread. */
+  /**
+   * The findings, choices and pointers open in a thread, for the page and
+   * agents alike. While a module is archived, a finding or a choice on what
+   * it holds is no work, so it is left out, and a pointer leads only to its
+   * other units; bringing the module back brings them back.
+   */
   openNotes(place: ThreadPlace): CascadeNote[] {
     const thread = this.threadAt(place);
-    return thread == null ? [] : openNotes(thread, this.cascade(place));
+    if (thread == null) return [];
+    const live = this.live();
+    return openNotes(thread, this.cascade(place)).flatMap((note): CascadeNote[] => {
+      const { body } = note;
+      if (body.kind !== "pointer") return live.isArchived(body.itemId) ? [] : [note];
+      const places = body.places.filter(({ unitId }) => !live.isArchived(parseUnitId(unitId).itemId));
+      return places.length === body.places.length ? [note] : places.length === 0 ? [] : [{ ...note, body: { ...body, places } }];
+    });
   }
 
   /** The items a thread's cascade has changed as the project is now, each with its version before the cascade's change. */
@@ -767,7 +780,7 @@ export class CascadesDesk {
   private inOneAct<Unit extends { unitId: string }>(units: readonly Unit[]): { unitId: string; unit: Unit; holder: Store }[] {
     const live = this.live();
     const unsigned = units.flatMap((unit) => {
-      const holder = live.storeOfItem(parseUnitId(unit.unitId).itemId);
+      const holder = live.workStoreOf(parseUnitId(unit.unitId).itemId);
       return holder == null || unitSigned(holder, unit.unitId) ? [] : [{ unitId: unit.unitId, unit, holder }];
     });
     return signableInOneAct(

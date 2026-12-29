@@ -1,6 +1,6 @@
 "use client";
 
-import { Box, Chip, Link, Stack, Tooltip, Typography, useTheme } from "@mui/material";
+import { Box, Chip, Link, Stack, type Theme, Tooltip, Typography, useTheme } from "@mui/material";
 import { observer } from "mobx-react-lite";
 import { createContext, type FocusEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent, type ReactNode, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 
@@ -246,7 +246,9 @@ function usePreview(content: () => ReactNode) {
  * What naming an item does, as a chip or a mention: the item, or null once
  * it is removed; the handlers that preview it, none for a removed item whose
  * text is not kept; and opening it in its register and module, null where it
- * does not open. With `change`, the preview shows how the item changed. With
+ * does not open, as an item of a module that takes no part in the project
+ * never does; `previewOnly` says it then still takes the focus, for its
+ * preview alone. With `change`, the preview shows how the item changed. With
  * `as`, it opens the item's coverage or an impact on it instead; with
  * `thread`, opening it opens that thread there.
  */
@@ -269,17 +271,22 @@ function useItemNaming(
   const shown = naming.namedItem(itemId) ?? named;
   const preview = usePreview(() => (shown == null ? <WrittenText text={removedText ?? ""} /> : <ItemPreview item={shown} change={change} />));
   const target = as ?? (named == null ? null : { unitId: named.id, register: named.register });
+  const previewOnly = opens && named?.takesPart === false;
   return {
     named,
     shown,
+    previewOnly,
     preview: named == null && removedText == null ? {} : preview,
     open:
-      !opens || target == null
+      !opens || previewOnly || target == null
         ? null
         : (event: { currentTarget: Element }) =>
             openUnit({ module: named?.module?.id ?? null, register: target.register, unitId: target.unitId, message: thread }, placeOf(event.currentTarget)),
   };
 }
+
+/** The ring around a mention, or a chip that only previews its item, the keyboard focused. */
+const FOCUS_RING = { outline: (theme: Theme) => `2px solid ${theme.vars.palette.primary.main}`, outlineOffset: 1 };
 
 /** The coverage of an item or an impact on it, which an item chip can stand for. */
 interface ItemChipTarget {
@@ -292,7 +299,8 @@ interface ItemChipTarget {
  * Every place the page lists an item on its own shows it as this chip:
  * hovering or focusing it previews the item, in the page's one item preview,
  * which lets the pointer through to the chips beneath it, and clicking it or
- * pressing Enter on it opens the item in its register and module. Its colour
+ * pressing Enter on it opens the item in its register and module, unless
+ * that module takes no part in the project, such as an archived one. Its colour
  * shows the item's own state: green once it is approved, orange while it is
  * signable, and the normal grey otherwise. With `reasons`, the label says why
  * the item makes the item naming it out of date; with `change`, the preview
@@ -329,7 +337,7 @@ const ItemChip = observer(function ItemChip({
   parked?: { label: string; text: string } | null;
 }) {
   const label = useItemLabel();
-  const { named, preview, open } = useItemNaming(itemId, { change, opens, as, thread, text: parked?.text ?? null });
+  const { named, preview, previewOnly, open } = useItemNaming(itemId, { change, opens, as, thread, text: parked?.text ?? null });
   const state = signatureStateOf(named?.approved === true, named?.signable === true);
   const shownLabel = `${as == null ? "" : as.kind === "coverage" ? "Coverage of " : "Impact of "}${named == null && parked != null ? parked.label : label(itemId, { detail, reasons })}`;
   return (
@@ -338,6 +346,7 @@ const ItemChip = observer(function ItemChip({
       variant={SIGNATURE_STATE_CHIP_VARIANT[state]}
       color={SIGNATURE_STATE_PALETTE[state]}
       {...preview}
+      {...(previewOnly && onOpen == null ? { tabIndex: 0, sx: { "&:focus-visible": FOCUS_RING } } : {})}
       label={shownLabel}
       onClick={onOpen != null ? (event: MouseEvent<HTMLElement>) => onOpen(event.currentTarget) : (open ?? undefined)}
       onDelete={onDelete}
@@ -351,7 +360,8 @@ const ItemChip = observer(function ItemChip({
  * its name forms, as a link in the sentence, in its font, size and line
  * height, or "a removed item" in grey once the item is removed.
  * Hovering or focusing it previews the item, as a chip does, and clicking it
- * or pressing Enter on it opens the item in its register and module.
+ * or pressing Enter on it opens the item in its register and module, unless
+ * that module takes no part in the project.
  */
 export const ItemMention = observer(function ItemMention({
   itemId,
@@ -364,11 +374,11 @@ export const ItemMention = observer(function ItemMention({
   /** False where opening the item would leave work behind, such as in an editor. */
   opens?: boolean;
 }) {
-  const { named, shown, preview, open } = useItemNaming(itemId, { opens });
+  const { named, shown, preview, previewOnly, open } = useItemNaming(itemId, { opens });
   const mentioned = shown == null ? REMOVED_ITEM : mentionedName(shown, form);
   const opening =
     open == null || named == null
-      ? { component: "span" as const }
+      ? { component: "span" as const, ...(previewOnly ? { tabIndex: 0 } : {}) }
       : {
           component: "a" as const,
           // Opening an item has no address to link to, so the anchor is a link by its role, and takes the focus and Enter itself.
@@ -396,7 +406,7 @@ export const ItemMention = observer(function ItemMention({
           textDecorationThickness: "1px",
           textUnderlineOffset: "0.2em",
           "&:hover, &:focus-visible": { color: "primary.main" },
-          "&:focus-visible": { outline: (theme) => `2px solid ${theme.vars.palette.primary.main}`, outlineOffset: 1 },
+          "&:focus-visible": FOCUS_RING,
         },
         // On a light page the link's color is close to the text's, so it is used whole on slightly heavier text; on a dark page it stands out, so it is softened toward the text's.
         named != null && ((theme) => ({ color: "primary.main", fontWeight: 500, ...theme.applyStyles("dark", { color: `color-mix(in srgb, ${theme.vars.palette.primary.main} 65%, ${theme.vars.palette.text.primary})`, fontWeight: "inherit" }) })),

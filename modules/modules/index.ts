@@ -10,6 +10,7 @@ export {
 } from "./productLevel";
 export { blankProjectState, createProjectStore, type ProjectStore, takeState, type ThreadRulesOf } from "./project";
 export {
+  archivedModules,
   archivedModuleSummaries,
   assertModuleNameAvailable,
   LEGACY_MODULE_ID,

@@ -1,6 +1,6 @@
 import type { AgentId } from "agents/record";
 import { isParked, resolvedWhileParked, type ThreadPlace } from "cascades";
-import { PRODUCT_LEVEL_ID, type ProjectStore } from "modules";
+import { archivedModules, PRODUCT_LEVEL_ID, type ProjectStore } from "modules";
 import type { Store } from "store";
 import type { Thread } from "workflow";
 
@@ -49,6 +49,11 @@ export interface OpenScope {
 export function openScopes(project: ProjectStore): OpenScope[] {
   const modules = project.listedModules.map((entry) => ({ id: entry.id, name: project.modulesEnabled ? entry.name : null, store: entry.content }));
   return project.modulesEnabled ? [{ id: PRODUCT_LEVEL_ID, name: null, store: project.productLevel }, ...modules] : modules;
+}
+
+/** The archived modules of the project, which agents neither read nor work on: read only to name an item of one where something names it already. */
+export function archivedScopes(project: ProjectStore): OpenScope[] {
+  return archivedModules(project).map(({ id, name, content }) => ({ id, name, store: content }));
 }
 
 /** A module or the product level as agents read it named: by its id, which tools take, and a module by its name too. */

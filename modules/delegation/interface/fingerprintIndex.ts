@@ -6,7 +6,7 @@ import type { OpenScope } from "../waiting";
 
 /** How agents name items, as every tool that names one tells them. */
 export const FINGERPRINT_RULE =
-  "Every tool names an item by its fingerprint, which a tool's output gives with the item's code; the code is only shown. A fingerprint names the item exactly as it was read: once the item changes, is removed, moves to another scope or gets another code, a call naming it by that fingerprint is refused, and the item is read again. A removed item keeps its place and code until its removal is signed; then it leaves its register and has no code. A link (a mention, a reference, a dependency or an items field's choice) to a removed item that has left its register reads by what the item said, with a fingerprint that names it only in a change of the item that holds the link already, so sending the link back keeps it.";
+  "Every tool names an item by its fingerprint, which a tool's output gives with the item's code; the code is only shown. A fingerprint names the item exactly as it was read: once the item changes, is removed, moves to another scope or gets another code, a call naming it by that fingerprint is refused, and the item is read again. A removed item keeps its place and code until its removal is signed; then it leaves its register and has no code. A link (a mention, a reference, a dependency or an items field's choice) to a removed item that has left its register reads by what the item said, with a fingerprint that names it only in a change of the item that holds the link already, so sending the link back keeps it. A link to an item of a module the spec owner archived gives its code as any link does, with a fingerprint that names it in the same way only; nothing else of an archived module is read or named.";
 
 /** An item an agent named, with the module or product level holding it and its place there. */
 export interface FoundItem {
@@ -27,8 +27,10 @@ export type AgentItemName = { shownAs: string; fingerprint: string | null };
  */
 export class FingerprintIndex {
   constructor(
-    /** Every module of the project and its product level. */
+    /** Every module of the project that is not archived and its product level. */
     private readonly scopes: readonly OpenScope[],
+    /** Its archived modules, whose items are named only where something names them already. */
+    private readonly archived: readonly OpenScope[],
     /** The one a call works on, from which an item is shown. */
     private readonly reader: Store,
   ) {}
@@ -36,7 +38,7 @@ export class FingerprintIndex {
   /** An item as an agent reads it named: as `linkName` names it from the scope read, and by the fingerprint it goes by. */
   nameOf(itemId: string): AgentItemName {
     const shownAs = this.reader.linkName(itemId);
-    for (const { store } of this.scopes) {
+    for (const { store } of [...this.scopes, ...this.archived]) {
       const fingerprint = store.fingerprintOf(itemId);
       if (fingerprint != null) return { shownAs, fingerprint };
     }
@@ -46,17 +48,19 @@ export class FingerprintIndex {
   /** The item a fingerprint names, in its register or kept after it left it, or why it names none. */
   private stored(fingerprint: string): FoundItem | { problem: string } {
     if (!isItemFingerprint(fingerprint)) return { problem: `${fingerprint} is not a fingerprint. Name the item by the fingerprint a tool gives with its code.` };
-    for (const holder of this.scopes) {
+    for (const holder of [...this.scopes, ...this.archived]) {
       const found = holder.store.itemWithFingerprint(fingerprint);
       if (found != null) return { id: found.item.id, holder, ...found };
     }
     return { problem: `no item goes by fingerprint ${fingerprint} now: it changed, was removed, moved or got another code since it was read. Read it again and name it by the fingerprint that read gives.` };
   }
 
-  /** The item a fingerprint names, among those in their registers or, from `kept`, the links the item written holds already; or why it names none. */
+  /** The item a fingerprint names, among those in the registers of what is not archived or, from `kept`, the links the item written holds already; or why it names none. */
   linked(fingerprint: string, kept: readonly string[]): FoundItem | { problem: string } {
     const found = this.stored(fingerprint);
-    if ("problem" in found || kept.includes(found.id) || found.holder.store.locate(found.id) != null) return found;
+    if ("problem" in found || kept.includes(found.id)) return found;
+    if (this.archived.includes(found.holder)) return { problem: `${fingerprint} names an item of an archived module, which is named only in a change of an item that links to it already.` };
+    if (found.holder.store.locate(found.id) != null) return found;
     return { problem: `${fingerprint} names a removed item that has left its register, which is named only in a change of an item that links to it already.` };
   }
 

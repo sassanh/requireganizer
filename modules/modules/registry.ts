@@ -70,6 +70,11 @@ export function visibleModules<State extends { modules: readonly ModuleEntry[] }
   return state.modules.filter((module) => module.archived == null);
 }
 
+/** The archived modules, in the order the project's state holds them. */
+export function archivedModules<State extends { modules: readonly ModuleEntry[] }>(state: State): State["modules"][number][] {
+  return state.modules.filter((module) => module.archived != null);
+}
+
 /** What the project's record keeps of the arrangement; what cannot be read is left out. */
 export function parseModuleArrangement(value: unknown): readonly string[] {
   return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [];
@@ -110,8 +115,7 @@ export function moduleSummaries(project: { modules: readonly ModuleEntry[]; arra
 
 /** The archived modules of a project, most recently archived first, those archived at a time not known last. */
 export function archivedModuleSummaries(project: { modules: readonly ModuleEntry[] }): ModuleSummary[] {
-  return project.modules
-    .filter((module) => module.archived != null)
+  return archivedModules(project)
     .sort((first, second) => (second.archived!.at ?? "").localeCompare(first.archived!.at ?? ""))
     .map((module) => ({ id: module.id, name: module.name, active: false }));
 }

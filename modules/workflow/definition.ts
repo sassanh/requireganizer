@@ -31,6 +31,8 @@ export enum ScopeLevel {
 export interface ModuleReader {
   /** Any item in a register of the module, removed or not. */
   item(id: string): ReadItem | null;
+  /** Any item in a register of its project, removed or not, whichever scope holds it, one that takes no part in the project now included: for naming it, never for offering it. */
+  linked(id: string): ReadItem | null;
   /** The items of a kind that are not removed. */
   itemsOf(kind: string): ReadItem[];
   /** Whether it is a module or the product level, as its project holds it: a module while it takes part in no project, as the one module of a project without modules. */

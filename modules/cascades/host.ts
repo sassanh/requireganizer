@@ -399,7 +399,12 @@ export class CascadesHost {
     for (const { store, entry } of this.returnsOf(items)) if (entry.version != null) byStore.set(store, [...(byStore.get(store) ?? []), entry]);
     const problems = withTrialCopies([...byStore.keys()], (copyOf) => {
       for (const [store, entries] of byStore) copyOf(store).returnItems(entries);
-      return [...byStore].flatMap(([store, entries]) => copyOf(store).itemProblems(entries.map(({ id }) => id)));
+      return [...byStore].flatMap(([store, entries]) =>
+        copyOf(store).itemProblems(entries.map(({ id }) => id), (id) => {
+          const now = store.locate(id);
+          return now == null ? new Set() : store.heldLinks(now.item);
+        }),
+      );
     });
     if (problems.length > 0) throw new UserFacingError(joinedUnitText(problems, "\n"));
   }
@@ -596,7 +601,7 @@ export class CascadesHost {
     const live = this.desk.cascadesOf(project);
     const cascades: CascadeView[] = [];
     const resolvedOn: CascadesView["resolvedOn"] = {};
-    for (const store of project.allScopes) {
+    for (const store of project.scopesTakingPart) {
       const scopeId = project.idOf(store);
       for (const thread of store.threads) {
         const shown = this.cascadeView(live, scopeId, thread);
@@ -638,7 +643,7 @@ export class CascadesHost {
     const open = live.open(thread.id);
     // A resolved thread keeps counting each item it changed, whatever changed the item since.
     const changed = thread.resolution == null ? this.desk.changedOf(place).map(({ itemId }) => itemId) : this.desk.changedByResolved(place);
-    const notes = openNotes(thread, cascade).map((note): NoteView => {
+    const notes = this.desk.openNotes(place).map((note): NoteView => {
       const { body } = note;
       const said = { id: note.id, scopeId, threadId: thread.id, messageId: note.messageId, agentId: note.agentId, at: note.at };
       if (body.kind === "pointer") return { ...said, body: { kind: "pointer", places: body.places, text: body.text }, recheck: false, ownWork: false };

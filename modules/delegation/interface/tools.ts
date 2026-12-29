@@ -331,7 +331,8 @@ function asksText(store: Store, thread: Thread, ask: ThreadAsk, fingerprints: Fi
       const reviewed = covers == null ? null : scopes.find(({ id }) => id === covers.scopeId);
       const proposes = covers == null ? reviewProposes(store, thread.register) : reviewed != null && reviewProposesAny(reviewed.store, covers.registers);
       const answer = `answer with a Review answer${proposes ? `. ${PROPOSAL_RULE}` : ", giving a finding for each unit that breaks a published rule that applies to it."} ${WITHDRAW_RULE}`;
-      const units = ask.units ?? covers?.units ?? null;
+      // What was asked to be reviewed and is of a module archived since is no work of the thread.
+      const units = (ask.units ?? covers?.units)?.filter((unitId) => store.findLinked(parseUnitId(unitId).itemId)?.takesPart !== false) ?? null;
       return {
         asks: `${of}: ${answer}`,
         ...(covers == null ? {} : { scope: covers.scopeId, registers: covers.registers }),
@@ -1853,7 +1854,7 @@ const unparkTool: AgentTool = {
             return { itemId: change.itemId, kind: change.kind, version: change.after };
           }
           const store = storeOfVersion(work, scope, change.after);
-          const kept = [...change.after.references, ...change.after.dependencies];
+          const kept = Object.values(store.linksOfVersion(change.kind, change.after, change.itemId)).flat();
           const links = (name: "references" | "dependencies") => {
             const value = entry[name];
             if (value == null) return change.after[name];
@@ -2109,5 +2110,5 @@ export function callAgentTool(name: string, args: Arguments, work: AgentWork, ag
     if (tool.runWithoutScope != null) return tool.runWithoutScope(rest, { work, agent, assigned });
     throw new UserFacingError("Pass scope, the id of the module or of the product level to work on. get_workflow_state called with no scope lists each by its id.");
   }
-  return tool.run(rest, { scope, fingerprints: new FingerprintIndex(work.desk.scopes(), scope.store), work, agent, assigned });
+  return tool.run(rest, { scope, fingerprints: new FingerprintIndex(work.desk.scopes(), work.desk.archivedScopes(), scope.store), work, agent, assigned });
 }

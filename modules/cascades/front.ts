@@ -54,9 +54,9 @@ export function unsettledRegisters(cascades: ProjectCascades, threadId: string):
     const key = registerAtKey({ scopeId: project.idOf(store), register });
     const units = unitsIn.get(key) ?? [];
     unitsIn.set(key, units);
-    units.push({ unitId, under: unsignedUnder(store, unitId, (itemId) => cascades.storeOfItem(itemId)) });
+    units.push({ unitId, under: unsignedUnder(store, unitId, (itemId) => cascades.workStoreOf(itemId)) });
   }
-  return project.allScopes.flatMap((store) => {
+  return project.scopesTakingPart.flatMap((store) => {
     const scopeId = project.idOf(store);
     return store.workflow.registerIds.flatMap((register) => {
       const units = unitsIn.get(registerAtKey({ scopeId, register }));

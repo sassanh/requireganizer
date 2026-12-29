@@ -843,9 +843,9 @@ export class DelegationHost {
    * Refuse archiving a module, or bringing an archived one back, while it
    * would make two cascades hold the same items, coverages or impacts, or
    * would leave a thread frozen that an agent has and `confirmed` does not
-   * name; stop the agents of those it names. Either can put an item that
-   * depends on an item of the module out of date, as the item it depends on
-   * goes or comes back; the cascade that changed that one then holds it, and
+   * name; stop the agents of those it names. Bringing one back can
+   * put an item that depends on an item of the module out of date, as that
+   * item counts again; the cascade that changed that one then holds it, and
    * freezes the thread on it.
    */
   clearModuleChange(change: "archive" | "bring back", moduleId: string, confirmed: readonly string[] = []): void {

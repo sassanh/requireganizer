@@ -9,7 +9,7 @@ import { type ProjectScope, type ScopeProject, ScopeLevel, scopeProject, takenBa
 import { PROJECT_MODULE_DEPENDENCIES } from "./dependencies";
 import { historyUpdates } from "./itemHistory";
 import { isOpenable, PRODUCT_LEVEL_ID, PRODUCT_LEVEL_LINKED_NAME, scopeDisplayName } from "./productLevel";
-import { assertModuleNameAvailable, LEGACY_MODULE_ID, listedModules, normalizeModuleName, visibleModules, visibleModuleWithId } from "./registry";
+import { archivedModules, assertModuleNameAvailable, LEGACY_MODULE_ID, listedModules, normalizeModuleName, visibleModules, visibleModuleWithId } from "./registry";
 
 /** A module of the project, its content following the workflow every module follows. */
 const ModuleModel = types.model("Module", {
@@ -58,13 +58,16 @@ const ProjectModel = types
     let threadRules: ThreadWorkRules | null | undefined;
     return scopeProject(
       {
-        scopes: () =>
-          self.modulesEnabled
-            ? [
-                { id: PRODUCT_LEVEL_ID, name: PRODUCT_LEVEL_LINKED_NAME, level: ScopeLevel.Product, scope: self.productLevel },
-                ...listedModules(self).map((module): ProjectScope => ({ id: module.id, name: module.name, level: ScopeLevel.Module, scope: module.content })),
-              ]
-            : [],
+        // The one place that says an archived module takes no part in the project: everything that reads the project's scopes follows it.
+        namedScopes: () => {
+          if (!self.modulesEnabled) return [];
+          const held = (takesPart: boolean) => (module: ModuleNode): ProjectScope => ({ id: module.id, name: module.name, level: ScopeLevel.Module, scope: module.content, takesPart });
+          return [
+            { id: PRODUCT_LEVEL_ID, name: PRODUCT_LEVEL_LINKED_NAME, level: ScopeLevel.Product, scope: self.productLevel, takesPart: true },
+            ...listedModules(self).map(held(true)),
+            ...archivedModules(self).map(held(false)),
+          ];
+        },
         scopeIdOf: (scope) => (Object.is(scope, self.productLevel) ? PRODUCT_LEVEL_ID : (self.modules.find(({ content }) => Object.is(content, scope))?.id ?? null)),
         displayNameOf: (id) => scopeDisplayName(self, id),
         heldScopes: () => heldContents(self),
@@ -91,6 +94,10 @@ const ProjectModel = types
       /** The product level and every module, archived ones included. */
       get allScopes(): Store[] {
         return heldContents(self);
+      },
+      /** Those of `allScopes` that take part in the project: all but the archived modules. */
+      get scopesTakingPart(): Store[] {
+        return [self.productLevel, ...visibleModules(self).map(({ content }) => content)];
       },
       scopeWithId,
       openableScope,
