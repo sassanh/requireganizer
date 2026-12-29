@@ -273,8 +273,14 @@ export interface Scope {
   applyChanges(changes: readonly ItemChange[], forThread?: string | null): { outcome: ChangeOutcome; problems: UnitText[] };
   answerProblem(answers: readonly ThreadAnswer[]): string | null;
   recordCompletions(registers: readonly string[]): void;
-  /** Return items of it to versions kept elsewhere, with no stage rule; it touches no other scope. Throws when an item would close a dependency cycle, leaving the caller to take back what it set. */
-  returnItems(returns: readonly ItemReturn[]): void;
+  /** Return items, each of the scope it is given with, to versions kept elsewhere, with no stage rule. Throws when an item would close a dependency cycle, leaving the caller to take back what it set. */
+  returnItems(returns: readonly ScopedReturn[]): void;
+  /** Set items of it to versions kept elsewhere, as the first step of `returnItems`, which alone calls it: what they rest on is not set yet. */
+  setReturned(returns: readonly ItemReturn[]): void;
+  /** Rest the items of `restedOn` that it stores on what they link to now, as the last step of `returnItems`, which alone calls it; each comes with the versions it rested on before. */
+  restReturned(restedOn: ReadonlyMap<string, Basis>): void;
+  /** The versions an item rests on: while it is as it was signed, those it was signed against, else those it was last written against. */
+  versionsRestedOn(item: Item): Basis;
   /** The problems of items of it as they stand, by the rules a write checks apart from the stage rule; a link `heldBefore` gives stays while its item's scope takes no part in the project. */
   itemProblems(ids: readonly string[], heldBefore: (id: string) => ReadonlySet<string>): UnitText[];
   /** Each dependency cycle among `ids` and what they depend on, naming its items in order; read without reading any item's state. */
@@ -808,6 +814,12 @@ export interface ItemReturn {
   version: StoredItemVersion | null;
   /** For an item it brings back, the history it had when it was taken out: when it was added and the versions it had. */
   history?: ItemHistory | null;
+}
+
+/** An item to return, with the scope it returns to, or is taken out of. */
+export interface ScopedReturn {
+  scope: Scope;
+  entry: ItemReturn;
 }
 
 /** The version of an item as `scope`, by the id its project gives it, holds it. */
@@ -2351,17 +2363,17 @@ export function workflowModuleModel(workflow: Workflow) {
       },
     }))
     .views((self) => ({
-      /** Why the changes cannot be made, one line per problem; empty when they can. A link that `heldBefore` gives, held before them, stays while its item's scope takes no part in the project. */
-      dependencyProblems(ids: readonly string[], heldBefore: (id: string) => ReadonlySet<string>): UnitText[] {
+      /** Why the changes cannot be made, one line per problem; empty when they can. Of a link to an item of a scope that takes no part in the project it says nothing: a new one is refused with the item's links, and one held before stays. */
+      dependencyProblems(ids: readonly string[]): UnitText[] {
         const problems: UnitText[] = [];
-        const stays = (id: string, link: string) => heldBefore(id).has(link) && self.findLinked(link)?.takesPart === false;
+        const isArchived = (link: string) => self.findLinked(link)?.takesPart === false;
         for (const id of ids) {
           const located = self.locate(id);
           if (located == null) continue;
           const name = self.namedLink(id);
           for (const dependency of located.item.dependencies) {
             // An item depending on itself is a cycle of one, named with the cycles below.
-            if (dependency === id || stays(id, dependency)) continue;
+            if (dependency === id || isArchived(dependency)) continue;
             const holder = self.holderOf(dependency);
             if (holder == null) {
               problems.push(unitText`${name} depends on ${self.namedLink(dependency)}, which is not in its register.`);
@@ -2374,7 +2386,7 @@ export function workflowModuleModel(workflow: Workflow) {
           // A mention of an item that has since left its register stays, shown as a mention of a removed item; a new one is checked with the item's links.
           for (const mentioned of workflow.mentionedItems(located.item.kind, located.item.content)) {
             const holder = self.holderOf(mentioned);
-            if (mentioned === id || holder == null || stays(id, mentioned)) continue;
+            if (mentioned === id || holder == null || isArchived(mentioned)) continue;
             if (!self.mayDependOn(located.register, { register: holder.located.register, scope: holder.scope })) {
               problems.push(unitText`${name}'s text mentions ${self.namedLink(mentioned)}, which it may not depend on: ${workflow.dependencyLimit(located.register)}.`);
             }
@@ -2397,7 +2409,7 @@ export function workflowModuleModel(workflow: Workflow) {
           return workflow.registerIds.filter((register) => !self.isClosed(register) && trial.isClosed(register));
         });
       },
-      /** The problems of items as their kinds' rules find them; a choice an offer leaves out is no problem where it is of an item since gone, or of a scope that takes no part in the project, that `heldBefore` gives, a link the item held before. */
+      /** The problems of items as their kinds' rules find them; a choice an offer leaves out is no problem where it is of an item since gone that `heldBefore` gives, a link the item held before, or of an item of a scope that takes no part in the project, as in `dependencyProblems`. */
       kindProblems(ids: readonly string[], heldBefore: (id: string) => ReadonlySet<string>): UnitText[] {
         return ids.flatMap((id) => {
           const located = self.locate(id);
@@ -2413,8 +2425,8 @@ export function workflowModuleModel(workflow: Workflow) {
             if (chosen.length === 0) continue;
             const offer = field.offered({ content: item.content, path: placed.path, record: placed.record, module: self.reader });
             for (const value of chosen) {
-              // A choice of an item no longer in the project that the item held before stays; every other choice is one the offer gives.
-              if (offer.values.includes(value) || (heldBefore(id).has(value) && self.findLinked(value)?.takesPart !== true)) continue;
+              const linked = self.findLinked(value);
+              if (offer.values.includes(value) || linked?.takesPart === false || (heldBefore(id).has(value) && linked == null)) continue;
               const shown = field.type === "items" ? self.namedLink(value) : field.type === "module" ? `"${self.moduleName(value)}"` : `"${value}"`;
               problems.push(unitText`${name}${placeLabel(placed.path)}: ${field.label} cannot be ${shown}: ${offer.rule}`);
             }
@@ -2457,12 +2469,8 @@ export function workflowModuleModel(workflow: Workflow) {
       }
 
       function requireOpen(register: string, doing: string): void {
-        const waitingFor = self.waitingFor(register).map((upstream) => workflow.register(upstream).label);
-        if (waitingFor.length > 0) {
-          throw new UserFacingError(
-            `${workflow.register(register).label} is closed to ${doing} until ${waitingFor.join(" and ")} ${waitingFor.length === 1 ? "is" : "are"} complete.`,
-          );
-        }
+        const closed = self.stageClosed(register, doing);
+        if (closed != null) throw new UserFacingError(closed);
       }
 
       /** What a stage takes in: the items in the stages it builds on, directly or through other stages, removed or not. */
@@ -2627,8 +2635,9 @@ export function workflowModuleModel(workflow: Workflow) {
 
       /**
        * The problems of an item's links: the items its fields choose, its
-       * references and its dependencies. A link it did not hold before must
-       * name an item that is not removed; `before` lists those it held.
+       * references, those its text mentions and its dependencies. A link it
+       * did not hold before must name an item that is not removed, of a scope
+       * that takes part in the project; `before` lists those it held.
        */
       function linkProblems(
         register: string,
@@ -2643,18 +2652,23 @@ export function workflowModuleModel(workflow: Workflow) {
         const problems: UnitText[] = [];
         const definition = workflow.kind(kind);
         const stageKind = workflow.stageKind(kind);
-        for (const placed of placedFields(definition.fields, content)) {
-          const { field } = placed;
-          if (field.type !== "items") continue;
+        const placedChoices = placedFields(definition.fields, content).flatMap((placed) => (placed.field.type === "items" ? [{ ...placed, field: placed.field, chosen: chosenItems(placed.value) }] : []));
+        const mentions = workflow.mentionedItems(kind, content);
+        // A new link to an item of an archived module is refused once, for that alone, whichever way the item names it.
+        const archived = new Set(
+          [...placedChoices.flatMap(({ chosen }) => chosen), ...references, ...mentions, ...dependencies].filter((id) => !before.has(id) && self.findLinked(id)?.takesPart === false),
+        );
+        for (const id of archived) problems.push(unitText`${name}: ${self.namedLink(id)} is in an archived module, so it cannot be linked to.`);
+        for (const placed of placedChoices) {
+          const { field, chosen } = placed;
           const label = unitText`${name}${placeLabel(placed.path)}: ${field.label}`;
-          const chosen = chosenItems(placed.value);
           if (new Set(chosen).size !== chosen.length) problems.push(unitText`${label} chooses an item twice.`);
           const choosable = new Set(self.choosableItems(register, field));
           const chosenKind = workflow.kind(field.of).label.toLowerCase();
           const ownRule = `a ${chosenKind} of its own scope that is not removed`;
           const rule = field.otherScopesToo === true ? `${ownRule}, or one of another scope that is not removed and that it may depend on: ${workflow.dependencyLimit(register)}` : ownRule;
           for (const reference of chosen) {
-            if (choosable.has(reference)) continue;
+            if (choosable.has(reference) || archived.has(reference)) continue;
             // A choice the item held before stays while it is of the field's kind, or once its item is gone.
             const linked = self.findLinked(reference);
             if (before.has(reference) && (linked == null || linked.kind === field.of)) continue;
@@ -2664,11 +2678,12 @@ export function workflowModuleModel(workflow: Workflow) {
         if (new Set(references).size !== references.length) problems.push(unitText`${name} references an item twice.`);
         const referenceRefusal = self.referenceRefusal(kind);
         for (const reference of references) {
+          if (archived.has(reference)) continue;
           const refusal = referenceRefusal(reference, before.has(reference));
           if (refusal != null) problems.push(unitText`${name} lists ${self.namedLink(reference)} in its references; ${refusal}.`);
         }
-        for (const mentioned of workflow.mentionedItems(kind, content)) {
-          if (before.has(mentioned) || self.mayMentionInItemText(register, itemId, mentioned)) continue;
+        for (const mentioned of mentions) {
+          if (before.has(mentioned) || archived.has(mentioned) || self.mayMentionInItemText(register, itemId, mentioned)) continue;
           problems.push(
             self.itemNameOf(mentioned) == null
               ? unitText`${name}'s text mentions ${self.namedLink(mentioned)}, which is not an item of this project.`
@@ -2677,6 +2692,7 @@ export function workflowModuleModel(workflow: Workflow) {
         }
         const dependencyRefusal = self.dependencyRefusal(kind, register, content, itemId);
         for (const dependency of dependencies) {
+          if (archived.has(dependency)) continue;
           const refusal = dependencyRefusal(dependency);
           if (refusal != null) problems.push(unitText`${name} lists ${self.namedLink(dependency)} in its dependencies; ${refusal}.`);
         }
@@ -2830,7 +2846,7 @@ export function workflowModuleModel(workflow: Workflow) {
           const item = self.locate(id)!.item;
           item.basis = self.currentBasisOf(item, before.get(id)?.restedOn);
         }
-        problems.push(...self.dependencyProblems([...outcome.added, ...outcome.changed], heldBefore));
+        problems.push(...self.dependencyProblems([...outcome.added, ...outcome.changed]));
         if (problems.length === 0) problems.push(...self.kindProblems([...outcome.added, ...outcome.changed], heldBefore));
         return { outcome, problems };
       }
@@ -2963,7 +2979,7 @@ export function workflowModuleModel(workflow: Workflow) {
           }
           const problems = moved.flatMap(({ id, kind, content, dependencies }) => linkProblems(register, kind, content, [], dependencies, new Set(), id, self.namedLink(id)));
           const heldNone = () => new Set<string>();
-          problems.push(...self.dependencyProblems(ids, heldNone));
+          problems.push(...self.dependencyProblems(ids));
           if (problems.length === 0) problems.push(...self.kindProblems(ids, heldNone));
           if (problems.length > 0) throw new UserFacingError(joinedUnitText(problems, "\n"));
         },
@@ -3233,24 +3249,42 @@ export function workflowModuleModel(workflow: Workflow) {
           });
         },
         /**
-         * Return items of this scope to versions kept elsewhere, such as the
-         * changes a thread set aside, with no stage rule, as moving in the
-         * history does: each to its version, an item it no longer stores
-         * made again under its id, and an item with no version taken out and
-         * forgotten by the stages that took it in. A returned item is written
-         * against the current versions of what it links to. Its signature
-         * stays as it is. It touches this scope alone, so a trial copy can try
-         * it: a removed item it leaves unnamed is let go of by the next change
-         * that lets go. Throws, naming each cycle, when a returned item would
-         * close a dependency cycle, having set what it set: the caller takes
-         * it back.
+         * Return items to versions kept elsewhere, such as the changes a
+         * thread set aside, in whichever scopes of the project they are
+         * given with, with no stage rule, as moving in the history does.
+         * Every item is set in every scope before any is rested on what it
+         * links to, so each is written against the current versions of its
+         * links, whichever scope holds them and in whatever order they
+         * come; a link to an item of a scope that takes no part in the
+         * project keeps the version it rested on before. Throws, naming
+         * each cycle, when a returned item would close a dependency cycle,
+         * having set what it set: the caller takes it back.
          */
-        returnItems(returns: readonly ItemReturn[]) {
-          const returned: Item[] = [];
-          const restedOn = new Map(returns.flatMap(({ id }) => {
-            const stored = self.storedIndex.get(id);
-            return stored == null ? [] : [[id, self.versionsRestedOn(stored.item)] as const];
-          }));
+        returnItems(returns: readonly ScopedReturn[]) {
+          const byScope = new Map<Scope, ItemReturn[]>();
+          for (const { scope, entry } of returns) byScope.set(scope, [...(byScope.get(scope) ?? []), entry]);
+          // Read before anything is set, in the scope storing each item, which may be another than the one it returns to.
+          const restedOn = new Map<string, Basis>(returns.map(({ entry }) => [entry.id, {}]));
+          for (const { scope, entry } of returns) {
+            const stored = scope.storedIndex.get(entry.id);
+            if (stored != null) restedOn.set(entry.id, scope.versionsRestedOn(stored.item));
+          }
+          for (const [scope, entries] of byScope) scope.setReturned(entries);
+          for (const scope of byScope.keys()) scope.restReturned(restedOn);
+          // Refused before anything reads the state of an item resting on itself; the caller takes back what was set.
+          const cycles = self.dependencyCycleProblems([...restedOn.keys()]);
+          if (cycles.length > 0) throw new UserFacingError(joinedUnitText(cycles, "\n"));
+        },
+        /**
+         * Set items of this scope to versions kept elsewhere, as the first
+         * step of `returnItems`: each to its version, an item it no longer
+         * stores made again under its id, and an item with no version taken
+         * out and forgotten by the stages that took it in. An item's
+         * signature stays as it is. It touches this scope alone, so a trial
+         * copy can try it: a removed item it leaves unnamed is let go of by
+         * the next change that lets go.
+         */
+        setReturned(returns: readonly ItemReturn[]) {
           for (const entry of returns) {
             const { id, kind, register, version } = entry;
             if (version == null) {
@@ -3263,21 +3297,20 @@ export function workflowModuleModel(workflow: Workflow) {
               const item = ItemModel.create({ id, kind, content: version.content, references: [...version.references], dependencies: [...version.dependencies], removed: version.removed, ...(entry.history == null ? {} : { addedAt: entry.history.addedAt, history: entry.history.versions }) });
               self.registerNode(register).items.push(item);
               takeIn(register, afresh);
-              returned.push(item);
               continue;
             }
             const { item } = stored;
             item.content = version.content;
             setLinks(item, version.references, version.dependencies);
             item.removed = version.removed;
-            returned.push(item);
           }
-          for (const item of returned) {
-            item.basis = self.currentBasisOf(item, restedOn.get(item.id));
+        },
+        /** Rest the items of `restedOn` this scope stores on what they link to now, as the last step of `returnItems`; each comes with the versions it rested on before it was set. */
+        restReturned(restedOn: ReadonlyMap<string, Basis>) {
+          for (const [id, before] of restedOn) {
+            const stored = self.storedIndex.get(id);
+            if (stored != null) stored.item.basis = self.currentBasisOf(stored.item, before);
           }
-          // Refused before anything reads the state of an item resting on itself; the caller takes back what it set.
-          const cycles = self.dependencyCycleProblems(returned.map(({ id }) => id));
-          if (cycles.length > 0) throw new UserFacingError(joinedUnitText(cycles, "\n"));
         },
         /**
          * The problems of items as they stand, by the rules a write checks
@@ -3296,7 +3329,7 @@ export function workflowModuleModel(workflow: Workflow) {
             const shape = contentProblems(item.kind, item.content, name);
             return shape.length > 0 ? shape : linkProblems(register, item.kind, item.content, item.references, item.dependencies, kept(id), id, name);
           });
-          problems.push(...self.dependencyProblems(ids, kept));
+          problems.push(...self.dependencyProblems(ids));
           if (problems.length === 0) problems.push(...self.kindProblems(ids, kept));
           return problems;
         },

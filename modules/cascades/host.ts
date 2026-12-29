@@ -4,7 +4,7 @@ import { joinedUnitText, unitText, type UnitText, UserFacingError } from "lib/er
 import type { ProjectSession } from "project-session";
 import type { ProjectState } from "storage";
 import type { Store } from "store";
-import { type ItemHistory, type ItemReturn, type ItemVersion, parseUnitId, type Thread, withTrialCopies } from "workflow";
+import { type ItemHistory, type ItemVersion, parseUnitId, type ScopedReturn, type Thread, withTrialCopies } from "workflow";
 
 import { frozenText, heldUnitText, isParked, openNotes, type ParkedChange, parkedAnnotation, removedVersion, resolvedWhileParked, sameVersion, standingReviewAnswers } from "./cascade";
 import { CascadesDesk, type ParkedChangeNow, type ProjectItems } from "./desk";
@@ -226,8 +226,8 @@ export class CascadesHost {
       });
       return { open, pairs };
     });
+    this.returnAll(plans.flatMap(({ pairs }) => pairs.map(({ itemId, kind, before }) => ({ itemId, kind, version: before }))));
     for (const { open, pairs } of plans) {
-      this.returnAll(pairs.map(({ itemId, kind, before }) => ({ itemId, kind, version: before })));
       const { key, value } = parkedAnnotation(pairs);
       open.store.annotateThread(open.thread.id, key, value);
     }
@@ -240,13 +240,12 @@ export class CascadesHost {
    * item with no version is taken out.
    */
   private returnAll(items: readonly ItemSetTo[]): void {
-    const returns = new Map<Store, ItemReturn[]>();
-    for (const { store, entry } of this.returnsOf(items)) returns.set(store, [...(returns.get(store) ?? []), entry]);
-    for (const [store, entries] of returns) store.returnItems(entries);
+    const returns = this.returnsOf(items);
+    returns[0]?.scope.returnItems(returns);
   }
 
   /** Where setting items to versions puts each, as `returnAll` does it. */
-  private returnsOf(items: readonly ItemSetTo[]): { store: Store; entry: ItemReturn }[] {
+  private returnsOf(items: readonly ItemSetTo[]): (ScopedReturn & { scope: Store })[] {
     const live = this.live();
     return items.flatMap(({ itemId, kind, version, history }) => {
       const holder = live.storeOfItem(itemId);
@@ -257,8 +256,8 @@ export class CascadesHost {
       }
       const register = target.storedIndex.get(itemId)?.register ?? target.workflow.registerOfKind(kind);
       return [
-        ...(holder != null && holder !== target ? [{ store: holder, entry: { id: itemId, kind, register, version: null } }] : []),
-        { store: target, entry: { id: itemId, kind, register, version, history: history ?? null } },
+        ...(holder != null && holder !== target ? [{ scope: holder, entry: { id: itemId, kind, register, version: null } }] : []),
+        { scope: target, entry: { id: itemId, kind, register, version, history: history ?? null } },
       ];
     });
   }
@@ -395,12 +394,14 @@ export class CascadesHost {
   private checkUnparkRules(place: ThreadPlace, items: readonly ItemSetTo[]): void {
     this.desk.parkedChanges(place);
     for (const guard of this.unparkGuards) guard(place);
-    const byStore = new Map<Store, ItemReturn[]>();
-    for (const { store, entry } of this.returnsOf(items)) if (entry.version != null) byStore.set(store, [...(byStore.get(store) ?? []), entry]);
+    const returns = this.returnsOf(items).filter(({ entry }) => entry.version != null);
+    const byStore = new Map<Store, string[]>();
+    for (const { scope, entry } of returns) byStore.set(scope, [...(byStore.get(scope) ?? []), entry.id]);
     const problems = withTrialCopies([...byStore.keys()], (copyOf) => {
-      for (const [store, entries] of byStore) copyOf(store).returnItems(entries);
-      return [...byStore].flatMap(([store, entries]) =>
-        copyOf(store).itemProblems(entries.map(({ id }) => id), (id) => {
+      const tried = returns.map(({ scope, entry }) => ({ scope: copyOf(scope), entry }));
+      tried[0]?.scope.returnItems(tried);
+      return [...byStore].flatMap(([store, ids]) =>
+        copyOf(store).itemProblems(ids, (id) => {
           const now = store.locate(id);
           return now == null ? new Set() : store.heldLinks(now.item);
         }),

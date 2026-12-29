@@ -99,9 +99,9 @@ describe("item history of parked items", () => {
     const { key, value } = parkedAnnotation([{ itemId: purpose, kind: "purpose", before: null, after: version, history }]);
     const kept = parkedChangesOf({ annotations: { [key]: JSON.parse(JSON.stringify(value)) } })!;
     assert.deepEqual(kept[0]!.history, history);
-    recorded(project, T3, () => content.returnItems([{ id: purpose, kind: "purpose", register: "module-overview", version: null }]));
+    recorded(project, T3, () => content.returnItems([{ scope: content, entry: { id: purpose, kind: "purpose", register: "module-overview", version: null } }]));
     assert.equal(content.storedIndex.get(purpose), undefined);
-    recorded(project, T3, () => content.returnItems([{ id: purpose, kind: "purpose", register: "module-overview", version, history: kept[0]!.history }]));
+    recorded(project, T3, () => content.returnItems([{ scope: content, entry: { id: purpose, kind: "purpose", register: "module-overview", version, history: kept[0]!.history } }]));
     assert.equal(item().addedAt, T1);
     assert.deepEqual(item().history.map(({ at }) => at), [T1, T2]);
   });
