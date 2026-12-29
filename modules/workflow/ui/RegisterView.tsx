@@ -32,6 +32,7 @@ import { createPortal } from "react-dom";
 
 import { ActionTooltip } from "actions/ActionHint";
 import { returnShortcut, signShortcut, registerThreadShortcut, threadShortcut } from "actions/actions";
+import { useStoredChoice } from "hooks/storedChoice";
 import { giveFocus } from "lib/giveFocus";
 import { autoScrollBehavior } from "lib/scroll";
 
@@ -54,7 +55,7 @@ import { itemEditAllowed, Slot, useCanSign, useWaitsForSpecOwner, useWorkflowSlo
 import ThreadCard, { THREAD_GRID, ThreadMarkNote } from "./ThreadCard";
 import { useThreadDock } from "./threadDock";
 import ThreadRow from "./ThreadRow";
-import ThreadView, { THREAD_BUTTON, threadsAt, useThreadForm } from "./ThreadView";
+import ThreadView, { THREAD_BUTTON, threadsAt } from "./ThreadView";
 import UnitFrame from "./UnitFrame";
 import VersionDiff from "./VersionDiff";
 import WrittenText from "./WrittenText";
@@ -654,7 +655,8 @@ const RegisterView = observer(function RegisterView({ register }: { register: st
   const orderedUnits = (): UnitState[] => module.unitsInShownOrder(register).filter((unit) => alone == null || alone.has(unit.unitId));
   /** Where the threads open are, as `threadPlace` names it, or null for the box that opens a thread on the register; where the overlay shows; and whether its box takes the focus. */
   const [thread, setThread] = useState<{ place: string | null; anchor: HTMLElement | null; autoFocus: boolean; message?: MessagePlace } | null>(null);
-  const [chosenForm, setChosenForm] = useThreadForm();
+  /** Whether threads open docked, remembered in this browser until the dock is closed. */
+  const [chosenForm, setChosenForm] = useStoredChoice("requireganizer.threadForm", ["overlay", "docked"]);
   const narrow = useMediaQuery((theme) => theme.breakpoints.down("md"));
   const threadForm = narrow ? "full" : chosenForm;
   /** The item being written in the side panel, and the target asked for while it has unsaved changes. */

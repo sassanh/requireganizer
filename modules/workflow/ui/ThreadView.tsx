@@ -22,28 +22,6 @@ import ThreadPanel from "./ThreadPanel";
 /** How an opened thread shows: over the register beside its card, docked at the right edge, or over the whole screen. */
 export type ThreadForm = "overlay" | "docked" | "full";
 
-const FORM_KEY = "requireganizer.threadForm";
-
-/** Whether threads open docked, remembered in this browser until the dock is closed. */
-export function useThreadForm(): [Exclude<ThreadForm, "full">, (form: Exclude<ThreadForm, "full">) => void] {
-  const [form, setForm] = useState<Exclude<ThreadForm, "full">>(() => {
-    try {
-      return window.localStorage.getItem(FORM_KEY) === "docked" ? "docked" : "overlay";
-    } catch {
-      return "overlay";
-    }
-  });
-  const choose = (next: Exclude<ThreadForm, "full">) => {
-    setForm(next);
-    try {
-      window.localStorage.setItem(FORM_KEY, next);
-    } catch {
-      // The choice then lasts only while the page is open.
-    }
-  };
-  return [form, choose];
-}
-
 /** How long the thread's details take to slide down or back up, in milliseconds. */
 const DETAILS_SLIDE_MS = 180;
 

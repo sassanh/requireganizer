@@ -1,11 +1,13 @@
 import { useSyncExternalStore } from "react";
 
+import { isMacPlatform } from "./shortcuts";
+
 /** The modifiers of an event of the keyboard or the pointer. */
 type Modifiers = Pick<MouseEvent, "altKey" | "ctrlKey" | "metaKey">;
 
-/** Whether an event came with Option or Alt, Cmd or Ctrl held. */
+/** Whether an event came with Option or Alt, Cmd or Ctrl held; on a Mac without Ctrl, as a click with it opens the context menu there. */
 export function hasModifier(event: Modifiers): boolean {
-  return event.altKey || event.metaKey || event.ctrlKey;
+  return event.altKey || event.metaKey || (event.ctrlKey && !isMacPlatform());
 }
 
 /** What says whether a modifier is held: its own keys, and the pointer, for one pressed while another window had the focus. */
@@ -44,7 +46,7 @@ export function followModifier(): () => void {
   return subscribe(() => {});
 }
 
-/** Whether Option or Alt, Cmd or Ctrl is held now, for what says beforehand what a click with it does; the click itself goes by its own event, with `hasModifier`. */
+/** Whether a modifier `hasModifier` counts is held now, for what says beforehand what a click with it does; the click itself goes by its own event, with `hasModifier`. */
 export function useModifierHeld(): boolean {
   return useSyncExternalStore(subscribe, () => held, () => false);
 }

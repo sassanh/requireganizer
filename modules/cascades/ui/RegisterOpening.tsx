@@ -106,10 +106,12 @@ export const RegisterOpening = observer(function RegisterOpening({
           disabled: off,
           onClick: (event) => open(hasModifier(event)),
           onKeyDown: (event) => {
-            // Enter alone is a click; with Cmd or Ctrl it is the thread's send key.
-            if (event.key !== "Enter" || !hasModifier(event)) return;
+            if (event.key !== "Enter") return;
+            // Enter alone is a click; with Cmd or Ctrl, on a Mac too, it is the thread's send key.
+            const sends = event.metaKey || event.ctrlKey;
+            if (!sends && !hasModifier(event)) return;
             event.preventDefault();
-            if (!event.metaKey && !event.ctrlKey) open(true);
+            if (!sends) open(true);
           },
         })}
       </Box>
