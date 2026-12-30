@@ -15,7 +15,7 @@ import Link from "components/Link";
 import { NoticeHost } from "components/NoticeHost";
 import PersistentAlert from "components/PersistentAlert";
 import { connectWebSocket, linkInProcess, linkUrlFor, servedFiles } from "connection";
-import { AskToUnpark, AutoAssignSwitch, canReviewThread, delegationContext, type DelegationPageValue, DelegationWorkflowSlots, openThreadReview, SendInThread, threadReviewCount } from "delegation/ui";
+import { AskToUnpark, AutoAssignSwitch, canReviewThread, delegationContext, type DelegationPageValue, DelegationWorkflowSlots, openThreadReview, SendInThread, threadReviewCount, WhyNotAsk } from "delegation/ui";
 import { PROJECT_HOST_LOCATION } from "deployment";
 import { DomainModelWorkflowSlots } from "domain-model/ui";
 import type { ListedRestorePoint } from "history";
@@ -295,6 +295,7 @@ export default observer(function Providers({ children }: { children: React.React
       askToUnpark: (place) => <AskToUnpark place={place} />,
       sendInThread: (props) => <SendInThread {...props} />,
       askToReview: { can: canReviewThread, open: (place, at) => void openThreadReview(place, at), count: threadReviewCount },
+      whyNotAsk: (place, show) => <WhyNotAsk place={place} show={show} />,
       autoAssign: (place) => <AutoAssignSwitch place={place} />,
     }),
     [client, cascades, delegationValue.scopes],

@@ -4,7 +4,7 @@ import { FactCheck, PauseCircleOutlined, PlaylistPlay } from "@mui/icons-materia
 import { Alert, Box, Button, ButtonBase, Chip, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Link, ListItemIcon, ListItemText, MenuItem, Stack, Tooltip, Typography, useTheme } from "@mui/material";
 import { observer } from "mobx-react-lite";
 import { usePathname } from "next/navigation";
-import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ComponentProps, Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { ActionTooltip, ShortcutLabel } from "actions/ActionHint";
 import { goThroughShortcut, parkShortcut } from "actions/actions";
@@ -382,6 +382,13 @@ function FrontButton({ title, label, disabled, variant = "outlined", onClick }: 
   );
 }
 
+/** A button of the cascade's front that asks an agent for something: off, saying why, while nothing more is asked in the thread. */
+function AskButton({ place, title, disabled, ...button }: { place: ThreadPlace } & ComponentProps<typeof FrontButton>) {
+  const { whyNotAsk } = useCascades();
+  const show = (why: string | null) => <FrontButton {...button} title={why ?? title} disabled={disabled || why != null} />;
+  return whyNotAsk == null ? show(null) : whyNotAsk(place, show);
+}
+
 /** On a register's line of the cascade's front: signing in one act `unitIds`, what was reviewed there of what the thread proposes. */
 function SignThere({ place, unitIds, label, disabled }: { place: ThreadPlace; unitIds: readonly string[]; label: string; disabled: boolean }) {
   const cascade = useCascade(place);
@@ -491,7 +498,8 @@ function FrontRow({ place, at, label, pending, through, action }: { place: Threa
  * owner has made theirs, or left it to the agent, and sends it. One ready for review opens the thread's own Review panel on it.
  * One ready to sign signs in one act what was reviewed there; what can only
  * be signed one by one is on a line of its own, which goes through it. The
- * asks are off whenever the thread's own Send or Review are, and each
+ * asks are off whenever the thread's own Send or Review are, and while an
+ * agent has the thread, saying so, and each
  * collapses the thread's details, which lie over where it goes on.
  */
 export const CascadeFront = observer(function CascadeFront({ threadId, collapse }: { threadId: string; collapse: () => void }) {
@@ -531,13 +539,13 @@ export const CascadeFront = observer(function CascadeFront({ threadId, collapse 
         const title = (label: string) => (addresses ? `Ask an agent to address the findings and choices open in ${label}${update.length > 0 ? " and update what is out of date or not covered there" : ""}, in the thread's message box` : `Ask an agent to update ${label}, in the thread's message box`);
         return [
           row(line, ask, pending, (label) => (
-            <FrontButton title={title(label)} label={!addresses ? "Update" : update.length > 0 ? "Address and update" : "Address"} disabled={!writes} onClick={() => askToUpdate(cascades, place, [line], collapse)} />
+            <AskButton place={place} title={title(label)} label={!addresses ? "Update" : update.length > 0 ? "Address and update" : "Address"} disabled={!writes} onClick={() => askToUpdate(cascades, place, [line], collapse)} />
           )),
         ];
       }
       case FrontAsk.Review: {
         const count = cascades.askToReview?.count(place, line) ?? 0;
-        return [row(line, ask, count > 0 ? [`${count} to review`] : [], (label) => <FrontButton title={`Ask an agent to review ${label}`} label="Review" disabled={!reviews} onClick={() => review(line)} />)];
+        return [row(line, ask, count > 0 ? [`${count} to review`] : [], (label) => <AskButton place={place} title={`Ask an agent to review ${label}`} label="Review" disabled={!reviews} onClick={() => review(line)} />)];
       }
       case null:
         // What was reviewed there is listed with every other register that has something reviewed to sign.
@@ -603,10 +611,10 @@ export const CascadeFront = observer(function CascadeFront({ threadId, collapse 
                   {rows.length}
                 </Typography>
                 {state === FrontState.NeedsAddressing && (
-                  <FrontButton title="Ask an agent to address every register that needs addressing, in the thread's message box" label="Address all" variant="text" disabled={!writes} onClick={() => askToUpdate(cascades, place, inGroup, collapse)} />
+                  <AskButton place={place} title="Ask an agent to address every register that needs addressing, in the thread's message box" label="Address all" variant="text" disabled={!writes} onClick={() => askToUpdate(cascades, place, inGroup, collapse)} />
                 )}
                 {state === FrontState.NeedsUpdate && (
-                  <FrontButton title="Ask an agent to update every register that needs an update, in the thread's message box" label="Update all" variant="text" disabled={!writes} onClick={() => askToUpdate(cascades, place, inGroup, collapse)} />
+                  <AskButton place={place} title="Ask an agent to update every register that needs an update, in the thread's message box" label="Update all" variant="text" disabled={!writes} onClick={() => askToUpdate(cascades, place, inGroup, collapse)} />
                 )}
               </Stack>
               {rows}

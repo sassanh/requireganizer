@@ -69,7 +69,7 @@ function frontAtNeeds() {
       askToUnpark: null,
       sendInThread: null,
       askToReview: { can: () => true, open: (...args) => void reviewed.push(args), count: () => 1 },
-      autoAssign: null,
+      whyNotAsk: null, autoAssign: null,
     };
   };
   return { desk, content, scopeId, place, b, d, f, cascades, reviewed };

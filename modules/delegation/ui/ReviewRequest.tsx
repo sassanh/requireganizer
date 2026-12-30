@@ -15,6 +15,7 @@ import { OWN_WORK, ownWorkText } from "../desk";
 import type { AssignTarget, ReviewPartView, ThreadReviewView } from "../host";
 import { carried, carriesAny, type ReviewOf, reviewToSend } from "../reviewChoice";
 import { useDelegation } from "./context";
+import { useWhyNotAsk } from "./WhyNotAsk";
 
 /** A choice of the panel's agent list, by the value it is kept under. */
 const NO_AGENT = "";
@@ -178,6 +179,8 @@ export const ReviewPanel = observer(function ReviewPanel({
   const delegation = useDelegation();
   const agents = useAgents().view;
   const store = delegation.scopeStore(scopeId);
+  // An agent can take the thread while the panel is open.
+  const whyNot = useWhyNotAsk(threadId == null ? null : { scopeId, threadId });
   const review = threadId == null ? null : (delegation.view.threadReviews[threadKey({ scopeId, threadId })] ?? null);
   const firstScope = review == null ? scopeId : (chosenFirst?.scopeId ?? firstCoveredScope(review, of, delegation.shownScopeId) ?? scopeId);
   const [chosenScope, setChosenScope] = useState(firstScope);
@@ -292,7 +295,12 @@ export const ReviewPanel = observer(function ReviewPanel({
             </Typography>
           </>
         )}
-        <Button variant="contained" autoFocus disabled={request == null ? target == null : request.count === 0} startIcon={<RateReview />} onClick={send}>
+        {whyNot != null && (
+          <Alert severity="info" variant="outlined">
+            {whyNot}
+          </Alert>
+        )}
+        <Button variant="contained" autoFocus disabled={whyNot != null || (request == null ? target == null : request.count === 0)} startIcon={<RateReview />} onClick={send}>
           {label}
         </Button>
       </Stack>
@@ -300,15 +308,17 @@ export const ReviewPanel = observer(function ReviewPanel({
   );
 });
 
-/** A button that opens the panel a Review request is sent from. */
-export function ReviewRequestButton(props: { scopeId: string; register: string; threadId: string | null; of: ReviewOf; label: string; disabled?: boolean; variant?: "contained" | "outlined" | "text" }) {
+/** A button that opens the panel a Review request is sent from; off, with the reason `whyNot` gives, while none can be. */
+export function ReviewRequestButton(props: { scopeId: string; register: string; threadId: string | null; of: ReviewOf; label: string; whyNot?: string | null; variant?: "contained" | "outlined" | "text" }) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
-  const { disabled = false, variant = "outlined", ...panel } = props;
+  const { whyNot = null, variant = "outlined", ...panel } = props;
   return (
     <>
-      <Button size="small" variant={variant} disabled={disabled} startIcon={<RateReview />} onClick={(event) => setAnchor(event.currentTarget)}>
-        {props.label}
-      </Button>
+      <Why why={whyNot}>
+        <Button size="small" variant={variant} disabled={whyNot != null} startIcon={<RateReview />} onClick={(event) => setAnchor(event.currentTarget)}>
+          {props.label}
+        </Button>
+      </Why>
       {anchor != null && <ReviewPanel {...panel} anchor={anchor} onClose={() => setAnchor(null)} />}
     </>
   );
@@ -331,9 +341,10 @@ export function ReviewAssignButton({ scopeId, register, threadId, messageId }: {
  * The one button a thread with a Review answer asks for a review with: a
  * menu of a review of what changed, open while `changed` units changed, and
  * of everything, each opening the panel the request is sent from, which
- * says how many units the request carries.
+ * says how many units the request carries. Off, with the reason `whyNot`
+ * gives, while none can be sent.
  */
-export function ReviewMenuButton({ scopeId, register, threadId, changed }: { scopeId: string; register: string; threadId: string; changed: number }) {
+export function ReviewMenuButton({ scopeId, register, threadId, changed, whyNot }: { scopeId: string; register: string; threadId: string; changed: number; whyNot: string | null }) {
   const [menu, setMenu] = useState<HTMLElement | null>(null);
   const [asked, setAsked] = useState<{ of: ReviewOf; anchor: HTMLElement } | null>(null);
   const choose = (of: ReviewOf) => {
@@ -342,9 +353,11 @@ export function ReviewMenuButton({ scopeId, register, threadId, changed }: { sco
   };
   return (
     <>
-      <Button size="small" variant="outlined" startIcon={<RateReview />} endIcon={<ArrowDropDown />} onClick={(event) => setMenu(event.currentTarget)}>
-        Review
-      </Button>
+      <Why why={whyNot}>
+        <Button size="small" variant="outlined" disabled={whyNot != null} startIcon={<RateReview />} endIcon={<ArrowDropDown />} onClick={(event) => setMenu(event.currentTarget)}>
+          Review
+        </Button>
+      </Why>
       <Menu anchorEl={menu} open={menu != null} onClose={() => setMenu(null)}>
         <MenuItem disabled={changed === 0} onClick={() => choose("what changed")}>
           What changed

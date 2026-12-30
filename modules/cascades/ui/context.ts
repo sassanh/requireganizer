@@ -26,6 +26,8 @@ export interface CascadesPageValue {
     open: (place: ThreadPlace, at: { scopeId: string; register: string }) => void;
     count: (place: ThreadPlace, at: { scopeId: string; register: string }) => number;
   } | null;
+  /** What `show` gives of a way to ask an agent for something in a thread, given why nothing more is asked there now, such as while an agent has it, null while something can be, as another module says it; null while none does. */
+  whyNotAsk: ((place: ThreadPlace, show: (why: string | null) => ReactNode) => ReactNode) | null;
   /** The switches in the heading of a thread's cascade front that have the "Review" and the "Address" of its rows sent as agents reply, as another module gives it; null while none does. */
   autoAssign: ((place: ThreadPlace) => ReactNode) | null;
 }

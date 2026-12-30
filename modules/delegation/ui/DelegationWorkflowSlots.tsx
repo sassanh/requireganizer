@@ -24,6 +24,7 @@ import { ReviewAssignButton, ReviewMenuButton, ReviewPanel, ReviewRequestButton 
 import SendChoice, { openSendChoice } from "./SendChoice";
 import { RegisterOpenThreads } from "./ThreadCount";
 import { WaitRow } from "./ThreadList";
+import { useWhyNotAsk } from "./WhyNotAsk";
 import WorkingSign from "./WorkingSign";
 
 /**
@@ -72,7 +73,8 @@ const reviewAt = (review: ThreadReviewView, { scopeId, register }: ReviewedRegis
 /**
  * The Review request of an open thread that is neither parked nor frozen and has anything
  * to review: "Ask to review" before its first Review answer; once it has
- * one, "Review what changed" and "Review everything". While it shows, its
+ * one, "Review what changed" and "Review everything"; off while an agent
+ * has the thread. While it shows, its
  * panel can be opened from elsewhere with one register chosen, such as from
  * the cascade's front: a review of what changed while units there changed
  * since they were last reviewed, else of everything.
@@ -82,6 +84,7 @@ const ThreadReview = observer(function ThreadReview({ place, register }: { place
   const cascades = useCascades();
   const cascade = useCascade(place);
   const review = view.threadReviews[threadKey(place)];
+  const whyNot = useWhyNotAsk(place);
   const shown = cascade?.parked == null && cascades.view.frozen[place.threadId] == null && review != null;
   const anchor = useRef<HTMLSpanElement>(null);
   const [asked, setAsked] = useState<ReviewedRegister | null>(null);
@@ -93,9 +96,9 @@ const ThreadReview = observer(function ThreadReview({ place, register }: { place
   return (
     <span ref={anchor} style={{ display: "inline-flex" }}>
       {review.answered ? (
-        <ReviewMenuButton scopeId={place.scopeId} register={register} threadId={place.threadId} changed={changed} />
+        <ReviewMenuButton scopeId={place.scopeId} register={register} threadId={place.threadId} changed={changed} whyNot={whyNot} />
       ) : (
-        <ReviewRequestButton scopeId={place.scopeId} register={register} threadId={place.threadId} of="everything" label="Ask to review" />
+        <ReviewRequestButton scopeId={place.scopeId} register={register} threadId={place.threadId} of="everything" label="Ask to review" whyNot={whyNot} />
       )}
       {asked != null && anchor.current != null && (
         <ReviewPanel
