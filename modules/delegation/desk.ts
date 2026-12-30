@@ -425,11 +425,12 @@ export class Desk {
 
   /**
    * End each assignment that goes on to a thread the project now shows
-   * resolved: the state it comes with may be one from before the agent was
-   * given the thread, and no agent has a resolved thread.
+   * resolved, or has no more: the state it comes with may be one from before
+   * the agent was given the thread, and no agent has such a thread.
    */
-  endOnResolved(): void {
-    for (const { id, end, ...place } of this.record.assignments) if (end == null && this.threadAt(place)?.resolution != null) this.endAssignment(id, "stopped");
+  endOnClosed(): void {
+    const open = new Set(this.scopes().flatMap(({ store }) => store.threads.flatMap(({ id, resolution }) => (resolution == null ? [id] : []))));
+    for (const { id, end, threadId } of this.record.assignments) if (end == null && !open.has(threadId)) this.endAssignment(id, "stopped");
   }
 
   /** The agent that has a thread replied in it: the assignment ends, and the thread no longer waits. */

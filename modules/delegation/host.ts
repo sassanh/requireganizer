@@ -989,10 +989,10 @@ export class DelegationHost {
     if (keptId !== this.loadedId) {
       this.loadedId = keptId;
       this.desk.load(keptId == null ? null : this.session.keptBeside("delegation"));
-      // The state it comes with may be one from before an agent was given a thread, in which the thread is frozen or resolved.
+      // The state it comes with may be one from before an agent was given a thread, in which the thread is frozen, resolved or not there.
       if (keptId != null) {
         this.stop(this.desk.heldAmong(this.cascades.frozenNow));
-        this.desk.endOnResolved();
+        this.desk.endOnClosed();
       }
     }
     this.scheduleView();
