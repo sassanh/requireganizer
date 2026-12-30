@@ -46,7 +46,9 @@ export interface ModuleReader {
   readonly id: string | null;
   /** The modules taking part in its project, itself among them when it is one, in the order the page lists them, each read the same way. */
   readonly modules: readonly ModuleReader[];
-  /** Whether its items may depend on the items of `module`, another module of its project, as the project's scope dependencies say. */
+  /** Every module its project holds, those that take no part in the project now included: for following what they hold, never for offering them. */
+  readonly heldModules: readonly ModuleReader[];
+  /** Whether its items may depend on the items of `module`, another module its project holds, as the project's scope dependencies say. */
   dependsOn(module: ModuleReader): boolean;
 }
 
@@ -269,6 +271,11 @@ export function itemsFields(fields: readonly FieldDefinition[]): ItemsFieldDefin
     if (field.type === "items") return [field];
     return itemsFields(nestedFields(field));
   });
+}
+
+/** The id of every module a content names, at any depth. */
+export function namedModules(fields: readonly FieldDefinition[], content: RecordContent): string[] {
+  return placedFields(fields, content).flatMap(({ field, value }) => (field.type === "module" && textValue(value).trim() !== "" ? [textValue(value).trim()] : []));
 }
 
 /** A place in an item, as a problem names it: ", Given step 2, input 1", or "" at the top. */

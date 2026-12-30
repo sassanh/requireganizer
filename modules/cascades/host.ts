@@ -387,12 +387,13 @@ export class CascadesHost {
   /**
    * Refuse unparking a parked thread, whoever asks it, when another module
    * refuses it, or when an item would break the rules a write checks, apart
-   * from the stage rule, tried on copies of the modules and the product level
+   * from the stage rule and the refusal of what its parked version already
+   * named of an archived module, tried on copies of the modules and the product level
    * the items go to, standing together in one trial of the project, so an
    * item reads the items returning beside it. Changes nothing.
    */
   private checkUnparkRules(place: ThreadPlace, items: readonly ItemSetTo[]): void {
-    this.desk.parkedChanges(place);
+    const parked = new Map(this.desk.parkedChanges(place).map((change) => [change.itemId, change]));
     for (const guard of this.unparkGuards) guard(place);
     const returns = this.returnsOf(items).filter(({ entry }) => entry.version != null);
     const byStore = new Map<Store, string[]>();
@@ -401,10 +402,17 @@ export class CascadesHost {
       const tried = returns.map(({ scope, entry }) => ({ scope: copyOf(scope), entry }));
       tried[0]?.scope.returnItems(tried);
       return [...byStore].flatMap(([store, ids]) =>
-        copyOf(store).itemProblems(ids, (id) => {
-          const now = store.locate(id);
-          return now == null ? new Set() : store.heldLinks(now.item);
-        }),
+        copyOf(store).itemProblems(
+          ids,
+          (id) => {
+            const now = store.locate(id);
+            return now == null ? new Set() : store.heldLinks(now.item);
+          },
+          (id) => {
+            const change = parked.get(id);
+            return change == null ? new Set() : store.linksHeldBy(change.kind, change.after, id);
+          },
+        ),
       );
     });
     if (problems.length > 0) throw new UserFacingError(joinedUnitText(problems, "\n"));

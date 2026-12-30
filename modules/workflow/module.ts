@@ -10,6 +10,7 @@ import {
   type ItemsFieldDefinition,
   itemsFields,
   type ModuleReader,
+  namedModules,
   ownFieldValues,
   placedFields,
   placeLabel,
@@ -227,7 +228,7 @@ export interface Scope {
   mentionCandidatesAs(moduleName: string): ScopeMentionCandidate[];
   /** Every item one of its items depends on. */
   dependenciesOf(item: Item): string[];
-  /** Every item one of its items links to now, referencing or depending on it. */
+  /** Everything one of its items names now: each item it references or depends on, and each module. */
   heldLinks(item: Item): ReadonlySet<string>;
   /** Of `heldLinks`, those the item's state rests on: all but the items of another scope that takes no part in the project now, which it is linked to and nothing more. */
   restingLinks(item: Item): string[];
@@ -281,8 +282,10 @@ export interface Scope {
   restReturned(restedOn: ReadonlyMap<string, Basis>): void;
   /** The versions an item rests on: while it is as it was signed, those it was signed against, else those it was last written against. */
   versionsRestedOn(item: Item): Basis;
-  /** The problems of items of it as they stand, by the rules a write checks apart from the stage rule; a link `heldBefore` gives stays while its item's scope takes no part in the project. */
-  itemProblems(ids: readonly string[], heldBefore: (id: string) => ReadonlySet<string>): UnitText[];
+  /** Everything a version of an item names, as `heldLinks` gives it for an item as it is now; `itemId` is the item's own id. */
+  linksHeldBy(kind: string, version: LinkingVersion, itemId: string): ReadonlySet<string>;
+  /** The problems of items of it as they stand, by the rules a write checks apart from the stage rule; what `heldBefore` or `comingBack` gives of a scope that takes no part in the project stays, as `itemProblems` of the scope says. */
+  itemProblems(ids: readonly string[], heldBefore: (id: string) => ReadonlySet<string>, comingBack: (id: string) => ReadonlySet<string>): UnitText[];
   /** Each dependency cycle among `ids` and what they depend on, naming its items in order; read without reading any item's state. */
   dependencyCycleProblems(ids: readonly string[]): UnitText[];
 }
@@ -604,6 +607,9 @@ function unitNamed(address: UnitAddress, itemName: string): string {
       return `impact of ${itemName}`;
   }
 }
+
+/** What of a version of an item says what it links to: its content and the links it lists. */
+export type LinkingVersion = Pick<ItemVersion, "content" | "references" | "dependencies">;
 
 /** The items a version of an item links to: those it lists, and those it counts as linking to without listing them. */
 export interface ItemLinks {
@@ -1138,9 +1144,9 @@ export function workflowModuleModel(workflow: Workflow) {
       /** The product level, as rules read it; null while there is none. Kept, since whether an item may depend on another asks for it once for each register of each scope. */
       const productLevelReader = views.cachedView((): ModuleReader | null => project()?.scopes.find(({ level }) => level === ScopeLevel.Product)?.scope.reader ?? null);
 
-      /** The modules this scope lets its items depend on, as rules read them; kept as `productLevelReader` is. */
+      /** The modules this scope lets its items depend on, those that take no part in the project now included, as rules read them; kept as `productLevelReader` is. */
       const dependedOnReaders = views.cachedView(
-        (): ModuleReader[] => otherScopes().flatMap((entry) => (scopeDependencyItem(entry)?.removed === false ? [entry.scope.reader] : [])),
+        (): ModuleReader[] => (project()?.namedScopes ?? []).flatMap((entry) => (scopeDependencyItem(entry)?.removed === false ? [entry.scope.reader] : [])),
         comparer.shallow,
       );
 
@@ -1165,7 +1171,7 @@ export function workflowModuleModel(workflow: Workflow) {
       }
 
       /** The items a version of an item links to, those it lists apart from those it counts as linking to; `itemId` is the item's own id, if it has one. */
-      function linksOfVersion(kind: string, version: ItemVersion, itemId: string | null): ItemLinks {
+      function linksOfVersion(kind: string, version: LinkingVersion, itemId: string | null): ItemLinks {
         const references = [...version.references];
         const dependencies = [...version.dependencies];
         return {
@@ -1174,6 +1180,18 @@ export function workflowModuleModel(workflow: Workflow) {
           dependencies,
           countedDependencies: derivedDependenciesOf(kind, version.content, workflow.registerOfKind(kind), itemId, dependencies).filter((id) => !dependencies.includes(id)),
         };
+      }
+
+      /** Everything a version of an item names: each item it links to, and each module. */
+      function linksHeldBy(kind: string, version: LinkingVersion, itemId: string): ReadonlySet<string> {
+        return new Set([...Object.values(linksOfVersion(kind, version, itemId)).flat(), ...namedModules(workflow.kind(kind).fields, version.content)]);
+      }
+
+      /** Whether an id names an item of another scope that takes no part in the project now, or such a scope itself. */
+      function isApart(id: string): boolean {
+        if (storedIndex().has(id)) return false;
+        const live = project();
+        return (live?.scopeOf(id) ?? live?.namedScopes.find((entry) => entry.id === id))?.takesPart === false;
       }
 
       function linksOf(item: Item): string[] {
@@ -1572,13 +1590,15 @@ export function workflowModuleModel(workflow: Workflow) {
        */
       function signable(unitId: string, signedFirst?: ReadonlySet<string>): boolean {
         const state = unitState(unitId);
-        if (state == null || project()?.inPreview === true || signingClosed(unitId, signedFirst) != null) return false;
-        return state.kind === "item" ? state.signsAs != null : !state.signatureCounts;
+        if (state == null || project()?.inPreview === true) return false;
+        const recordsNew = state.kind === "item" ? state.signsAs != null : !state.signatureCounts;
+        return recordsNew && signingClosed(unitId, signedFirst) == null;
       }
 
       /**
        * Why a unit cannot be signed now, apart from its signature: while this
-       * scope takes no part in the project, that; else as the
+       * scope takes no part in the project, that; else for an item, that it
+       * builds anew on a scope that takes no part in it; else as the
        * thread rules say for a unit a thread's own work holds, else by the
        * stage rule; null when it can. With `signedFirst`, the thread rules
        * take the items it names as signed.
@@ -1587,9 +1607,19 @@ export function workflowModuleModel(workflow: Workflow) {
         const state = unitState(unitId);
         if (state == null) return "That no longer exists.";
         if (!takesPart()) return "Its module is archived.";
+        if (state.kind === "item" && buildsAnewOnApart(state)) return "It depends on an archived module, so it cannot be signed until that module is brought back or it no longer depends on it.";
         const rules = threadRules();
         if (rules != null && rules.holdingThread(unitId) != null) return rules.closedToSigning(unitId, signedFirst);
         return stageClosed(state.register, "signing");
+      }
+
+      /** Whether an item names something of a scope that takes no part in the project now, or that scope, that its last signed version does not name; never a removed one, which builds on nothing. */
+      function buildsAnewOnApart({ itemId, itemKind, removed, version, signature }: ItemState): boolean {
+        if (removed) return false;
+        const apart = [...linksHeldBy(itemKind, version, itemId)].filter(isApart);
+        if (apart.length === 0) return false;
+        const signed = signature == null ? null : linksHeldBy(itemKind, signature.version, itemId);
+        return apart.some((id) => signed?.has(id) !== true);
       }
 
       /** Whether a unit is signable, once the items of `signedFirst` are signed if given, and its register's definition lets units like it be signed in a set: items, or coverages and impacts. */
@@ -1634,6 +1664,8 @@ export function workflowModuleModel(workflow: Workflow) {
         }
       }
 
+      const modulesAmong = (scopes: readonly ProjectScope[] = []): ModuleReader[] => scopes.filter(({ level }) => level === ScopeLevel.Module).map(({ scope }) => scope.reader);
+
       /** The module as a kind's rules and displays read it. */
       const reader: ModuleReader = {
         item: (id) => {
@@ -1655,7 +1687,10 @@ export function workflowModuleModel(workflow: Workflow) {
           return ownId();
         },
         get modules() {
-          return (project()?.scopes ?? []).filter(({ level }) => level === ScopeLevel.Module).map(({ scope }) => scope.reader);
+          return modulesAmong(project()?.scopes);
+        },
+        get heldModules() {
+          return modulesAmong(project()?.namedScopes);
         },
         dependsOn: (module) => dependedOnReaders().includes(module),
       };
@@ -1783,8 +1818,10 @@ export function workflowModuleModel(workflow: Workflow) {
         referencesOf,
         referencesOfVersion,
         dependenciesOf,
-        /** Every item an item links to now, referencing or depending on it: those a change may keep, whether still there or gone. */
-        heldLinks: (item: Item): ReadonlySet<string> => new Set(linksOf(item)),
+        /** Everything an item names now, each item it references or depends on and each module: what a change may keep, whether still there or gone. */
+        heldLinks: (item: Item): ReadonlySet<string> => linksHeldBy(item.kind, item, item.id),
+        linksHeldBy,
+        isApart,
         restingLinks: restingLinksOf,
         derivedDependenciesOf,
         scopeDependencyItem,
@@ -2363,14 +2400,15 @@ export function workflowModuleModel(workflow: Workflow) {
       },
     }))
     .views((self) => ({
-      /** Why the changes cannot be made, one line per problem; empty when they can. Of a link to an item of a scope that takes no part in the project it says nothing: a new one is refused with the item's links, and one held before stays. */
-      dependencyProblems(ids: readonly string[]): UnitText[] {
+      /** Why the changes cannot be made, one line per problem; empty when they can. Of a link to an item of a scope that takes no part in the project it says nothing, since a new one is refused with the item's links and one held before stays, but for those `comingBack` gives, checked as any other. */
+      dependencyProblems(ids: readonly string[], comingBack: (id: string) => ReadonlySet<string> = () => new Set()): UnitText[] {
         const problems: UnitText[] = [];
-        const isArchived = (link: string) => self.findLinked(link)?.takesPart === false;
         for (const id of ids) {
           const located = self.locate(id);
           if (located == null) continue;
           const name = self.namedLink(id);
+          const checked = comingBack(id);
+          const isArchived = (link: string) => self.isApart(link) && !checked.has(link);
           for (const dependency of located.item.dependencies) {
             // An item depending on itself is a cycle of one, named with the cycles below.
             if (dependency === id || isArchived(dependency)) continue;
@@ -2409,7 +2447,7 @@ export function workflowModuleModel(workflow: Workflow) {
           return workflow.registerIds.filter((register) => !self.isClosed(register) && trial.isClosed(register));
         });
       },
-      /** The problems of items as their kinds' rules find them; a choice an offer leaves out is no problem where it is of an item since gone that `heldBefore` gives, a link the item held before, or of an item of a scope that takes no part in the project, as in `dependencyProblems`. */
+      /** The problems of items as their kinds' rules find them; a choice an offer leaves out is no problem where it is of an item since gone that `heldBefore` gives, a link the item held before, or of a scope that takes no part in the project or an item of it, since a new one is refused with the item's content or links. */
       kindProblems(ids: readonly string[], heldBefore: (id: string) => ReadonlySet<string>): UnitText[] {
         return ids.flatMap((id) => {
           const located = self.locate(id);
@@ -2426,7 +2464,7 @@ export function workflowModuleModel(workflow: Workflow) {
             const offer = field.offered({ content: item.content, path: placed.path, record: placed.record, module: self.reader });
             for (const value of chosen) {
               const linked = self.findLinked(value);
-              if (offer.values.includes(value) || linked?.takesPart === false || (heldBefore(id).has(value) && linked == null)) continue;
+              if (offer.values.includes(value) || self.isApart(value) || (heldBefore(id).has(value) && linked == null)) continue;
               const shown = field.type === "items" ? self.namedLink(value) : field.type === "module" ? `"${self.moduleName(value)}"` : `"${value}"`;
               problems.push(unitText`${name}${placeLabel(placed.path)}: ${field.label} cannot be ${shown}: ${offer.rule}`);
             }
@@ -2541,8 +2579,8 @@ export function workflowModuleModel(workflow: Workflow) {
         letGoOfUnnamed(self.heldScopes, new Set([...(self.project?.threadRules?.keptItems() ?? []), ...kept]));
       }
 
-      /** A record's problems against its fields: unknown fields, values of the wrong shape, required fields left empty, a choice outside its options, a marked mention giving another code. */
-      function shapeProblems(fields: readonly FieldDefinition[], content: RecordContent, name: string | NamedUnit | UnitText, entry: string): UnitText[] {
+      /** A record's problems against its fields: unknown fields, values of the wrong shape, required fields left empty, a choice outside its options, a module that takes no part in the project and that `before`, what the item named before, does not give, a marked mention giving another code. */
+      function shapeProblems(fields: readonly FieldDefinition[], content: RecordContent, name: string | NamedUnit | UnitText, entry: string, before: ReadonlySet<string>): UnitText[] {
         const problems: UnitText[] = [];
         const known = new Set(fields.map((field) => field.name));
         for (const key of Object.keys(content)) {
@@ -2573,7 +2611,7 @@ export function workflowModuleModel(workflow: Workflow) {
               if (value != null && (record == null || typeof value !== "object")) problems.push(unitText`${label} must be an object of its fields.`);
               else if (record == null || isEmptyValue(record)) {
                 if (field.required) problems.push(unitText`${name} is missing ${field.label}.`);
-              } else problems.push(...shapeProblems(field.fields, record, unitText`${name}, ${field.label.toLowerCase()}`, field.label.toLowerCase()));
+              } else problems.push(...shapeProblems(field.fields, record, unitText`${name}, ${field.label.toLowerCase()}`, field.label.toLowerCase(), before));
               break;
             }
             case "one of": {
@@ -2583,7 +2621,7 @@ export function workflowModuleModel(workflow: Workflow) {
               else if (record == null || isEmptyValue(record)) {
                 if (field.required) problems.push(unitText`${name} is missing ${field.label}: give one of ${alternatives}.`);
               } else {
-                const nested = shapeProblems(field.alternatives, record, unitText`${name}, ${field.label.toLowerCase()}`, field.label.toLowerCase());
+                const nested = shapeProblems(field.alternatives, record, unitText`${name}, ${field.label.toLowerCase()}`, field.label.toLowerCase(), before);
                 if (nested.length > 0) problems.push(...nested);
                 else if (field.alternatives.filter((alternative) => !isEmptyValue(record[alternative.name])).length > 1) problems.push(unitText`${label} holds exactly one of ${alternatives}: keep the one meant.`);
               }
@@ -2593,7 +2631,7 @@ export function workflowModuleModel(workflow: Workflow) {
               const records = recordsValue(value);
               if (value != null && (!Array.isArray(value) || records.length !== value.length)) problems.push(unitText`${label} must be a list of objects, one per ${field.entry}.`);
               else if (field.required && records.length === 0) problems.push(unitText`${name} is missing ${field.label}: give at least one ${field.entry}.`);
-              else records.forEach((record, index) => problems.push(...shapeProblems(field.fields, record, unitText`${name}, ${field.entry} ${index + 1}`, `a ${field.entry}`)));
+              else records.forEach((record, index) => problems.push(...shapeProblems(field.fields, record, unitText`${name}, ${field.entry} ${index + 1}`, `a ${field.entry}`, before)));
               break;
             }
             case "module": {
@@ -2601,7 +2639,7 @@ export function workflowModuleModel(workflow: Workflow) {
               if (value != null && typeof value !== "string") problems.push(unitText`${label} must be the id of a module.`);
               else if (textValue(value).trim().length === 0) {
                 if (field.required) problems.push(unitText`${name} is missing ${field.label}: give the id of a module.`);
-              } else if (!modules.some(({ id }) => id === textValue(value).trim())) {
+              } else if (!modules.some(({ id }) => id === textValue(value).trim()) && !(before.has(textValue(value).trim()) && self.isApart(textValue(value).trim()))) {
                 problems.push(unitText`${label} must be the id of a module of the product: ${modules.map(({ id, name: moduleName }) => `${id} (${moduleName})`).join(", ")}.`);
               }
               break;
@@ -2624,8 +2662,8 @@ export function workflowModuleModel(workflow: Workflow) {
         return problems;
       }
 
-      function contentProblems(kind: string, content: ItemContent, name: string | NamedUnit | UnitText): UnitText[] {
-        return shapeProblems(workflow.kind(kind).fields, content, name, `a ${workflow.kind(kind).label.toLowerCase()}`);
+      function contentProblems(kind: string, content: ItemContent, name: string | NamedUnit | UnitText, before: ReadonlySet<string>): UnitText[] {
+        return shapeProblems(workflow.kind(kind).fields, content, name, `a ${workflow.kind(kind).label.toLowerCase()}`, before);
       }
 
       /** The content as stored: every field of its kind, at any depth. */
@@ -2741,7 +2779,7 @@ export function workflowModuleModel(workflow: Workflow) {
         }
         const definition = workflow.kind(change.kind);
         const name = addedName(change, label, single);
-        const shapeProblems = contentProblems(change.kind, change.content, name);
+        const shapeProblems = contentProblems(change.kind, change.content, name, new Set());
         if (shapeProblems.length > 0) return shapeProblems;
         const problems: UnitText[] = [];
         if (definition.single && self.activeItems(change.register).some(({ kind }) => kind === change.kind)) {
@@ -2780,7 +2818,7 @@ export function workflowModuleModel(workflow: Workflow) {
           return [];
         }
         const merged = { ...item.content, ...(change.content ?? {}) } as ItemContent;
-        const shapeProblems = contentProblems(item.kind, merged, name);
+        const shapeProblems = contentProblems(item.kind, merged, name, heldBefore(item.id));
         if (shapeProblems.length > 0) return shapeProblems;
         const content = normalizedContent(item.kind, merged);
         const references = change.references ?? [...item.references];
@@ -3256,7 +3294,8 @@ export function workflowModuleModel(workflow: Workflow) {
          * links to, so each is written against the current versions of its
          * links, whichever scope holds them and in whatever order they
          * come; a link to an item of a scope that takes no part in the
-         * project keeps the version it rested on before. Throws, naming
+         * project keeps the version it rested on before, or, coming back
+         * with the item, rests on the current one. Throws, naming
          * each cycle, when a returned item would close a dependency cycle,
          * having set what it set: the caller takes it back.
          */
@@ -3309,27 +3348,37 @@ export function workflowModuleModel(workflow: Workflow) {
         restReturned(restedOn: ReadonlyMap<string, Basis>) {
           for (const [id, before] of restedOn) {
             const stored = self.storedIndex.get(id);
-            if (stored != null) stored.item.basis = self.currentBasisOf(stored.item, before);
+            if (stored == null) continue;
+            const now = Object.fromEntries(
+              [...self.heldLinks(stored.item)].flatMap((link) => {
+                const version = self.findLinked(link)?.version;
+                return version == null ? [] : [[link, version] as const];
+              }),
+            );
+            stored.item.basis = self.currentBasisOf(stored.item, { ...now, ...before });
           }
         },
         /**
          * The problems of items as they stand, by the rules a write checks
          * apart from the stage rule: their content, links, dependencies and
-         * kinds' rules; empty when they have none. Of the links `heldBefore`
-         * gives, held before the items came to stand so, one to an item of a
-         * scope that takes no part in the project stays, as a write lets it.
+         * kinds' rules; empty when they have none. What an item names of a
+         * scope that takes no part in the project stays, as a write lets it,
+         * when `heldBefore` gives it, named before the items came to stand so,
+         * or `comingBack`, named by the version kept elsewhere that came back;
+         * a link that comes back so is still one its module must let it have.
          */
-        itemProblems(ids: readonly string[], heldBefore: (id: string) => ReadonlySet<string>): UnitText[] {
-          const kept = (id: string) => new Set([...heldBefore(id)].filter((link) => self.findLinked(link)?.takesPart === false));
+        itemProblems(ids: readonly string[], heldBefore: (id: string) => ReadonlySet<string>, comingBack: (id: string) => ReadonlySet<string>): UnitText[] {
+          const kept = (id: string) => new Set([...heldBefore(id), ...comingBack(id)].filter(self.isApart));
+          const newlyBack = (id: string) => new Set([...comingBack(id)].filter((link) => !heldBefore(id).has(link)));
           const problems = ids.flatMap((id) => {
             const located = self.locate(id);
             if (located == null || located.item.removed) return [];
             const { item, register } = located;
             const name = self.namedLink(id);
-            const shape = contentProblems(item.kind, item.content, name);
+            const shape = contentProblems(item.kind, item.content, name, kept(id));
             return shape.length > 0 ? shape : linkProblems(register, item.kind, item.content, item.references, item.dependencies, kept(id), id, name);
           });
-          problems.push(...self.dependencyProblems(ids));
+          problems.push(...self.dependencyProblems(ids, newlyBack));
           if (problems.length === 0) problems.push(...self.kindProblems(ids, kept));
           return problems;
         },

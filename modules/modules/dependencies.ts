@@ -21,14 +21,14 @@ const namedModule = (content: ItemContent): string => textValue(content[MODULE])
 /**
  * Whether the module `from` depends on the module `target`, directly or
  * through the module dependencies of other modules, counting each that is
- * not removed.
+ * not removed, those of archived modules among them.
  */
 function reaches(from: ModuleReader, target: string, seen: Set<string> = new Set()): boolean {
   if (from.id === target) return true;
   if (from.id == null || seen.has(from.id)) return false;
   seen.add(from.id);
   return from.itemsOf(MODULE_DEPENDENCY).some((dependency) => {
-    const next = from.modules.find(({ id }) => id === namedModule(dependency.content));
+    const next = from.heldModules.find(({ id }) => id === namedModule(dependency.content));
     return next != null && reaches(next, target, seen);
   });
 }
@@ -64,7 +64,7 @@ const MODULE_DEPENDENCY_KIND: ItemKindDefinition = {
     if (module.itemsOf(MODULE_DEPENDENCY).some(({ id, content: other }) => id !== itemId && namedModule(other) === named)) {
       problems.push("Another module dependency of this module names the same module.");
     }
-    const on = module.modules.find(({ id }) => id === named);
+    const on = module.heldModules.find(({ id }) => id === named);
     if (module.id != null && on != null && on.id !== module.id && reaches(on, module.id)) {
       problems.push("The module it names depends on this module, directly or through other modules, so this module cannot depend on it.");
     }
