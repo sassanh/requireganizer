@@ -1,7 +1,7 @@
 import type { DurableObjectState, WebSocket as HostedWebSocket } from "@cloudflare/workers-types/index";
 
 import { socketPair, upgraded } from "cloudflare/socketPair";
-import { LINK_CLOSE_CODES, PROTOCOL_VERSION, serveHostLink, type LinkTransport } from "connection";
+import { LINK_CLOSE_CODES, PROTOCOL_VERSION, serveHostLink, type LinkTransport, type ServerStop } from "connection";
 import type { ProjectHost } from "project-host";
 
 /** The close code for a connection that fails after the page reached the host. */
@@ -10,12 +10,27 @@ const INTERNAL_ERROR = 1011;
 /** The ready state of a socket that is open, which the runtime gives only on its WebSocket class. */
 const SOCKET_OPEN = 1;
 
-/** The answer to a link request for a project no object holds: a socket closed at once with the code that says so, so the page shows the project list. */
-export function missingProjectLink(): Response {
+/** Whether a request opens a WebSocket, as every link does. */
+export function isUpgrade(request: Request): boolean {
+  return (request.headers.get("upgrade") ?? "").toLowerCase() === "websocket";
+}
+
+/** The answer to a link request the object does not serve: a socket closed at once with the code that says why. */
+function closedLink(code: number, reason: string): Response {
   const [client, server] = socketPair();
   server.accept();
-  server.close(LINK_CLOSE_CODES.missing, "This project no longer exists.");
+  server.close(code, reason);
   return upgraded(client);
+}
+
+/** The answer to a link request for a project no object holds, on which the page shows the project list. */
+export function missingProjectLink(): Response {
+  return closedLink(LINK_CLOSE_CODES.missing, "This project no longer exists.");
+}
+
+/** The answer to a link request while the project's server is stopped, on which the page says so and offers to try again. */
+export function stoppedLink(stop: ServerStop): Response {
+  return closedLink(LINK_CLOSE_CODES.stopped, JSON.stringify(stop));
 }
 
 /**
@@ -29,7 +44,7 @@ export function serveLink(
   request: Request,
   sockets: Set<HostedWebSocket>,
 ): Response {
-  if ((request.headers.get("upgrade") ?? "").toLowerCase() !== "websocket") {
+  if (!isUpgrade(request)) {
     return new Response("The project link takes a WebSocket.", { status: 426 });
   }
   const [client, server] = socketPair();

@@ -14,6 +14,7 @@ import { cascadesContext, type CascadesPageValue, CascadesWorkflowSlots } from "
 import Link from "components/Link";
 import { NoticeHost } from "components/NoticeHost";
 import PersistentAlert from "components/PersistentAlert";
+import ProjectStopped from "components/ProjectStopped";
 import { connectWebSocket, linkInProcess, linkUrlFor, servedFiles } from "connection";
 import { AskToUnpark, AutoAssignSwitch, canReviewThread, delegationContext, type DelegationPageValue, DelegationWorkflowSlots, openThreadReview, SendInThread, threadReviewCount, WhyNotAsk } from "delegation/ui";
 import { PROJECT_HOST_LOCATION } from "deployment";
@@ -64,7 +65,7 @@ function connectProject(): ProjectConnection {
   if (PROJECT_HOST_LOCATION === "server") {
     return {
       session: null,
-      client: new ProjectClient((projectId) => connectWebSocket(linkUrlFor(window.location.href, projectId)), {
+      client: new ProjectClient((projectId, options) => connectWebSocket(linkUrlFor(window.location.href, projectId, options)), {
         timeZone: pageTimeZone(),
         linkedProject: projectOfAddress(),
         files: servedFiles,
@@ -111,9 +112,11 @@ const DEFAULT_PROPS = {
 const PageShell = memo(function PageShell({
   children,
   connection,
+  onTryAgain,
 }: {
   children: React.ReactNode;
   connection: ConnectionStatus;
+  onTryAgain: () => void;
 }) {
   return (
     <AppRouterCacheProvider options={CACHE_OPTIONS}>
@@ -124,6 +127,7 @@ const PageShell = memo(function PageShell({
           {connection.state === "reconnecting" && (
             <PersistentAlert severity="warning">{connection.message}</PersistentAlert>
           )}
+          {connection.state === "stopped" && <ProjectStopped message={connection.message} onTryAgain={onTryAgain} />}
           {connection.state === "failed" && (
             <PersistentAlert severity="error">
               {connection.message}{" "}
@@ -307,7 +311,7 @@ export default observer(function Providers({ children }: { children: React.React
         <delegationContext.Provider value={delegationValue}>
           <cascadesContext.Provider value={cascadesValue}>
             {/* The shell's theme reaches what the modules' slots show beside the page too, such as going through a cascade. */}
-            <PageShell connection={connection}>
+            <PageShell connection={connection} onTryAgain={client.tryAgain}>
               <threadFilesContext.Provider value={client.messageFiles}>
                 <threadUploadsContext.Provider value={client.uploads}>
                   <DelegationWorkflowSlots>

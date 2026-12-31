@@ -36,7 +36,16 @@ export const LINK_CLOSE_CODES = {
   refused: 4003,
   /** The link names a project the server does not hold, such as one deleted meanwhile. */
   missing: 4004,
+  /** The project's server started too often and no longer opens it by itself; the close's reason is the stop, as JSON. */
+  stopped: 4005,
 } as const;
+
+/** That a project's server started `starts` times within `minutes` minutes, and stopped, at `at`, instead of opening the project once more. */
+export interface ServerStop {
+  starts: number;
+  minutes: number;
+  at: string;
+}
 
 /** The path a host server accepts WebSocket connections on. */
 export const LINK_PATH = "/connect";
@@ -47,6 +56,9 @@ export const LINK_PATH = "/connect";
  * serves all its projects at one link reads no such parameter.
  */
 export const LINK_PROJECT_PARAMETER = "project";
+
+/** The query parameter of the link that asks a stopped server to open the project again. */
+export const LINK_TRY_AGAIN_PARAMETER = "again";
 
 /**
  * One step from a store node to a child: a property name or array index,
@@ -292,6 +304,8 @@ export interface LinkClosed {
   message: string;
   /** The link named a project the host does not hold, so the project list's link is the one to use. */
   missing?: true;
+  /** The project's server is stopped: connecting again helps only once it is asked to open the project again. */
+  stopped?: true;
 }
 
 export interface ClientConnectionListener {

@@ -42,6 +42,7 @@ export type McpConnectionStatus =
   | { state: "connecting" }
   | { state: "open" }
   | { state: "reconnecting"; message: string }
+  | { state: "stopped"; message: string }
   | { state: "failed"; message: string };
 
 /** The project's host as this process reaches it: a client of it, which connects again whenever its connection is lost. */
@@ -65,7 +66,7 @@ function reachHost(client: McpProjectClient, waitMs: number): Promise<void> {
         resolve();
         return true;
       }
-      if (status.state === "failed") {
+      if (status.state === "failed" || status.state === "stopped") {
         reject(new Error(status.message));
         return true;
       }

@@ -71,12 +71,14 @@ function errorFromWire(error: WireError): Error {
 
 /**
  * Whether the client reaches its host. A lost connection is retried; a
- * failed one cannot be, and every request fails with its message.
+ * failed one cannot be, and every request fails with its message. One to a
+ * stopped server is opened again by `tryAgain`, and requests wait for it.
  */
 export type ConnectionStatus =
   | { state: "connecting" }
   | { state: "open" }
   | { state: "reconnecting"; message: string }
+  | { state: "stopped"; message: string }
   | { state: "failed"; message: string };
 
 /** Modules as sent, each left out content taken from what the client holds, `heldContent`. */
@@ -171,7 +173,7 @@ export class ConnectionLostError extends UserFacingError {
  * while a coding agent's client, which never shows the project, is this alone.
  */
 export class HostClient {
-  private readonly connect: () => ClientConnection;
+  private readonly connect: (options: { tryAgain: boolean }) => ClientConnection;
   /** The time zone this client reports to every host it connects to; null for a client that has none to report. */
   private readonly timeZone: string | null;
   private connection: { link: ClientConnection; stopListening: () => void } | null = null;
@@ -191,7 +193,7 @@ export class HostClient {
   /** The agents and templates, and the coding agent this client is when it is one. */
   readonly agents: AgentsClient;
 
-  constructor(connect: () => ClientConnection, options: { timeZone?: string } = {}) {
+  constructor(connect: (options: { tryAgain: boolean }) => ClientConnection, options: { timeZone?: string } = {}) {
     this.connect = connect;
     this.timeZone = options.timeZone ?? null;
     this.agents = new AgentsClient(
@@ -249,10 +251,17 @@ export class HostClient {
     for (const listener of this.listeners) listener();
   }
 
-  private attach(): void {
+  /** Ask the stopped server to open the project again. */
+  tryAgain = (): void => {
+    if (!this.opened || this.connectionStatus.state !== "stopped") return;
+    this.setConnectionStatus({ state: "connecting" });
+    this.attach({ tryAgain: true });
+  };
+
+  private attach(options: { tryAgain: boolean } = { tryAgain: false }): void {
     let link: ClientConnection;
     try {
-      link = this.connect();
+      link = this.connect(options);
     } catch (error) {
       this.linkClosed({
         retry: false,
@@ -323,6 +332,10 @@ export class HostClient {
 
   private linkClosed(reason: LinkClosed): void {
     if (reason.missing === true && this.linkMissing()) return;
+    if (reason.stopped === true) {
+      this.setConnectionStatus({ state: "stopped", message: reason.message });
+      return;
+    }
     if (!reason.retry) {
       this.setConnectionStatus({ state: "failed", message: reason.message });
       const failure = new UserFacingError(reason.message);
@@ -526,16 +539,17 @@ export class ProjectClient extends HostClient {
   /**
    * `connect` makes a link to the host, to the link of the project it is
    * given, or the project list's for null; a host that serves all its
-   * projects at one link reads nothing of it. `linkedProject` is the project
+   * projects at one link reads nothing of it. With `tryAgain` the link opens
+   * the project of a stopped server again. `linkedProject` is the project
    * the page opens on, such as the one its address names. `files` are the
    * host's files, for a client that shows, exports or imports them.
    */
   constructor(
-    connect: (projectId: string | null) => ClientConnection,
+    connect: (projectId: string | null, options: { tryAgain: boolean }) => ClientConnection,
     options: { timeZone?: string; linkedProject?: string | null; files?: PageFiles } = {},
   ) {
     const linked = { projectId: options.linkedProject ?? null };
-    super(() => connect(linked.projectId), options);
+    super((asked) => connect(linked.projectId, asked), options);
     this.linked = linked;
     this.files = options.files ?? UNREACHED_FILES;
     this.uploads = new PageUploads(this.files, () => this.view.activeProject?.id ?? null);

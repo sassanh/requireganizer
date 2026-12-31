@@ -7,8 +7,10 @@ import {
   LINK_CLOSE_CODES,
   LINK_PATH,
   LINK_PROJECT_PARAMETER,
+  LINK_TRY_AGAIN_PARAMETER,
   type LinkClosed,
   PROTOCOL_VERSION,
+  type ServerStop,
 } from "./protocol";
 
 /** How often the share of a message that has left is read while it goes. */
@@ -35,8 +37,22 @@ const LOST: LinkClosed = {
   message: "The connection to the project server was lost. Reconnecting…",
 };
 
+/** What a server's stop is, for the spec owner and their agents alike. */
+export function stopText({ starts, minutes }: ServerStop): string {
+  return `The project's server started ${starts} times within ${minutes === 1 ? "a minute" : `${minutes} minutes`}, so it probably keeps crashing, and it no longer opens the project by itself. What was saved is kept.`;
+}
+
+/** The stop a close's reason carries; null for a reason that carries none. */
+function stopOf(reason: string): ServerStop | null {
+  try {
+    return JSON.parse(reason) as ServerStop | null;
+  } catch {
+    return null;
+  }
+}
+
 /** What a close the client did not ask for means for the person using the page. */
-export function linkClosedFor(code: number): LinkClosed {
+export function linkClosedFor(code: number, reason = ""): LinkClosed {
   switch (code) {
     case LINK_CLOSE_CODES.outdated:
       return {
@@ -54,6 +70,10 @@ export function linkClosedFor(code: number): LinkClosed {
         retry: false,
         message: "The project server no longer accepts this page. Reload it.",
       };
+    case LINK_CLOSE_CODES.stopped: {
+      const stop = stopOf(reason);
+      return { retry: false, stopped: true, message: stop == null ? "The project's server is stopped." : stopText(stop) };
+    }
     default:
       return LOST;
   }
@@ -61,13 +81,15 @@ export function linkClosedFor(code: number): LinkClosed {
 
 /**
  * The address of the link a server serves alongside the page at `pageUrl`,
- * naming `projectId` for a host that serves each project at a link of its own.
+ * naming `projectId` for a host that serves each project at a link of its own;
+ * with `tryAgain`, the link that opens the project of a stopped server again.
  */
-export function linkUrlFor(pageUrl: string, projectId: string | null = null): string {
+export function linkUrlFor(pageUrl: string, projectId: string | null = null, options: { tryAgain?: boolean } = {}): string {
   const url = new URL(LINK_PATH, pageUrl);
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   const query = new URLSearchParams({ protocol: String(PROTOCOL_VERSION) });
   if (projectId != null) query.set(LINK_PROJECT_PARAMETER, projectId);
+  if (options.tryAgain === true) query.set(LINK_TRY_AGAIN_PARAMETER, "1");
   url.search = query.toString();
   return url.toString();
 }
@@ -82,7 +104,7 @@ export interface LinkSocket {
   close(code?: number): void;
   addEventListener(type: "open", listener: () => void): void;
   addEventListener(type: "message", listener: (event: { data: unknown }) => void): void;
-  addEventListener(type: "close", listener: (event: { code: number }) => void): void;
+  addEventListener(type: "close", listener: (event: { code: number; reason: string }) => void): void;
 }
 
 /**
@@ -175,7 +197,7 @@ export function connectWebSocket(
     }
     for (const listener of listeners) listener.message(message);
   });
-  socket.addEventListener("close", (event) => end(linkClosedFor(event.code)));
+  socket.addEventListener("close", (event) => end(linkClosedFor(event.code, event.reason)));
 
   return {
     send(message: ClientMessage, onSent?: (fraction: number) => void): void {

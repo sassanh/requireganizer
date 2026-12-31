@@ -15,9 +15,11 @@ import {
   PROJECT_HEADER,
 } from "cloudflare/internal";
 import { MCP_PATH_PREFIX, projectOfMcpPath } from "cloudflare/mcpPath";
-import { missingProjectLink, serveLink } from "cloudflare/servedLink";
+import { isUpgrade, missingProjectLink, serveLink, stoppedLink } from "cloudflare/servedLink";
 import { SettingsStore } from "cloudflare/settingsStore";
-import { LINK_CLOSE_CODES, LINK_PATH } from "connection";
+import { countStart } from "cloudflare/startGuard";
+import { StoppedMcp } from "cloudflare/stoppedMcp";
+import { LINK_CLOSE_CODES, LINK_PATH, LINK_TRY_AGAIN_PARAMETER, type ServerStop } from "connection";
 import { getUserFacingErrorMessage } from "lib/errors";
 import { ProjectHost } from "project-host";
 import { ProjectSession } from "project-session";
@@ -55,12 +57,18 @@ interface Served {
  * the project opens from that storage as a page or coding agent asks. A
  * page's socket keeps the object alive, since the project host lives in
  * memory; nothing outlives the object but what its storage holds, the coding
- * agents' MCP sessions among it.
+ * agents' MCP sessions among it. An object that starts again and again, as
+ * one that crashes does, stops opening the project until the spec owner asks
+ * it to try again.
  */
 export class ProjectDurableObject {
   private readonly ctx: DurableObjectState;
   private readonly env: Env;
   private served: Promise<Served> | null = null;
+  /** Whether this start of the object may open the project: null when it may, else the stop. Asked once, before the first page or coding agent is served. */
+  private start: Promise<ServerStop | null> | null = null;
+  /** What answers the coding agents while the object is stopped. */
+  private stoppedMcp: StoppedMcp | null = null;
   private readonly sockets = new Set<HostedWebSocket>();
   private touchTimer: ReturnType<typeof setTimeout> | null = null;
   /** The template changes sent to the index, each after the one before. */
@@ -176,6 +184,30 @@ export class ProjectDurableObject {
     return this.served;
   }
 
+  /** Count this start of the object, kept in its storage before anything else is done, so that a crash that follows leaves it counted. */
+  private counted(tryAgain: boolean): Promise<ServerStop | null> {
+    return this.ctx.blockConcurrencyWhile(async () => {
+      const stop = countStart(new SettingsStore(this.ctx.storage.sql), { tryAgain });
+      await this.ctx.storage.sync();
+      return stop;
+    });
+  }
+
+  /** Why the object may not open the project; null when it may, as once the spec owner has it `tryAgain`. */
+  private async stopped(options: { tryAgain: boolean }): Promise<ServerStop | null> {
+    const start = (this.start ??= this.counted(false));
+    const stop = await start;
+    if (stop == null || !options.tryAgain) return stop;
+    // Two pages may ask at once; the first is enough.
+    if (this.start === start) {
+      this.start = this.counted(true);
+      await this.start;
+      this.stoppedMcp?.release();
+      this.stoppedMcp = null;
+    }
+    return this.start;
+  }
+
   async fetch(request: Request): Promise<Response> {
     const account = request.headers.get(ACCOUNT_HEADER);
     const projectId = request.headers.get(PROJECT_HEADER);
@@ -189,6 +221,8 @@ export class ProjectDurableObject {
     if (url.pathname === INTERNAL.holds) return new Response(null, { status: missing ? 404 : 204 });
     if (url.pathname === LINK_PATH) {
       if (missing) return missingProjectLink();
+      const stop = await this.stopped({ tryAgain: isUpgrade(request) && url.searchParams.has(LINK_TRY_AGAIN_PARAMETER) });
+      if (stop != null) return stoppedLink(stop);
       const served = await this.serve(account, projectId);
       // Another project's page may have changed the templates since this one last read them.
       this.ctx.waitUntil(
@@ -208,6 +242,11 @@ export class ProjectDurableObject {
           status: 404,
           headers: { "content-type": "application/json" },
         });
+      }
+      const stop = await this.stopped({ tryAgain: false });
+      if (stop != null) {
+        this.stoppedMcp ??= new StoppedMcp(stop, projectId, packageJson.version);
+        return this.stoppedMcp.handle(request);
       }
       const served = await this.serve(account, projectId);
       served.hostedMcp ??= new HostedMcp(served.host, packageJson.version, served.settings);
@@ -276,6 +315,7 @@ export class ProjectDurableObject {
     if (this.touchTimer != null) clearTimeout(this.touchTimer);
     this.touchTimer = null;
     this.served = null;
+    this.start = null;
     served.host.session.dispose();
     await this.ctx.storage.deleteAll();
     for (const socket of this.sockets) {

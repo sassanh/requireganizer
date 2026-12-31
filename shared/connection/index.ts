@@ -6,4 +6,4 @@ export { addressOf, resolveAddress } from "./nodeAddress";
 export * from "./protocol";
 export { serveHostLink, type LinkTransport, type ServedHostLink } from "./servedLink";
 export { wireArguments } from "./wireValue";
-export { connectWebSocket, type LinkSocket, linkClosedFor, linkUrlFor } from "./webSocket";
+export { connectWebSocket, type LinkSocket, linkClosedFor, linkUrlFor, stopText } from "./webSocket";
