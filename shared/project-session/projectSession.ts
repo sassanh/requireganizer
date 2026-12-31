@@ -97,6 +97,9 @@ export const PROJECT_SAVE_DEBOUNCE_MS = 800;
 /** How long a file no state names is kept after it was written, for the message that is to name it. */
 const UNNAMED_FILE_KEPT_MS = 24 * 60 * 60 * 1000;
 
+/** How many pieces a walk reads at once: each may be a whole long thread, and a host may have little memory for many together. */
+const PIECES_READ_AT_ONCE = 8;
+
 export type ProjectSessionStatus = "idle" | "loading" | "failed" | "elsewhere" | "ready";
 
 /** The project store a session holds, its own or, until a project is ready, a blank project's or the last project's. */
@@ -912,10 +915,9 @@ export class ProjectSession {
     const reached = new Set<Address>();
     const files = new Set<Address>();
     let whole = true;
-    let pending: (readonly [Address, PieceLevel])[] = roots.map((root) => [root, "project"] as const);
+    const pending: (readonly [Address, PieceLevel])[] = roots.map((root) => [root, "project"] as const);
     while (pending.length > 0 && options.wanted()) {
-      const batch = new Map(pending.filter(([address]) => !reached.has(address)));
-      pending = [];
+      const batch = new Map(pending.splice(-PIECES_READ_AT_ONCE).filter(([address]) => !reached.has(address)));
       for (const address of batch.keys()) reached.add(address);
       await Promise.all(
         [...batch].map(async ([address, level]) => {
