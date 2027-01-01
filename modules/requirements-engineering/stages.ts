@@ -160,7 +160,10 @@ export const REQUIREMENTS_ENGINEERING_STAGES: readonly StageDefinition[] = [
         plural: "User stories",
         code: "US",
         question: "What outcome does a kind of person want from a feature, and why do they want it?",
-        rules: ["A feature is covered when the user stories referencing it give every outcome its users need from it."],
+        rules: [
+          "A user story states one outcome simply, with no exceptions and no detailed lists. A special case gets a user story of its own, and the requirements that reference several user stories say how they combine.",
+          "A feature is covered when the user stories referencing it give every outcome its users need from it.",
+        ],
         fields: [
           {
             name: "targetUsers",

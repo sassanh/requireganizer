@@ -568,7 +568,7 @@ export interface KindTrap {
   /** The kind the item is of. */
   kind: string;
   text: string;
-  /** One sentence: which question it answers, and why that is not the question of the kind it could pass for. */
+  /** One sentence: which question it answers, and why that is not the question of the kind it could pass for; for a wrong item of the same kind, what is wrong with it. */
   why: string;
 }
 
@@ -580,7 +580,7 @@ export interface KindExamples {
    * For each other kind held by its register, by a stage its register
    * builds on or by a stage building on its register, one item of that
    * kind that could pass for an item of this kind; and any item of this
-   * kind written as something it is not.
+   * kind written as something it is not, or against its rules.
    */
   traps: readonly KindTrap[];
 }

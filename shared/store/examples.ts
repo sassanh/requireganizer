@@ -120,6 +120,11 @@ export const KIND_EXAMPLES: Readonly<Record<string, KindExamples>> = {
     },
     traps: [
       {
+        kind: USER_STORY,
+        text: "As a member, I want to renew a loan before it is due, other than one whose book another member has reserved, one I have already renewed twice or one I owe a late fee on, so that I can finish the book without bringing it back first.",
+        why: "\"other than one…\" lists exceptions to the one outcome, renewing a loan: each special case, such as a reserved book, gets a user story of its own, and the requirements that reference them say how they combine.",
+      },
+      {
         kind: QUALITY_GOAL,
         text: "Quick checkout at busy hours, so that members do not queue behind one another.",
         why: "This answers which quality the module needs and why: \"Quick checkout\" names how well the module must work, and no kind of person wants an outcome from a feature in it.",
