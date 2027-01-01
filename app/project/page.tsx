@@ -1,5 +1,4 @@
 "use client";
-import { ArrowBack } from "@mui/icons-material";
 import {
   Alert,
   AlertTitle,
@@ -58,6 +57,16 @@ function LoadingBar({ label }: { label: string }) {
   return <LinearProgress aria-label={label} sx={{ position: "fixed", top: 0, left: 0, right: 0, zIndex: (theme) => theme.zIndex.appBar + 1 }} />;
 }
 
+const pathButtonStyle = { textTransform: "none", minWidth: 0, px: 1 } as const;
+
+function PathSeparator() {
+  return (
+    <Typography variant="h6" component="span" color="text.secondary" aria-hidden>
+      /
+    </Typography>
+  );
+}
+
 function Home() {
   const store = useStore();
   const { dock } = useWorkflowSlots();
@@ -80,7 +89,6 @@ function Home() {
     closePreview,
     reportFocus,
   } = useProject();
-  const shownName = scopeDisplayName({ modulesEnabled, modules }, shownId);
   const availableAgents = useAvailableAgents();
   const persistence = usePersistence();
   const router = useRouter();
@@ -113,6 +121,8 @@ function Home() {
   // module it was opened from.
   const moduleParam = searchParams.get("module");
   const showingModules = modulesEnabled && searchParams.get("view") === "modules";
+  // The module the header's path ends at; while the list of modules shows, or modules are off, it ends at the project.
+  const openModuleName = showingModules ? null : scopeDisplayName({ modulesEnabled, modules }, shownId);
   const previewParam = searchParams.get("preview");
   // Until the page shows the module its address names, it shows no module,
   // so none it did not ask for is shown, told the host as focused or handed
@@ -185,7 +195,7 @@ function Home() {
     reportFocus(null);
   }, [status, showingModules, preview, reportFocus]);
 
-  // The shortcut and the module's name in the header go to the list of modules, and from it back to the open module.
+  // The shortcut goes to the list of modules, and from it back to the open module.
   const toggleModules = useCallback(
     () => (showingModules ? openModule(shownId) : openModules()),
     [showingModules, openModule, shownId, openModules],
@@ -332,32 +342,54 @@ function Home() {
         sx={preview == null ? { borderBottom: 1, borderColor: "divider" } : { borderBottom: 3, borderColor: "warning.main" }}
       >
         <Toolbar disableGutters sx={{ px: { xs: 2, md: 3 }, gap: 1.5 }}>
+        {/* The path to what the page shows: each name but the last opens what it names. It gives way before the open search does. */}
+        <Stack
+          component="nav"
+          aria-label="Breadcrumb"
+          direction="row"
+          sx={{ flexGrow: 1, flexShrink: 1000, alignItems: "center", gap: 0.5, minWidth: 0 }}
+        >
           <Button
             component={Link}
             href="/"
             variant="text"
-            startIcon={<ArrowBack />}
+            color="inherit"
             onClick={backToProjects}
+            sx={{ ...pathButtonStyle, flexShrink: 0 }}
           >
-            Projects
+            <Typography variant="h6" component="span" color="text.secondary" noWrap>
+              Projects
+            </Typography>
           </Button>
-        <ProjectActionsMenu onShowModules={openModules} />
-        {/* It gives way before the open search does. */}
-        <Stack direction="row" sx={{ flexGrow: 1, flexShrink: 1000, alignItems: "center", gap: 1, minWidth: 0 }}>
-          <Typography variant="h6" noWrap>
-            {activeProject.name}
-          </Typography>
-          {shownName != null ? (
-            <ActionTooltip name={showingModules ? `Back to ${shownName}` : "Modules"} shortcut={switchModuleShortcut}>
-              <Button variant="text" color="inherit" onClick={toggleModules} sx={{ textTransform: "none", minWidth: 0 }}>
+          <PathSeparator />
+          {openModuleName != null ? (
+            <ActionTooltip name="Modules" shortcut={switchModuleShortcut}>
+              <Button variant="text" color="inherit" onClick={openModules} sx={pathButtonStyle}>
                 <Typography variant="h6" component="span" color="text.secondary" noWrap>
-                  / {shownName}
+                  {activeProject.name}
                 </Typography>
               </Button>
             </ActionTooltip>
+          ) : (
+            <Typography variant="h6" aria-current="page" noWrap sx={{ px: 1 }}>
+              {activeProject.name}
+            </Typography>
+          )}
+          <ProjectActionsMenu onEnableModules={openModules} />
+          {openModuleName != null ? (
+            <>
+              <PathSeparator />
+              <Typography variant="h6" aria-current="page" noWrap sx={{ px: 1 }}>
+                {openModuleName}
+              </Typography>
+            </>
           ) : null}
-          <ScopeNameThreads scopeId={shownId} />
-          <ScopeWorkingSign scopeId={shownId} />
+          {showingModules ? null : (
+            <>
+              <ScopeNameThreads scopeId={shownId} />
+              <ScopeWorkingSign scopeId={shownId} />
+            </>
+          )}
         </Stack>
         <PreviewControls />
         <ProjectSearch shownScopeId={showingModules ? null : shownId} onOpenModule={openModule} />

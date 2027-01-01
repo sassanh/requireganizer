@@ -1,22 +1,20 @@
 "use client";
 
 import {
-  ArrowBack,
   DataObject,
-  Menu as MenuIcon,
+  MoreVert,
   SystemUpdateAlt,
   ViewModule,
 } from "@mui/icons-material";
 import {
   Box,
-  Button,
   Divider,
+  IconButton,
   ListItemIcon,
   ListItemText,
   Menu,
   MenuItem,
 } from "@mui/material";
-import Link from "next/link";
 import { useRef, useState, ChangeEvent } from "react";
 
 import { ShortcutLabel } from "actions/ActionHint";
@@ -27,13 +25,13 @@ import { ExportDialog } from "storage/ui";
 
 import PersistentAlert from "./PersistentAlert";
 
-/** The project-actions menu anchored in the top bar: the project overview, modules, import and export. */
+/** The menu beside the project's name in the top bar: import, export and, while modules are off, enabling them. */
 export default function ProjectActionsMenu({
-  onShowModules,
+  onEnableModules,
 }: {
-  onShowModules: () => void;
+  onEnableModules: () => void;
 }) {
-  const { modulesEnabled, importProjectFile, backToProjects } = useProject();
+  const { modulesEnabled, importProjectFile } = useProject();
   const inputRef = useRef<HTMLInputElement>(null);
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const [exporting, setExporting] = useState(false);
@@ -57,29 +55,10 @@ export default function ProjectActionsMenu({
 
   return (
     <>
-      <Button
-        variant="outlined"
-        aria-label="Project actions"
-        onClick={(event) => setAnchor(event.currentTarget)}
-        sx={{ minWidth: 0, px: 1.25 }}
-      >
-        <MenuIcon />
-      </Button>
+      <IconButton size="small" aria-label="Project actions" onClick={(event) => setAnchor(event.currentTarget)}>
+        <MoreVert />
+      </IconButton>
       <Menu anchorEl={anchor} open={anchor !== null} onClose={close}>
-        <MenuItem
-          component={Link}
-          href="/"
-          onClick={() => {
-            close();
-            void backToProjects();
-          }}
-        >
-          <ListItemIcon>
-            <ArrowBack fontSize="small" />
-          </ListItemIcon>
-          <ListItemText>Projects</ListItemText>
-        </MenuItem>
-        <Divider />
         <MenuItem
           onClick={() => {
             close();
@@ -102,30 +81,30 @@ export default function ProjectActionsMenu({
           </ListItemIcon>
           <ListItemText>Export…</ListItemText>
         </MenuItem>
-        <Divider />
-        <MenuItem
-          onClick={() => {
-            close();
-            onShowModules();
-          }}
-        >
-          <ListItemIcon>
-            <ViewModule fontSize="small" />
-          </ListItemIcon>
-          <ListItemText
-            primary={
-              <Box
-                component="span"
-                sx={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 2 }}
-              >
-                <Box component="span">
-                  {modulesEnabled ? "Modules" : "Enable modules"}
+        {modulesEnabled ? null : <Divider />}
+        {modulesEnabled ? null : (
+          <MenuItem
+            onClick={() => {
+              close();
+              onEnableModules();
+            }}
+          >
+            <ListItemIcon>
+              <ViewModule fontSize="small" />
+            </ListItemIcon>
+            <ListItemText
+              primary={
+                <Box
+                  component="span"
+                  sx={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 2 }}
+                >
+                  <Box component="span">Enable modules</Box>
+                  <ShortcutLabel shortcut={switchModuleShortcut} />
                 </Box>
-                <ShortcutLabel shortcut={switchModuleShortcut} />
-              </Box>
-            }
-          />
-        </MenuItem>
+              }
+            />
+          </MenuItem>
+        )}
       </Menu>
 
       <input
